@@ -286,6 +286,17 @@ describe("build-unsigned.yml", () => {
     );
   });
 
+  it("builds the Windows launcher with the static runtime and its manifest embedded, stopping on any failure", () => {
+    // Without /MT the launcher needs a runtime DLL a clean Windows lacks; without
+    // the embedded manifest TaskDialogIndirect has no Common Controls v6.
+    expect(JOBS["build-windows"].filter((line) => /^ {10}(rc|cl)\.exe /.test(line))).toEqual([
+      "          rc.exe /fo TabMail.res TabMail.rc || exit /b 1",
+      "          cl.exe /EHsc /O2 /MT /Fe:TabMail.exe TabMail.cpp TabMail.res /link user32.lib shell32.lib comctl32.lib" +
+        " ole32.lib oleaut32.lib /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /MANIFEST:EMBED" +
+        " /MANIFESTINPUT:TabMail.manifest || exit /b 1",
+    ]);
+  });
+
   it("has each build job hand on its files once, with their hashes", () => {
     expect(JOBS["build-xpi"]).toContain("      sha256: ${{ steps.hash.outputs.sha256 }}");
     expect(JOBS["build-windows"]).toContain("      sha256: ${{ steps.hash.outputs.sha256 }}");
@@ -350,6 +361,13 @@ describe("build-unsigned.yml", () => {
       expect(steps[check]).toContain(`          ${name}: \${{ ${output} }}`);
     }
     expect(steps[compare]).toContain('        run: node scripts/check-xpi-source.mjs "$RUNNER_TEMP/in/tabmail.xpi" HEAD');
+  });
+
+  it("checks the tag against the full history, so origin/main is there to compare with", () => {
+    const [checkout] = stepsOf(JOBS["check-tag"]);
+    expect(checkout[0]).toBe("      - name: Check out the tagged commit");
+    expect(checkout).toContain("          persist-credentials: false");
+    expect(checkout).toContain("          fetch-depth: 0");
   });
 
   it("checks the attest job's commit out afresh, with full history and no credentials", () => {

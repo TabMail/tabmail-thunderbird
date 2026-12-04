@@ -117,22 +117,28 @@ export function artifactProblems(folder, pairs) {
  * anything it does not read exactly: zip64, encryption, a compression other than
  * stored or deflate, a size or CRC-32 that does not match its record, a local
  * header that names another file, or a damaged record.
+ *
+ * Only a layout every zip reader reads alike is accepted. Thunderbird's reader
+ * reads every central record up to the end record, whatever count the end
+ * record states, and a later record wins for a name; so a record hidden past
+ * the stated count would be served but not compared. The end record must be
+ * the file's last 22 bytes (no comment, nothing after it), on one disk, and its
+ * records must fill the central directory exactly, up to the end record.
  */
 export function readZip(bytes) {
-  const minEnd = 22;
-  let end = -1;
-  for (let i = bytes.length - minEnd; i >= Math.max(0, bytes.length - minEnd - 0xffff); i--) {
-    if (bytes.readUInt32LE(i) === 0x06054b50) {
-      end = i;
-      break;
-    }
+  const end = bytes.length - 22;
+  if (end < 0 || bytes.readUInt32LE(end) !== 0x06054b50) {
+    throw new Error("not a zip file: its last 22 bytes are not an end of central directory record");
   }
-  if (end < 0) throw new Error("not a zip file: no end of central directory");
+  if (bytes.readUInt16LE(end + 20) !== 0) throw new Error("the end record has a comment");
   const count = bytes.readUInt16LE(end + 10);
   const dirSize = bytes.readUInt32LE(end + 12);
   const dirOffset = bytes.readUInt32LE(end + 16);
   if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) throw new Error("zip64 is not read");
-  if (dirOffset + dirSize > end) throw new Error("the central directory runs past its end record");
+  if (bytes.readUInt16LE(end + 4) !== 0 || bytes.readUInt16LE(end + 6) !== 0 || bytes.readUInt16LE(end + 8) !== count) {
+    throw new Error("the zip file spans disks");
+  }
+  if (dirOffset + dirSize !== end) throw new Error("the central directory does not end at its end record");
 
   const entries = [];
   let at = dirOffset;
@@ -170,6 +176,7 @@ export function readZip(bytes) {
     if (crc32(data) !== crc) throw new Error(`${name}: CRC-32 does not match its record`);
     entries.push({ name, data });
   }
+  if (at !== end) throw new Error("the records do not fill the central directory its end record names");
   return entries;
 }
 

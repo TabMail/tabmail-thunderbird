@@ -47,7 +47,12 @@ they got against this repository.
   script (values reach scripts only through `env:`), each job's permissions, the exact labels and toolchains, the
   stated macOS target, the lockfile's `web-ext` as the only npm use, the order of the attest job's steps, the
   release file names and full-SHA action pins. `test/releaseChecks.test.js` covers the three checks, each refusal
-  beside its passing case.
+  beside its passing case, and `test/webExtBuild.test.js` builds this commit with the pinned `web-ext` and checks the
+  result with `check-xpi-source`'s own comparison.
+- **The XPI's zip layout is read strictly.** Thunderbird's zip reader reads every central record up to the end record,
+  whatever count the end record states, and a later record wins for a name. `readZip` therefore accepts only a layout
+  every reader reads alike (the end record as the last 22 bytes, one disk, records filling the central directory
+  exactly), so a file hidden from the comparison cannot be served.
 - **Packaging and signing stay private.** The shell scripts the installers run (the macOS app scripts, one of which
   removes files with administrator rights, and the package's install scripts) and the Windows installer's script stay in
   a private repository, unattested, as the native helper's packaging does. That surface is larger here than for

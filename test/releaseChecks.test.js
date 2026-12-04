@@ -80,9 +80,11 @@ function repoWith(files) {
 
 /**
  * A zip file of `entries`: `{ name, data, method (0 stored, 8 deflate), flags,
- * crc, size, localName }`, the last three overriding the true values.
+ * crc, size, localName }`, the last three overriding the true values. The end
+ * record states `count` records (default: all of them), carries `comment`, and
+ * `after` follows it.
  */
-function zipOf(entries) {
+function zipOf(entries, { count = entries.length, comment = "", after = "" } = {}) {
   const locals = [];
   const centrals = [];
   let offset = 0;
@@ -124,11 +126,20 @@ function zipOf(entries) {
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  end.writeUInt16LE(Buffer.byteLength(comment), 20);
+  return Buffer.concat([...locals, directory, end, Buffer.from(comment), Buffer.from(after)]);
+}
+
+/** One zip of `entries` with `change(bytes, end, directory)` applied to it, the offsets of its end record and central directory given. */
+function changedZip(entries, change) {
+  const bytes = zipOf(entries);
+  const end = bytes.length - 22;
+  change(bytes, end, bytes.readUInt32LE(end + 16));
+  return bytes;
 }
 
 function runScript(script, args, cwd = ROOT) {
@@ -290,8 +301,92 @@ describe("readZip", () => {
     ]);
   });
 
+  // Thunderbird's zip reader reads every central record up to the end record,
+  // whatever count the end record states, and a later record wins for a name.
+  // So only a layout every reader reads alike is accepted: the end record is
+  // the file's last 22 bytes, on one disk, and its records fill the central
+  // directory exactly.
+  it("refuses a record hidden past the end record's count", () => {
+    const hidden = zipOf(
+      [
+        { name: "a", data: "honest" },
+        { name: "a", data: "hidden" },
+      ],
+      { count: 1 },
+    );
+    expect(() => readZip(hidden)).toThrow(/records do not fill the central directory/);
+  });
+
   it.each([
-    ["no end record", () => Buffer.from("not a zip at all, just text"), /no end of central directory/],
+    ["no end record", () => Buffer.from("not a zip at all, just text"), /^not a zip file/],
+    ["fewer than 22 bytes", () => Buffer.from("PK"), /^not a zip file/],
+    ["a comment after the end record", () => zipOf([{ name: "a", data: "x" }], { comment: "note" }), /^not a zip file/],
+    ["bytes after the end record", () => zipOf([{ name: "a", data: "x" }], { after: "x" }), /^not a zip file/],
+    [
+      "a comment length with no comment",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt16LE(1, end + 20)),
+      /end record has a comment/,
+    ],
+    [
+      "another disk number",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt16LE(1, end + 4)),
+      /spans disks/,
+    ],
+    [
+      "another disk holding the central directory",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt16LE(1, end + 6)),
+      /spans disks/,
+    ],
+    [
+      "a disk count other than the total",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt16LE(2, end + 8)),
+      /spans disks/,
+    ],
+    [
+      "a zip64 central directory size",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt32LE(0xffffffff, end + 12)),
+      /^zip64 is not read/,
+    ],
+    [
+      "a zip64 central directory offset",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt32LE(0xffffffff, end + 16)),
+      /^zip64 is not read/,
+    ],
+    [
+      "a central directory running past its end record",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt32LE(bytes.readUInt32LE(end + 12) + 1, end + 12)),
+      /central directory does not end at its end record/,
+    ],
+    [
+      "a gap between the central directory and its end record",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end) => bytes.writeUInt32LE(bytes.readUInt32LE(end + 12) - 1, end + 12)),
+      /central directory does not end at its end record/,
+    ],
+    [
+      "fewer records than the end record counts",
+      () => zipOf([{ name: "a", data: "x" }], { count: 2 }),
+      /central directory record 1 is damaged/,
+    ],
+    [
+      "a damaged central record",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end, directory) => bytes.writeUInt32LE(0, directory)),
+      /central directory record 0 is damaged/,
+    ],
+    [
+      "a zip64 compressed size in a record",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end, directory) => bytes.writeUInt32LE(0xffffffff, directory + 20)),
+      /^a: zip64 is not read/,
+    ],
+    [
+      "a zip64 size in a record",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end, directory) => bytes.writeUInt32LE(0xffffffff, directory + 24)),
+      /^a: zip64 is not read/,
+    ],
+    [
+      "a zip64 local header offset in a record",
+      () => changedZip([{ name: "a", data: "x" }], (bytes, end, directory) => bytes.writeUInt32LE(0xffffffff, directory + 42)),
+      /^a: zip64 is not read/,
+    ],
     ["encryption", () => zipOf([{ name: "a", data: "x", flags: 1 }]), /is encrypted/],
     ["another compression", () => zipOf([{ name: "a", data: "x", method: 12 }]), /compression method 12/],
     ["a wrong CRC-32", () => zipOf([{ name: "a", data: "x", crc: 1 }]), /CRC-32 does not match/],
@@ -408,6 +503,13 @@ describe("xpiSourceProblems", () => {
     const entries = shippedEntries();
     entries[1].data = "changed in the working tree\n";
     expect(xpiSourceProblems(zipOf(entries), "HEAD", undefined, repo)).toEqual(["differs from HEAD: agent/main.js"]);
+  });
+
+  it("refuses an XPI hiding a second copy of a shipped file past the end record's count", () => {
+    const entries = [...shippedEntries(), { name: "agent/main.js", data: "export const main = 2;\n" }];
+    expect(xpiSourceProblems(zipOf(entries, { count: SHIPPED.length }), "HEAD", undefined, sourceRepo())).toEqual([
+      "the XPI cannot be read: the records do not fill the central directory its end record names",
+    ]);
   });
 
   it("refuses an XPI it cannot read", () => {
