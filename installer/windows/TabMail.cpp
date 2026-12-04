@@ -72,8 +72,9 @@ bool IsPolicyValid() {
     return content.find(ADDON_ID) != std::wstring::npos;
 }
 
+// Thunderbird's full path, or empty when it is in neither installation folder. Never a bare
+// program name: Windows would look for it in the launcher's folder and the current folder first.
 std::wstring GetThunderbirdPath() {
-    // Check common installation locations
     const wchar_t* possiblePaths[] = {
         L"C:\\Program Files\\Mozilla Thunderbird\\thunderbird.exe",
         L"C:\\Program Files (x86)\\Mozilla Thunderbird\\thunderbird.exe"
@@ -86,8 +87,7 @@ std::wstring GetThunderbirdPath() {
         }
     }
     
-    // Fallback: assume it's in PATH
-    return L"thunderbird.exe";
+    return L"";
 }
 
 std::wstring GetExeDirectory() {
@@ -195,9 +195,7 @@ void LaunchThunderbird(const std::wstring& tbPath, const std::vector<std::wstrin
 
 // Check if Thunderbird is installed
 bool IsThunderbirdInstalled() {
-    std::wstring tbPath = GetThunderbirdPath();
-    DWORD attrs = GetFileAttributesW(tbPath.c_str());
-    return (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY));
+    return !GetThunderbirdPath().empty();
 }
 
 // Button IDs for dialogs
@@ -384,8 +382,9 @@ bool DownloadAndRunInstaller() {
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nCmdShow) {
     // Get command line arguments
-    int argc;
+    int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv == NULL) argc = 0;
     
     // Check if Thunderbird is already running
     bool tbRunning = IsThunderbirdRunning();
