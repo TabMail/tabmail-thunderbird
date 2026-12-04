@@ -1,0 +1,10 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// TabMail Windows Resource File
+// Embeds icon into the EXE for proper display in shortcuts, taskbar, etc.
+
+// Icon resource - IDI_APPICON (value 1) is the main application icon
+// Windows uses this for: desktop shortcuts, taskbar, file associations, Alt+Tab
+1 ICON "TabMail.ico"

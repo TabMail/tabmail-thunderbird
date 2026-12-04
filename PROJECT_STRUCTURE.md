@@ -99,9 +99,18 @@ tabmail-thunderbird/
 ├── marketplace/                 # Marketplace UI
 │
 ├── web-ext-config.mjs           # web-ext ignoreFiles: what stays out of the XPI
-├── scripts/                     # Developer tooling (not in the XPI)
+├── .github/workflows/
+│   └── build-unsigned.yml      # Release build on a vX.Y.Z tag: XPI + unsigned launchers, attested pre-release (ADR-034)
+├── installer/                   # Launcher sources the release build compiles (not in the XPI)
+│   ├── macos/                  # launcher-stub.c (one stub, script name a compile-time define), AddTabMailHelper.swift
+│   └── windows/                # TabMail.cpp, TabMail.rc, TabMail.manifest, TabMail.ico
+├── scripts/                     # Developer and release tooling (not in the XPI)
 │   ├── check-xpi-contents.mjs  # CLI: fails a built XPI with an excluded file or a missing notice
-│   └── xpi-contents.mjs        # The rules it applies (web-ext-compatible matcher); tests import it
+│   ├── xpi-contents.mjs        # The rules it applies (web-ext-compatible matcher); tests import it
+│   ├── release-checks.mjs      # Release build checks: tag, received files, XPI vs the tag's files (Node built-ins + git)
+│   ├── check-release-tag.mjs   # CLI: refuses a tag off main or not manifest.json's version
+│   ├── check-release-artifacts.mjs # CLI: refuses files other than the build jobs reported (name + SHA-256)
+│   └── check-xpi-source.mjs    # CLI: refuses an XPI whose entries are not exactly the tag's shipped files
 └── test/                        # Vitest suites (not in the XPI)
 ```
 

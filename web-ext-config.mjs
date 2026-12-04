@@ -28,6 +28,7 @@ export default {
     "SECURITY.md",
     "TESTS.md",
     "design",
+    "installer",
     "package.json",
     "package-lock.json",
     "scripts",
