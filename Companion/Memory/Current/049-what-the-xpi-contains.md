@@ -52,11 +52,14 @@ devDependency (10.8.0 at the time; its default ignores were checked equal to `WE
 that `isIgnored` keeps (`git ls-tree`, so a file a build step wrote or changed is refused), each byte-equal
 to its blob, no name twice, no shipped link. It reads the zip itself (`readZip` in
 `scripts/release-checks.mjs`: stored and deflate only, CRC-32 and size checked; zip64 and encryption
-refused), since the job has only Node built-ins and git. It accepts only a layout Thunderbird's reader reads
-the same way: Gecko's `nsZipArchive` reads every central record up to the end record whatever count the end
-record states, and the last record for a name wins, so a record hidden past the count would be served unchecked.
-The end record must be the file's last 22 bytes (no comment), on one disk, with the records filling the central
-directory exactly. Proved on a real web-ext 10.8.0 build (633 entries pass) and refused with one added and one
+refused), since the job has only Node built-ins and git. It accepts only the layout web-ext writes, since
+Gecko's `nsZipArchive` has three ways in: the end record (it reads every central record up to the end record
+whatever count the end record states, and the last record for a name wins), a CRX header (`Cr24` at offset 0,
+offsets measured after it) and a central directory at offset 4 (still in esr140). So the end record must be the
+file's last 22 bytes (no comment), on one disk, with the records filling the central directory exactly; the file
+starts with a local header and has no central record at offset 4; the entries cover every byte from offset 0 to the
+central directory in central order, each local header equal to its record; inflation stops at the record's size;
+a folder entry must be a folder of a shipped file. Proved on a real web-ext 10.8.0 build (633 entries pass) and refused with one added and one
 changed file; `test/webExtBuild.test.js` now runs that build in the suite. `installer/` (the launcher sources) is in
 `ignoreFiles`. The release checks follow the same no-guard rule: the logic is in `release-checks.mjs`, which
 tests import, and each `check-*.mjs` CLI runs unconditionally and is imported by nothing.

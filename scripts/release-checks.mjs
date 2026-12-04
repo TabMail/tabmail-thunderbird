@@ -116,14 +116,20 @@ export function artifactProblems(folder, pairs) {
  * data }` with the data inflated and its CRC-32 and size checked. Throws on
  * anything it does not read exactly: zip64, encryption, a compression other than
  * stored or deflate, a size or CRC-32 that does not match its record, a local
- * header that names another file, or a damaged record.
+ * header that names another file or differs from its record, or a damaged record.
  *
- * Only a layout every zip reader reads alike is accepted. Thunderbird's reader
- * reads every central record up to the end record, whatever count the end
- * record states, and a later record wins for a name; so a record hidden past
- * the stated count would be served but not compared. The end record must be
- * the file's last 22 bytes (no comment, nothing after it), on one disk, and its
- * records must fill the central directory exactly, up to the end record.
+ * Only the layout web-ext writes is accepted, so that no byte of the file is
+ * outside what is read here and every zip reader reads it alike. Thunderbird's
+ * reader has three ways in: the end record (it then reads every central record
+ * up to the end record, whatever count the end record states, and a later
+ * record wins for a name), a CRX header ("Cr24" at offset 0, every offset
+ * measured after it), and a central directory starting at offset 4. So the end
+ * record must be the file's last 22 bytes (no comment, nothing after it), on one
+ * disk, and its records must fill the central directory exactly, up to the end
+ * record; the file must start with a local header, with no central record at
+ * offset 4; and the entries, in the central directory's order, must cover every
+ * byte from offset 0 to the central directory, each local header agreeing with
+ * its record.
  */
 export function readZip(bytes) {
   const end = bytes.length - 22;
@@ -139,11 +145,17 @@ export function readZip(bytes) {
     throw new Error("the zip file spans disks");
   }
   if (dirOffset + dirSize !== end) throw new Error("the central directory does not end at its end record");
+  if (bytes.readUInt32LE(0) !== 0x04034b50) throw new Error("the zip file does not start with a local header");
+  if (bytes.readUInt32LE(4) === 0x02014b50) throw new Error("the zip file has a central directory record at offset 4");
 
   const entries = [];
   let at = dirOffset;
+  // Where the next entry's local header must start: right after the previous entry's data.
+  let next = 0;
+  let previous = null;
   for (let n = 0; n < count; n++) {
     if (bytes.readUInt32LE(at) !== 0x02014b50) throw new Error(`central directory record ${n} is damaged`);
+    const record = at;
     const flags = bytes.readUInt16LE(at + 8);
     const method = bytes.readUInt16LE(at + 10);
     const crc = bytes.readUInt32LE(at + 16);
@@ -160,24 +172,48 @@ export function readZip(bytes) {
     if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) {
       throw new Error(`${name}: zip64 is not read`);
     }
+    if (localOffset !== next) {
+      throw new Error(previous === null ? `${name}: the first entry is not at offset 0` : `${previous}: the next entry does not follow it`);
+    }
     if (bytes.readUInt32LE(localOffset) !== 0x04034b50) throw new Error(`${name}: local header is damaged`);
+    // Version needed, flags, method, CRC-32, compressed size and size, local against central.
+    const fields = [[4, 6, 2], [6, 8, 2], [8, 10, 2], [14, 16, 4], [18, 20, 4], [22, 24, 4]];
+    for (const [local, central, length] of fields) {
+      if (bytes.readUIntLE(localOffset + local, length) !== bytes.readUIntLE(record + central, length)) {
+        throw new Error(`${name}: local header differs from its record`);
+      }
+    }
     const localName = bytes.subarray(
       localOffset + 30,
       localOffset + 30 + bytes.readUInt16LE(localOffset + 26),
     ).toString("utf8");
     if (localName !== name) throw new Error(`${name}: local header names ${localName}`);
     const dataStart = localOffset + 30 + bytes.readUInt16LE(localOffset + 26) + bytes.readUInt16LE(localOffset + 28);
+    if (dataStart + compressedSize > dirOffset) throw new Error(`${name}: its data runs past the central directory`);
     const raw = bytes.subarray(dataStart, dataStart + compressedSize);
     let data;
     if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) data = inflateRawSync(raw);
+    else if (method === 8) data = inflateCapped(raw, size, name);
     else throw new Error(`${name}: compression method ${method} is not read`);
     if (data.length !== size) throw new Error(`${name}: ${data.length} bytes, but its record says ${size}`);
     if (crc32(data) !== crc) throw new Error(`${name}: CRC-32 does not match its record`);
     entries.push({ name, data });
+    next = dataStart + compressedSize;
+    previous = name;
   }
   if (at !== end) throw new Error("the records do not fill the central directory its end record names");
+  if (previous !== null && next !== dirOffset) throw new Error(`${previous}: the next entry does not follow it`);
   return entries;
+}
+
+/** `raw` inflated, refused as soon as it passes the record's `size` (at least one byte is let through, so the size check names it). */
+function inflateCapped(raw, size, name) {
+  try {
+    return inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) });
+  } catch (error) {
+    if (error.code === "ERR_BUFFER_TOO_LARGE") throw new Error(`${name}: inflates past its record's size`);
+    throw error;
+  }
 }
 
 /**
@@ -201,7 +237,8 @@ export function shippedTree(commit, ignoreFiles = webExtConfig.ignoreFiles, cwd 
 /**
  * The problems with the XPI `bytes` against `commit`: its file entries must be
  * exactly the files web-ext ships from that commit (shippedTree), each
- * byte-equal to its blob, with no entry name twice. Folder entries are ignored.
+ * byte-equal to its blob, with no entry name twice. A folder entry must be a
+ * folder of a shipped file.
  * A shipped link or submodule is refused, since web-ext would not ship its blob.
  */
 export function xpiSourceProblems(bytes, commit, ignoreFiles = webExtConfig.ignoreFiles, cwd = process.cwd()) {
@@ -215,7 +252,10 @@ export function xpiSourceProblems(bytes, commit, ignoreFiles = webExtConfig.igno
   const problems = [];
   const seen = new Map();
   for (const { name, data } of entries) {
-    if (name.endsWith("/")) continue;
+    if (name.endsWith("/")) {
+      if (![...expected.keys()].some((path) => path.startsWith(name))) problems.push(`not a folder of ${commit}'s shipped files: ${name}`);
+      continue;
+    }
     if (seen.has(name)) {
       problems.push(`entry named twice: ${name}`);
       continue;

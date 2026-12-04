@@ -80,14 +80,16 @@ function repoWith(files) {
 
 /**
  * A zip file of `entries`: `{ name, data, method (0 stored, 8 deflate), flags,
- * crc, size, localName }`, the last three overriding the true values. The end
- * record states `count` records (default: all of them), carries `comment`, and
- * `after` follows it.
+ * crc, size, localName }`, the last three overriding the true values; `local`
+ * overrides the local header's `{ version, flags, method, crc, compressedSize,
+ * size }` alone, and `gap` follows the entry's data. `before` precedes the
+ * first entry (every offset counts it). The end record states `count` records
+ * (default: all of them), carries `comment`, and `after` follows it.
  */
-function zipOf(entries, { count = entries.length, comment = "", after = "" } = {}) {
-  const locals = [];
+function zipOf(entries, { count = entries.length, comment = "", after = "", before = "" } = {}) {
+  const locals = [Buffer.from(before)];
   const centrals = [];
-  let offset = 0;
+  let offset = Buffer.byteLength(before);
   for (const entry of entries) {
     const data = Buffer.from(entry.data ?? "");
     const method = entry.method ?? 0;
@@ -98,16 +100,18 @@ function zipOf(entries, { count = entries.length, comment = "", after = "" } = {
     const localName = Buffer.from(entry.localName ?? entry.name);
     const flags = entry.flags ?? 0;
 
+    const own = entry.local ?? {};
+    const gap = Buffer.from(entry.gap ?? "");
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(flags, 6);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(stored.length, 18);
-    local.writeUInt32LE(size, 22);
+    local.writeUInt16LE(own.version ?? 20, 4);
+    local.writeUInt16LE(own.flags ?? flags, 6);
+    local.writeUInt16LE(own.method ?? method, 8);
+    local.writeUInt32LE(own.crc ?? crc, 14);
+    local.writeUInt32LE(own.compressedSize ?? stored.length, 18);
+    local.writeUInt32LE(own.size ?? size, 22);
     local.writeUInt16LE(localName.length, 26);
-    locals.push(local, localName, stored);
+    locals.push(local, localName, stored, gap);
 
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
@@ -121,7 +125,7 @@ function zipOf(entries, { count = entries.length, comment = "", after = "" } = {
     central.writeUInt16LE(name.length, 28);
     central.writeUInt32LE(offset, 42);
     centrals.push(central, name);
-    offset += 30 + localName.length + stored.length;
+    offset += 30 + localName.length + stored.length + gap.length;
   }
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
@@ -317,6 +321,75 @@ describe("readZip", () => {
     expect(() => readZip(hidden)).toThrow(/records do not fill the central directory/);
   });
 
+  // Thunderbird's reader has two more ways into a file: it skips a CRX header
+  // ("Cr24" at offset 0) and measures every offset after it, and on 140 ESR it
+  // reads a central directory that starts at offset 4. Both can reach records
+  // the end record never names. So every byte before the central directory
+  // must be the entries themselves, from offset 0, in order, with no gap, each
+  // local header agreeing with its record.
+  it("refuses a CRX header before the entries", () => {
+    const crx = Buffer.alloc(16);
+    crx.write("Cr24", 0, "latin1");
+    crx.writeUInt32LE(3, 4);
+    crx.writeUInt32LE(4, 8);
+    expect(() => readZip(zipOf([{ name: "a", data: "x" }], { before: crx }))).toThrow(/does not start with a local header/);
+  });
+
+  it("refuses a central record at offset 4", () => {
+    const bytes = zipOf([{ name: "a", data: "x" }]);
+    bytes.writeUInt32LE(0x02014b50, 4);
+    expect(() => readZip(bytes)).toThrow(/central directory record at offset 4/);
+  });
+
+  it.each([
+    ["any bytes before the first entry", () => zipOf([{ name: "a", data: "x" }], { before: "PK" }), /does not start with a local header/],
+    [
+      "a gap after an entry",
+      () => zipOf([{ name: "a", data: "x", gap: "hidden" }, { name: "b", data: "y" }]),
+      /a: the next entry does not follow it/,
+    ],
+    [
+      "a gap before the central directory",
+      () => zipOf([{ name: "a", data: "x", gap: "hidden" }]),
+      /a: the next entry does not follow it/,
+    ],
+    [
+      "entries out of the central directory's order",
+      () => {
+        const bytes = zipOf([{ name: "a", data: "x" }, { name: "b", data: "y" }]);
+        const end = bytes.length - 22;
+        const directory = bytes.readUInt32LE(end + 16);
+        const second = directory + 46 + 1;
+        const first = bytes.readUInt32LE(directory + 42);
+        bytes.writeUInt32LE(bytes.readUInt32LE(second + 42), directory + 42);
+        bytes.writeUInt32LE(first, second + 42);
+        return bytes;
+      },
+      /a: the first entry is not at offset 0/,
+    ],
+    ["a local version other than its record's", () => zipOf([{ name: "a", data: "x", local: { version: 10 } }]), /a: local header differs from its record/],
+    ["local flags other than its record's", () => zipOf([{ name: "a", data: "x", local: { flags: 8 } }]), /a: local header differs from its record/],
+    ["a local method other than its record's", () => zipOf([{ name: "a", data: "x", local: { method: 8 } }]), /a: local header differs from its record/],
+    ["a local CRC-32 other than its record's", () => zipOf([{ name: "a", data: "x", local: { crc: 1 } }]), /a: local header differs from its record/],
+    [
+      "a local compressed size other than its record's",
+      () => zipOf([{ name: "a", data: "x", local: { compressedSize: 2 } }]),
+      /a: local header differs from its record/,
+    ],
+    ["a local size other than its record's", () => zipOf([{ name: "a", data: "x", local: { size: 2 } }]), /a: local header differs from its record/],
+    [
+      "data running past the file",
+      () =>
+        changedZip([{ name: "a", data: "x" }], (bytes, end, directory) => {
+          bytes.writeUInt32LE(0x7fffffff, directory + 20);
+          bytes.writeUInt32LE(0x7fffffff, 18);
+        }),
+      /a: its data runs past/,
+    ],
+  ])("refuses %s", (_label, make, message) => {
+    expect(() => readZip(make())).toThrow(message);
+  });
+
   it.each([
     ["no end record", () => Buffer.from("not a zip at all, just text"), /^not a zip file/],
     ["fewer than 22 bytes", () => Buffer.from("PK"), /^not a zip file/],
@@ -395,11 +468,21 @@ describe("readZip", () => {
     [
       "a damaged local header",
       () => {
-        const bytes = zipOf([{ name: "a", data: "x" }]);
-        bytes.writeUInt32LE(0, 0);
+        const bytes = zipOf([{ name: "a", data: "x" }, { name: "b", data: "y" }]);
+        bytes.writeUInt32LE(0, 30 + 1 + 1);
         return bytes;
       },
-      /local header is damaged/,
+      /b: local header is damaged/,
+    ],
+    [
+      "data that inflates past its record's size",
+      () => zipOf([{ name: "a", data: "x".repeat(1000), method: 8, size: 10 }]),
+      /a: inflates past its record's size/,
+    ],
+    [
+      "data that does not inflate",
+      () => changedZip([{ name: "a", data: "x", method: 8 }], (bytes) => bytes.writeUInt8(0xff, 30 + 1)),
+      /invalid block type/,
     ],
     [
       "a zip64 marker",
@@ -452,6 +535,14 @@ describe("xpiSourceProblems", () => {
     entries[0].method = 0;
     entries.push({ name: "agent/", data: "" });
     expect(xpiSourceProblems(zipOf(entries), "HEAD", undefined, sourceRepo())).toEqual([]);
+  });
+
+  it("refuses a folder entry that holds no shipped file", () => {
+    const entries = [...shippedEntries(), { name: "agent/", data: "" }, { name: "hidden/", data: "" }, { name: "test/", data: "" }];
+    expect(xpiSourceProblems(zipOf(entries), "HEAD", undefined, sourceRepo())).toEqual([
+      "not a folder of HEAD's shipped files: hidden/",
+      "not a folder of HEAD's shipped files: test/",
+    ]);
   });
 
   it("refuses a changed byte", () => {
