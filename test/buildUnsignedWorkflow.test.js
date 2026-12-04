@@ -289,7 +289,10 @@ describe("build-unsigned.yml", () => {
   it("builds the Windows launcher with the static runtime and its manifest embedded, stopping on any failure", () => {
     // Without /MT the launcher needs a runtime DLL a clean Windows lacks; without
     // the embedded manifest TaskDialogIndirect has no Common Controls v6.
-    expect(JOBS["build-windows"].filter((line) => /^ {10}(rc|cl)\.exe /.test(line))).toEqual([
+    expect(JOBS["build-windows"].filter((line) => /^ {10}(rc|cl|test_launcher_args)\.exe\b/.test(line))).toEqual([
+      // The argument test first, on Windows' own CommandLineToArgvW; a failure stops the build.
+      "          cl.exe /nologo /EHsc /Fe:test_launcher_args.exe test_launcher_args.cpp || exit /b 1",
+      "          test_launcher_args.exe || exit /b 1",
       "          rc.exe /fo TabMail.res TabMail.rc || exit /b 1",
       "          cl.exe /EHsc /O2 /MT /Fe:TabMail.exe TabMail.cpp TabMail.res /link user32.lib shell32.lib comctl32.lib" +
         " ole32.lib oleaut32.lib /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /MANIFEST:EMBED" +

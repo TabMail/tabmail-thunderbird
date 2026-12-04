@@ -17,7 +17,8 @@ they got against this repository.
   `main`, or whose version is not `manifest.json`'s at that commit. A release never moves a tag; a failed build or a
   later rejection is fixed by a new version.
 - **The launchers' sources live here.** `installer/windows/` holds the Windows launcher (`TabMail.cpp`, its `.rc`,
-  `.manifest` and icon); `installer/macos/` holds the C launcher stub and the Swift add-on helper. One stub source
+  `.manifest` and icon, `LauncherArgs.h`, which builds Thunderbird's command line, and `InstallerSignature.h`, which
+  accepts a downloaded installer only with a verified signature from the expected signer); `installer/macos/` holds the C launcher stub and the Swift add-on helper. One stub source
   serves both macOS apps: the script it runs (`launcher.sh` or `uninstall.sh`) is a compile-time define, and the
   source refuses to compile without it. Built from these files with the define `launcher.sh`, the stub's code and
   strings equal what the old build script generated. `web-ext-config.mjs` leaves `installer/` out of the XPI.
@@ -30,7 +31,8 @@ they got against this repository.
     lowest macOS: 10.15 for x86_64 and 11 for arm64, which is Thunderbird's own floor on Mac. Without a stated
     target, `clang` takes the build machine's own macOS version.
   - **Windows:** `rc` and `cl` with the flags the private build used, on `windows-2022`, kept for its older MSVC
-    (the version is checked).
+    (the version is checked). It first builds and runs `test_launcher_args.cpp`, which reads each command line the
+    launcher gives Thunderbird back with `CommandLineToArgvW`.
   Each hands on its files and reports their SHA-256 as job outputs.
 - **A separate job attests and publishes, and builds and installs nothing.** It receives the files by exact name.
   `scripts/check-release-artifacts.mjs` refuses any extra, missing, nested, linked or changed file: a build step can
