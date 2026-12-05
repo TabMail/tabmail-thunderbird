@@ -7,7 +7,9 @@
 // test_launcher_args.cpp is built with this machine's C++ compiler and run;
 // the release build's Windows job also runs it, reading each line back with
 // CommandLineToArgvW. The launcher starts no shell or script host, quotes
-// nothing by hand, and runs a downloaded installer only after IsSignedByUs.
+// nothing by hand, and runs a downloaded installer only after IsSignedByUs,
+// whose check is strict and names the release's signing certificate. No
+// add-on version is written into the launcher.
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -18,12 +20,15 @@ import { describe, expect, it } from "vitest";
 
 const LAUNCHER = join(dirname(fileURLToPath(import.meta.url)), "..", "installer", "windows");
 const SOURCE = readFileSync(join(LAUNCHER, "TabMail.cpp"), "utf8");
+const SIGNATURE = readFileSync(join(LAUNCHER, "InstallerSignature.h"), "utf8");
+// The subject name on the certificate the release signs the installers with.
+const RELEASE_SIGNER = "Lisem AI LTD";
 // One build and one run of the small test program.
 const BUILD_TIMEOUT_MS = 120_000;
 
-// The text of the top-level function `name` in TabMail.cpp, up to its closing brace.
-function body(name) {
-  const match = new RegExp(`^[A-Za-z][^\\n]*\\b${name}\\([^\\n]*\\)\\s*\\{\\n([\\s\\S]*?)^\\}`, "m").exec(SOURCE);
+// The text of the top-level function `name` in `source` (TabMail.cpp), up to its closing brace.
+function body(name, source = SOURCE) {
+  const match = new RegExp(`^[A-Za-z][^\\n]*\\b${name}\\([^\\n]*\\)\\s*\\{\\n([\\s\\S]*?)^\\}`, "m").exec(source);
   expect(match, `${name} is not defined`).not.toBeNull();
   return match[1];
 }
@@ -60,8 +65,8 @@ describe("the Windows launcher", () => {
   );
 
   it("starts Thunderbird only through LauncherArgs.h, and no shell or script host", () => {
-    for (const word of ["powershell", "pwsh", "cmd.exe", "cscript", "wscript", "-command", "system("]) {
-      expect(SOURCE.toLowerCase()).not.toContain(word);
+    for (const word of ["powershell", "pwsh", "cmd.exe", "cscript", "wscript", "-command", "system(", "_wsystem("]) {
+      expect((SOURCE + SIGNATURE).toLowerCase()).not.toContain(word);
     }
     expect(SOURCE).not.toMatch(/L"\\""/);
     expect(SOURCE.split("CreateProcessW(").length - 1).toBe(1);
@@ -95,8 +100,12 @@ describe("the Windows launcher", () => {
   });
 
   it("runs a downloaded installer only after its signature is ours", () => {
+    expect(SOURCE).toContain('#include "InstallerSignature.h"');
+    expect(SOURCE.split("ShellExecuteW(").length - 1).toBe(1);
     const start = SOURCE.indexOf("bool DownloadAndRunInstaller() {");
     const install = SOURCE.slice(start, SOURCE.indexOf("\n}\n", start));
+    // Downloaded into a folder of its own, not a shared one another program could write to.
+    expect(install).toContain("NewPrivateFolder()");
     const check = install.indexOf("if (!IsSignedByUs(installerPath)) {");
     expect(check).toBeGreaterThan(install.indexOf("URLDownloadToFileW("));
     expect(check).toBeLessThan(install.indexOf("ShellExecuteW("));
@@ -107,5 +116,31 @@ describe("the Windows launcher", () => {
     expect(signature).toContain("    if (WinVerifyTrust(noWindow, &action, &data) == ERROR_SUCCESS) {\n");
     expect(signature).toContain("WTD_REVOKE_WHOLECHAIN");
     expect(signature).toContain("ours = wcscmp(name, INSTALLER_SIGNER) == 0;");
+  });
+
+  it("checks the installer's signature strictly", () => {
+    const verify = body("IsSignedByUs", SIGNATURE);
+    expect(verify).toContain("WINTRUST_ACTION_GENERIC_VERIFY_V2");
+    expect(verify).toContain("WTD_REVOKE_WHOLECHAIN");
+    // Only a verified signature reads a signer: the whole condition is WinVerifyTrust's success.
+    expect(verify).toContain("    if (WinVerifyTrust(noWindow, &action, &data) == ERROR_SUCCESS) {\n");
+    // The primary signer's own certificate: not a countersigner (the timestamp), not its issuer.
+    expect(verify).toContain("WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0)");
+    expect(verify).toContain("WTHelperGetProvCertFromChain(signer, 0)");
+    expect(verify).toContain("CertGetNameStringW(cert->pCert, CERT_NAME_ATTR_TYPE, 0,");
+    expect(verify).toContain("wcscmp(name, INSTALLER_SIGNER) == 0");
+    expect(verify).toContain("WTD_STATEACTION_CLOSE");
+    expect(verify.trimEnd().endsWith("return ours;")).toBe(true);
+  });
+
+  it("expects the name on the release's signing certificate", () => {
+    const signer = /const wchar_t\* const INSTALLER_SIGNER = L"([^"]+)";/.exec(SIGNATURE);
+    expect(signer, "INSTALLER_SIGNER is not defined").not.toBeNull();
+    expect(signer[1]).toBe(RELEASE_SIGNER);
+  });
+
+  it("writes no add-on version into the launcher", () => {
+    // 6.0.0.0 is the Common Controls version the manifest dependency names.
+    expect(SOURCE.replace("6.0.0.0", "").match(/\d+\.\d+\.\d+/g)).toBeNull();
   });
 });
