@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import webExtConfig from "../web-ext-config.mjs";
 
-// web-ext's own ignore patterns (FileFilter's baseIgnoredPatterns in web-ext 9).
+// web-ext's own ignore patterns (FileFilter's baseIgnoredPatterns in web-ext 9, unchanged in the pinned 10.8.0).
 export const WEB_EXT_DEFAULT_IGNORES = [
   "**/*.xpi",
   "**/*.zip",

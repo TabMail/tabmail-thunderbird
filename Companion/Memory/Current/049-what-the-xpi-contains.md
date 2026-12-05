@@ -42,3 +42,24 @@ export only option names web-ext knows: it merges named exports into the config 
   main module" guard comparing `process.argv[1]` with `import.meta.url` silently skipped the check
   (exit 0) when run through a symlinked path such as macOS's `/tmp`, because node resolves the module
   URL through symlinks and `path.resolve` does not.
+
+**The public release build (ADR-034, 2026-12-04).** `.github/workflows/build-unsigned.yml` builds the XPI
+from a checkout of the tag, not an export: `npm ci --ignore-scripts`, then
+`npx --no-install web-ext build --source-dir . --config web-ext-config.mjs`, with `web-ext` an exact
+devDependency (10.8.0 at the time; its default ignores were checked equal to `WEB_EXT_DEFAULT_IGNORES`).
+`node_modules` is left out by web-ext's defaults. Its attest job, which installs no package, then runs
+`scripts/check-xpi-source.mjs <xpi> HEAD`: the XPI's file entries must be exactly the commit's tracked files
+that `isIgnored` keeps (`git ls-tree`, so a file a build step wrote or changed is refused), each byte-equal
+to its blob, no name twice, no shipped link. It reads the zip itself (`readZip` in
+`scripts/release-checks.mjs`: stored and deflate only, CRC-32 and size checked; zip64 and encryption
+refused), since the job has only Node built-ins and git. It accepts only the layout web-ext writes, since
+Gecko's `nsZipArchive` has three ways in: the end record (it reads every central record up to the end record
+whatever count the end record states, and the last record for a name wins), a CRX header (`Cr24` at offset 0,
+offsets measured after it) and a central directory at offset 4 (still in esr140). So the end record must be the
+file's last 22 bytes (no comment), on one disk, with the records filling the central directory exactly; the file
+starts with a local header and has no central record at offset 4; the entries cover every byte from offset 0 to the
+central directory in central order, each local header equal to its record; inflation stops at the record's size;
+a folder entry must be a folder of a shipped file. Proved on a real web-ext 10.8.0 build (633 entries pass) and refused with one added and one
+changed file; `test/webExtBuild.test.js` now runs that build in the suite. `installer/` (the launcher sources) is in
+`ignoreFiles`. The release checks follow the same no-guard rule: the logic is in `release-checks.mjs`, which
+tests import, and each `check-*.mjs` CLI runs unconditionally and is imported by nothing.

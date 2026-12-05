@@ -1,0 +1,377 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Builds a release tag (vX.Y.Z): the add-on (XPI) and the installer launchers for macOS (universal) and Windows,
+# unsigned. It attests each file and attaches them to the tag's pre-release.
+#
+# The launchers are the input to a separate signing step, which checks the attestation before using them. The XPI is
+# published as built. The build jobs hold no secret and no token that can write: package install and build scripts
+# run there. A separate job, which builds nothing and installs no package, checks that it received exactly the files
+# the build jobs reported, compares the XPI with the tag's own files, then attests and publishes.
+#
+# Rules this file keeps (test/buildUnsignedWorkflow.test.js checks them):
+# - started only by pushing a tag; the tag must be vX.Y.Z on main, matching manifest.json;
+# - no secrets, no environment, no cache; every action pinned to a full commit SHA;
+# - exact runner labels, the exact Node, Xcode and MSVC; the run stops if one differs;
+# - web-ext comes from the lockfile, installed with its install scripts off;
+# - no expression inside a run script, comment lines included: values reach scripts only through env;
+# - no step or job condition and no continue-on-error, so every check stops the run.
+
+name: Build unsigned release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+concurrency:
+  group: build-unsigned-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "24.22.1"
+  XCODE_APP: /Applications/Xcode_16.4.app
+  XCODE_BUILD: "16F6"
+  MSVC_VERSION: "19.44"
+
+jobs:
+  check-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Check the tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [ "$(node --version)" = "v$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          node scripts/check-release-tag.mjs "$TAG" origin/main
+
+  build-xpi:
+    needs: check-tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install web-ext from the lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node --version)" = "v$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          npm ci --ignore-scripts
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          npx --no-install web-ext build --source-dir . --config web-ext-config.mjs \
+            --artifacts-dir "$RUNNER_TEMP/out" --filename tabmail.xpi
+
+      - name: Check the XPI's contents
+        shell: bash
+        run: node scripts/check-xpi-contents.mjs "$RUNNER_TEMP/out/tabmail.xpi"
+
+      - name: Hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          sum="$(sha256sum < "$RUNNER_TEMP/out/tabmail.xpi" | cut -d' ' -f1)"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the XPI on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: tabmail.xpi
+          path: ${{ runner.temp }}/out/tabmail.xpi
+          retention-days: 1
+          if-no-files-found: error
+
+  build-macos:
+    needs: check-tag
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      launcher-sha256: ${{ steps.hash.outputs.launcher-sha256 }}
+      uninstaller-sha256: ${{ steps.hash.outputs.uninstaller-sha256 }}
+      helper-sha256: ${{ steps.hash.outputs.helper-sha256 }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+          xcodebuild -version | grep -qx "Build version $XCODE_BUILD" || {
+            echo "::error::Xcode build $XCODE_BUILD is required"
+            exit 1
+          }
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          # One C stub per app, each running its own script from the app's Resources folder. Every file states its
+          # lowest macOS (10.15 for x86_64; arm64 starts at 11), or it would need the build machine's own version.
+          clang -arch arm64 -arch x86_64 -mmacosx-version-min=10.15 -O2 -Wall -Wextra -DTABMAIL_SCRIPT_NAME='"launcher.sh"' \
+            -o "$out/TabMail-launcher" installer/macos/launcher-stub.c
+          clang -arch arm64 -arch x86_64 -mmacosx-version-min=10.15 -O2 -Wall -Wextra -DTABMAIL_SCRIPT_NAME='"uninstall.sh"' \
+            -o "$out/UninstallTabMail" installer/macos/launcher-stub.c
+          swiftc -O -target arm64-apple-macos11 -o "$RUNNER_TEMP/AddTabMailHelper.arm64" installer/macos/AddTabMailHelper.swift
+          swiftc -O -target x86_64-apple-macos10.15 -o "$RUNNER_TEMP/AddTabMailHelper.x86_64" installer/macos/AddTabMailHelper.swift
+          lipo -create -output "$out/AddTabMailHelper" "$RUNNER_TEMP/AddTabMailHelper.arm64" "$RUNNER_TEMP/AddTabMailHelper.x86_64"
+          for file in TabMail-launcher UninstallTabMail AddTabMailHelper; do
+            archs="$(lipo -archs "$out/$file" | tr ' ' '\n' | sort | xargs)"
+            [ "$archs" = "arm64 x86_64" ] || {
+              echo "::error::$file does not hold exactly x86_64 and arm64"
+              exit 1
+            }
+          done
+
+      - name: Hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          launcher="$(shasum -a 256 < "$out/TabMail-launcher" | cut -d' ' -f1)"
+          uninstaller="$(shasum -a 256 < "$out/UninstallTabMail" | cut -d' ' -f1)"
+          helper="$(shasum -a 256 < "$out/AddTabMailHelper" | cut -d' ' -f1)"
+          {
+            echo "launcher-sha256=$launcher"
+            echo "uninstaller-sha256=$uninstaller"
+            echo "helper-sha256=$helper"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Hand the executables on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: macos-universal
+          path: ${{ runner.temp }}/out/
+          retention-days: 1
+          if-no-files-found: error
+
+  build-windows:
+    needs: check-tag
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        shell: cmd
+        working-directory: installer\windows
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS_PATH=%%i"
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl 2>&1 | findstr /C:"Version %MSVC_VERSION%." || (echo ::error::MSVC %MSVC_VERSION% is required& exit /b 1)
+          rem The launcher's Thunderbird command line reads back, through CommandLineToArgvW, as the arguments it means.
+          cl.exe /nologo /EHsc /Fe:test_launcher_args.exe test_launcher_args.cpp || exit /b 1
+          test_launcher_args.exe || exit /b 1
+          rc.exe /fo TabMail.res TabMail.rc || exit /b 1
+          rem /MT: static CRT. /MANIFESTINPUT: the Common Controls v6 manifest TaskDialogIndirect needs.
+          cl.exe /EHsc /O2 /MT /Fe:TabMail.exe TabMail.cpp TabMail.res /link user32.lib shell32.lib comctl32.lib ole32.lib oleaut32.lib /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /MANIFEST:EMBED /MANIFESTINPUT:TabMail.manifest || exit /b 1
+          mkdir "%RUNNER_TEMP%\out" || exit /b 1
+          copy /b TabMail.exe "%RUNNER_TEMP%\out\TabMail.exe" || exit /b 1
+
+      - name: Hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          # From stdin: Git Bash keeps RUNNER_TEMP as a Windows path, and sha256sum marks a name holding a
+          # backslash by putting a backslash before the hash.
+          sum="$(sha256sum < "$RUNNER_TEMP/out/TabMail.exe" | cut -d' ' -f1)"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the launcher on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: TabMail.exe
+          path: ${{ runner.temp }}/out/TabMail.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  attest:
+    needs: [build-xpi, build-macos, build-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Receive the XPI
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: tabmail.xpi
+          path: ${{ runner.temp }}/in
+
+      - name: Receive the macOS executables
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: macos-universal
+          path: ${{ runner.temp }}/in
+
+      - name: Receive the Windows launcher
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: TabMail.exe
+          path: ${{ runner.temp }}/in
+
+      - name: Check the files are the ones the build jobs reported
+        shell: bash
+        env:
+          XPI_SHA256: ${{ needs.build-xpi.outputs.sha256 }}
+          LAUNCHER_SHA256: ${{ needs.build-macos.outputs.launcher-sha256 }}
+          UNINSTALLER_SHA256: ${{ needs.build-macos.outputs.uninstaller-sha256 }}
+          HELPER_SHA256: ${{ needs.build-macos.outputs.helper-sha256 }}
+          WINDOWS_SHA256: ${{ needs.build-windows.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [ "$(node --version)" = "v$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          node scripts/check-release-artifacts.mjs "$RUNNER_TEMP/in" \
+            tabmail.xpi "$XPI_SHA256" \
+            TabMail-launcher "$LAUNCHER_SHA256" \
+            UninstallTabMail "$UNINSTALLER_SHA256" \
+            AddTabMailHelper "$HELPER_SHA256" \
+            TabMail.exe "$WINDOWS_SHA256"
+
+      - name: Compare the XPI with the tag's files
+        shell: bash
+        run: node scripts/check-xpi-source.mjs "$RUNNER_TEMP/in/tabmail.xpi" HEAD
+
+      - name: Name the release files
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP/in/tabmail.xpi" "$RUNNER_TEMP/out/tabmail-$version.xpi"
+          cp "$RUNNER_TEMP/in/TabMail-launcher" "$RUNNER_TEMP/out/TabMail-$version-macos-universal-launcher-unsigned"
+          cp "$RUNNER_TEMP/in/UninstallTabMail" "$RUNNER_TEMP/out/TabMail-$version-macos-universal-uninstaller-unsigned"
+          cp "$RUNNER_TEMP/in/AddTabMailHelper" "$RUNNER_TEMP/out/TabMail-$version-macos-universal-addon-helper-unsigned"
+          cp "$RUNNER_TEMP/in/TabMail.exe" "$RUNNER_TEMP/out/TabMail-$version-windows-x86_64-launcher-unsigned.exe"
+
+      - name: Attest the release files
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/out/*
+
+      - name: Publish the pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          cp "$BUNDLE" "$RUNNER_TEMP/out/TabMail-$version-unsigned.attestation.jsonl"
+          previous="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts \
+            --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          {
+            echo "Build of commit $GITHUB_SHA, made by this repository's release build workflow."
+            echo "The add-on (XPI) is published as built; the installers are signed from these launchers after"
+            echo "their attestation is checked."
+            echo ""
+            echo "## What's Changed"
+            echo ""
+            if [ -n "$previous" ]; then
+              commits="$(git log "$previous..$TAG" --pretty=format:'%s' --no-merges)"
+            else
+              commits="$(git log "$TAG" --pretty=format:'%s' --no-merges)"
+            fi
+            if [ -z "$commits" ]; then
+              echo "- Maintenance release"
+            else
+              while IFS= read -r msg; do
+                [ -z "$msg" ] && continue
+                echo "- $msg"
+              done <<< "$commits"
+            fi
+            if [ -n "$previous" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/out/*
