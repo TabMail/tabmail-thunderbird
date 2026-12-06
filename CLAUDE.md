@@ -1,23 +1,8 @@
 # TabMail Thunderbird Add-on - Claude Code Rules
 
-> **STOP. Before answering, I must follow the root `../CLAUDE.md` § Companion Routing: load the ALWAYS-LOADED set in full, then `rg -ni` the SEARCH-ONLY indexes and `Companion/` trees for the task's terms and read every hit in full. I must update the routed document when I discover durable knowledge. This is mandatory for every task, every time — no exceptions.**
-
-## Companion Files
-
-**Loading rule lives in the root `../CLAUDE.md` § Companion Routing (owner 2026-09-09).** ALWAYS LOADED in full: `../CLAUDE.md`, `../PROJECT_STRUCTURE.md`, this file, and this project's `PROJECT_STRUCTURE.md`. SEARCH-ONLY (`rg -ni`, read every hit in full, never read whole): the `PROJECT_MEMORY.md`, `DECISIONS.md`, `MISTAKES.md` indexes at root and here, and every `Companion/` tree. Update the routed detail plus its index line when you learn something durable.
-
-**Global (parent directory):**
-- **`../CLAUDE.md`** — Global rules that apply to all subprojects.
-- **`../PROJECT_STRUCTURE.md`** — Monorepo layout, tech stack, component relationships.
-- **`../PROJECT_MEMORY.md`** — Cross-cutting knowledge and workflows.
-- **`../DECISIONS.md`** — Cross-cutting architectural decisions.
-
-**This project:**
-- **`PROJECT_STRUCTURE.md`** — Directory tree, entry points, sub-component map.
-- **`PROJECT_MEMORY.md`** — Thunderbird add-on specific knowledge, patterns, quirks.
-- **`DECISIONS.md`** — Thunderbird add-on specific architectural decisions.
-
-**Search the indexes before every task; read every hit in full. Update them when you discover something new.**
+> Follow the root `../CLAUDE.md` Companion Routing: read the always-loaded set once, then `rg -ni` the search-only
+> surfaces (`PROJECT_MEMORY.md`, `DECISIONS.md`, `Companion/` here and at root) for the task's terms and read every hit
+> in full. Update the routed document when you learn something durable.
 
 ---
 
@@ -62,11 +47,6 @@ When creating a new client-side chat tool:
 
 ## Testing
 
-- **Run `npm test` after every change.** All tests must pass before the task is complete.
-- Tests are in `test/` using Vitest with ESM (plain JavaScript, no TypeScript).
-- Run: `cd tabmail-thunderbird && npm install && npm test`
-- When adding or modifying pure logic modules (bullets, bulletSync, kbReminderGenerator, patchApplier, utils), add corresponding tests.
-- Browser API-dependent code requires `globalThis.browser` mocking — see existing test patterns.
-- See `TESTS.md` for comprehensive test case references and coverage targets.
-6. **Use coverage tools** — After adding tests, verify coverage with `npx vitest run <test-file> --coverage` and check that new code paths are exercised. Focus on statement and branch coverage for the files you touched.
-7. **Refactoring test-first rule** — Before any refactoring (extracting, consolidating, moving code), first write tests covering the existing behavior of the code being changed. Verify those tests pass against the current implementation. Then perform the refactoring. Then verify the same tests still pass. This ensures refactoring doesn't silently change behavior.
+- Vitest with ESM, plain JavaScript, in `test/` (`npm install && npm test`); targeted suites after a change, per the root
+  testing rules. Pure logic modules get tests; browser-dependent code mocks `globalThis.browser` as the existing tests do.
+- `TESTS.md` lists the cases and coverage targets.
