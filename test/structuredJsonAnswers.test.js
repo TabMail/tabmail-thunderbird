@@ -25,7 +25,8 @@ const h = vi.hoisted(() => {
 vi.mock('../agent/modules/llm.js', async importOriginal => ({ ...(await importOriginal()), sendChat: h.send }));
 vi.mock('../agent/modules/idbStorage.js', () => ({
   get: vi.fn(async key => (typeof key === 'string' ? { [key]: h.store[key] } : Object.fromEntries(key.filter(k => k in h.store).map(k => [k, h.store[k]])))),
-  set: vi.fn(async obj => { Object.assign(h.store, obj); }),
+  // A copy, as IndexedDB stores a structured clone: the caller's later changes to the object are not stored.
+  set: vi.fn(async obj => { Object.assign(h.store, structuredClone(obj)); }),
   remove: vi.fn(async keys => { for (const k of keys) delete h.store[k]; }),
   getAllKeys: vi.fn(async () => Object.keys(h.store)),
 }));

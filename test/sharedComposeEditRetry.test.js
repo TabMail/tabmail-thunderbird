@@ -46,7 +46,7 @@ it.each(['compose','reply','forward'].flatMap(mode=>['valid','retry-valid','empt
   expect(messages[0].mode).toBe('edit_'+(mode==='compose'?'new':mode));
   expect(messages[0].current_body).toBe('');
  }
- if(sendChat.mock.calls.length===2){expect(sendChat.mock.calls[1][1].disableTools).toBe(true);expect(sendChat.mock.calls[1][0][0].user_request).toContain('Body:')}
+ if(sendChat.mock.calls.length===2){expect(sendChat.mock.calls[1][1].disableTools).toBe(true);expect(sendChat.mock.calls[1][0][0].user_request).toContain('Return the complete edited draft. The body must not be empty.')}
  if(mode==='reply')expect(result.draft.replyToId).toBe(3);
  if(mode==='forward')expect(result.draft.forwardOfId).toBe(3);
 });
