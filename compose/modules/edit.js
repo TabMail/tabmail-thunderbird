@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { processEditResponse, sendChat } from "../../agent/modules/llm.js";
+import { readEditAnswer, sendChat } from "../../agent/modules/llm.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
 import { extractBodyFromParts, safeGetFull, saveChatLog, splitConvertedTextForQuote } from "../../agent/modules/utils.js";
 import { getSenderName } from "../../chat/modules/helpers.js";
@@ -242,16 +242,18 @@ export async function runComposeEdit({
 
     let assistantResp = response?.assistant || "";
     let wasThrottled = response?.wasThrottled || false;
-    let parsed = processEditResponse(assistantResp);
+    // JSON from protocol 2.0.0, labelled text below it (`readEditAnswer`).
+    let parsed = readEditAnswer(assistantResp);
     const hasBody = value => typeof value === "string" && value.trim().length > 0;
     if (!hasBody(parsed.body || parsed.message)) {
       // Retry the original task once, without replaying malformed output as
       // conversation history or repeating tool side effects.
-      const retryMessage = {...systemMsg, user_request: `${request}\n\nReturn the complete edited draft under an explicit Body: label. The body must not be empty.`};
+      // Worded for either answer format: the prompt itself says how to label or structure the body.
+      const retryMessage = {...systemMsg, user_request: `${request}\n\nReturn the complete edited draft. The body must not be empty.`};
       response = await sendChat([retryMessage], {disableTools: true, ignoreSemaphore});
       assistantResp = response?.assistant || "";
       wasThrottled ||= response?.wasThrottled || false;
-      parsed = processEditResponse(assistantResp);
+      parsed = readEditAnswer(assistantResp);
       if (response?.err || !hasBody(parsed.body || parsed.message)) {
         return {body: "", error: "empty_edit_body", raw: "", messages: [systemMsg], chatHistory, wasThrottled};
       }

@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { tbMessages, withTbAddressFields } from './helpers/tbAddressParser.js';
 
 const shared = vi.hoisted(() => ({ ctx: {}, calls: [] }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(), processEditResponse: raw => (raw ? JSON.parse(raw) : {}) }));
+vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(), processEditResponse: raw => (raw ? JSON.parse(raw) : {}), readEditAnswer: raw => (raw ? JSON.parse(raw) : {}), takesStructuredJson: () => false }));
 vi.mock('../agent/modules/utils.js', () => ({
   log: vi.fn(), saveChatLog: vi.fn(), getIdentityForMessage: async () => null, resolveUniqueMessageKey: async () => ({ weID: 3 }),
   safeGetFull: async () => ({ body: 'Synthetic original.' }), extractBodyFromParts: async () => 'Synthetic original.', stripHtml: s => s,

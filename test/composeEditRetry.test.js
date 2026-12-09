@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import {beforeEach,it,expect,vi} from 'vitest';
 vi.mock('../agent/modules/config.js',()=>({SETTINGS:{},getBackendUrl:()=> 'https://example.com'}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:vi.fn(),processEditResponse:vi.fn()}));
+// The add-on's protocol is below 2.0.0, so the edit is read with processEditResponse (readEditAnswer delegates to it).
+vi.mock('../agent/modules/llm.js',()=>{const processEditResponse=vi.fn();return {sendChat:vi.fn(),processEditResponse,readEditAnswer:(...a)=>processEditResponse(...a),takesStructuredJson:()=>false};});
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserCompositionPrompt:async()=>'',getUserKBPrompt:async()=>''}));
 vi.mock('../agent/modules/utils.js',()=>({extractBodyFromParts:vi.fn(),safeGetFull:vi.fn(),saveChatLog:vi.fn(),stripHtml:vi.fn(),log:vi.fn()}));
 vi.mock('../chat/modules/helpers.js',()=>({getSenderName:async()=>'Example',formatTimestampForAgent:()=> '2026-09-13'}));
@@ -19,7 +20,8 @@ it.each(['missing','whitespace'])('retries a %s body once without retaining the 
  expect(result.chatHistory).toHaveLength(1);expect(result.chatHistory[0].assistantResponse).toBe('valid');
  expect(sendChat.mock.calls[1][0][0].current_body).toBe('Draft.');
  expect(sendChat.mock.calls[1][0][0].edit_conversation_history).toBe('');
- expect(sendChat.mock.calls[1][0][0].user_request).toContain('Body:');
+ // Worded for either answer format: a 2.0.0 edit is JSON, so the retry names no Body: label.
+ expect(sendChat.mock.calls[1][0][0].user_request).toBe('Make it longer\n\nReturn the complete edited draft. The body must not be empty.');
  expect(sendChat.mock.calls[1][1].disableTools).toBe(true);
 });
 it('fails after two empty bodies and preserves only prior history',async()=>{
