@@ -14,7 +14,7 @@ vi.mock('../agent/modules/config.js', () => ({
 }));
 vi.mock('../agent/modules/thinkBuffer.js', () => ({ getAndClearThink: vi.fn(() => null) }));
 vi.mock('../agent/modules/utils.js', async importOriginal => ({ ...(await importOriginal()), safeGetFull: h.full }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: h.send, processEditResponse: vi.fn() }));
+vi.mock('../agent/modules/llm.js', () => { const processEditResponse = vi.fn(); return { sendChat: h.send, processEditResponse, readEditAnswer: (...a) => processEditResponse(...a), takesStructuredJson: () => false }; });
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserCompositionPrompt: async () => '', getUserKBPrompt: async () => '' }));
 vi.mock('../chat/modules/helpers.js', () => ({ getSenderName: async () => 'Example User', formatTimestampForAgent: () => 'synthetic-time' }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: h.tools }));

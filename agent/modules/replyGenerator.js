@@ -6,7 +6,7 @@ import { formatTimestampForAgent, getSenderName } from "../../chat/modules/helpe
 import { executeToolsHeadless } from "../../chat/tools/core.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
-import { processEditResponse, sendChat } from "./llm.js";
+import { processEditResponse, processReplyJson, sendChat, takesStructuredJson } from "./llm.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "./promptGenerator.js";
 import { extractBodyFromParts, formatForLog, getIdentityForMessage, getRealSubject, getUniqueMessageKey, log, safeGetFull, saveChatLog, splitConvertedTextForQuote } from "./utils.js";
 
@@ -222,11 +222,21 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
         return;
     }
 
-    // Parse the assistant text using the same parser as edit_reply
-    const parsed = processEditResponse(assistantResp);
-
-    // Extract the body from the parsed response (edit flow returns subject + body)
-    const replyBody = parsed.body || parsed.message || assistantResp;
+    // From protocol 2.0.0 the backend sends the precache reply as JSON; below it, the labelled
+    // text, parsed with the same parser as edit_reply.
+    let replyBody;
+    if (takesStructuredJson()) {
+        replyBody = processReplyJson(assistantResp);
+        if (!replyBody) {
+            // Not the reply object: store nothing, never the raw answer.
+            log(`${PFX}LLM reply for key ${uniqueMessageKey} is not a readable reply`, "error");
+            return;
+        }
+    } else {
+        // Extract the body from the parsed response (edit flow returns subject + body)
+        const parsed = processEditResponse(assistantResp);
+        replyBody = parsed.body || parsed.message || assistantResp;
+    }
 
     // Persist final reply only.
     await _persistReply(uniqueMessageKey, replyBody);

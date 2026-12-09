@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import * as idb from "./idbStorage.js";
-import { processSummaryResponse, sendChat } from "./llm.js";
+import { processSummaryJson, processSummaryResponse, sendChat, takesStructuredJson } from "./llm.js";
 // We'll build placeholder messages directly
 import { formatTimestampForAgent, getUserName } from "../../chat/modules/helpers.js";
 import { SETTINGS } from "./config.js";
@@ -371,7 +371,13 @@ export async function generateSummary(messageHeader, highPriority = false) {
     return null;
   }
 
-  const result = processSummaryResponse(resp.assistant);
+  // From protocol 2.0.0 the backend sends the summary as JSON; below it, the labelled text.
+  const result = takesStructuredJson() ? processSummaryJson(resp.assistant) : processSummaryResponse(resp.assistant);
+  if (!result) {
+    // Not the summary object: cache nothing, so the summary is asked for again later.
+    log(`${PFX}LLM summary for ${uniqueKey} is not a readable summary`, "error");
+    return null;
+  }
   
   // Note: Date validation/correction is now handled by the backend post-processor
   // The backend converts relative dates (e.g., "next Thursday") to absolute YYYY-MM-DD

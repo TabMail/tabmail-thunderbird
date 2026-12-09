@@ -37,6 +37,7 @@ const model = vi.hoisted(() => ({ sendChat: null }));
 vi.mock('../agent/modules/llm.js', () => ({
   sendChat: vi.fn((...args) => model.sendChat(...args)),
   processEditResponse: vi.fn(text => ({ body: text })),
+  takesStructuredJson: () => false,
 }));
 vi.mock('../agent/modules/idbStorage.js', () => ({
   get: vi.fn(async () => ({})),

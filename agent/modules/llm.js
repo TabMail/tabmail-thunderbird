@@ -1282,6 +1282,153 @@ export function splitNameAndEmail(entry) {
 }
 
 /**
+ * Whether the backend sends this add-on the summary, the precache reply and compose edits as JSON:
+ * its protocol is at or above `SETTINGS.structuredJsonProtocolVersion`. The backend applies the same
+ * rule (the marker file that switches it is numbered at that version), so each reader picks its
+ * format from this, never by guessing from the answer.
+ */
+export function takesStructuredJson(version = SETTINGS.protocolVersion) {
+  const parts = (v) => String(v).split(".").map(Number);
+  const have = parts(version);
+  const need = parts(SETTINGS.structuredJsonProtocolVersion);
+  for (let i = 0; i < need.length; i++) {
+    if ((have[i] || 0) !== need[i]) return (have[i] || 0) > need[i];
+  }
+  return true;
+}
+
+/** The JSON object `text` holds, else null. The backend sends the bare object, never fenced. */
+function jsonObject(text) {
+  try {
+    const value = JSON.parse(String(text || "").trim());
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Trimmed, or "" when not a string. */
+function trimmedString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Trimmed on one line; "" when empty or the model's word "None" (the todo and reminder fields). */
+function oneLineField(value) {
+  const text = trimmedString(typeof value === "string" ? value.replace(/\n/g, " ") : value);
+  return text.toLowerCase() === "none" ? "" : text;
+}
+
+/**
+ * Read a summary the backend sends as JSON (protocol 2.0.0 and later):
+ * `{"todos": [..], "summary": "..", "reminder": {"due_date", "due_time", "content"}, "text_message": ".."}`,
+ * the reminder fields null for none. Returns the same object `processSummaryResponse` returns, so the
+ * cache and everything that reads it are unchanged: todos as one bullet-joined line ("• a • b"), the
+ * blurb on one line, a reminder only with content, its time only as HH:MM. `text_message` is for the
+ * iOS chat view and is not read here. Null when `text` is not that object: the caller then caches
+ * nothing, and the summary is asked for again later.
+ */
+export function processSummaryJson(text) {
+  const object = jsonObject(text);
+  if (!object) return null;
+  const todos = (Array.isArray(object.todos) ? object.todos : [])
+    .map(oneLineField)
+    .filter(Boolean)
+    .map((todo) => `• ${todo}`)
+    .join(" ");
+  const reminder = object.reminder && typeof object.reminder === "object" ? object.reminder : {};
+  const content = oneLineField(reminder.content);
+  let reminderObj = null;
+  if (content) {
+    const dueTime = oneLineField(reminder.due_time);
+    reminderObj = {
+      dueDate: oneLineField(reminder.due_date) || null,
+      dueTime: /^\d{2}:\d{2}$/.test(dueTime) ? dueTime : null,
+      content,
+    };
+  }
+  return { todos, blurb: trimmedString(object.summary).replace(/\n/g, " ").trim(), reminder: reminderObj };
+}
+
+/**
+ * Read a precache reply the backend sends as JSON (protocol 2.0.0 and later):
+ * `{"subject": "..", "body": "..", "text_message": "..", "change_command": ".."}`. Returns the body,
+ * or null when `text` is not that object or its body is blank: the caller then stores no reply.
+ */
+export function processReplyJson(text) {
+  const object = jsonObject(text);
+  if (!object) return null;
+  const body = trimmedString(object.body);
+  return body ? body : null;
+}
+
+/** One address and nothing else: no space, comma or angle bracket, exactly one "@". */
+const SINGLE_ADDRESS_RE = /^[^\s@,<>]+@[^\s@,<>]+$/;
+
+/**
+ * One recipient field's change from a JSON compose edit: `undefined` when both lists are empty (the
+ * field is untouched), else `{ adds: [{name,email}], removes: [email|"*"] }` as `parseDeltaForField`
+ * returns it. Null when an item is malformed: not a list, an add or removal that is not one
+ * address, or `"*"` beside other removals. Each item may be written `Name <address>`.
+ */
+function jsonRecipientDelta(addList, removeList) {
+  if (!Array.isArray(addList) || !Array.isArray(removeList)) return null;
+  const adds = [];
+  for (const item of addList) {
+    if (!item || typeof item !== "object") return null;
+    const parsed = splitNameAndEmail(trimmedString(item.email));
+    if (!SINGLE_ADDRESS_RE.test(parsed.email)) return null;
+    adds.push({ name: trimmedString(item.name) || parsed.name, email: parsed.email });
+  }
+  const removes = [];
+  for (const item of removeList) {
+    const trimmed = trimmedString(item);
+    if (trimmed === "*") {
+      removes.push("*");
+      continue;
+    }
+    const parsed = splitNameAndEmail(trimmed);
+    if (!SINGLE_ADDRESS_RE.test(parsed.email)) return null;
+    removes.push(parsed.email.toLowerCase());
+  }
+  if (removes.includes("*") && removes.length !== 1) return null;
+  if (adds.length === 0 && removes.length === 0) return undefined;
+  return { adds, removes };
+}
+
+/**
+ * Read a compose edit the backend sends as JSON (protocol 2.0.0 and later): `response`, the six
+ * recipient changes (`add_to` items `{name, email}`, `remove_to` items an email or `"*"` to clear the
+ * field, likewise cc and bcc), `subject`, `body`, `text_message` and `change_command`. Returns the same
+ * object `processEditResponse` returns. A blank subject keeps the draft's subject (undefined). An
+ * answer that is not that object, has a blank body or a malformed recipient item gives
+ * `{ message: undefined }`, which the caller treats as an edit with no body (it retries once, then
+ * fails visibly). `response`, `text_message` and `change_command` are for the iOS chat view and are
+ * not read here.
+ */
+export function processEditJson(rawText) {
+  const object = jsonObject(rawText);
+  const body = object && typeof object.body === "string" ? object.body : "";
+  if (!object || !body.trim()) return { message: undefined };
+  const toDelta = jsonRecipientDelta(object.add_to, object.remove_to);
+  const ccDelta = jsonRecipientDelta(object.add_cc, object.remove_cc);
+  const bccDelta = jsonRecipientDelta(object.add_bcc, object.remove_bcc);
+  if (toDelta === null || ccDelta === null || bccDelta === null) return { message: undefined };
+  const subject = trimmedString(object.subject);
+  return {
+    subject: subject ? subject : undefined,
+    body: body.trim(),
+    toDelta,
+    ccDelta,
+    bccDelta,
+  };
+}
+
+/** Read a compose edit in the format this add-on's protocol gets: JSON from 2.0.0, labelled text below. */
+export function readEditAnswer(rawText) {
+  return takesStructuredJson() ? processEditJson(rawText) : processEditResponse(rawText);
+}
+
+/**
  * Parse summary response into structured format.
  * Extracts todos, blurb, and reminder from LLM response.
  * 

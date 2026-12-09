@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 const shared=vi.hoisted(()=>({ctx:{},calls:[]}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:vi.fn(),processEditResponse:raw=>raw?JSON.parse(raw):{}}));
+vi.mock('../agent/modules/llm.js',()=>({sendChat:vi.fn(),processEditResponse:raw=>raw?JSON.parse(raw):{},readEditAnswer:raw=>raw?JSON.parse(raw):{},takesStructuredJson:()=>false}));
 vi.mock('../agent/modules/utils.js',()=>({log:vi.fn(),saveChatLog:vi.fn(),getIdentityForMessage:async()=>null,resolveUniqueMessageKey:async()=>({weID:3}),safeGetFull:async()=>({body:'Synthetic original.'}),extractBodyFromParts:async()=> 'Synthetic original.',stripHtml:s=>s}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserCompositionPrompt:async()=>'',getUserKBPrompt:async()=>''}));
 vi.mock('../agent/modules/senderFilter.js',()=>({getUserEmailSetCached:async()=>new Set(['self@example.com']),readAddressFields:async ids=>ids.map(()=>({author:[{name:'',email:'source@example.com'}],recipients:[{name:'',email:'self@example.com'}],ccList:[]}))}));

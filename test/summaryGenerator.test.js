@@ -65,6 +65,9 @@ const mockGetRealSubject = vi.fn(async (header) => header?.subject || "");
 
 // ─── Mock llm.js ────────────────────────────────────────────────────────────
 vi.mock("../agent/modules/llm.js", () => ({
+  // Protocol below 2.0.0: the labelled summary (the 2.0.0 JSON summary is in structuredJsonAnswers.test.js).
+  takesStructuredJson: vi.fn(() => false),
+  processSummaryJson: vi.fn(),
   processSummaryResponse: vi.fn((text) => ({
     blurb: "Test summary blurb",
     detailed: "Detailed summary",

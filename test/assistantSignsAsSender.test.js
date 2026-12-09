@@ -23,7 +23,7 @@ vi.mock('../agent/modules/config.js', () => ({
   SETTINGS: { verboseLogging: false, debugLogging: false, debugMode: false, logTruncateLength: 100, getFullDiag: {} },
 }));
 vi.mock('../agent/modules/thinkBuffer.js', () => ({ getAndClearThink: vi.fn(() => null) }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(), processEditResponse: raw => (raw ? JSON.parse(raw) : {}) }));
+vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(), processEditResponse: raw => (raw ? JSON.parse(raw) : {}), readEditAnswer: raw => (raw ? JSON.parse(raw) : {}), takesStructuredJson: () => false }));
 vi.mock('../agent/modules/utils.js', async importOriginal => ({
   ...(await importOriginal()),
   saveChatLog: vi.fn(),
