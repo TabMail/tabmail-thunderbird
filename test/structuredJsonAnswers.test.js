@@ -5,7 +5,7 @@
 // structuredJsonAnswers.test.js — from protocol 2.0.0 the backend sends the summary, the precache
 // reply and every compose edit as one JSON object instead of labelled text. The add-on reads the
 // format its protocol gets: JSON at 2.0.0 and later, labelled text below. Its protocol is still
-// below 2.0.0, so every 2.0.0 case here sets SETTINGS.protocolVersion for the test.
+// below 2.0.0, so every case here sets SETTINGS.protocolVersion for the test (and restores it).
 //
 // The JSON answers below are the strings the backend's post-processor writes (JSON.stringify of
 // the summary, precache reply and compose edit objects).
@@ -53,7 +53,7 @@ vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: vi.fn
 vi.mock('../chat/modules/persistentChatStore.js', () => ({ loadIdMap: vi.fn(), saveIdMap: vi.fn(), saveIdMapImmediate: vi.fn() }));
 
 const { SETTINGS } = await import('../agent/modules/config.js');
-const { takesStructuredJson, processSummaryJson, processReplyJson, processEditJson } = await import('../agent/modules/llm.js');
+const { takesStructuredJson, processSummaryJson, processSummaryResponse, processReplyJson, processEditJson } = await import('../agent/modules/llm.js');
 const { generateSummary } = await import('../agent/modules/summaryGenerator.js');
 const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { runComposeEdit } = await import('../compose/modules/edit.js');
@@ -81,15 +81,17 @@ const editAnswer = (fields = {}) => JSON.stringify({
 
 describe('takesStructuredJson', () => {
   it.each([
-    ['1.11.6', false], ['1.99.99', false], ['2.0.0', true], ['2.0.1', true], ['2.1.0', true], ['10.0.0', true],
+    ['1.11.6', false], ['1.99.99', false], ['1.11', false], ['2.0.0', true], ['2.0.1', true], ['2.1.0', true], ['10.0.0', true],
+    ['2', true], ['2.0', true],
   ])('protocol %s takes JSON: %s', (version, expected) => {
     expect(takesStructuredJson(version)).toBe(expected);
   });
 
-  it('reads the add-on protocol by default, which ships below 2.0.0', () => {
-    expect(takesStructuredJson(SHIPPED_PROTOCOL)).toBe(false);
-    SETTINGS.protocolVersion = SHIPPED_PROTOCOL;
+  it('reads the add-on protocol by default', () => {
+    SETTINGS.protocolVersion = '1.11.6';
     expect(takesStructuredJson()).toBe(false);
+    SETTINGS.protocolVersion = '2.0.0';
+    expect(takesStructuredJson()).toBe(true);
   });
 });
 
@@ -118,7 +120,26 @@ describe('processSummaryJson', () => {
 
   it('drops blank and "None" todos and puts each on one line', () => {
     expect(processSummaryJson(summaryAnswer({ todos: ['None', ' ', 'Sign\nthe form'] })).todos).toBe('• Sign the form');
-    expect(processSummaryJson(summaryAnswer({ todos: [] })).todos).toBe('');
+  });
+
+  // The labelled text the backend rebuilds from the same summary for a client below 2.0.0
+  // (labelledSummaryText in its response post-processor).
+  const labelledRebuild = ({ todos, summary, reminder }) => [
+    `Todos:\n${todos.length > 0 ? todos.map(todo => `• ${todo}`).join('\n') : '• None'}`,
+    `Two-line summary:\n${summary}`,
+    `Reminder due date:\n${reminder.due_date ?? 'None'}`,
+    `Reminder due time:\n${reminder.due_time ?? 'None'}`,
+    `Reminder content:\n${reminder.content ?? 'None'}`,
+  ].join('\n\n');
+
+  it.each([
+    ['no todos', { todos: [] }],
+    ['todos', {}],
+    ['no reminder', { reminder: { due_date: null, due_time: null, content: null } }],
+    ['a reminder with no date or time', { reminder: { due_date: null, due_time: null, content: 'Call back' } }],
+  ])('reads %s into the object the labelled reader makes of the same summary', (_name, fields) => {
+    const summary = JSON.parse(summaryAnswer(fields));
+    expect(processSummaryJson(JSON.stringify(summary))).toEqual(processSummaryResponse(labelledRebuild(summary)));
   });
 
   it('ignores keys it does not know', () => {
@@ -244,7 +265,7 @@ describe('the callers read JSON at protocol 2.0.0', () => {
 });
 
 describe('the callers read labelled text below 2.0.0', () => {
-  beforeEach(() => { SETTINGS.protocolVersion = SHIPPED_PROTOCOL; });
+  beforeEach(() => { SETTINGS.protocolVersion = '1.11.6'; });
 
   it('a labelled summary is cached', async () => {
     h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- Reply\n\nTwo-line summary:\nThe team meets.\n\nReminder due date: none\nReminder content: none' });

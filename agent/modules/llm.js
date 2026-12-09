@@ -1322,7 +1322,8 @@ function oneLineField(value) {
  * Read a summary the backend sends as JSON (protocol 2.0.0 and later):
  * `{"todos": [..], "summary": "..", "reminder": {"due_date", "due_time", "content"}, "text_message": ".."}`,
  * the reminder fields null for none. Returns the same object `processSummaryResponse` returns, so the
- * cache and everything that reads it are unchanged: todos as one bullet-joined line ("• a • b"), the
+ * cache and everything that reads it are unchanged: todos as one bullet-joined line ("• a • b", and
+ * "• None" for none, as the backend writes an empty list in labelled text), the
  * blurb on one line, a reminder only with content, its time only as HH:MM. `text_message` is for the
  * iOS chat view and is not read here. Null when `text` is not that object: the caller then caches
  * nothing, and the summary is asked for again later.
@@ -1334,7 +1335,7 @@ export function processSummaryJson(text) {
     .map(oneLineField)
     .filter(Boolean)
     .map((todo) => `• ${todo}`)
-    .join(" ");
+    .join(" ") || "• None";
   const reminder = object.reminder && typeof object.reminder === "object" ? object.reminder : {};
   const content = oneLineField(reminder.content);
   let reminderObj = null;
