@@ -1307,9 +1307,13 @@ describe('TB-069: memory_search handler logic', () => {
       throw new Error(`no ${hours}-hour day in ${zone}`);
     }
 
+    // A zone with a 23-hour and a 25-hour day every year. Not America/Vancouver:
+    // current time zone data keeps it on UTC-7 all year, so it has no such day.
+    const clockChangeZone = 'America/New_York';
+
     it.each([
-      ['America/Vancouver', 23, false],
-      ['America/Vancouver', 25, false],
+      [clockChangeZone, 23, false],
+      [clockChangeZone, 25, false],
       ['America/Santiago', 23, true],
     ])('lists exactly a day in %s of %s hours (midnight skipped: %s)', async (zone, hours, skipsMidnight) => {
       const [start, next] = transitionDay(zone, hours, skipsMidnight);
