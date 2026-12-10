@@ -52,11 +52,11 @@ describe('hashReminder', () => {
   it('strips angle brackets from message ID', () => {
     const result = hashReminder({
       source: 'message',
-      rfc822MessageId: '<msg123@mail.com>',
+      rfc822MessageId: '<msg123@mail.example.com>',
     });
     expect(result).not.toContain('<');
     expect(result).not.toContain('>');
-    expect(result).toContain('msg123@mail.com');
+    expect(result).toContain('msg123@mail.example.com');
   });
 
   it('falls back to uniqueId for message reminders without rfc822MessageId', () => {

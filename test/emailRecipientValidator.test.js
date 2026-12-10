@@ -50,12 +50,12 @@ describe('validateAndNormalizeRecipientSets', () => {
   describe('requireRecipients: false (full-replace without requiring recipients)', () => {
     it('cc-only call passes when the recipients key is omitted', async () => {
       const vr = await validateAndNormalizeRecipientSets(
-        { cc: [{ name: 'Eric Hedlin', email: 'iamerichedlin@gmail.com' }] },
+        { cc: [{ name: 'Casey Example', email: 'casey@example.com' }] },
         { requireRecipients: false }
       );
       expect(vr.ok).toBe(true);
       expect(vr.recipients).toEqual([]);
-      expect(vr.cc).toEqual([{ name: 'Eric Hedlin', email: 'iamerichedlin@gmail.com' }]);
+      expect(vr.cc).toEqual([{ name: 'Casey Example', email: 'casey@example.com' }]);
       expect(vr.bcc).toEqual([]);
     });
 

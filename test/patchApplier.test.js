@@ -162,12 +162,12 @@ describe('applyActionPatch', () => {
       none: [],
     });
 
-    const patch = 'ADD\narchive\nOrder confirmations from Amazon';
+    const patch = 'ADD\narchive\nOrder confirmations from an online shop';
 
     const result = applyActionPatch(content, patch);
 
     expect(result).not.toBeNull();
-    expect(result).toContain('- Order confirmations from Amazon.');
+    expect(result).toContain('- Order confirmations from an online shop.');
     // Should still have the original delete rule
     expect(result).toContain('- spam newsletters');
   });
