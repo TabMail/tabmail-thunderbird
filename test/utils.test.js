@@ -1519,10 +1519,10 @@ describe('parseUniqueId — additional coverage', () => {
   });
 
   it('parses valid format "accountId:folderPath:headerID"', () => {
-    const result = parseUniqueId('myAccount:/INBOX:msg123@mail.com');
+    const result = parseUniqueId('myAccount:/INBOX:msg123@mail.example.com');
     expect(result).toEqual({
       weFolder: { accountId: 'myAccount', path: '/INBOX' },
-      headerID: 'msg123@mail.com',
+      headerID: 'msg123@mail.example.com',
     });
   });
 

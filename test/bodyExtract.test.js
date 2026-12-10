@@ -231,7 +231,7 @@ describe('extractPlainText', () => {
   });
 
   it('does NOT strip genuine plain text containing angle brackets', async () => {
-    const body = 'Kwang <kwang@example.com> wrote:\nUse List<String> when x < 10.';
+    const body = 'Alex <alex@example.com> wrote:\nUse List<String> when x < 10.';
     const full = {
       contentType: 'multipart/alternative',
       parts: [
