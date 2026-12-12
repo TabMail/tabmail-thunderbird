@@ -33,6 +33,7 @@ import { resolveActionConfig } from "./actionCompactConfig.js";
 import { SYNC_FIELDS } from "./bullets.js";
 import { log } from "./utils.js";
 import { getDeviceSyncUrl, SETTINGS } from "./config.js";
+import { ownServerFetch } from "./ownServerFetch.js";
 
 const PFX = "[DeviceSync] ";
 
@@ -1070,7 +1071,7 @@ async function requestConnectPass(workerUrl, accessToken) {
   const abortController = new AbortController();
   const deadline = setTimeout(() => abortController.abort(), SETTINGS.deviceSync.passRequestTimeoutMs);
   try {
-    const resp = await fetch(`${workerUrl}/ws/pass`, {
+    const resp = await ownServerFetch(`${workerUrl}/ws/pass`, {
       method: "POST",
       headers: { "Authorization": `Bearer ${accessToken}` },
       cache: "no-store",

@@ -76,6 +76,7 @@ const GLOBAL_FETCH_ALLOWED = {
    request moved back to plain fetch changes this map) */
 const OWN_SERVER_FETCH_USES = {
   'agent/modules/accessAuth.js': 2,
+  'agent/modules/deviceSync.js': 1,
   'agent/modules/llm.js': 3,
   'agent/modules/supabaseAuth.js': 4,
   'chat/fsm/templateDownload.js': 1,

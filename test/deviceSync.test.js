@@ -1830,6 +1830,8 @@ describe('Device Sync', () => {
           expect(passRequests[0].init.method).toBe('POST');
           expect(passRequests[0].init.headers).toEqual({ Authorization: 'Bearer mock-token' });
           expect(passRequests[0].init.body).toBeUndefined();
+          // A request carrying the token never follows a redirect (ownServerFetch): a redirect answer fails it.
+          expect(passRequests[0].init.redirect).toBe('error');
           const url = new URL(ws.url);
           expect(`${url.protocol}//${url.host}${url.pathname}`).toBe(`${workerUrl.replace('https://', 'wss://')}/ws`);
           expect([...url.searchParams.keys()]).toEqual(['pass']);
