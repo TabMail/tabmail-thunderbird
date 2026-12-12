@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// TabMail's own servers (the backend, sign-in, templates, ChatLink) never answer with a redirect, and most
+// TabMail's own servers (the backend, sign-in, templates, ChatLink, the Device Sync
+// connect pass) never answer with a redirect, and most
 // requests to them carry the user's access token, refresh token or session cookie. A request to one of them
 // therefore never follows a redirect: with `redirect: "error"` a redirect answer fails the request (fetch
 // rejects with a TypeError, the same as a lost connection), so nothing the request carries goes to another
