@@ -151,6 +151,34 @@ var tmMessageListTableView = class extends ExtensionCommon_MLTV.ExtensionAPIPers
     }
     function cancelWindowLoads() {
       for (const win of pendingWindowLoads.keys()) cancelWindowLoad(win);
+      stopThreadPaneLoadWatchers();
+    }
+
+    // A main window's 3-pane tabs load after the window listener has run. A window opened after
+    // start-up has no tab yet when onLoadWindow runs (ExtensionSupport's load listener runs before
+    // messenger.js opens the first 3-pane tab), and a 3-pane tab restored or opened later loads after
+    // its TabSelect (thunderbird#488). So a main window is set up again whenever one of its
+    // about:3pane documents loads, seen by a capturing load listener on <tabmail>. Each experiment
+    // that sets up about:3pane has its own copy of this watcher, kept identical (ADR-015b:
+    // experiments share no module state).
+    const threadPaneLoadWatchers = new Map();
+    function stopThreadPaneLoadWatchers() {
+      for (const stop of [...threadPaneLoadWatchers.values()]) stop();
+    }
+    function watchThreadPaneLoads(win, setup) {
+      const tabmail = win.document?.getElementById?.("tabmail");
+      if (!tabmail || threadPaneLoadWatchers.has(win)) return;
+      const onLoad = (event) => {
+        if (String(event.target?.documentURI || "").startsWith("about:3pane")) setup(win);
+      };
+      const stop = () => {
+        tabmail.removeEventListener("load", onLoad, true);
+        win.removeEventListener("unload", stop);
+        threadPaneLoadWatchers.delete(win);
+      };
+      threadPaneLoadWatchers.set(win, stop);
+      tabmail.addEventListener("load", onLoad, true);
+      win.addEventListener("unload", stop);
     }
 
     const self = this;
@@ -836,27 +864,25 @@ var tmMessageListTableView = class extends ExtensionCommon_MLTV.ExtensionAPIPers
       isInitialized_MLTV = true;
       self._tmCleanups_MLTV.add(cleanup_MLTV);
 
+      const setupWindow = (win) => {
+        ensureTableEnhancements_MLTV(win);
+        attachEventHooks_MLTV(win);
+        watchThreadPaneLoads(win, setupWindow);
+      };
       const enumWin = Services_MLTV.wm.getEnumerator("mail:3pane");
       while (enumWin.hasMoreElements()) {
         const win = enumWin.getNext();
         if (win.document.readyState === "complete") {
-          ensureTableEnhancements_MLTV(win);
-          attachEventHooks_MLTV(win);
+          setupWindow(win);
         } else {
-          setupWhenWindowLoads(win, loadedWin => {
-            ensureTableEnhancements_MLTV(loadedWin);
-            attachEventHooks_MLTV(loadedWin);
-          });
+          setupWhenWindowLoads(win, setupWindow);
         }
       }
 
       windowListenerId_MLTV = context.extension.id + "-tmMessageListTableView";
       ExtensionSupport_MLTV.registerWindowListener(windowListenerId_MLTV, {
         chromeURLs: ["chrome://messenger/content/messenger.xhtml"],
-        onLoadWindow: (win) => {
-          ensureTableEnhancements_MLTV(win);
-          attachEventHooks_MLTV(win);
-        },
+        onLoadWindow: setupWindow,
       });
 
       tmMessageListTableViewDebugLog(`${LOG_PREFIX_MLTV} ✓ Initialization complete`);

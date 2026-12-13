@@ -381,6 +381,34 @@ var tmMessageListCardView = class extends ExtensionCommon_MLCV.ExtensionAPIPersi
     }
     function cancelWindowLoads() {
       for (const win of pendingWindowLoads.keys()) cancelWindowLoad(win);
+      stopThreadPaneLoadWatchers();
+    }
+
+    // A main window's 3-pane tabs load after the window listener has run. A window opened after
+    // start-up has no tab yet when onLoadWindow runs (ExtensionSupport's load listener runs before
+    // messenger.js opens the first 3-pane tab), and a 3-pane tab restored or opened later loads after
+    // its TabSelect (thunderbird#488). So a main window is set up again whenever one of its
+    // about:3pane documents loads, seen by a capturing load listener on <tabmail>. Each experiment
+    // that sets up about:3pane has its own copy of this watcher, kept identical (ADR-015b:
+    // experiments share no module state).
+    const threadPaneLoadWatchers = new Map();
+    function stopThreadPaneLoadWatchers() {
+      for (const stop of [...threadPaneLoadWatchers.values()]) stop();
+    }
+    function watchThreadPaneLoads(win, setup) {
+      const tabmail = win.document?.getElementById?.("tabmail");
+      if (!tabmail || threadPaneLoadWatchers.has(win)) return;
+      const onLoad = (event) => {
+        if (String(event.target?.documentURI || "").startsWith("about:3pane")) setup(win);
+      };
+      const stop = () => {
+        tabmail.removeEventListener("load", onLoad, true);
+        win.removeEventListener("unload", stop);
+        threadPaneLoadWatchers.delete(win);
+      };
+      threadPaneLoadWatchers.set(win, stop);
+      tabmail.addEventListener("load", onLoad, true);
+      win.addEventListener("unload", stop);
     }
 
     const owner = this;
@@ -1548,26 +1576,24 @@ var tmMessageListCardView = class extends ExtensionCommon_MLCV.ExtensionAPIPersi
 
       tmMessageListCardViewDebugLog(`${LOG_PREFIX_MLCV} Snippets use DOM-based detection (3-row mode = no .cards-row-compact)`);
 
+      const setupWindow = (win, reason) => {
+        ensureCardSnippetEnhancements(win);
+        attachMessageListEventHooks(win, reason);
+        watchThreadPaneLoads(win, loadedWin => setupWindow(loadedWin, "tab-load"));
+      };
       const enumWin = ServicesCS.wm.getEnumerator("mail:3pane");
       while (enumWin.hasMoreElements()) {
         const win = enumWin.getNext();
         if (win.document.readyState === "complete") {
-          ensureCardSnippetEnhancements(win);
-          attachMessageListEventHooks(win, "init-existing");
+          setupWindow(win, "init-existing");
         } else {
-          setupWhenWindowLoads(win, loadedWin => {
-            ensureCardSnippetEnhancements(loadedWin);
-            attachMessageListEventHooks(loadedWin, "init-load");
-          });
+          setupWhenWindowLoads(win, loadedWin => setupWindow(loadedWin, "init-load"));
         }
       }
       windowListenerId = context.extension.id + "-tmMessageListCardView";
       ExtensionSupport_MLCV.registerWindowListener(windowListenerId, {
         chromeURLs: ["chrome://messenger/content/messenger.xhtml"],
-        onLoadWindow: (win) => {
-          ensureCardSnippetEnhancements(win);
-          attachMessageListEventHooks(win, "onLoadWindow");
-        },
+        onLoadWindow: (win) => setupWindow(win, "onLoadWindow"),
       });
       context.__tmCardSnippetsWindowListenerRegistered = true;
       tmMessageListCardViewDebugLog(`${LOG_PREFIX_MLCV} ✓ Initialization complete`);

@@ -229,6 +229,34 @@ var tmMessageHeaderChip = class extends ExtensionCommon_MHC.ExtensionAPIPersiste
     }
     function cancelWindowLoads() {
       for (const win of pendingWindowLoads.keys()) cancelWindowLoad(win);
+      stopThreadPaneLoadWatchers();
+    }
+
+    // A main window's 3-pane tabs load after the window listener has run. A window opened after
+    // start-up has no tab yet when onLoadWindow runs (ExtensionSupport's load listener runs before
+    // messenger.js opens the first 3-pane tab), and a 3-pane tab restored or opened later loads after
+    // its TabSelect (thunderbird#488). So a main window is set up again whenever one of its
+    // about:3pane documents loads, seen by a capturing load listener on <tabmail>. Each experiment
+    // that sets up about:3pane has its own copy of this watcher, kept identical (ADR-015b:
+    // experiments share no module state).
+    const threadPaneLoadWatchers = new Map();
+    function stopThreadPaneLoadWatchers() {
+      for (const stop of [...threadPaneLoadWatchers.values()]) stop();
+    }
+    function watchThreadPaneLoads(win, setup) {
+      const tabmail = win.document?.getElementById?.("tabmail");
+      if (!tabmail || threadPaneLoadWatchers.has(win)) return;
+      const onLoad = (event) => {
+        if (String(event.target?.documentURI || "").startsWith("about:3pane")) setup(win);
+      };
+      const stop = () => {
+        tabmail.removeEventListener("load", onLoad, true);
+        win.removeEventListener("unload", stop);
+        threadPaneLoadWatchers.delete(win);
+      };
+      threadPaneLoadWatchers.set(win, stop);
+      tabmail.addEventListener("load", onLoad, true);
+      win.addEventListener("unload", stop);
     }
 
     const owner = this;
@@ -621,7 +649,10 @@ var tmMessageHeaderChip = class extends ExtensionCommon_MHC.ExtensionAPIPersiste
       try { ExtensionSupport_MHC.unregisterWindowListener(windowListenerId); } catch (_) {}
       ExtensionSupport_MHC.registerWindowListener(windowListenerId, {
         chromeURLs: CHROME_URLS_MHC,
-        onLoadWindow: (win) => attachToWindow(win),
+        onLoadWindow: function setupWindow(win) {
+          attachToWindow(win);
+          watchThreadPaneLoads(win, setupWindow);
+        },
       });
       context.__tmHeaderChipWindowListenerRegistered = true;
       tmMessageHeaderChipDebugLog(`${LOG_PREFIX_MHC} ✓ Initialization complete`);

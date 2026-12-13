@@ -43,6 +43,7 @@ export function makeWindow() {
     ...target(),
     readyState: 'complete',
     location: { href: 'about:3pane' },
+    documentURI: 'about:3pane',
     documentElement: { classList: { add() {}, remove() {} }, setAttribute() {}, removeAttribute() {} },
     getElementById: id => id === 'threadTree' ? tree : id === 'messageBrowser' ? pane : null,
     querySelector: () => null,
@@ -77,6 +78,7 @@ export function makeWindow() {
   cw.threadTree = { selectedIndices: [0], _selection: { _selectEventsSuppressed: false } };
   const media = target();
   const tabmail = {
+    ...target(),
     currentAbout3Pane: cw,
     currentTabInfo: { mode: { name: 'mail3PaneTab' } },
     tabInfo: [{ chromeBrowser: { contentDocument: doc, contentWindow: cw } }],
@@ -96,7 +98,7 @@ export function makeWindow() {
     },
   };
   win.document.defaultView = win;
-  return { win, tree, tabContainer, pane, cw, doc, hdr, view, media };
+  return { win, tree, tabContainer, tabmail, pane, cw, doc, hdr, view, media };
 }
 
 export function experiment(relativePath, name, { windows = [], holdFetch = false, moduleOverrides = {} } = {}) {
