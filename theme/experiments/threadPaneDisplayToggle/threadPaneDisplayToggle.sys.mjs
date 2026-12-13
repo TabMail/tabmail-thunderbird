@@ -705,6 +705,10 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
     };
 
     this._shutdown = shutdown;
+    // getAPI replaces this context without shutting the previous one down, so a new context stops the
+    // previous context's thread-pane load watchers when it initializes.
+    const previousStopThreadPaneLoadWatchers = this._stopThreadPaneLoadWatchers;
+    this._stopThreadPaneLoadWatchers = stopThreadPaneLoadWatchers;
 
     return {
       threadPaneDisplayToggle: {
@@ -715,6 +719,7 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
           }
           isInitialized = true;
           _didShutdown = false;
+          if (previousStopThreadPaneLoadWatchers !== stopThreadPaneLoadWatchers) previousStopThreadPaneLoadWatchers?.();
 
           // Observe sort order pref changes so the header icon stays in sync even if changed elsewhere.
           try {

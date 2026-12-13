@@ -5,9 +5,9 @@
 // thunderbird#488: a main window's 3-pane tabs load after each experiment's window listener has
 // run. A window opened after start-up has no tab yet when onLoadWindow runs (ExtensionSupport's
 // load listener runs before messenger.js opens the first 3-pane tab), and a 3-pane tab restored or
-// opened later loads after its TabSelect. Every experiment that sets up about:3pane must set up each
-// about:3pane document of a main window once it has loaded, and stop when the window closes or the
-// add-on shuts down. Thunderbird delivers a tab document's load event to a capturing listener on
+// opened later loads after its TabSelect. Every experiment that sets up about:3pane must run its
+// window set-up again whenever an about:3pane document of a main window loads, and stop when the
+// window closes, its background context is replaced or the add-on shuts down. Thunderbird delivers a tab document's load event to a capturing listener on
 // <tabmail>, the order these fixtures follow (measured in Thunderbird 162).
 
 import { describe, expect, it } from 'vitest';
@@ -54,10 +54,22 @@ function setupReached(page) {
 
 /** A main window as a window listener first sees it: loaded, with no tab yet. `openTab(page)`
  * opens a 3-pane tab on its blank document and selects it; `loadTab(tab)` loads its about:3pane,
- * firing the load event Thunderbird delivers to <tabmail>. */
+ * firing the load event Thunderbird delivers to <tabmail>. Load events do not bubble, so <tabmail>
+ * delivers them to capturing listeners only. */
 function openingWindow(name) {
   const w = threePane(name);
   const tabmail = w.tabmail;
+  const capturing = new Set();
+  const bubbling = new Set();
+  const isCapture = options => options === true || options?.capture === true;
+  tabmail.addEventListener = (type, listener, options) => {
+    if (type === 'load') (isCapture(options) ? capturing : bubbling).add(listener);
+  };
+  tabmail.removeEventListener = (type, listener, options) => {
+    if (type === 'load') (isCapture(options) ? capturing : bubbling).delete(listener);
+  };
+  w.fireLoad = target => { for (const listener of [...capturing]) listener({ type: 'load', target }); };
+  w.watchers = () => capturing.size + bubbling.size;
   tabmail.currentAbout3Pane = null;
   tabmail.currentTabInfo = null;
   tabmail.tabInfo = [];
@@ -69,18 +81,21 @@ function openingWindow(name) {
     tabmail.tabInfo.push(tab);
     tabmail.currentTabInfo = tab;
     tabmail.currentAbout3Pane = blankWindow;
-    tabmail.dispatch('load', { target: blank });
+    w.fireLoad(blank);
     return tab;
   };
-  w.loadTab = tab => {
+  /** The tab now shows its about:3pane, before that document's own load event. */
+  w.showPage = tab => {
     tab.chromeBrowser = { contentDocument: tab.page.doc, contentWindow: tab.page.cw };
     if (tabmail.currentTabInfo === tab) tabmail.currentAbout3Pane = tab.page.cw;
-    tabmail.dispatch('load', { target: tab.page.doc });
+  };
+  w.loadTab = tab => {
+    w.showPage(tab);
+    w.fireLoad(tab.page.doc);
   };
   return w;
 }
 
-const watchers = w => w.tabmail.handlers.get('load')?.size ?? 0;
 const create = name => experiment(specs.find(spec => spec[0] === name)[1], name);
 
 describe('a main window opened after start-up', () => {
@@ -92,10 +107,11 @@ describe('a main window opened after start-up', () => {
       x.openWindow(w.win);
       const tab = w.openTab(w);
       expect(setupReached(w)).toBe(0);
-      // A document that is not about:3pane (the message pane's, or the tab's blank one) is not the tab.
-      w.tabmail.dispatch('load', { target: { documentURI: 'about:message', readyState: 'complete' } });
+      w.showPage(tab);
+      // A load of a document that is not about:3pane (the message pane's) is not the tab's.
+      w.fireLoad({ documentURI: 'about:message', readyState: 'complete' });
       expect(setupReached(w)).toBe(0);
-      w.loadTab(tab);
+      w.fireLoad(w.doc);
       expect(setupReached(w)).toBeGreaterThan(0);
       x.instance.onShutdown(false);
       x.api.shutdown?.();
@@ -123,16 +139,40 @@ describe('a main window opened after start-up', () => {
       const open = openingWindow(name);
       x.openWindow(closing.win);
       x.openWindow(open.win);
-      expect(watchers(closing)).toBe(1);
-      expect(watchers(open)).toBe(1);
+      // Loads re-run the set-up, which must not add a second watcher.
+      closing.loadTab(closing.openTab(closing));
+      open.loadTab(open.openTab(open));
+      open.loadTab(open.openTab(threePane(name)));
+      expect(closing.watchers()).toBe(1);
+      expect(open.watchers()).toBe(1);
       x.closeWindow(closing.win);
-      expect(watchers(closing)).toBe(0);
-      expect(watchers(open)).toBe(1);
+      expect(closing.watchers()).toBe(0);
+      expect(open.watchers()).toBe(1);
       x.instance.onShutdown(false);
       x.api.shutdown?.();
-      expect(watchers(open)).toBe(0);
-      open.loadTab(open.openTab(open));
-      expect(setupReached(open)).toBe(0);
+      expect(open.watchers()).toBe(0);
+      const after = threePane(name);
+      open.loadTab(open.openTab(after));
+      expect(setupReached(after)).toBe(0);
+    });
+
+    it(`${name} leaves no watcher from a replaced background context`, async () => {
+      const x = create(name);
+      await x.api.init();
+      const w = openingWindow(name);
+      x.openWindow(w.win);
+      w.loadTab(w.openTab(w));
+      // The background restarts: a new API context initializes while the window stays open.
+      const next = x.instance.getAPI({ extension: x.context.extension })[name];
+      await next.init();
+      x.windowListeners.forEach(listener => listener.onLoadWindow?.(w.win));
+      expect(w.watchers()).toBe(1);
+      x.instance.onShutdown(false);
+      next.shutdown?.();
+      expect(w.watchers()).toBe(0);
+      const after = threePane(name);
+      w.loadTab(w.openTab(after));
+      expect(setupReached(after)).toBe(0);
     });
   }
 });
