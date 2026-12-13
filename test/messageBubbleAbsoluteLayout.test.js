@@ -36,8 +36,11 @@ const REPORT = `
 let dom;
 afterEach(() => { dom?.window.close(); dom = null; });
 
-async function render(html, { clientHeight, scrollHeight }) {
-  dom = new JSDOM(`<!doctype html><html><head></head><body>${html}</body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true });
+// `widthOf(el)`, when given, stands in for layout widths (jsdom reports 0 for every box).
+async function render(html, { clientHeight, scrollHeight, widthOf }) {
+  // jsdom computes position as '' (not 'static') for an element that declares none; real engines
+  // report 'static', so the fixture states that default for the containing-block walk.
+  dom = new JSDOM(`<!doctype html><html><head><style>* { position: static; }</style></head><body>${html}</body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   window.console = { log() {}, error() {}, warn() {}, debug() {} };
   for (const [prop, value] of [['clientHeight', clientHeight], ['scrollHeight', scrollHeight]]) {
@@ -45,6 +48,12 @@ async function render(html, { clientHeight, scrollHeight }) {
       configurable: true,
       get() { return this.id === WRAPPER_ID ? value : 0; },
     });
+  }
+  if (widthOf) {
+    window.Element.prototype.getBoundingClientRect = function () {
+      const width = widthOf(this);
+      return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0 };
+    };
   }
   for (const code of SCRIPTS) window.eval(code);
   // The scripts wrap the body on DOMContentLoaded while the document is still loading.
@@ -76,6 +85,8 @@ describe('message bubble: email laid out only in absolutely positioned blocks', 
     expect(wrapper.style.getPropertyValue('min-height')).toBe('1070px');
     expect(wrapper.style.getPropertyPriority('min-height')).toBe('important');
     expect(wrapper.style.getPropertyValue('overflow-x')).toBe('auto');
+    // Without important, the stylesheet's overflow-x:hidden !important would clip a wide page.
+    expect(wrapper.style.getPropertyPriority('overflow-x')).toBe('important');
   });
 
   it('leaves an email with in-flow content as it was', async () => {
@@ -94,6 +105,59 @@ describe('message bubble: email laid out only in absolutely positioned blocks', 
 
   it('does not hold the height of an empty wrapper that has nothing to show', async () => {
     const { wrapper } = await render('', { clientHeight: 16, scrollHeight: 16 });
+    expect(wrapper.getAttribute('style')).toBeNull();
+  });
+
+  // A pane narrower than the page: the width strip (wider than the wrapper -> width:auto) must not
+  // see the lifted page box, or it shrinks the box (whose children are all absolute) back to ~0px.
+  it('lifts after the width strip, so a page wider than the pane keeps its width', async () => {
+    const widthOf = (el) => {
+      if (el.id === WRAPPER_ID) return 584;
+      // A lifted box takes its authored width; a capped one inside the ~1px outer box collapses.
+      if (el.style.getPropertyValue('max-width') === 'none') return parseFloat(el.style.width) || 0;
+      return 1;
+    };
+    const { doc } = await render(REPORT, { clientHeight: 16, scrollHeight: 1070, widthOf });
+    const page = doc.getElementById('page');
+    expect(maxWidthOf(page)).toBe('none');
+    expect(page.style.getPropertyValue('width')).toBe('720px');
+    expect(page.style.getPropertyValue('min-width')).toBe('');
+  });
+
+  it('finds the containing block past static elements between the boxes', async () => {
+    const html = `<div class="outer" style="position:absolute;top:0;left:0">
+      <span id="static-span"><center><div id="page" style="position:absolute;top:0;left:0;width:720px;height:400px;overflow:hidden">
+        <div id="line" style="position:absolute;top:10px;left:0;width:720px;height:20px">Placeholder line</div>
+      </div></center></span>
+      <div id="rel" style="position:relative;width:300px;height:100px"><div id="inrel" style="position:absolute;top:0;left:0;width:500px">Placeholder overlay</div></div>
+    </div>`;
+    const { doc } = await render(html, { clientHeight: 16, scrollHeight: 416 });
+    // The page box's containing block is the absolute outer box, past the static span and center.
+    expect(maxWidthOf(doc.getElementById('page'))).toBe('none');
+    expect(maxWidthOf(doc.getElementById('line'))).toBe('none');
+    // A box in a relative container keeps the cap, even inside an absolute outer box.
+    expect(maxWidthOf(doc.getElementById('inrel'))).toBe('');
+  });
+
+  it('lifts absolute tables and paragraphs, and boxes in a fixed containing block', async () => {
+    const html = `<div style="position:absolute;top:0;left:0">
+      <div id="page" style="position:absolute;top:0;left:0;width:720px;height:400px;overflow:hidden">
+        <p id="abs-p" style="position:absolute;top:10px;left:0;width:720px;margin:0">Placeholder paragraph</p>
+        <table id="abs-table" style="position:absolute;top:40px;left:0;width:720px"><tr><td>Placeholder cell</td></tr></table>
+      </div>
+    </div>
+    <div style="position:fixed;top:0;left:0"><div id="in-fixed" style="position:absolute;top:0;left:0;width:720px">Placeholder fixed page</div></div>`;
+    const { doc } = await render(html, { clientHeight: 16, scrollHeight: 416 });
+    for (const id of ['page', 'abs-p', 'abs-table', 'in-fixed']) {
+      expect(maxWidthOf(doc.getElementById(id))).toBe('none');
+    }
+  });
+
+  it('lifts an absolute box in an absolute containing block of an email with in-flow content too', async () => {
+    const html = `<p>Placeholder in-flow line.</p><div style="position:absolute;top:40px;left:0"><div id="inner" style="position:absolute;top:0;left:0;width:500px">Placeholder block</div></div>`;
+    const { doc, wrapper } = await render(html, { clientHeight: 40, scrollHeight: 80 });
+    // It takes its authored width, as in plain Thunderbird; the height rule stays out of it.
+    expect(maxWidthOf(doc.getElementById('inner'))).toBe('none');
     expect(wrapper.getAttribute('style')).toBeNull();
   });
 });

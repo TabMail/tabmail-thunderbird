@@ -593,7 +593,11 @@
   //    auto), and with no in-flow content its height is only its padding: the content sat in a
   //    16px scroll box. When the wrapper has no in-flow content, its min-height is set to hold
   //    the content, and it scrolls sideways so a page wider than the pane stays readable.
-  // Emails with in-flow content are untouched: neither condition holds for them.
+  // The height rule never touches an email with in-flow content. The width lift applies to any
+  // absolute box in an absolute or fixed containing block, in-flow content or not: such a box takes
+  // its authored width, as in plain Thunderbird. This runs AFTER the width strip in wrapMessageBody:
+  // a lifted page box is wider than a narrow pane, and the strip's width:auto would shrink an
+  // absolute box with only absolute children back to about 0px.
   function containingBlockOf(el) {
     for (let p = el.parentElement; p; p = p.parentElement) {
       if (window.getComputedStyle(p).position !== 'static') return p;
