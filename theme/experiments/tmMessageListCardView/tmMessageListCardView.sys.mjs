@@ -381,40 +381,34 @@ var tmMessageListCardView = class extends ExtensionCommon_MLCV.ExtensionAPIPersi
     }
     function cancelWindowLoads() {
       for (const win of pendingWindowLoads.keys()) cancelWindowLoad(win);
-      cancelTabLoads();
+      stopThreadPaneLoadWatchers();
     }
 
-    // A main window opened after start-up reaches the window listener before it has any tab:
-    // ExtensionSupport's load listener runs before messenger.js opens the first 3-pane tab, and
-    // that tab's about:3pane loads later still (thunderbird#488). Thunderbird announces the first
-    // tab's load with "mail-startup-done" (subject: the window), so a window whose first tab is not
-    // loaded yet is set up again then. Each experiment that sets up about:3pane has its own copy
-    // of this wait, kept identical (ADR-015b: experiments share no module state).
-    const pendingTabLoads = new Map();
-    function cancelTabLoads() {
-      for (const cancel of [...pendingTabLoads.values()]) cancel();
+    // A main window's 3-pane tabs load after the window listener has run. A window opened after
+    // start-up has no tab yet when onLoadWindow runs (ExtensionSupport's load listener runs before
+    // messenger.js opens the first 3-pane tab), and a 3-pane tab restored or opened later loads after
+    // its TabSelect (thunderbird#488). So a main window is set up again whenever one of its
+    // about:3pane documents loads, seen by a capturing load listener on <tabmail>. Each experiment
+    // that sets up about:3pane has its own copy of this watcher, kept identical (ADR-015b:
+    // experiments share no module state).
+    const threadPaneLoadWatchers = new Map();
+    function stopThreadPaneLoadWatchers() {
+      for (const stop of [...threadPaneLoadWatchers.values()]) stop();
     }
-    function whenThreadPaneLoaded(win, setup) {
+    function watchThreadPaneLoads(win, setup) {
       const tabmail = win.document?.getElementById?.("tabmail");
-      if (!tabmail || pendingTabLoads.has(win)) return;
-      const first = tabmail.tabInfo?.[0];
-      const doc = first?.chromeBrowser?.contentDocument;
-      if (first && (first.mode?.name !== "mail3PaneTab" || (doc?.readyState === "complete" && doc.location?.href !== "about:blank"))) return;
-      const observer = {
-        observe(subject) {
-          if (subject !== win) return;
-          cancel();
-          setup(win);
-        },
+      if (!tabmail || threadPaneLoadWatchers.has(win)) return;
+      const onLoad = (event) => {
+        if (String(event.target?.documentURI || "").startsWith("about:3pane")) setup(win);
       };
-      const cancel = () => {
-        Services.obs.removeObserver(observer, "mail-startup-done");
-        win.removeEventListener("unload", cancel);
-        pendingTabLoads.delete(win);
+      const stop = () => {
+        tabmail.removeEventListener("load", onLoad, true);
+        win.removeEventListener("unload", stop);
+        threadPaneLoadWatchers.delete(win);
       };
-      pendingTabLoads.set(win, cancel);
-      Services.obs.addObserver(observer, "mail-startup-done");
-      win.addEventListener("unload", cancel);
+      threadPaneLoadWatchers.set(win, stop);
+      tabmail.addEventListener("load", onLoad, true);
+      win.addEventListener("unload", stop);
     }
 
     const owner = this;
@@ -1585,7 +1579,7 @@ var tmMessageListCardView = class extends ExtensionCommon_MLCV.ExtensionAPIPersi
       const setupWindow = (win, reason) => {
         ensureCardSnippetEnhancements(win);
         attachMessageListEventHooks(win, reason);
-        whenThreadPaneLoaded(win, loadedWin => setupWindow(loadedWin, "tab-load"));
+        watchThreadPaneLoads(win, loadedWin => setupWindow(loadedWin, "tab-load"));
       };
       const enumWin = ServicesCS.wm.getEnumerator("mail:3pane");
       while (enumWin.hasMoreElements()) {

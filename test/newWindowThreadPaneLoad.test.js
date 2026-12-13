@@ -2,11 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// thunderbird#488: a main window opened after start-up reaches each experiment's window listener
-// before it has any tab: ExtensionSupport's load listener runs before messenger.js opens the first
-// 3-pane tab, which then loads about:3pane and announces it with "mail-startup-done" (subject: the
-// window). Every experiment that sets up about:3pane must set up that window once its first tab has
-// loaded, and stop waiting when the window closes or the add-on shuts down.
+// thunderbird#488: a main window's 3-pane tabs load after each experiment's window listener has
+// run. A window opened after start-up has no tab yet when onLoadWindow runs (ExtensionSupport's
+// load listener runs before messenger.js opens the first 3-pane tab), and a 3-pane tab restored or
+// opened later loads after its TabSelect. Every experiment that sets up about:3pane must set up each
+// about:3pane document of a main window once it has loaded, and stop when the window closes or the
+// add-on shuts down. Thunderbird delivers a tab document's load event to a capturing listener on
+// <tabmail>, the order these fixtures follow (measured in Thunderbird 162).
 
 import { describe, expect, it } from 'vitest';
 import { experiment, makeWindow } from './helpers/nativeLifecycleHarness.js';
@@ -25,103 +27,111 @@ function handlerCount(target) {
   return [...target.handlers.values()].reduce((sum, set) => sum + set.size, 0);
 }
 
-/** A main window as a window listener first sees it: loaded, with no tab yet. `openFirstTab()`
- * opens the 3-pane tab on its initial blank document; `finishTabLoad()` loads about:3pane and sends
- * Thunderbird's "mail-startup-done" for this window. */
-function openingWindow(name, x) {
-  const w = makeWindow();
+/** One about:3pane document, as a tab shows it once loaded, with what each experiment sets up. */
+function threePane(name) {
+  const page = makeWindow();
   const rowElement = name === 'tmMessageListCardView' ? 'thread-card' : 'thread-row';
   class Row { fillRow() {} }
   Row.ROW_HEIGHT = 46;
-  w.Row = Row;
-  w.originalFillRow = Row.prototype.fillRow;
-  w.cw.customElements = { get: element => element === rowElement ? Row : undefined };
+  page.Row = Row;
+  page.originalFillRow = Row.prototype.fillRow;
+  page.cw.customElements = { get: element => element === rowElement ? Row : undefined };
   if (name === 'tmMessageHeaderChip') {
     const header = { querySelector: () => null, querySelectorAll: () => [] };
-    const getElementById = w.doc.getElementById;
-    w.doc.getElementById = id => id === 'messageHeader' ? header : getElementById(id);
-    w.doc.querySelectorAll = () => [];
+    const getElementById = page.doc.getElementById;
+    page.doc.getElementById = id => id === 'messageHeader' ? header : getElementById(id);
+    page.doc.querySelectorAll = () => [];
   }
+  return page;
+}
 
-  const tabmail = w.win.document.getElementById('tabmail');
+/** What the experiment did to a loaded about:3pane: listeners on its window, document or thread
+ * tree, or its row renderer patched. */
+function setupReached(page) {
+  return handlerCount(page.cw) + handlerCount(page.doc) + handlerCount(page.tree)
+    + (page.Row.prototype.fillRow === page.originalFillRow ? 0 : 1);
+}
+
+/** A main window as a window listener first sees it: loaded, with no tab yet. `openTab(page)`
+ * opens a 3-pane tab on its blank document and selects it; `loadTab(tab)` loads its about:3pane,
+ * firing the load event Thunderbird delivers to <tabmail>. */
+function openingWindow(name) {
+  const w = threePane(name);
+  const tabmail = w.tabmail;
   tabmail.currentAbout3Pane = null;
   tabmail.currentTabInfo = null;
   tabmail.tabInfo = [];
-  let tab = null;
-  w.openFirstTab = () => {
+  w.openTab = page => {
     const blankWindow = { addEventListener() {}, removeEventListener() {}, customElements: { get: () => undefined } };
-    const blank = { readyState: 'uninitialized', location: { href: 'about:blank' }, defaultView: blankWindow, getElementById: () => null, querySelector: () => null };
+    const blank = { readyState: 'uninitialized', documentURI: 'about:blank', location: { href: 'about:blank' }, defaultView: blankWindow, getElementById: () => null, querySelector: () => null };
     blankWindow.document = blank;
-    tab = { mode: { name: 'mail3PaneTab' }, chromeBrowser: { contentDocument: blank, contentWindow: blankWindow } };
-    tabmail.tabInfo = [tab];
+    const tab = { page, mode: { name: 'mail3PaneTab' }, chromeBrowser: { contentDocument: blank, contentWindow: blankWindow } };
+    tabmail.tabInfo.push(tab);
     tabmail.currentTabInfo = tab;
+    tabmail.currentAbout3Pane = blankWindow;
+    tabmail.dispatch('load', { target: blank });
+    return tab;
   };
-  w.finishTabLoad = () => {
-    tab.chromeBrowser = { contentDocument: w.doc, contentWindow: w.cw };
-    tabmail.currentAbout3Pane = w.cw;
-    x.Services.obs.notifyObservers(w.win, 'mail-startup-done');
+  w.loadTab = tab => {
+    tab.chromeBrowser = { contentDocument: tab.page.doc, contentWindow: tab.page.cw };
+    if (tabmail.currentTabInfo === tab) tabmail.currentAbout3Pane = tab.page.cw;
+    tabmail.dispatch('load', { target: tab.page.doc });
   };
   return w;
 }
 
-const pendingWaits = x => x.observers.get('mail-startup-done')?.size ?? 0;
-
-/** What the experiment did to the loaded about:3pane: listeners on its window, document or
- * thread tree, or its row renderer patched. */
-function setupReached(w) {
-  return handlerCount(w.cw) + handlerCount(w.doc) + handlerCount(w.tree)
-    + (w.Row.prototype.fillRow === w.originalFillRow ? 0 : 1);
-}
-
+const watchers = w => w.tabmail.handlers.get('load')?.size ?? 0;
 const create = name => experiment(specs.find(spec => spec[0] === name)[1], name);
 
 describe('a main window opened after start-up', () => {
   for (const [name] of specs) {
-    it(`${name} sets up the window once its first 3-pane tab has loaded`, async () => {
+    it(`${name} sets up the window's first 3-pane tab once it has loaded`, async () => {
       const x = create(name);
       await x.api.init();
-      const w = openingWindow(name, x);
+      const w = openingWindow(name);
       x.openWindow(w.win);
-      w.openFirstTab();
+      const tab = w.openTab(w);
       expect(setupReached(w)).toBe(0);
-      // Another window's first tab loading is not this window's.
-      x.Services.obs.notifyObservers({}, 'mail-startup-done');
+      // A document that is not about:3pane (the message pane's, or the tab's blank one) is not the tab.
+      w.tabmail.dispatch('load', { target: { documentURI: 'about:message', readyState: 'complete' } });
       expect(setupReached(w)).toBe(0);
-      w.finishTabLoad();
+      w.loadTab(tab);
       expect(setupReached(w)).toBeGreaterThan(0);
-      expect(pendingWaits(x)).toBe(0);
       x.instance.onShutdown(false);
       x.api.shutdown?.();
     });
 
-    it(`${name} does not wait for a window whose first 3-pane tab has already loaded`, async () => {
+    it(`${name} sets up a 3-pane tab opened after the window's first tab`, async () => {
       const x = create(name);
       await x.api.init();
-      const w = openingWindow(name, x);
-      w.openFirstTab();
-      w.finishTabLoad();
+      const w = openingWindow(name);
       x.openWindow(w.win);
-      expect(setupReached(w)).toBeGreaterThan(0);
-      expect(pendingWaits(x)).toBe(0);
+      w.loadTab(w.openTab(w));
+      const later = threePane(name);
+      const tab = w.openTab(later);
+      expect(setupReached(later)).toBe(0);
+      w.loadTab(tab);
+      expect(setupReached(later)).toBeGreaterThan(0);
       x.instance.onShutdown(false);
       x.api.shutdown?.();
     });
 
-    it(`${name} stops waiting when the window closes or the add-on shuts down`, async () => {
+    it(`${name} stops watching when the window closes or the add-on shuts down`, async () => {
       const x = create(name);
       await x.api.init();
-      const closing = openingWindow(name, x);
-      const open = openingWindow(name, x);
+      const closing = openingWindow(name);
+      const open = openingWindow(name);
       x.openWindow(closing.win);
       x.openWindow(open.win);
-      expect(pendingWaits(x)).toBe(2);
+      expect(watchers(closing)).toBe(1);
+      expect(watchers(open)).toBe(1);
       x.closeWindow(closing.win);
-      expect(pendingWaits(x)).toBe(1);
+      expect(watchers(closing)).toBe(0);
+      expect(watchers(open)).toBe(1);
       x.instance.onShutdown(false);
       x.api.shutdown?.();
-      expect(pendingWaits(x)).toBe(0);
-      open.openFirstTab();
-      open.finishTabLoad();
+      expect(watchers(open)).toBe(0);
+      open.loadTab(open.openTab(open));
       expect(setupReached(open)).toBe(0);
     });
   }
