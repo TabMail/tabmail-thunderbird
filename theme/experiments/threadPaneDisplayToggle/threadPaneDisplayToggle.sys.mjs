@@ -589,34 +589,36 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
     const sortOrderObserverId = `${context.extension.id}-threadPaneDisplayToggle-sortOrderObserver`;
     const WINDOW_LISTENER_FLAG_KEY = "__tmDisplayToggleWindowListenerRegistered";
 
-    // A main window opened after start-up reaches the window listener before its first 3-pane
-    // tab's about:3pane has loaded: Thunderbird opens that tab during the window's load, and the
-    // tab loads after it (thunderbird#488). A window's set-up runs again once that document has
-    // loaded, waiting as Thunderbird itself does: the tab browser's capturing load event, skipping
-    // a nested message browser's load. Each experiment that sets up about:3pane has its own copy
+    // A main window opened after start-up reaches the window listener before it has any tab:
+    // ExtensionSupport's load listener runs before messenger.js opens the first 3-pane tab, and
+    // that tab's about:3pane loads later still (thunderbird#488). Thunderbird announces the first
+    // tab's load with "mail-startup-done" (subject: the window), so a window whose first tab is not
+    // loaded yet is set up again then. Each experiment that sets up about:3pane has its own copy
     // of this wait, kept identical (ADR-015b: experiments share no module state).
     const pendingTabLoads = new Map();
     function cancelTabLoads() {
       for (const cancel of [...pendingTabLoads.values()]) cancel();
     }
     function whenThreadPaneLoaded(win, setup) {
-      const browser = win.document?.getElementById?.("tabmail")?.currentTabInfo?.chromeBrowser;
-      if (!browser?.addEventListener || pendingTabLoads.has(win)) return;
-      const doc = browser.contentDocument;
-      const tree = doc?.getElementById?.("threadTree") || doc?.querySelector?.("mail-message-list")?.shadowRoot?.getElementById("threadTree");
-      if (doc?.readyState === "complete" && tree) return;
+      const tabmail = win.document?.getElementById?.("tabmail");
+      if (!tabmail || pendingTabLoads.has(win)) return;
+      const first = tabmail.tabInfo?.[0];
+      const doc = first?.chromeBrowser?.contentDocument;
+      if (first && (first.mode?.name !== "mail3PaneTab" || (doc?.readyState === "complete" && doc.location?.href !== "about:blank"))) return;
+      const observer = {
+        observe(subject) {
+          if (subject !== win) return;
+          cancel();
+          setup(win);
+        },
+      };
       const cancel = () => {
-        browser.removeEventListener("load", onLoad, true);
+        Services.obs.removeObserver(observer, "mail-startup-done");
         win.removeEventListener("unload", cancel);
         pendingTabLoads.delete(win);
       };
-      const onLoad = (event) => {
-        if (event.target !== browser.contentDocument) return;
-        cancel();
-        setup(win);
-      };
       pendingTabLoads.set(win, cancel);
-      browser.addEventListener("load", onLoad, true);
+      Services.obs.addObserver(observer, "mail-startup-done");
       win.addEventListener("unload", cancel);
     }
 

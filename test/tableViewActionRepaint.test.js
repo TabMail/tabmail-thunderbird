@@ -249,7 +249,19 @@ function makeOuterWindow(contentWindows, currentIndex = 0) {
 }
 
 function makeServices(windows) {
+  const observers = new Map();
   return {
+    obs: {
+      observers,
+      addObserver(observer, topic) {
+        if (!observers.has(topic)) observers.set(topic, new Set());
+        observers.get(topic).add(observer);
+      },
+      removeObserver(observer, topic) { observers.get(topic)?.delete(observer); },
+      notifyObservers(subject, topic) {
+        for (const observer of [...(observers.get(topic) || [])]) observer.observe(subject, topic);
+      },
+    },
     wm: {
       getEnumerator() {
         let index = 0;
@@ -372,38 +384,15 @@ async function startExperiments(Services, headersByWebExtensionId) {
   return { hdrApi, tableApi, tableExperiment, windowListeners: tableSandbox.ExtensionSupport.windowListeners };
 }
 
-/** A main window opened after start-up, as Thunderbird hands it to a window listener: the window has
- * loaded, but its first 3-pane tab's about:3pane is still loading (it has no thread-row element yet).
- * `finishTabLoad()` loads it, firing the tab browser's load event as Thunderbird does. */
-function makeOpeningWindow(contentWindow) {
-  const loadListeners = new Set();
-  const placeholder = {
-    readyState: "loading",
-    getElementById() { return null; },
-    querySelector() { return null; },
-  };
-  const placeholderWindow = {
-    document: placeholder,
-    customElements: { get() { return undefined; } },
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  placeholder.defaultView = placeholderWindow;
-  const browser = {
-    contentWindow: placeholderWindow,
-    contentDocument: placeholder,
-    addEventListener(type, listener, capture) {
-      if (type === "load" && capture === true) loadListeners.add(listener);
-    },
-    removeEventListener(type, listener, capture) {
-      if (type === "load" && capture === true) loadListeners.delete(listener);
-    },
-  };
-  const tabInfo = { mode: { name: "mail3PaneTab" }, chromeBrowser: browser };
+/** A main window opened after start-up, as Thunderbird hands it to a window listener: loaded,
+ * with no tab yet (messenger.js opens the first 3-pane tab after the listener has run).
+ * `openFirstTab()` opens that tab on its blank document; `finishTabLoad()` loads about:3pane and
+ * sends "mail-startup-done" for this window, as Thunderbird's first-tab load handler does. */
+function makeOpeningWindow(contentWindow, Services) {
   const tabmail = {
     currentAbout3Pane: null,
-    currentTabInfo: tabInfo,
-    tabInfo: [tabInfo],
+    currentTabInfo: null,
+    tabInfo: [],
     tabContainer: { addEventListener() {}, removeEventListener() {} },
   };
   const unloadListeners = new Set();
@@ -416,17 +405,22 @@ function makeOpeningWindow(contentWindow) {
     addEventListener(type, listener) { if (type === "unload") unloadListeners.add(listener); },
     removeEventListener(type, listener) { if (type === "unload") unloadListeners.delete(listener); },
   };
-  const fire = target => { for (const listener of [...loadListeners]) listener({ type: "load", target }); };
+  let tab = null;
   return {
     win,
-    pendingLoadListeners: () => loadListeners.size,
-    /** A nested browser's document (the message pane) loading inside about:3pane. */
-    nestedLoad() { fire({ readyState: "complete" }); },
+    pendingWaits: () => Services.obs.observers.get("mail-startup-done")?.size ?? 0,
+    openFirstTab() {
+      const placeholder = { readyState: "uninitialized", location: { href: "about:blank" }, getElementById() { return null; }, querySelector() { return null; } };
+      const placeholderWindow = { document: placeholder, customElements: { get() { return undefined; } }, addEventListener() {}, removeEventListener() {} };
+      placeholder.defaultView = placeholderWindow;
+      tab = { mode: { name: "mail3PaneTab" }, chromeBrowser: { contentWindow: placeholderWindow, contentDocument: placeholder } };
+      tabmail.tabInfo = [tab];
+      tabmail.currentTabInfo = tab;
+    },
     finishTabLoad() {
-      browser.contentWindow = contentWindow;
-      browser.contentDocument = contentWindow.document;
+      tab.chromeBrowser = { contentWindow, contentDocument: contentWindow.document };
       tabmail.currentAbout3Pane = contentWindow;
-      fire(contentWindow.document);
+      Services.obs.notifyObservers(win, "mail-startup-done");
     },
     close() { for (const listener of [...unloadListeners]) listener({ type: "unload" }); },
   };
@@ -476,8 +470,8 @@ describe("Table-view action repaint integration", () => {
     tableExperiment.onShutdown(false);
   });
 
-  // thunderbird#488: a main window opened after start-up got no colouring until a restart, because its
-  // about:3pane had not loaded when the window listener ran. Every new main window is set up once its
+  // thunderbird#488: a main window opened after start-up got no colouring until a restart, because it
+  // had no loaded 3-pane tab when the window listener ran. Every new main window is set up once its
   // first 3-pane tab has loaded.
   it("colours the rows of a main window opened after start-up, once its 3-pane tab has loaded", async () => {
     const hdr = makeHeader(104);
@@ -490,32 +484,35 @@ describe("Table-view action repaint integration", () => {
     });
     const doc = makeTableDocument(view, [0]);
     const windows = [];
-    const { tableExperiment, windowListeners } = await startExperiments(makeServices(windows), new Map([[104, hdr]]));
-    const opening = makeOpeningWindow(doc.contentWindow);
+    const Services = makeServices(windows);
+    const { tableExperiment, windowListeners } = await startExperiments(Services, new Map([[104, hdr]]));
+    const opening = makeOpeningWindow(doc.contentWindow, Services);
     windows.push(opening.win);
     const [listener] = windowListeners.values();
     listener.onLoadWindow(opening.win);
-    opening.nestedLoad();
+    opening.openFirstTab();
+    Services.obs.notifyObservers({}, "mail-startup-done");
     opening.finishTabLoad();
     doc.rows[0].fillRow();
     expectPainted(doc.rows[0], "reply");
+    expect(opening.pendingWaits()).toBe(0);
     tableExperiment.onShutdown(false);
   });
 
   it("stops waiting for a new window's 3-pane tab when the window closes or the add-on shuts down", async () => {
     const view = makeView({ headersByIndex: new Map([[0, makeHeader(105)]]), findIndexOfMsgHdr: () => -1, findIndexForMsgURI: () => -1, findKey: () => -1 });
-    const closing = makeOpeningWindow(makeTableDocument(view, [0]).contentWindow);
-    const open = makeOpeningWindow(makeTableDocument(view, [0]).contentWindow);
-    const { tableExperiment, windowListeners } = await startExperiments(makeServices([]), new Map());
+    const Services = makeServices([]);
+    const closing = makeOpeningWindow(makeTableDocument(view, [0]).contentWindow, Services);
+    const open = makeOpeningWindow(makeTableDocument(view, [0]).contentWindow, Services);
+    const { tableExperiment, windowListeners } = await startExperiments(Services, new Map());
     const [listener] = windowListeners.values();
     listener.onLoadWindow(closing.win);
     listener.onLoadWindow(open.win);
-    expect(closing.pendingLoadListeners()).toBe(1);
+    expect(open.pendingWaits()).toBe(2);
     closing.close();
-    expect(closing.pendingLoadListeners()).toBe(0);
-    expect(open.pendingLoadListeners()).toBe(1);
+    expect(open.pendingWaits()).toBe(1);
     tableExperiment.onShutdown(false);
-    expect(open.pendingLoadListeners()).toBe(0);
+    expect(open.pendingWaits()).toBe(0);
   });
 
   it("paints and clears the rendered row in every open 3-pane tab without moving selection", async () => {
