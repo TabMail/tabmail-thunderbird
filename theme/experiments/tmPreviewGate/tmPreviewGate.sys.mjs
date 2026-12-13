@@ -80,6 +80,38 @@ var tmPreviewGate = class extends ExtensionCommonTMPreviewGate.ExtensionAPI {
     }
     function cancelWindowLoads() {
       for (const win of pendingWindowLoads.keys()) cancelWindowLoad(win);
+      cancelTabLoads();
+    }
+
+    // A main window opened after start-up reaches the window listener before its first 3-pane
+    // tab's about:3pane has loaded: Thunderbird opens that tab during the window's load, and the
+    // tab loads after it (thunderbird#488). A window's set-up runs again once that document has
+    // loaded, waiting as Thunderbird itself does: the tab browser's capturing load event, skipping
+    // a nested message browser's load. Each experiment that sets up about:3pane has its own copy
+    // of this wait, kept identical (ADR-015b: experiments share no module state).
+    const pendingTabLoads = new Map();
+    function cancelTabLoads() {
+      for (const cancel of [...pendingTabLoads.values()]) cancel();
+    }
+    function whenThreadPaneLoaded(win, setup) {
+      const browser = win.document?.getElementById?.("tabmail")?.currentTabInfo?.chromeBrowser;
+      if (!browser?.addEventListener || pendingTabLoads.has(win)) return;
+      const doc = browser.contentDocument;
+      const tree = doc?.getElementById?.("threadTree") || doc?.querySelector?.("mail-message-list")?.shadowRoot?.getElementById("threadTree");
+      if (doc?.readyState === "complete" && tree) return;
+      const cancel = () => {
+        browser.removeEventListener("load", onLoad, true);
+        win.removeEventListener("unload", cancel);
+        pendingTabLoads.delete(win);
+      };
+      const onLoad = (event) => {
+        if (event.target !== browser.contentDocument) return;
+        cancel();
+        setup(win);
+      };
+      pendingTabLoads.set(win, cancel);
+      browser.addEventListener("load", onLoad, true);
+      win.addEventListener("unload", cancel);
     }
 
     const owner = this;
@@ -617,7 +649,13 @@ var tmPreviewGate = class extends ExtensionCommonTMPreviewGate.ExtensionAPI {
         ExtensionSupportTMPreviewGate.unregisterWindowListener(windowListenerId);
         ExtensionSupportTMPreviewGate.registerWindowListener(windowListenerId, {
           chromeURLs: ["chrome://messenger/content/messenger.xhtml"],
-          onLoadWindow: (win) => ensurePreviewGateWatchers(win),
+          onLoadWindow: function setupWindow(win) {
+            ensurePreviewGateWatchers(win);
+            whenThreadPaneLoaded(win, loadedWin => {
+              _docCacheByWin.delete(loadedWin);
+              setupWindow(loadedWin);
+            });
+          },
         });
       } catch (e) {
         pgErr("[TabMail PreviewGate] Failed to register window listener:", e);

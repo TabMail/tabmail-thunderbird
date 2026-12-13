@@ -589,12 +589,44 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
     const sortOrderObserverId = `${context.extension.id}-threadPaneDisplayToggle-sortOrderObserver`;
     const WINDOW_LISTENER_FLAG_KEY = "__tmDisplayToggleWindowListenerRegistered";
 
+    // A main window opened after start-up reaches the window listener before its first 3-pane
+    // tab's about:3pane has loaded: Thunderbird opens that tab during the window's load, and the
+    // tab loads after it (thunderbird#488). A window's set-up runs again once that document has
+    // loaded, waiting as Thunderbird itself does: the tab browser's capturing load event, skipping
+    // a nested message browser's load. Each experiment that sets up about:3pane has its own copy
+    // of this wait, kept identical (ADR-015b: experiments share no module state).
+    const pendingTabLoads = new Map();
+    function cancelTabLoads() {
+      for (const cancel of [...pendingTabLoads.values()]) cancel();
+    }
+    function whenThreadPaneLoaded(win, setup) {
+      const browser = win.document?.getElementById?.("tabmail")?.currentTabInfo?.chromeBrowser;
+      if (!browser?.addEventListener || pendingTabLoads.has(win)) return;
+      const doc = browser.contentDocument;
+      const tree = doc?.getElementById?.("threadTree") || doc?.querySelector?.("mail-message-list")?.shadowRoot?.getElementById("threadTree");
+      if (doc?.readyState === "complete" && tree) return;
+      const cancel = () => {
+        browser.removeEventListener("load", onLoad, true);
+        win.removeEventListener("unload", cancel);
+        pendingTabLoads.delete(win);
+      };
+      const onLoad = (event) => {
+        if (event.target !== browser.contentDocument) return;
+        cancel();
+        setup(win);
+      };
+      pendingTabLoads.set(win, cancel);
+      browser.addEventListener("load", onLoad, true);
+      win.addEventListener("unload", cancel);
+    }
+
     const shutdown = (reason) => {
       if (_didShutdown) {
         tpdtLog(`shutdown already ran; skipping (${reason})`);
         return;
       }
       _didShutdown = true;
+      cancelTabLoads();
       try {
         // Remove prefs observer (avoid leaks on hot reload)
         try {
@@ -758,6 +790,7 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
                       tpdtWarn("Failed to attach TabSelect listener:", e);
                     }
                   }
+                  whenThreadPaneLoaded(win, loadedWin => this.onLoadWindow(loadedWin));
                 } catch (e) {
                   tpdtErr("onLoadWindow handler failed:", e);
                 }
