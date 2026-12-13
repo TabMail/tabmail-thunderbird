@@ -580,6 +580,56 @@
     }
   }
 
+  // An email laid out only in absolutely positioned blocks (a report generator's export) showed
+  // blank. Two of the wrapper's rules caused it:
+  // 1. max-width:100% on every div/p/table resolves, for an absolute box, against its containing
+  //    block. A report's page box sits in an absolute wrapper whose only in-flow content is nothing
+  //    or a 1x1 tracking image, so that wrapper is 0-1px wide and the cap collapsed the page box,
+  //    whose overflow:hidden then clipped every line. An absolute or fixed containing block is out
+  //    of flow, so its width says nothing about the column: the cap is lifted for an absolute box
+  //    whose containing block is itself absolute or fixed (as tabmail-ios does). A box positioned in
+  //    an in-flow container keeps the cap.
+  // 2. The bubble wrapper is position:relative with overflow-x:hidden (so overflow-y computes to
+  //    auto), and with no in-flow content its height is only its padding: the content sat in a
+  //    16px scroll box. When the wrapper has no in-flow content, its min-height is set to hold
+  //    the content, and it scrolls sideways so a page wider than the pane stays readable.
+  // The height rule never touches an email with in-flow content. The width lift applies to any
+  // absolute box in an absolute or fixed containing block, in-flow content or not: such a box takes
+  // its authored width, as in plain Thunderbird. This runs AFTER the width strip in wrapMessageBody:
+  // a lifted page box is wider than a narrow pane, and the strip's width:auto would shrink an
+  // absolute box with only absolute children back to about 0px.
+  function containingBlockOf(el) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (window.getComputedStyle(p).position !== 'static') return p;
+    }
+    return null;
+  }
+
+  function holdAbsoluteLayout(wrapper) {
+    const boxes = wrapper.querySelectorAll('table,div:not([class*="tm-"]):not([id*="tm-"]),p');
+    let lifted = 0;
+    for (let i = 0; i < boxes.length; i++) {
+      if (window.getComputedStyle(boxes[i]).position !== 'absolute') continue;
+      const cb = containingBlockOf(boxes[i]);
+      const cbPos = cb ? window.getComputedStyle(cb).position : '';
+      if (cbPos === 'absolute' || cbPos === 'fixed') {
+        boxes[i].style.setProperty('max-width', 'none', 'important');
+        lifted++;
+      }
+    }
+
+    const cs = window.getComputedStyle(wrapper);
+    const contentHeight = wrapper.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+    const held = contentHeight < 1 && wrapper.scrollHeight > wrapper.clientHeight + 1;
+    if (held) {
+      wrapper.style.setProperty('min-height', `${wrapper.scrollHeight}px`, 'important');
+      wrapper.style.setProperty('overflow-x', 'auto', 'important');
+    }
+    if (lifted || held) {
+      console.log(`[TabMail MsgBubble] Absolute layout: lifted ${lifted} width cap(s), height held: ${held}`);
+    }
+  }
+
   function wrapMessageBody() {
     // Check if already wrapped
     if (document.getElementById(WRAPPER_ID)) {
@@ -702,6 +752,12 @@
         }
       } catch (widthErr) {
         console.error('[TabMail MsgBubble] Width constraining failed:', widthErr);
+      }
+
+      try {
+        holdAbsoluteLayout(wrapper);
+      } catch (absErr) {
+        console.error('[TabMail MsgBubble] Absolute layout hold failed:', absErr);
       }
 
       // Diagnostics: confirm CSS + selector actually hits monospace nodes.
