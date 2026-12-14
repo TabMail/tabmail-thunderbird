@@ -478,11 +478,65 @@ describe("through sendChat", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // An action-rule patch is read by processJSONResponse after the fenced reader's restore: the stored patch equals the
+  // reader's result on the same answer written with the real values, and an unflagged patch is read as today.
+  const patchOf = async (rules, answerFor) => {
+    const fetchMock = stubFetch(async () => json(200, { assistant: answerFor(JSON.stringify(bodies(fetchMock)[0])) }));
+    const resp = await sendChat([{ role: "system", content: "system_prompt_action_refine", current_user_action_md: rules }], { privacyReader: FENCED_JSON_READER });
+    return processJSONResponse(resp.assistant);
+  };
+  const realValuePatch = (text) => processJSONResponse(normalizeUnicode(text.trim()));
+
+  it.each([['a quote', 'Pq4"z8'], ["a backslash", "Pq4\\z8"]])("restores an action-rule patch holding a password with %s, beside an escaped fullwidth quote", async (_name, password) => {
+    const answer = (value) => `\`\`\`json\n{"patch": "ADD\\nReply when the code is ${value} \\uff02yes\\uff02"}\n\`\`\``;
+    const patch = await patchOf(`- Password: ${password}`, (sent) => answer(sent.match(/\[PASSWORD_[a-z0-9]+\]/)[0]));
+    expect(patch).toEqual(realValuePatch(answer(JSON.stringify(password).slice(1, -1))));
+    expect(patch.patch).toBe(`ADD\nReply when the code is ${password} \uff02yes\uff02`);
+  });
+
+  it("restores an action-rule patch with a carried link holding a fullwidth letter, and reads an unflagged one as today", async () => {
+    const link = "https://docs.example.com/\uff44raft?token=abc123";
+    const answer = (value) => `{"patch": "ADD\\nArchive mail linking ${value}"}`;
+    const patch = await patchOf(`- Archive ${link}`, (sent) => answer(sent.match(/\[LINK_[a-z0-9]+ [^\]]+\]/)[0]));
+    expect(patch).toEqual(realValuePatch(answer(link.replace("\uff44", "\\uff44"))));
+    expect(patch.patch).toBe(`ADD\nArchive mail linking ${link}`);
+
+    expect(await patchOf("- Archive newsletters", () => '{"patch": "ADD\\nKeep [CODE_1]"}')).toEqual({ patch: "ADD\nKeep [CODE_1]" });
+  });
+
+  // The knowledge-base refine reads only `refined_kb`: restored when it resolves, a stop (which the refine treats as any
+  // error: nothing stored) when it holds a tag the request did not carry.
+  it("restores a knowledge-base refine's refined_kb, and stops one holding a tag the request did not carry", async () => {
+    const refine = (answer) => {
+      const fetchMock = stubFetch(async () => json(200, { assistant: "", refined_kb: answer(sentCode(fetchMock)) }));
+      return sendChat([{ role: "system", content: "system_prompt_kb_refine", current_user_kb_md: "- Prefers mornings",
+        chat_history: `[USER]: ${CODE_TEXT}`, current_time: "Monday", reminder_retention_days: 14, max_bullets: 40 }], { ignoreSemaphore: true });
+    };
+    expect((await refine((tag) => `- Prefers mornings\n- Code ${tag}`)).refined_kb).toBe("- Prefers mornings\n- Code 482193");
+    expect(await refine(() => "- Code [CODE_zz9zz]")).toMatchObject({ [PRIVACY_REFUSED]: true });
+  });
+
   it("keeps a cut-off action vote's label: an answer the reader cannot decode is restored as text", async () => {
     const fetchMock = stubFetch(async () => json(200, { assistant: `{"action": "reply", "why": "${sentCode(fetchMock)}` }));
     const resp = await sendChat([{ role: "system", content: "system_prompt_action", body: CODE_TEXT }], { privacyReader: FENCED_JSON_READER });
     expect(resp.assistant).toBe('{"action": "reply", "why": "482193');
     expect(processJSONResponse(resp.assistant)).toEqual({ message: resp.assistant });
+  });
+
+  // A JSON answer cut at the provider's limit inside a carried tag is read as text with the fragment dropped, as a text
+  // answer is: the vote keeps its label and the summary is stored as today's cut answer is, never a privacy stop.
+  it.each([
+    ["a code, before its bracket", CODE_TEXT, CODE, 1],
+    ["a link, inside its site", "Open https://docs.example.com/draft?token=abc123 now.", /\[LINK_[a-z0-9]+ [^\]]+\]/, 3],
+  ])("reads a JSON answer cut inside a carried tag (%s) as text", async (_name, body, pattern, cut) => {
+    const fetchMock = stubFetch(async () => {
+      const tag = JSON.stringify(bodies(fetchMock)[0]).match(pattern)[0];
+      return json(200, { assistant: `{"action": "reply", "why": "Send ${tag.slice(0, -cut)}` });
+    });
+    const resp = await sendChat([{ role: "system", content: "system_prompt_action", body }], { privacyReader: FENCED_JSON_READER });
+    expect(resp[PRIVACY_REFUSED]).toBeUndefined();
+    expect(resp.assistant).toBe('{"action": "reply", "why": "Send ');
+    expect(resp.assistant.match(/"action"\s*:\s*"(\w+)"/)[1]).toBe("reply");
   });
 
   it("restores a fenced vote's strings and refuses an unknown tag inside it", async () => {

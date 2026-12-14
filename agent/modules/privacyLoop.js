@@ -164,7 +164,9 @@ export class PrivacyToolLoop {
     const restore = this.scope.engine.restore;
     const out = { ...data };
     if (typeof data.assistant === "string") {
-      if (this.reader.kind === "json") restore.requireResolved([data.assistant], this.carried);
+      // A JSON answer is checked with a token its end cuts dropped, as a text answer is: one the reader cannot decode is
+      // restored as text after `sendChat`'s own step, so a cut answer keeps what the reader reads today.
+      if (this.reader.kind === "json") restore.requireResolved([restore.trimCutToken(data.assistant, this.carried.placeholders)], this.carried);
       else out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
     }
     if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
