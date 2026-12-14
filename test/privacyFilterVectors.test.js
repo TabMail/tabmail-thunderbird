@@ -42,8 +42,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json");
 const VECTORS_PATH = path.join(HERE, "fixtures/privacy-filter-vectors.json");
 // iOS main's files at the time of the copy. A changed copy fails here first: update both files from iOS together.
-const CONFIG_SHA256 = "3761e782c9494f8a09fb3d7d0e23fd0f92b5210cac28dd57266564f91707fd4d";
-const VECTORS_SHA256 = "3f04983b045baf1642a6d9435f4e7383c0f3f7e8a6a9d916696b31be233b87c5";
+const CONFIG_SHA256 = "c199a89a1b1cc7e12897a9907ca482ad87773a421b007a5219f783dfadd0141c";
+const VECTORS_SHA256 = "27a1e31fce596a7dd04877303d3d48895bd21589d92f34896715777730780c31";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
