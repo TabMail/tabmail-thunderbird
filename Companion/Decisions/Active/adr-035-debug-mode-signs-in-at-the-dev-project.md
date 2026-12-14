@@ -14,7 +14,8 @@ sign-in project, whose servers refuse production tokens, and production's server
   - turning debug mode on or off signs out first, and the change is not made when the sign-out cannot clear the stored
     session (the options page);
   - a refresh reads the project once, before its retries;
-  - a failed read of the setting sends nothing.
+  - a refresh whose read of the setting fails sends nothing and keeps the session (the server addresses keep their
+    earlier fallback to production on a failed read).
 - The setting is stored as `debugModeDevProject`, not the earlier `debugMode`. An install that had debug mode on holds
   a production session, so the new key starts every install with debug mode off once.
 
