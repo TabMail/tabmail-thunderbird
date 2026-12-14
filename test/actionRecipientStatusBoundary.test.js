@@ -21,7 +21,7 @@ vi.mock('../agent/modules/summaryGenerator.js',()=>({getSummary:async()=>({id:'a
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/messagePrefilter.js',()=>({analyzeEmailForReplyFilter:async()=>({isNoReply:false,hasUnsubscribe:false})}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:(...a)=>h.peer(...a),isAutoEnabled:async()=>false}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...a)=>h.chat(...a),processJSONResponse:JSON.parse}));
+vi.mock('../agent/modules/llm.js',()=>({sendChat:(...a)=>h.chat(...a),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 const account={id:'account1',type:'imap',identities:[{email:'me@example.com'},{email:'alias@example.com'}]};
 const other={id:'account2',type:'imap',identities:[{email:'secondary@company.com'}]};
 let getAction;

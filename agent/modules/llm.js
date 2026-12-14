@@ -12,6 +12,8 @@ import { SETTINGS, getBackendUrl } from "./config.js";
 import { setThink } from "./thinkBuffer.js";
 import { log, normalizeUnicode } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
+import { jsonReader, TEXT_READER } from "./privacyFilter/exchange.js";
+import { FLAG_KEY, privacyRefusal, singleLoop } from "./privacyLoop.js";
 
 // 403 exponential backoff state — shared across all completions requests.
 // When the backend returns 403 (unauthorized/dev-access-denied), we back off
@@ -99,6 +101,12 @@ function getEndpointType(messages) {
   return "agent";
 }
 
+/** A tool status event's data with the texts the UI shows restored by the request's privacy loop: a label or
+ * error holding an unresolved match is left out, not shown. Every other event is read as received. */
+function shownEvent(privacy, event, data) {
+  return privacy && event.startsWith("tool_") ? privacy.shownEvent(data) : data;
+}
+
 /**
  * Read SSE stream from the response and handle events.
  * 
@@ -107,7 +115,7 @@ function getEndpointType(messages) {
  * @param {Function|null} onToolExecution - Optional callback when tools need execution
  * @returns {Promise<Object>} - Final response data
  */
-async function readSSEStream(response, abortSignal = null, onToolExecution = null) {
+async function readSSEStream(response, abortSignal = null, onToolExecution = null, privacy = null) {
   log(`[SSE] Starting to read SSE stream`);
   
   const reader = response.body.getReader();
@@ -156,7 +164,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
           const dataStr = currentData.join("\n");
           
           try {
-            const eventData = JSON.parse(dataStr);
+            const eventData = shownEvent(privacy, currentEvent, JSON.parse(dataStr));
             log(`[SSE] Received event (from buffer on close): ${currentEvent}`, "info");
             
             // Process the event (same logic as normal event processing)
@@ -215,7 +223,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
           const dataStr = currentData.join("\n");
           
           try {
-            const eventData = JSON.parse(dataStr);
+            const eventData = shownEvent(privacy, currentEvent, JSON.parse(dataStr));
             
             log(`[SSE] Received event: ${currentEvent}`, "info");
             
@@ -244,9 +252,10 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
               } catch (e) {
                 log(`[SSE] Failed to notify UI about tool start: ${e}`, "warn");
               }
-              // Notify inline status callback
+              // Notify inline status callback (not with a label the privacy loop left out: it held a placeholder
+              // the request did not carry)
               try {
-                if (window._tabmailStatusCallback) {
+                if (window._tabmailStatusCallback && "display_label" in eventData) {
                   window._tabmailStatusCallback(eventData.display_label);
                 }
               } catch (_) {}
@@ -505,6 +514,9 @@ async function retryWithBackoff(fn, maxRetries = 3, baseDelay = 1000, abortSigna
   throw lastError;
 }
 
+/** The server error line shown in place of an error text holding a placeholder the request did not carry. */
+const WITHHELD_ERROR = "the error text was withheld";
+
 /**
  * Build the resumable "connection lost" result returned when an SSE stream is cut
  * in transit. Surfaces THIS request level's input conversation_state as the resume
@@ -537,11 +549,23 @@ function buildConnectionLostResult(payload, error) {
  * @param {boolean} [_internal_no_retry] - Internal flag to disable retry (for recursive calls)
  * @returns {Promise<Object>} - Final response with assistant, token_usage, etc.
  */
-export async function sendChatCompletions(payload, abortSignal = null, onToolExecution = null, _internal_no_retry = false) {
+export async function sendChatCompletions(payload, abortSignal = null, onToolExecution = null, _internal_no_retry = false, privacy = null) {
+  // The privacy loop alone marks the outermost call: it is made here when none is given, and every re-entry below (each
+  // retry attempt, the 429 and re-auth resends, each tool round) gets the same one, so the request's own texts are
+  // filtered once and resent as filtered. A config that cannot be read stops the request; nothing is sent.
+  if (!privacy) {
+    try {
+      privacy = await singleLoop(TEXT_READER);
+    } catch (e) {
+      log(`[COMPLETIONS] Privacy filter unavailable: ${e?.code ?? e}`, "error");
+      return privacyRefusal(e);
+    }
+  }
+
   // Wrap in retry logic for network errors (unless this is a recursive call from tool execution)
   if (!_internal_no_retry) {
     return retryWithBackoff(
-      () => sendChatCompletions(payload, abortSignal, onToolExecution, true),
+      () => sendChatCompletions(payload, abortSignal, onToolExecution, true, privacy),
       3, // max retries
       1000, // base delay ms
       abortSignal
@@ -552,6 +576,16 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   checkForbiddenBackoff();
 
   const endpointType = getEndpointType(payload.messages);
+
+  // The request as sent: its own texts filtered (or the held first round, resent after the chain's check). Any failure
+  // stops the request before any fetch and is returned, never thrown, so no retry resends it.
+  let sendPayload;
+  try {
+    sendPayload = privacy.prepare(payload);
+  } catch (e) {
+    log(`[COMPLETIONS] Privacy filter stopped the request: ${e?.code ?? e}`, "error");
+    return privacyRefusal(e);
+  }
 
   // Privacy: allow users to opt out from sending any email data to TabMail backend.
   // This hard-blocks ALL AI calls (chat, tools, autocomplete, summaries, etc).
@@ -571,8 +605,9 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   
   // Add web_search_enabled to payload (backend will filter tools accordingly)
   const payloadWithOptions = {
-    ...payload,
+    ...sendPayload,
     web_search_enabled: webSearchEnabled,
+    ...(privacy.flagged && { [FLAG_KEY]: true }),
   };
 
   // BYOK: attach the user's per-tier provider keys.
@@ -872,14 +907,14 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     log(`[COMPLETIONS] Received SSE stream response`);
     
     try {
-      const data = await readSSEStream(response, abortSignal, onToolExecution);
+      let data = await readSSEStream(response, abortSignal, onToolExecution, privacy);
       
       log(`[COMPLETIONS] SSE stream completed, processing final response`);
   
   // Check for errors
       if (data.error || data.err) {
         log(`[COMPLETIONS] Server returned error: ${data.error || data.err}`, "error");
-        return { err: `Server error: ${data.error || data.err}` };
+        return { err: `Server error: ${privacy.shown(data.error || data.err) ?? WITHHELD_ERROR}` };
       }
       
       // Check if this is a final response or needs tool execution
@@ -933,7 +968,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
       return sendChatCompletions({
         ...payload,
               conversation_state: conversationState,
-      }, abortSignal, onToolExecution, true); // Pass true to disable retry for recursive calls
+      }, abortSignal, onToolExecution, true, privacy); // Pass true to disable retry for recursive calls
           } catch (e) {
             log(`[COMPLETIONS] Tool execution failed: ${e}`, "error");
             return { err: `Tool execution failed: ${e.message || String(e)}` };
@@ -951,6 +986,14 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
       
       // Final response from SSE stream
       log(`[COMPLETIONS] Received final response from SSE stream`);
+
+      // The answer's real values back, the first step after decoding.
+      try {
+        data = privacy.restored(data);
+      } catch (e) {
+        log(`[COMPLETIONS] Privacy filter refused the answer: ${e?.code ?? e}`, "error");
+        return privacyRefusal(e);
+      }
       
       // Handle thinking
       if (data.thinking) {
@@ -1005,7 +1048,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   // Check for errors
   if (data.error) {
     log(`[COMPLETIONS] Server returned error: ${data.error}`, "error");
-    return { err: `Server error: ${data.error}` };
+    return { err: `Server error: ${privacy.shown(data.error) ?? WITHHELD_ERROR}` };
   }
   
   // Check if this is a final response or needs tool execution
@@ -1059,7 +1102,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
         return sendChatCompletions({
           ...payload,
           conversation_state: conversationState,
-        }, abortSignal, onToolExecution, true); // Pass true to disable retry for recursive calls
+        }, abortSignal, onToolExecution, true, privacy); // Pass true to disable retry for recursive calls
       } catch (e) {
         log(`[COMPLETIONS] Tool execution failed: ${e}`, "error");
         return { err: `Tool execution failed: ${e.message || String(e)}` };
@@ -1077,6 +1120,14 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   
   // Final response
   log(`[COMPLETIONS] Received final response`);
+
+  // The answer's real values back, the first step after decoding.
+  try {
+    data = privacy.restored(data);
+  } catch (e) {
+    log(`[COMPLETIONS] Privacy filter refused the answer: ${e?.code ?? e}`, "error");
+    return privacyRefusal(e);
+  }
   
   // Handle thinking
   if (data.thinking) {
@@ -1117,6 +1168,20 @@ export const _testExports = { checkForbiddenBackoff, recordForbidden, resetForbi
  * @returns {Object} - Parsed JSON object or {message: rawText} on failure
  */
 export function processJSONResponse(rawText) {
+  const txt = withoutCodeFence(rawText);
+  try {
+    const obj = JSON.parse(txt);
+    return obj;
+  } catch (e) {
+    // Not JSON – fall through to raw text.
+    log(`processJSONResponse failed to parse JSON: ${e}`);
+  }
+
+  return { message: rawText };
+}
+
+/** `rawText` trimmed, without an optional Markdown code fence (```json ... ```) around it. */
+function withoutCodeFence(rawText) {
   // Attempt to extract a clean JSON payload first.
   let txt = (rawText || "").trim();
 
@@ -1138,17 +1203,18 @@ export function processJSONResponse(rawText) {
       txt = txt.slice(0, closingIdx);
     }
   }
-
-  try {
-    const obj = JSON.parse(txt);
-    return obj;
-  } catch (e) {
-    // Not JSON – fall through to raw text.
-    log(`processJSONResponse failed to parse JSON: ${e}`);
-  }
-
-  return { message: rawText };
+  return txt;
 }
+
+/** The privacy reader of an answer `processJSONResponse` reads: its decode step alone, the fence strip and the parse
+ *. An answer it cannot decode is restored as text, and `processJSONResponse` then falls back as before. */
+export const FENCED_JSON_READER = jsonReader((text) => {
+  try {
+    return JSON.parse(withoutCodeFence(text));
+  } catch (_) {
+    return null;
+  }
+});
 
 /**
  * Helper – parse assistant response for email_edit workflow (v1.5.16+).
@@ -1306,6 +1372,10 @@ function jsonObject(text) {
     return null;
   }
 }
+
+/** The privacy reader of the 2.0.0 answers (`processSummaryJson`, `processReplyJson`, `readEditAnswer`): their decode
+ * step alone. */
+export const STRUCTURED_JSON_READER = jsonReader(jsonObject);
 
 /** Trimmed, or "" when not a string. */
 function trimmedString(value) {
@@ -1591,6 +1661,8 @@ function _release() {
  * @param {boolean} options.disableTools - Disable server-side tools (default: true)
  * @param {AbortController} options.abortController - Abort controller for cancellation
  * @param {Function} options.onToolExecution - Callback for client-side tool execution
+ * @param {Object} options.privacyReader - How the caller reads the answer (`TEXT_READER`, or a JSON reader whose decode
+ *   step is the caller's own parse): a JSON answer's strings are restored after that parse, before the caller's reader
  * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
  */
 export async function sendChat(
@@ -1601,6 +1673,7 @@ export async function sendChat(
     abortController = null,
     onToolExecution = null,
     conversation_state = null,
+    privacyReader = TEXT_READER,
   } = {}
 ) {
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1626,10 +1699,22 @@ export async function sendChat(
       acquired = true;
     }
 
+    // One fresh loop per request. A text answer's normalize step below is the loop's projection: the restore checks its
+    // result too.
+    let privacy;
+    try {
+      privacy = await singleLoop(privacyReader, { projection: (text) => normalizeUnicode(text.trim()) });
+    } catch (e) {
+      log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "error");
+      return privacyRefusal(e);
+    }
+
     const json = await sendChatCompletions(
       payload,
       abortController?.signal || null,
-      onToolExecution
+      onToolExecution,
+      false,
+      privacy
     );
 
     if (json.err) {
@@ -1656,9 +1741,18 @@ export async function sendChat(
       }
     }
 
-    // Normalize assistant text if present
+    // Normalize assistant text if present. A JSON answer is normalized in model form, then decoded by the caller's
+    // parse, each decoded string restored and the tree encoded again for the caller's own reader.
     if (json && typeof json.assistant === "string") {
       json.assistant = normalizeUnicode(json.assistant.trim());
+      if (privacyReader.kind === "json") {
+        try {
+          json.assistant = privacy.restoredAnswer(json.assistant);
+        } catch (e) {
+          log(`sendChat privacy filter refused the answer: ${e?.code ?? e}`, "error");
+          return privacyRefusal(e);
+        }
+      }
     }
 
     return json || { err: "Empty response from server" };

@@ -12,7 +12,9 @@ import { folded } from "./cues.js";
 
 /** A filter step that cannot complete: the request it belongs to is not sent (fail closed), and no retry resends it.
  * `code` is one of the iOS `PrivacyFilterError` cases: invalidConfig (with `detail`), tagDrawExhausted, contextBound,
- * unresolvedAnswer, frozenPrefix, toolRoundHandles, packedField, noRecorder. */
+ * unresolvedAnswer, frozenPrefix, toolRoundHandles, packedField, noRecorder; and the add-on's own send path's
+ * unfilteredField (a request value that is neither text nor a plain value) and startedChainChanged (a started chain
+ * given other messages than its first round's). */
 export class PrivacyFilterError extends Error {
   constructor(code, detail = null) {
     super(detail ? `${code}: ${detail}` : code);

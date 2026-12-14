@@ -5,7 +5,8 @@
 import { getUserName } from "../../chat/modules/helpers.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
-import { processJSONResponse, sendChat } from "./llm.js";
+import { FENCED_JSON_READER, processJSONResponse, sendChat } from "./llm.js";
+import { PRIVACY_REFUSED, privacyRefusedJobs } from "./privacyLoop.js";
 import { analyzeEmailForReplyFilter } from "./messagePrefilter.js";
 import { getUserActionPrompt } from "./promptGenerator.js";
 import { computeRecipientStatus, isInternalSender } from "./senderFilter.js";
@@ -230,8 +231,15 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
       const parallelCalls = SETTINGS.actionGenerationParallelCalls;
       log(`${PFX}>>> Making ${parallelCalls} parallel LLM calls for ${uniqueKey}`);
     
-      const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg]));
+      // An action vote a privacy stop ended is not sent again in this process. Each vote is its own request,
+      // with its own fresh privacy context.
+      if (privacyRefusedJobs.has("action", uniqueKey)) {
+        log(`${PFX}Action vote for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "warn");
+        return null;
+      }
+      const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg], { privacyReader: FENCED_JSON_READER }));
       const responses = await Promise.all(promises);
+      const privacyRefused = responses.some((resp) => resp?.[PRIVACY_REFUSED]);
 
       // Extract action value directly via regex — resilient to truncated JSON
       // from provider output limits (reasoning tokens can exhaust the budget).
@@ -251,6 +259,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
     
       if (validResponses.length === 0) {
         log(`${PFX}No valid LLM responses for ${uniqueKey}`, "warn");
+        if (privacyRefused) privacyRefusedJobs.add("action", uniqueKey);
         return null;
       }
     
@@ -266,6 +275,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
     
       if (actions.length === 0) {
         log(`${PFX}No valid actions found in responses for ${uniqueKey}`, "warn");
+        if (privacyRefused) privacyRefusedJobs.add("action", uniqueKey);
         return null;
       }
     
