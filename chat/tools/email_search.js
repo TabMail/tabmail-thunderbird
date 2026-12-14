@@ -4,11 +4,13 @@
 
 // email_search.js – FTS search with optional date range and limit
 
+import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
 import { log, resolveUniqueMessageKey } from "../../agent/modules/utils.js";
 import { accountIdOfMsgId, getAttachmentRepairedAccounts } from "../../fts/attachmentFlags.js";
 import { ftsRequest } from "../../fts/ftsRequest.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { formatMailList, toIsoNoMs } from "../modules/helpers.js";
+import { pageSources, recordedExcerpt } from "../modules/searchExcerpts.js";
 import { createToolSessions } from "../modules/toolSessions.js";
 
 // Per-argument search sessions: the chat window's turn, or one headless run
@@ -93,6 +95,10 @@ async function readAttachmentFlags(hits) {
 }
 
 export async function run(args = {}, options = {}) {
+  // Its excerpts reach the model only through the round's privacy recorder: without one the call fails closed, before
+  // any search, as every tool that sends a cut of a text does.
+  const round = options.privacyRound;
+  if (!round) throw new PrivacyFilterError("noRecorder");
   try {
     const searchSessions = sessions.of(options.headlessRun);
     const norm = normalizeArgs(args);
@@ -159,7 +165,7 @@ export async function run(args = {}, options = {}) {
         // message it sends would never reach its own FTS handler (#170). There
         // a failed search answers { error }, as the handler answers a page,
         // instead of throwing into the not-ready retry below.
-        const fields = { q: rawQuery, from: fromIso, to: toIso, limit: fetchLimit, ignoreDate, sort };
+        const fields = { q: rawQuery, from: fromIso, to: toIso, limit: fetchLimit, ignoreDate, sort, marks: true };
         const { q, ...searchOptions } = fields;
         const search = async ({ ftsSearch }) => {
           try {
@@ -259,6 +265,11 @@ export async function run(args = {}, options = {}) {
       };
     } else {
       const hasAttachmentStatuses = await hitAttachmentFlags(slice);
+      // Each page's excerpts go through the round's privacy recorder with the texts they came from, recorded afresh on
+      // every call, so a page served from the session gets this round's handles.
+      const snippetSources = slice.some((hit) => hit.snippet)
+        ? await pageSources("email", slice.filter((hit) => hit.snippet).map((hit) => hit.uniqueId), round.config.toolSources.excerptSourceMaximumUnits)
+        : new Map();
 
       // Map FTS hits directly to formatMailList format - use uniqueId directly from FTS
       const formatted = formatMailList(
@@ -268,7 +279,7 @@ export async function run(args = {}, options = {}) {
           from: hit.author || "",
           subject: hit.subject || "(No subject)",
           hasAttachments: hasAttachmentStatuses[i],
-          snippet: hit.snippet || "",
+          snippet: recordedExcerpt(round, hit.snippet || "", snippetSources.get(hit.uniqueId)),
           // Search results always return empty for these fields
           action: "",
           todos: "",

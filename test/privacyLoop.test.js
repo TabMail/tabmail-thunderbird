@@ -710,6 +710,32 @@ describe("a tool round", () => {
     expect(result.assistant).toBe("It says 482193.");
   });
 
+  // A search excerpt recorded as the search tools record it (the add-on's marks, its hit's sources) is aligned with its
+  // source and filtered in the round's one call: no mark, no value, and a value the excerpt's edge cuts is not sent.
+  it.each(transports)("filters a search excerpt recorded with the add-on's marks against its source (%s)", async (_name, reply) => {
+    const { recordedExcerpt } = await import("../chat/modules/searchExcerpts.js");
+    const fetchMock = stubFetch(
+      reply(200, { tool_calls: [callOf("email_search", { query: "code" })], conversation_state: {} }),
+      reply(200, { assistant: "ok" }),
+    );
+    const source = "Hello. Your verification code is 771234. Thanks.";
+    await sendChatCompletions({ messages: [{ role: "user", content: "Find the code." }] }, null, async (calls, _usage, recorder) => [{
+      call_id: calls[0].id,
+      output: [
+        `whole: ${recordedExcerpt(recorder, "\u2026verification \u0001code\u0002 is 771234. Thanks.", ["account1:/INBOX:a@example.com", source])}`,
+        `edge: ${recordedExcerpt(recorder, "\u2026verification \u0001code\u0002 is 771\u2026", ["account1:/INBOX:a@example.com", source])}`,
+        `unfound: ${recordedExcerpt(recorder, "\u2026a \u0001code\u0002 never written", [source])}`,
+      ].join("\n"),
+    }], true);
+    const [tool] = toolMessages(fetchMock);
+    expect(tool.content).toMatch(new RegExp([
+      "^whole: \u2026verification code is \\[CODE_[a-z0-9]+\\]\\. Thanks\\.",
+      "edge: \u2026verification \u2026",
+      "unfound: \\(No preview for this result\\. Open it to read its text\\.\\)$",
+    ].join("\n")));
+    expect(tool.content).not.toMatch(/771|\u0001|\u0002/);
+  });
+
   it.each(transports)("cuts a recorded text at its limit as the filter cuts it, never splitting a value (%s)", async (_name, reply) => {
     const fetchMock = stubFetch(
       reply(200, { tool_calls: [callOf("web_read", { url: "https://example.com/a" })], conversation_state: {} }),
@@ -926,6 +952,35 @@ describe("a chain's scope", () => {
     expect(loopOn(PrivacyLoopScope.nested(round, engine)).roundScope(null).sent).toEqual([EARLIER]);
   });
 
+  // An excerpt a nested request's tool round reads, whose source cues a value the outer chain sent bare: the value stays
+  // in the shared context, so the outer chain's next check fails; with no outer texts on the scope (the control) the
+  // value is not kept and the check passes.
+  it("keeps a value a nested round's excerpt source cues when an enclosing chain sent it bare", () => {
+    const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
+    const checked = (scopeOf) => {
+      const outer = loopOn(PrivacyLoopScope.job(engine));
+      outer.prepare({ messages: [user(EARLIER)] });
+      const nested = loopOn(scopeOf(outer.roundScope(new PrivacyToolRound(config))));
+      nested.prepare({ messages: [user("Draft a reply.")] });
+      const recorder = nested.recorder();
+      const handle = recorder.excerpt("\u2026It \u0001expires\u0002 soon.", [`${LEARNS} It expires soon.`], marks, "(none)");
+      expect(nested.round([handle], recorder)[0]).not.toContain("771234");
+      return () => outer.check();
+    };
+    expect(checked((round) => PrivacyLoopScope.nested(round, engine))).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+    expect(checked((round) => ({ ...PrivacyLoopScope.nested(round, engine), outer: [] }))).not.toThrow();
+  });
+
+  it("keeps a session's context when its first round stops for anything but the bound", () => {
+    // A config whose tags can never hold enough digits: the first value found exhausts the draws.
+    const undrawable = new PrivacyEngine({ ...config, tag: { ...config.tag, minimumDigits: config.tag.length + 1 } });
+    const session = new PrivacySessionContext(undrawable);
+    const context = session.context;
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    expect(() => loop.prepare({ messages: [user(CODE_TEXT)] })).toThrow(expect.objectContaining({ code: "tagDrawExhausted" }));
+    expect(session.context).toBe(context);
+  });
+
   it("continues a started chain: held messages resent as sent, a handed-back record as it is, any other filtered as new", () => {
     const loop = loopOn(PrivacyLoopScope.job(engine));
     const roundOne = [{ role: "system", content: "system_prompt_agent" }, user(CODE_TEXT)];
@@ -949,7 +1004,7 @@ describe("a chain's scope", () => {
     }
   });
 
-  it("stops a started chain whose appended text holds a value an earlier text sent bare", () => {
+  it("stops a started chain whose held text sent bare a value another request on its session found since", () => {
     const session = new PrivacySessionContext(engine);
     const loop = loopOn(PrivacyLoopScope.session(session));
     loop.prepare({ messages: [user(EARLIER)] });
@@ -983,6 +1038,20 @@ describe("a chain's scope", () => {
       expect(refused).toMatchObject({ [PRIVACY_REFUSED]: true, err: expect.stringContaining("readerConflict") });
     }
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // A chain's answer is checked after sendChat's own normalize too: a tag the request did not carry that only the
+  // normalizer makes is refused, while a carried one is restored (the control).
+  it("refuses on a chain a tag the request did not carry that only sendChat's normalize makes", async () => {
+    const { sendChatLoop } = llm;
+    for (const [answer, expected] of [
+      [() => "See \u3010CODE_zz9zz\u3011.", { [PRIVACY_REFUSED]: true }],
+      [(fetchMock) => `See ${sentCode(fetchMock)}.`, { assistant: "See 482193." }],
+    ]) {
+      const fetchMock = stubFetch(async () => json(200, { assistant: answer(fetchMock) }));
+      const loop = sendChatLoop(PrivacyLoopScope.job(engine), TEXT_READER);
+      expect(await sendChat([user(CODE_TEXT)], { privacyLoop: loop, ignoreSemaphore: true })).toMatchObject(expected);
+    }
   });
 
   // A JSON answer on a chain is restored after the caller's parse, so a value holding a quote and a backslash stays

@@ -562,6 +562,17 @@ function buildConnectionLostResult(payload, error) {
   };
 }
 
+/** The privacy refusal that stops a resend of an unchanged body when the chain's check fails, else null. */
+function resendStop(privacy) {
+  try {
+    privacy.check();
+    return null;
+  } catch (e) {
+    log(`[COMPLETIONS] Privacy filter stopped the resend: ${e?.code ?? e}`, "debug");
+    return privacyRefusal(e);
+  }
+}
+
 /**
  * Send a turn-based chat request.
  * Handles tool execution loop automatically.
@@ -577,17 +588,6 @@ function buildConnectionLostResult(payload, error) {
  * @param {boolean} [_internal_no_retry] - Internal flag to disable retry (for recursive calls)
  * @returns {Promise<Object>} - Final response with assistant, token_usage, etc.
  */
-/** The privacy refusal that stops a resend of an unchanged body when the chain's check fails, else null. */
-function resendStop(privacy) {
-  try {
-    privacy.check();
-    return null;
-  } catch (e) {
-    log(`[COMPLETIONS] Privacy filter stopped the resend: ${e?.code ?? e}`, "debug");
-    return privacyRefusal(e);
-  }
-}
-
 export async function sendChatCompletions(payload, abortSignal = null, onToolExecution = null, _internal_no_retry = false, privacy = null) {
   // The privacy loop alone marks the outermost call: it is made here when none is given, and every re-entry below (each
   // retry attempt, the 429 and re-auth resends, each tool round) gets the same one, so the request's own texts are

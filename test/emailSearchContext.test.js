@@ -79,6 +79,15 @@ vi.mock('../fts/nativeEngine.js', () => ({
   ownsNativeHelper: () => helper.owner,
   nativeFtsSearch: {
     search: vi.fn(async (q, options) => { failIfDown(); return searchRows(q, options); }),
+    // The helper's source read: each asked msgId's row, its text in `body`.
+    readSources: vi.fn(async ({ msgIds, maxUnits }) => {
+      failIfDown();
+      const results = msgIds.map(msgId => {
+        const row = helper.rows.find(r => r.uniqueId === msgId);
+        return row ? { msgId, subject: row.subject, from_: row.author, to_: '', cc: '', bcc: '', body: row.body, attachmentNames: '' } : { msgId, missing: true };
+      });
+      return maxUnits > 0 ? { ok: true, results, next: null } : { error: 'maxUnits out of range' };
+    }),
     checkReindexNeeded: vi.fn(async () => ({ needsReindex: false, isFirstRun: false })),
     getHostAvailability: vi.fn(() => true),
     getHostStatus: vi.fn(() => ({ status: 'available' })),
@@ -136,13 +145,19 @@ const CONTEXTS = {
 
 const HOUR_MS = 60 * 60 * 1000;
 let emailSearch;
+let emailSearchRun;
+let runOnRound;
 let native;
 
 beforeAll(async () => {
   const engine = await import('../fts/engine.js');
   await engine.initFtsEngine();
   expect(handler).toBeTypeOf('function');
-  emailSearch = await import('../chat/tools/email_search.js');
+  const emailSearchTool = await import('../chat/tools/email_search.js');
+  ({ runOnRound } = await import('./helpers/searchRound.js'));
+  emailSearchRun = emailSearchTool.run;
+  // The tool as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+  emailSearch = { ...emailSearchTool, run: async (args, options) => (await runOnRound(emailSearchTool.run, args, options)).result };
   native = await import('../fts/nativeEngine.js');
 });
 
@@ -163,7 +178,10 @@ function expectOnlyOwnRequests(name) {
   const sent = browser.runtime.sendMessage.mock.calls.map(c => c[0]);
   if (name === 'a page') {
     expect(sent.length).toBeGreaterThan(0);
-    for (const msg of sent) expect(msg).toMatchObject({ type: 'fts', cmd: 'search' });
+    for (const msg of sent) {
+      expect(msg.type).toBe('fts');
+      expect(['search', 'readSources']).toContain(msg.cmd);
+    }
   } else {
     expect(sent).toEqual([]);
   }
@@ -222,6 +240,30 @@ describe('the helper is asked the same from every context (#170)', () => {
       for (const background of ['the background, no other page open', 'the background, a page open that does not answer']) {
         expect(await asked(background, args)).toBe(page);
       }
+    });
+  }
+});
+
+// The helper is asked for marks and for each snippet's sources from every context, so each excerpt is recorded with
+// its own hit's texts: a dropped option on either hop (the page's message, the background's command) leaves every
+// excerpt unaligned and withheld.
+describe('email_search excerpts in every context', () => {
+  for (const [name, enter] of Object.entries(CONTEXTS)) {
+    it(`asks for marks and reads each snippet's sources from ${name}`, async () => {
+      enter();
+      helper.rows = helper.rows.map((row, i) => ({ ...row, body: `Body ${i} of the harbour trip.`, snippet: `\u2026${i} of the \u0001harbour\u0002 trip.` }));
+      native.nativeFtsSearch.search.mockClear();
+      native.nativeFtsSearch.readSources.mockClear();
+      const { result, round } = await runOnRound(emailSearchRun, { query: 'harbour', sort: 'date_desc' });
+      expect(result.error).toBeUndefined();
+      expect(native.nativeFtsSearch.search.mock.calls.map(([, options]) => options.marks)).toEqual([true]);
+      const ids = ['account1:/INBOX:newer@example.com', 'account1:/INBOX:older@example.com'];
+      expect(native.nativeFtsSearch.readSources.mock.calls).toEqual([[{ msgIds: ids, maxUnits: round.config.toolSources.excerptSourceMaximumUnits }]]);
+      expect([...round.pieces.values()].map(piece => piece.sources)).toEqual([
+        [ids[0], 'Harbour trip tickets', 'sender@example.com', '', '', '', 'Body 1 of the harbour trip.', ''],
+        [ids[1], 'Harbour trip plan', 'sender@example.com', '', '', '', 'Body 0 of the harbour trip.', ''],
+      ]);
+      expectOnlyOwnRequests(name);
     });
   }
 });
