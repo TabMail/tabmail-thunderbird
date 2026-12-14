@@ -90,7 +90,8 @@ function isASCIIPunctuation(unit) {
   return (unit >= 0x21 && unit <= 0x2f) || (unit >= 0x3a && unit <= 0x40) || (unit >= 0x5b && unit <= 0x60) || (unit >= 0x7b && unit <= 0x7e);
 }
 
-/** One scalar as the answer normalizer folds it. */
+/** One scalar as the answer normalizer folds it. NFKC already gives `...` for `…` and a plain space for most of the
+ * special spaces; the cases below mirror `normalizeUnicode`'s own list so the two cannot drift apart. */
 function foldedScalar(scalar) {
   const folded = scalar.normalize("NFKC");
   if (folded === "【") return "[";
