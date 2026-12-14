@@ -184,6 +184,25 @@ describe("tool calls", () => {
     }
   });
 
+  it("refuse a ruled argument when any one of its strings holds a placeholder", () => {
+    const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
+    const hidden = `https://example.com/?c=${placeholderText(code)}`;
+    for (const url of [["https://example.com/page", hidden], { home: "https://example.com/page", next: hidden }]) {
+      expect(calls.prepare("web_read", JSON.stringify({ url }), carried)).toEqual({ refused: "privateLink" });
+    }
+    expect(calls.prepare("template_read", JSON.stringify({ template_id: ["plain", placeholderText(code)] }), carried))
+      .toEqual({ refused: "privateName" });
+    expect(calls.prepare("web_read", JSON.stringify({ url: ["https://example.com/a", "https://example.com/b"] }), carried).run)
+      .toBeDefined();
+  });
+
+  it("check the raw argument text, not only what it decodes to", () => {
+    const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
+    expect(calls.prepare("email_compose", '{"body": "Use [CODE_h318h\\u005d"}', carried)).toEqual({ refused: "unavailable" });
+    expect(calls.prepare("email_compose", '{"body": "Use [CODE_h318h]"}', carried))
+      .toEqual({ run: { arguments: { body: "Use 482193" }, forwarded: {} } });
+  });
+
   // The rules name tools by the backend's names. Every name they list for Thunderbird is a tool Thunderbird registers,
   // so a renamed tool cannot fall out of its rule unnoticed (`web_open` is Voice's).
   it("are ruled by names Thunderbird registers", () => {
@@ -256,6 +275,10 @@ describe("the placeholder-safe cut", () => {
     if (shape === 0) expect(result.kept.length).toBeGreaterThan(0);
   });
 
+  it("lands on a character boundary", () => {
+    expect(cut("ab\u{1F600}cd", 3, [])).toEqual({ text: "ab", kept: [] });
+  });
+
   it("handles a placeholder longer than the text and a text of brackets", () => {
     expect(cut("ab", 1, [link])).toEqual({ text: "a", kept: [] });
     expect(cut("[[]]][", 3, [code])).toEqual({ text: "[[]", kept: [] });
@@ -292,6 +315,17 @@ describe("the exchange", () => {
     const restored = exchange.restoreAnswer(answer, sent);
     expect(JSON.parse(restored)).toEqual({ summary: 'Password: Xk7"mQ2\\p', links: ["https://example.com/r?token=a1b2c3d4e5f6"] });
     expect(restored.includes("https://example.com/")).toBe(true);
+  });
+
+  it("restores a JSON array answer, and reports an unresolved answer as an error on both readers", () => {
+    const json = new PrivacyExchange(jsonReader((text) => JSON.parse(text)), engine);
+    const { sent } = json.filter(["Your verification code is 482193."]);
+    const token = placeholderText(sent.carried.placeholders[0]);
+    expect(json.restoreAnswer(JSON.stringify([`Use ${token}`]), sent)).toBe('["Use 482193"]');
+    expectUnresolved(() => json.restoreAnswer('["[CODE_zz9zz]"]', sent));
+    const text = new PrivacyExchange(TEXT_READER, engine);
+    const textSent = text.filter(["Your verification code is 482193."]).sent;
+    expectUnresolved(() => text.restoreAnswer("Use [CODE_zz9zz].", textSent));
   });
 
   it("gives no answer when the caller's reader decodes no tree", () => {
