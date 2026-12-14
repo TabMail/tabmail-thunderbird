@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeConfig } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
+import { PrivacyAnswerCheck } from "../agent/modules/privacyFilter/answerCheck.js";
 import { safeCut } from "../agent/modules/privacyFilter/cuts.js";
 import { PrivacyDetector } from "../agent/modules/privacyFilter/detector.js";
 import { alignedExcerpt } from "../agent/modules/privacyFilter/excerpts.js";
@@ -23,8 +24,10 @@ import { jsonReplacing, jsonStrings } from "../agent/modules/privacyFilter/jsonV
 import { filterParts, partForToolOutput, partStrings, Pieces } from "../agent/modules/privacyFilter/parts.js";
 import { makePlaceholder, placeholderKey, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
+import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
+import { PrivacyToolCall } from "../agent/modules/privacyFilter/toolCall.js";
 
 // Thunderbird's HTML converter (utils.js `stripHtml`) for the HTML vectors, with the add-on modules it loads stubbed.
 vi.mock("../agent/modules/config.js", () => ({
@@ -287,4 +290,82 @@ describe("shared privacy filter vectors", () => {
       }
     });
   });
+
+  describe("answers and restore", () => {
+    const placeholderOf = (vector) => makePlaceholder(vector.kind, vector.tag, vector.site ?? null);
+
+    it("answers", () => {
+      const check = new PrivacyAnswerCheck(config);
+      expect(vectors.answers.length).toBeGreaterThan(0);
+      for (const vector of vectors.answers) {
+        const carried = vector.carried.map(placeholderOf);
+        const exact = PrivacyAnswerCheck.exactMatches(vector.answer, carried).map((m) => [m.range.start, m.range.end]);
+        expect(exact, vector.name).toEqual(vector.exact);
+        expect(check.isUnresolved(vector.answer, carried, new Set(vector.issuedTags)), vector.name).toBe(vector.unresolved);
+      }
+    });
+
+    // Restore end to end: the texts go through the filter, the answer is spelled from what it wrote, and the result is
+    // the restored text (or decoded JSON), or unresolved.
+    it("restore", () => {
+      const filter = new PrivacyRequestFilter(config);
+      const restore = new PrivacyRestore(config);
+      expect(vectors.restore.length).toBeGreaterThan(0);
+      for (const vector of vectors.restore) {
+        const context = new PrivacyFilterContext(config);
+        const { written } = filter.filterTexts(vector.texts, context, { scanOnly: vector.scanOnly ?? [] });
+        const answer = spell(vector.answer, written);
+        const carried = new PrivacyCarried(written, context);
+        const attempt = (run) => {
+          try {
+            return run();
+          } catch (error) {
+            if (error.code !== "unresolvedAnswer") throw error;
+            return null;
+          }
+        };
+        if (vector.json === true) {
+          const restored = attempt(() => restore.restoreJSON(JSON.parse(answer), answer, carried));
+          expect(restored, vector.name).toEqual(vector.restored === null ? null : JSON.parse(vector.restored));
+          // The caller encodes the result again; it must stay valid JSON.
+          if (restored !== null) expect(JSON.parse(JSON.stringify(restored)), vector.name).toEqual(restored);
+        } else {
+          expect(attempt(() => restore.restoreText(answer, carried)), vector.name).toBe(vector.restored);
+        }
+      }
+    });
+
+    // Each vector: the request's texts through the filter, then a call whose arguments are spelled as the restore
+    // vectors spell an answer, and what preparing it gives.
+    it("tool calls", () => {
+      const filter = new PrivacyRequestFilter(config);
+      const calls = new PrivacyToolCall(config);
+      expect(vectors.toolCalls.length).toBeGreaterThanOrEqual(20);
+      for (const vector of vectors.toolCalls) {
+        const context = new PrivacyFilterContext(config);
+        const { written } = filter.filterTexts(vector.texts, context);
+        const carried = new PrivacyCarried(written, context);
+        const outcome = calls.prepare(vector.tool, spell(vector.arguments, written), carried);
+        expect(outcome.run ? "run" : outcome.refused, vector.name).toBe(vector.outcome);
+        if (!outcome.run) continue;
+        expect(outcome.run.arguments, vector.name).toEqual(JSON.parse(vector.restored));
+        expect(outcome.run.forwarded, vector.name).toEqual(JSON.parse(spell(vector.forwarded, written)));
+      }
+    });
+  });
 });
+
+/** `answer` with `{n}`, `{n-}`, `{n:k}` and `{n@site}` written as placeholder n of `written` (iOS
+ * `PrivacyFilterVectorTests.spell`): the placeholder, its site-less spelling, its first k UTF-16 units, or its spelling
+ * with another site. A `{` not followed by an ASCII digit is the answer's own text (a JSON answer's braces). */
+function spell(answer, written) {
+  return answer.replace(/\{([0-9]+)([^}]*)\}/g, (token, digits, form) => {
+    const placeholder = written[Number(digits) - 1];
+    if (placeholder === undefined) throw new Error(`${answer}: no placeholder ${digits}`);
+    if (form === "") return placeholderText(placeholder);
+    if (form === "-") return `[${placeholder.kind}_${placeholder.tag}]`;
+    if (form.startsWith(":")) return placeholderText(placeholder).slice(0, Number(form.slice(1)));
+    if (form.startsWith("@")) return `[${placeholder.kind}_${placeholder.tag} ${form.slice(1)}]`;
+    throw new Error(`${answer}: unknown form ${form}`);
+  });
+}
