@@ -334,8 +334,10 @@ function toolCallsProblem(config) {
   return null;
 }
 
-// Swift's `trimmingCharacters(in: .whitespacesAndNewlines)`: the White_Space characters, which JS `trim` also removes,
-// plus U+FEFF, which `trim` removes and Swift keeps; a result made of U+FEFF alone is still empty-looking either way.
+// Close to Swift's `trimmingCharacters(in: .whitespacesAndNewlines)`, not equal: JS `trim` keeps U+0085 (NEL), which
+// Swift removes, and removes U+FEFF, which Swift keeps. So a result made only of NEL loads here and is refused on iOS,
+// and one made only of U+FEFF is the reverse. The config is byte-identical with iOS and its hash is pinned, so no
+// such result reaches either side.
 const trimmed = (text) => text.trim();
 
 /** The first problem with the tool round's handle format, or null. Each delimiter is one private-use scalar of the BMP,

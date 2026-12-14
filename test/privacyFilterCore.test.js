@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeConfig, PrivacyFilterError } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { fold, folded, PrivacyCues, scalarText } from "../agent/modules/privacyFilter/cues.js";
@@ -96,6 +96,21 @@ describe("tag drawer", () => {
     }
     expect(seen.size).toBe(36);
   });
+
+  it("the secure source draws again past the last whole multiple of the bound (no modulo bias)", () => {
+    // 0xFFFFFFFF is past floor(2^32 / 36) * 36, so it is drawn again; 5 is kept as is.
+    const words = [0xffffffff, 5];
+    const spy = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array) => {
+      array[0] = words.shift();
+      return array;
+    });
+    try {
+      expect(secureRandomBelow(36)).toBe(5);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("filter context", () => {
@@ -135,6 +150,18 @@ describe("filter context", () => {
     }
   });
 
+  it("the bound itself is within: exactly the most entries, or exactly the most bytes, commits", () => {
+    for (const [entries, bytes] of [[1, 0], [0, config.context.maximumBytes]]) {
+      const context = new PrivacyFilterContext({ context: { maximumEntries: 1, maximumBytes: config.context.maximumBytes } });
+      context.transaction((map) => {
+        for (let i = 0; i < entries; i++) map.byOriginal.set(`v${i}`, link);
+        map.bytes = bytes;
+      });
+      expect(context.snapshot.byOriginal.size).toBe(entries);
+      expect(context.snapshot.bytes).toBe(bytes);
+    }
+  });
+
   it("a snapshot is a copy: writing to it never changes the context", () => {
     const context = new PrivacyFilterContext(config);
     context.snapshot.byOriginal.set("x", link);
@@ -151,6 +178,15 @@ describe("placeholders", () => {
     expect(fillableSpellings(makePlaceholder("LINK", "k2m9q", "example.com"))).toEqual(["[LINK_k2m9q example.com]", "[LINK_k2m9q]"]);
     expect(fillableSpellings(makePlaceholder("CODE", "h318h"))).toEqual(["[CODE_h318h]"]);
     expect(placeholderKey(makePlaceholder("LINK", "k2m9q", "example.com"))).not.toBe(placeholderKey(makePlaceholder("LINK", "k2m9q", "example.org")));
+  });
+
+  it("two placeholders have the same key exactly when kind, tag and site are equal", () => {
+    const key = (kind, tag, site) => placeholderKey(makePlaceholder(kind, tag, site));
+    expect(key("LINK", "k2m9q", "example.com")).toBe(key("LINK", "k2m9q", "example.com"));
+    expect(key("CODE", "h318h")).toBe(key("CODE", "h318h", null));
+    expect(key("CODE", "h318h")).not.toBe(key("CARD", "h318h"));
+    expect(key("CODE", "h318h")).not.toBe(key("CODE", "h318j"));
+    expect(key("LINK", "k2m9q", null)).not.toBe(key("LINK", "k2m9q", ""));
   });
 
   it("finds any tag-shaped placeholder, issued or not, and nothing upper-case or underscored after the kind", () => {
@@ -186,6 +222,22 @@ describe("cues", () => {
     expect(fold("İ".codePointAt(0))).toBe("İ".codePointAt(0)); // its lower case is two code points: kept
   });
 
+  it("checks each ASCII edge on its own, folds the words, and keeps every word that shares a first character", () => {
+    const text = "codes1 code9 xotp your otp: abcパスワードdef code codes";
+    const cues = new PrivacyCues(["code", "codes", "OTP", "パスワード"]);
+    // Nothing in "codes1" or "code9" (a digit follows) or "xotp" (a letter comes before); "otp" matches the word "OTP";
+    // パスワード has no ASCII edge, so it matches between letters; in "code codes" both words match, and "code" inside
+    // "codes" does not.
+    expect(cues.matches(scalarText(text))).toEqual([
+      { start: 23, end: 26, word: 2 },
+      { start: 31, end: 36, word: 3 },
+      { start: 40, end: 44, word: 0 },
+      { start: 45, end: 50, word: 1 },
+    ]);
+    expect(text.slice(23, 26)).toBe("otp");
+    expect(text.slice(45, 50)).toBe("codes");
+  });
+
   it("offsets count UTF-16 units across characters beyond the BMP", () => {
     const cues = new PrivacyCues(["code"]);
     expect(cues.matches(scalarText("😀 code"))).toEqual([{ start: 3, end: 7, word: 0 }]);
@@ -202,6 +254,18 @@ describe("text pieces", () => {
     expect(view.text).toBe("482911 x");
     expect(view.sentRange(0, 6)).toEqual({ start: 0, end: 7 });
     expect(view.sentRange(7, 8)).toEqual({ start: 8, end: 9 });
+  });
+
+  it("the reading view counts UTF-16 units through characters beyond the BMP, kept or read through", () => {
+    // U+E0020 is in the read-through ranges (the tag block, U+E0000-U+E0FFF).
+    const view = new PrivacyReadingView("😀1\u{E0020}2", config.detection.readThroughRanges);
+    expect(view.text).toBe("😀12");
+    expect(view.sentRange(0, 2)).toEqual({ start: 0, end: 2 });
+    expect(view.sentRange(2, 4)).toEqual({ start: 2, end: 6 });
+  });
+
+  it("a host with a colon has no site", () => {
+    expect(siteForHost("a:b.example.com", config.site)).toBe(null);
   });
 
   it("a site lower-cases per code point and ends a label at an ideographic full stop", () => {

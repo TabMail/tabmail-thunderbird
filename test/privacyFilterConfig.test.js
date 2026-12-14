@@ -842,6 +842,10 @@ describe("privacy filter config", () => {
     expect(tag.firstAlphabet.length * (all ** rest - letters ** rest)).toBeGreaterThanOrEqual(26 * (36 ** 4 - 26 ** 4));
   });
 
+  it("holds every iOS broken-config row", () => {
+    expect(BROKEN.length).toBe(161);
+  });
+
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {
     const text = configText();
     // Exactly once, so the edit breaks only the field the row names.
@@ -860,11 +864,59 @@ describe("privacy filter config", () => {
     expect(result.config.tag.length).toBe(6);
   });
 
+  // iOS PrivacyToolRoundTests.theHandleFormatIsChecked, row for row.
+  it("checks the tool round's handle format", () => {
+    const bundled = '"toolRound": {\n    "handleOpen": "\\ue000",\n    "handleClose": "\\ue001",\n    "nonceLength": 16,\n    "nonceAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789"\n  }';
+    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+    const format = (open, close, length, letters) =>
+      `"toolRound": {"handleOpen": ${JSON.stringify(open)}, "handleClose": ${JSON.stringify(close)}, "nonceLength": ${length}, "nonceAlphabet": ${JSON.stringify(letters)}}`;
+    const text = configText();
+    expect(text.split(bundled).length).toBe(2);
+    expect(decodeConfig(text.replace(bundled, () => format("\uE000", "\uE001", 16, alphabet))).ok).toBe(true);
+    const broken = [
+      [format("a", "\uE001", 16, alphabet), "tool round delimiters"],
+      [format("\uE000", "\uE000", 16, alphabet), "tool round delimiters"],
+      [format("\uE000\uE000", "\uE001", 16, alphabet), "tool round delimiters"],
+      [format("\uE000", "\uE001", 15, alphabet), "tool round nonce length"],
+      [format("\uE000", "\uE001", 16, "aab"), "tool round nonce alphabet"],
+      [format("\uE000", "\uE001", 16, "ab-"), "tool round nonce alphabet"],
+      [format("\uE000", "\uE001", 16, "a"), "tool round nonce alphabet"],
+      [format("\uF900", "\uE001", 16, alphabet), "tool round delimiters"],
+    ];
+    for (const [toolRound, problem] of broken) {
+      const result = decodeConfig(text.replace(bundled, () => toolRound));
+      expect(result.ok, toolRound).toBe(false);
+      expect(result.error.detail, toolRound).toBe(problem);
+    }
+  });
+
   it("refuses text that is not the config's shape", () => {
-    for (const text of ["{}", "not json", "[]", configText().replace('"version": 1', '"version": "1"'), configText().replace('"version": 1', '"version": 1.5')]) {
-      const result = decodeConfig(text);
+    const text = configText();
+    const edits = [
+      // a string field given a number
+      ['"excerptWithheld": "(No preview for this result. Open it to read its text.)"', '"excerptWithheld": 5'],
+      // a range bound that is negative, fractional, or past 32 bits
+      ['"codePointRanges": [[0, 8]', '"codePointRanges": [[-1, 8]'],
+      ['"codePointRanges": [[0, 8]', '"codePointRanges": [[1.5, 8]'],
+      ['"codePointRanges": [[0, 8]', '"codePointRanges": [[0, 4294967296]'],
+      // a dictionary given an array
+      ['"deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}', '"deviceURLArguments": [["url"]]'],
+    ];
+    const edited = edits.map(([original, replacement]) => {
+      expect(text.split(original).length, original).toBe(2);
+      return text.replace(original, () => replacement);
+    });
+    for (const candidate of ["{}", "not json", "[]", text.replace('"version": 1', '"version": "1"'), text.replace('"version": 1', '"version": 1.5'), ...edited]) {
+      const result = decodeConfig(candidate);
       expect(result.ok).toBe(false);
       expect(result.error.detail).toBe("undecodable");
     }
+  });
+
+  it("freezes arrays as well as objects", () => {
+    const { config } = decodeConfig(configText());
+    expect(Object.isFrozen(config.kinds)).toBe(true);
+    expect(Object.isFrozen(config.detection.readThroughRanges)).toBe(true);
+    expect(Object.isFrozen(config.detection.readThroughRanges[0])).toBe(true);
   });
 });
