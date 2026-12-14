@@ -104,7 +104,7 @@ describe("the request fields", () => {
   it("filters text, keeps structure, keeps a list a list and leaves the caller's messages unchanged", async () => {
     const loop = await singleLoop(TEXT_READER);
     const dueDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-    const reminders = JSON.stringify([{ content: CODE_TEXT, dueDate, source: "kb", uniqueId: 7, type: "reminder" }]);
+    const reminders = JSON.stringify([{ content: CODE_TEXT, dueDate, source: "kb", uniqueId: 7, messageId: "482193", type: "reminder" }]);
     const messages = [
       { role: "system", content: "system_prompt_compose_interactive", mode: "edit_reply", current_time: CODE_TEXT,
         user_request: CODE_TEXT, related_to: ["a@example.com", CODE_TEXT], use_selection: false, max_bullets: 3,
@@ -126,10 +126,20 @@ describe("the request fields", () => {
     expect(system.related_to[1]).toMatch(CODE);
     expect([system.use_selection, system.max_bullets, system.prev_state, system.recipients_json]).toEqual([false, 3, null, ""]);
     const reminder = JSON.parse(system.user_reminders_json)[0];
-    expect(reminder).toMatchObject({ dueDate, source: "kb", uniqueId: 7, type: "reminder" });
+    expect(reminder).toMatchObject({ dueDate, source: "kb", uniqueId: 7, messageId: "482193", type: "reminder" });
     expect(reminder.content).toMatch(CODE);
     expect(assistant.content).toMatch(/^system_prompt_summary said: Your verification code is \[CODE_[a-z0-9]+\]\.$/);
     expect(loop.flagged).toBe(true);
+  });
+
+  it("sends a number, a boolean, null and undefined under any key as given", async () => {
+    const loop = await singleLoop(TEXT_READER);
+    const message = { role: "system", content: "system_prompt_autocomplete", text_to_correct: CODE_TEXT,
+      cursor_position: 5, is_reply: true, user_input: null, blurb: undefined };
+    const [sent] = loop.prepare({ messages: [message] }).messages;
+    expect(sent.text_to_correct).toMatch(CODE);
+    expect([sent.cursor_position, sent.is_reply, sent.user_input, sent.blurb]).toEqual([5, true, null, undefined]);
+    expect("blurb" in sent).toBe(true);
   });
 
   it("refuses a packed field that is not JSON, and a value no slot reads", async () => {
@@ -446,6 +456,26 @@ describe("through sendChat", () => {
     const stored = await summaryOf(`Open ${link} now.`, (sent) => answer(sent.match(/\[LINK_[a-z0-9]+ [^\]]+\]/)[0]));
     expect(stored).toEqual(realValueSummary(answer(link.replace("\uff44", "\\uff44"))));
     expect(stored.blurb).toBe(`Open ${link}`);
+  });
+
+  it.each([["the structured", STRUCTURED_JSON_READER, (why) => `{"summary": "${why}", "todos": [], "reminder": null}`],
+    ["the fenced", FENCED_JSON_READER, (why) => `{"action": "reply", "why": "${why}"}`]])(
+    "refuses a tag the request did not carry that only the normalizer makes, with %s reader", async (_name, reader, answer) => {
+      stubFetch(json(200, { assistant: answer("See \u3010CODE_zz9zz\u3011") }));
+      expect(await sendChat([{ role: "system", content: "system_prompt_summary", body: CODE_TEXT }], { privacyReader: reader }))
+        .toMatchObject({ [PRIVACY_REFUSED]: true });
+    });
+
+  it("returns a stop and sends nothing when the config cannot be read", async () => {
+    const fetchMock = stubFetch(json(200, { assistant: "ok" }));
+    const broken = Object.assign(new Error("broken config"), { code: "invalidConfig" });
+    singleLoop.mockRejectedValueOnce(broken);
+    expect(await sendChat([{ role: "user", content: CODE_TEXT }])).toMatchObject({ [PRIVACY_REFUSED]: true });
+    singleLoop.mockRejectedValueOnce(broken);
+    const direct = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] });
+    expect(direct).toMatchObject({ [PRIVACY_REFUSED]: true });
+    expect(direct.err).toContain("invalidConfig");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("keeps a cut-off action vote's label: an answer the reader cannot decode is restored as text", async () => {

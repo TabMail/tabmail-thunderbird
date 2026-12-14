@@ -19,7 +19,8 @@ vi.mock("../../agent/modules/privacyLoop.js", async (importOriginal) => {
   return {
     ...actual,
     bundledEngine,
-    singleLoop: async (reader, options = {}) =>
-      new actual.PrivacyToolLoop(reader, actual.PrivacyLoopScope.single(engine), options),
+    // A mock function, so a test can make the loader fail at the send seam.
+    singleLoop: vi.fn(async (reader, options = {}) =>
+      new actual.PrivacyToolLoop(reader, actual.PrivacyLoopScope.single(engine), options)),
   };
 });
