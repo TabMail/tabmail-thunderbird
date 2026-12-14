@@ -576,3 +576,83 @@ describe("the privacy stop memo", () => {
     expect(source).toContain("browser.storage.onChanged.addListener(forgetPrivacyStopsOnAiReenabled);");
   });
 });
+
+// Autocomplete (Thunderbird only): the caret is moved into the filtered draft, and a correction is offered only if its
+// placeholders, read in order, are exactly the draft's.
+describe("an autocomplete correction", () => {
+  const DRAFT = "Your verification code is 482193 and your password is Xk7q9z, thanks";
+  const request = (draft, caret) => [{ role: "system", content: "system_prompt_autocomplete_local",
+    text_to_correct: draft, cursor_position: caret, subject: "Hello", related_to: ["a@example.com", "b@example.com"] }];
+  const tagsOf = (text) => text.match(/\[[A-Z]+_[a-z0-9]+\]/g);
+
+  it("moves the caret into the filtered draft: before a value, inside it to its placeholder's end, and after it", async () => {
+    const code = DRAFT.indexOf("482193");
+    for (const [caret, where] of [[code, "before"], [code + 3, "inside"], [code + 6, "after"], [DRAFT.length, "end"], [0, "start"]]) {
+      const loop = await singleLoop(TEXT_READER);
+      const [sent] = loop.prepare({ messages: request(DRAFT, caret) }).messages;
+      const tag = tagsOf(sent.text_to_correct)[0];
+      const tagStart = sent.text_to_correct.indexOf(tag);
+      const expected = { before: tagStart, inside: tagStart + tag.length, after: tagStart + tag.length,
+        end: sent.text_to_correct.length, start: 0 }[where];
+      expect([where, sent.cursor_position]).toEqual([where, expected]);
+    }
+  });
+
+  it("moves a caret given in UTF-16 units past an astral character", async () => {
+    const draft = "\u{1F600} code is 482193 ok";
+    const loop = await singleLoop(TEXT_READER);
+    const [sent] = loop.prepare({ messages: request(draft, draft.length) }).messages;
+    expect(sent.cursor_position).toBe(sent.text_to_correct.length);
+    expect(sent.text_to_correct.startsWith("\u{1F600}")).toBe(true);
+  });
+
+  const correct = async (answerFor) => {
+    const fetchMock = stubFetch(async () => json(200, { assistant: answerFor(bodies(fetchMock)[0].messages[0].text_to_correct) }));
+    return sendChat(request(DRAFT, DRAFT.length), { ignoreSemaphore: true });
+  };
+
+  it("offers a correction that keeps the draft's placeholders in order, with their real values", async () => {
+    const resp = await correct((sent) => sent.replace("thanks", "thanks!"));
+    expect(resp.assistant).toBe(`${DRAFT}!`);
+  });
+
+  it.each([
+    ["loses", (sent) => sent.replace(tagsOf(sent)[1], "it")],
+    ["repeats", (sent) => `${sent} ${tagsOf(sent)[0]}`],
+    ["swaps", (sent) => { const [a, b] = tagsOf(sent); return sent.replace(a, "\u0000").replace(b, a).replace("\u0000", b); }],
+  ])("refuses a correction that %s a placeholder", async (_name, answerFor) => {
+    const resp = await correct(answerFor);
+    expect(resp).toMatchObject({ [PRIVACY_REFUSED]: true });
+    expect(resp.err).toContain("correctionChanged");
+  });
+
+  it("gives back a draft's escaped personalized Markdown link and its code exactly, around the corrected words", async () => {
+    const draft = "Read [the guide](https://docs.example.com/my\\_guide?token=Qw3rTy9abc) wiht code 482193.";
+    const fetchMock = stubFetch(async () => json(200, { assistant: bodies(fetchMock)[0].messages[0].text_to_correct.replace("wiht", "with") }));
+    const resp = await sendChat(request(draft, draft.length), { ignoreSemaphore: true });
+    const sent = bodies(fetchMock)[0].messages[0].text_to_correct;
+    expect(sent).not.toContain("Qw3rTy9abc");
+    expect(sent).not.toContain("482193");
+    expect(resp.assistant).toBe(draft.replace("wiht", "with"));
+  });
+
+  it("refuses a correction that adds a value another field carried to a draft holding none, and offers one that does not", async () => {
+    const draft = "We test the pasdrogram.";
+    const withSubject = [{ ...request(draft, 5)[0], subject: "Your verification code is 482193" }];
+    let fetchMock = stubFetch(async () => json(200, {
+      assistant: `We test the program ${tagsOf(bodies(fetchMock)[0].messages[0].subject)[0]}.` }));
+    const added = await sendChat(withSubject, { ignoreSemaphore: true });
+    expect(bodies(fetchMock)[0].messages[0].text_to_correct).toBe(draft);
+    expect(added).toMatchObject({ [PRIVACY_REFUSED]: true });
+    expect(added.err).toContain("correctionChanged");
+    fetchMock = stubFetch(json(200, { assistant: "We test the program." }));
+    expect((await sendChat(withSubject, { ignoreSemaphore: true })).assistant).toBe("We test the program.");
+  });
+
+  it("checks nothing on an unflagged draft, and nothing on a request with no draft", async () => {
+    stubFetch(json(200, { assistant: "We test the [CODE_1] program." }));
+    expect((await sendChat(request("We test the pasdrogram.", 5), { ignoreSemaphore: true })).assistant).toBe("We test the [CODE_1] program.");
+    let fetchMock = stubFetch(async () => json(200, { assistant: `Sure, ${sentCode(fetchMock)} twice ${sentCode(fetchMock)}.` }));
+    expect((await sendChat([{ role: "user", content: CODE_TEXT }])).assistant).toBe("Sure, 482193 twice 482193.");
+  });
+});
