@@ -1,0 +1,205 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// A chat turn's privacy chain, run as written in converse.js and init.js (the functions extracted, their collaborators
+// stubbed): one filter context per chat session, a new one after a session break, a cut-off turn resumed on its own
+// chain, an empty-response retry that keeps the chain only with the turn's conversation state, and a privacy stop shown
+// as its own error with no Retry and no resume. The send is stubbed; what it would send is what the turn's real loop
+// prepares.
+
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+globalThis.browser = {
+  storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
+  runtime: { getManifest: () => ({ version: '1.0.0' }), onMessage: { addListener: vi.fn() } },
+};
+
+const { experimentFunctions } = await import('./helpers/experimentFunctions.js');
+const { PrivacyEngine, TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
+const loopModule = await import('../agent/modules/privacyLoop.js');
+const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop, privacyRefusal } = loopModule;
+const { config } = await import('./helpers/privacyFilter.js');
+
+const resolve = path => new URL(`../${path}`, import.meta.url);
+const CODE = /\[CODE_[a-z0-9]+\]/;
+const CODE_TEXT = 'Your verification code is 482193.';
+const IOS_STOPPED = 'This answer was stopped to keep private details safe. Anything already done in this turn stands.';
+const engine = new PrivacyEngine(config);
+
+let ctx;
+let sends;
+let replies;
+let systemBubbles;
+let sessionContexts;
+let configUnreadable;
+
+/** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. */
+const sendChat = vi.fn(async (messages, options) => {
+  const call = { messages: structuredClone(messages), options };
+  sends.push(call);
+  call.sent = options.privacyLoop.prepare({ messages }).messages;
+  const reply = replies.shift();
+  return typeof reply === 'function' ? reply(call) : reply;
+});
+
+function bubble() {
+  const classes = new Set();
+  return { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) }, remove: vi.fn(), textContent: '' };
+}
+
+function appendSystemBubble() {
+  const content = { textContent: '', appendChild: vi.fn() };
+  const systemBubble = { content, querySelector: () => content, remove: vi.fn() };
+  systemBubbles.push(systemBubble);
+  return systemBubble;
+}
+
+const container = { querySelectorAll: () => [] };
+const window = {};
+
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage'], {
+  document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
+  window,
+  setTimeout,
+  AbortController,
+  DOMException,
+  PRIVACY_STOPPED_MESSAGE: 'privacy stopped (the constant)',
+  createNewAgentBubble: async () => bubble(),
+  appendSystemBubble,
+  agentConverse: vi.fn(),
+  streamText: async () => {},
+  saveThinking: async () => {},
+  updateConversationTokenUsage: () => {},
+  appendTurn: async () => ({ evictedTurns: [] }),
+  generateTurnId: () => `t${Date.now()}`,
+  indexTurnToFTS: async () => {},
+}, {
+  '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
+  '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
+  '../../agent/modules/privacyLoop.js': {
+    ...loopModule,
+    bundledSessionContext: async () => {
+      if (configUnreadable) throw Object.assign(new Error('unreadable'), { code: 'invalidConfig' });
+      const session = new PrivacySessionContext(engine);
+      sessionContexts.push(session);
+      return session;
+    },
+  },
+  '../../agent/modules/utils.js': { log: () => {}, saveChatLog: () => {}, saveToolCallLog: async () => {} },
+  './chatConfig.js': { CHAT_SETTINGS: { llmEmptyResponseMaxRetries: 2, toolBubbleFadeMs: 0 } },
+  './context.js': { get ctx() { return ctx; } },
+  './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false, PRIVACY_OPT_OUT_ERROR_MESSAGE: 'AI is off.' },
+  './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
+  '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
+  '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
+  './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
+});
+
+const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), ['_insertSessionBreak'], {
+  generateTurnId: () => `b${Date.now()}`, changeTurns: async () => {}, saveMeta: () => {},
+}, {
+  './context.js': { get ctx() { return ctx; } },
+  '../../agent/modules/utils.js': { log: () => {} },
+})._insertSessionBreak;
+
+const user = content => ({ role: 'user', content });
+const codeOf = messages => JSON.stringify(messages).match(CODE)[0];
+
+beforeEach(() => {
+  ctx = { agentConverseMessages: [{ role: 'system', content: 'system_prompt_agent' }, user(CODE_TEXT)], persistedTurns: [], privacySession: null, resumeState: null, canRetry: false };
+  sends = [];
+  replies = [];
+  systemBubbles = [];
+  sessionContexts = [];
+  configUnreadable = false;
+  sendChat.mockClear();
+});
+
+describe("a chat turn's privacy chain", () => {
+  it('filters every turn of a chat session on one context, and the session after a break on a new one', async () => {
+    const { getAgentResponse } = converse();
+    replies.push({ assistant: 'Noted.' }, { assistant: 'Again.' }, { assistant: 'New.' });
+    await getAgentResponse(ctx.agentConverseMessages);
+    ctx.agentConverseMessages.push({ role: 'assistant', content: 'Noted.' }, user(`Again: ${CODE_TEXT}`));
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sessionContexts).toHaveLength(1);
+    expect(sends[1].options.privacyLoop).not.toBe(sends[0].options.privacyLoop);
+    expect(sends[1].options.privacyLoop.context).toBe(sends[0].options.privacyLoop.context);
+    expect(codeOf(sends[1].sent.at(-1))).toBe(codeOf(sends[0].sent));
+    expect(JSON.stringify(sends.map(s => s.sent))).not.toContain('482193');
+
+    await sessionBreak()({});
+    expect(ctx.privacySession).toBeNull();
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sessionContexts).toHaveLength(2);
+    expect(sends[2].options.privacyLoop.context).toBe(sessionContexts[1].context);
+    expect(sends[2].options.privacyLoop.context).not.toBe(sends[0].options.privacyLoop.context);
+  });
+
+  it('resumes a cut-off turn on its own chain: its messages as sent, a nudge pushed since filtered as new text', async () => {
+    const { getAgentResponse, retryLastMessage } = converse();
+    replies.push({ connection_lost: true, resume_conversation_state: { round: 2 } }, { assistant: 'Done.' });
+    await getAgentResponse(ctx.agentConverseMessages);
+    const turnLoop = sends[0].options.privacyLoop;
+    expect(ctx.resumeState).toEqual({ conversationState: { round: 2 }, privacyLoop: turnLoop });
+    expect(ctx.canRetry).toBe(true);
+
+    ctx.agentConverseMessages.push({ role: 'assistant', content: 'Welcome back. Your verification code is 771234.' });
+    await retryLastMessage();
+    const [first, resumed] = sends;
+    expect(resumed.options.privacyLoop).toBe(turnLoop);
+    expect(resumed.options.conversation_state).toEqual({ round: 2 });
+    expect(resumed.sent.slice(0, 2)).toEqual(first.sent);
+    expect(resumed.sent[2].content).toMatch(/^Welcome back\. Your verification code is \[CODE_[a-z0-9]+\]\.$/);
+    expect(ctx.resumeState).toBeNull();
+  });
+
+  it("retries an empty answer on the turn's chain only when it carries the turn's conversation state", async () => {
+    const { getAgentResponse } = converse();
+    const ownLoop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.session(new PrivacySessionContext(engine)));
+    replies.push({ assistant: '' }, { assistant: 'Done.' });
+    await getAgentResponse(ctx.agentConverseMessages, 0, null, { round: 3 }, ownLoop);
+    expect(sends.map(s => s.options.privacyLoop)).toEqual([ownLoop, ownLoop]);
+    expect(sends.map(s => s.options.conversation_state)).toEqual([{ round: 3 }, { round: 3 }]);
+
+    sends = [];
+    replies.push({ assistant: '' }, { assistant: 'Done.' });
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(2);
+    expect(sends[1].options.privacyLoop).not.toBe(sends[0].options.privacyLoop);
+    expect(sends[1].options.privacyLoop.context).toBe(sends[0].options.privacyLoop.context);
+  });
+
+  it.each([
+    ['the filter stops the turn', () => { replies.push(privacyRefusal({ code: 'frozenPrefix' })); }, 1],
+    ['the config cannot be read', () => { configUnreadable = true; }, 0],
+  ])('shows a privacy stop (%s) as its own error, with no Retry and no resume', async (_name, arrange, sent) => {
+    const { getAgentResponse } = converse();
+    arrange();
+    ctx.canRetry = true;
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sendChat).toHaveBeenCalledTimes(sent);
+    expect(systemBubbles).toHaveLength(1);
+    expect(systemBubbles[0].content.textContent).toBe('privacy stopped (the constant)');
+    expect(systemBubbles[0].content.appendChild).not.toHaveBeenCalled();
+    expect(ctx.canRetry).toBe(false);
+    expect(ctx.resumeState).toBeNull();
+    expect(ctx.agentConverseMessages.at(-1)).toEqual({ role: 'system', content: 'privacy stopped (the constant)' });
+  });
+
+  it('keeps Retry for any other error', async () => {
+    const { getAgentResponse } = converse();
+    replies.push({ err: 'Server error' });
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(systemBubbles[0].content.appendChild).toHaveBeenCalled();
+    expect(ctx.canRetry).toBe(true);
+    expect(PRIVACY_REFUSED in { err: 'Server error' }).toBe(false);
+  });
+
+  it("says what iOS says when the privacy filter stops a turn", () => {
+    const source = readFileSync(resolve('chat/modules/converse.js'), 'utf8');
+    expect(source).toContain(`const PRIVACY_STOPPED_MESSAGE = ${JSON.stringify(IOS_STOPPED)};`);
+  });
+});

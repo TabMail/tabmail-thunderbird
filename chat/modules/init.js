@@ -531,6 +531,9 @@ async function _insertSessionBreak(meta) {
     return;
   }
 
+  // A new session filters with a new context: its first turn makes one.
+  ctx.privacySession = null;
+
   const content = "User idled, chat session likely discontinued and new session started";
   const breakTurn = {
     role: "assistant",

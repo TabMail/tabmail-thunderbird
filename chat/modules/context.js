@@ -42,6 +42,9 @@ export const ctx = {
   // Entity map for events/contacts with compound IDs
   // Key: compound numeric ID (e.g., "1:2"), Value: { type, compoundNumericId, realIds, ... }
   entityMap: new Map(),
+  // The chat session's privacy filter context (PrivacySessionContext), made at the session's first turn: memory only,
+  // never stored; a new session (`_insertSessionBreak`) starts a new one.
+  privacySession: null,
   // Retry state: stores last user message for retry functionality
   lastUserMessage: null, // The last user message text that can be retried
   canRetry: false, // Whether retry is available (true after error, false after successful response)
