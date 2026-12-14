@@ -14,7 +14,10 @@ vi.mock('../chat/modules/helpers.js', () => ({
 }));
 
 const { CHAT_SETTINGS } = await import('../chat/modules/chatConfig.js');
-const emailSearch = await import('../chat/tools/email_search.js');
+// The tool as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+const { runOnRound } = await import('./helpers/searchRound.js');
+const emailSearchTool = await import('../chat/tools/email_search.js');
+const emailSearch = { ...emailSearchTool, run: async (args, options) => (await runOnRound(emailSearchTool.run, args, options)).result };
 
 const pageSize = CHAT_SETTINGS.searchPageSizeDefault;
 const shown = (result) => result.results.split(',');
