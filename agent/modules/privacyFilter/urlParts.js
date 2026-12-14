@@ -150,8 +150,9 @@ function part(url, start, end) {
   return { range: { start, end }, decoded: percentDecoded(url.slice(start, end)) };
 }
 
-// Swift's `String(bytes:encoding:.utf8)` and `String(decoding:as: UTF8.self)`: a byte-order mark is kept, never removed.
-const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+// Swift's `String(bytes:encoding: .utf8)` drops a byte-order mark at the start and keeps one anywhere else, as a
+// decoder does by default; `String(decoding:as: UTF8.self)` keeps every one.
+const strict = new TextDecoder("utf-8", { fatal: true });
 const lenient = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
 /** `text` with each `%XX` read as a byte and the bytes read as UTF-8; null when an escape is malformed or the bytes are

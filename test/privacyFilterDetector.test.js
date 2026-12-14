@@ -85,6 +85,21 @@ describe("the URL splitter", () => {
     expect(percentDecoded(text)).toBeNull();
   });
 
+  // iOS decodes strictly with `String(bytes:encoding: .utf8)`, which drops a byte-order mark at the start and keeps one
+  // anywhere else.
+  it("drops a byte-order mark only at the start of a decoded component", () => {
+    expect(percentDecoded("%EF%BB%BFtoken")).toBe("token");
+    expect(percentDecoded("a%EF%BB%BF")).toBe("a\uFEFF");
+  });
+
+  it("reads a parameter name with an encoded byte-order mark first as iOS does", () => {
+    const kinds = (text) => detector.detectInSentText(text).map((d) => [d.kind, d.original]);
+    const link = "https://example.com/?%EF%BB%BFtoken=4821";
+    expect(kinds(`Open ${link} now`)).toEqual([[config.siteKind, link]]);
+    // Control: a name that is not a listed one, with the same value, keeps the link.
+    expect(kinds("Open https://example.com/?xtoken=4821 now")).toEqual([]);
+  });
+
   it.each(["ftp://example.com/x?token=1", "example.com/x?token=1", "https:example.com", "javascript:x"])(
     "does not split %s",
     (url) => {
