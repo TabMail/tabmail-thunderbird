@@ -39,7 +39,7 @@ vi.mock('../agent/modules/replyGenerator.js',()=>({createReply:(...args)=>depend
 vi.mock('../agent/modules/tagHelper.js',()=>({runThreadAggregation:async()=>{},applyActionTags:async(messages,actions)=>{const owner=await import('../agent/modules/actionCache.js');for(const m of messages)await owner.setAction(m,actions[m.folder.accountId+':'+m.folder.path+':'+m.headerMessageId]);}}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:async()=>null}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse}));
+vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 vi.mock('../agent/modules/proactiveCheckin.js',()=>({onInboxUpdated:async()=>{}}));
 
 it('discards obsolete cross-path work and permits fresh current-identity processing',async()=>{

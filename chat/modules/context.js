@@ -42,6 +42,9 @@ export const ctx = {
   // Entity map for events/contacts with compound IDs
   // Key: compound numeric ID (e.g., "1:2"), Value: { type, compoundNumericId, realIds, ... }
   entityMap: new Map(),
+  // The chat session's privacy filter context (PrivacySessionContext), made at the session's first turn: memory only,
+  // never stored; a new session (`_insertSessionBreak`) starts a new one.
+  privacySession: null,
   // Retry state: stores last user message for retry functionality
   lastUserMessage: null, // The last user message text that can be retried
   canRetry: false, // Whether retry is available (true after error, false after successful response)
@@ -80,6 +83,9 @@ export function initFsmSession(pid, toolName) {
       startedAt: Date.now(),
       fsmPrevState: ctx.state || null,
       fsmUserInput: null,
+      // The privacy scope of the round whose tool started this session (`converse.js` sets it when the tool returns its
+      // FSM marker, before or after this runs): kept, since the FSM planner's requests filter on it.
+      privacyRound: ctx.fsmSessions[pid]?.privacyRound ?? null,
     };
     ctx.fsmSessions[pid] = sess;
     return sess;

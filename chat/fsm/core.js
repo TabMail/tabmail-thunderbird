@@ -21,7 +21,8 @@ import { runStateDeleteTemplateList, runStateDeleteTemplateExec } from "./templa
 import { runStateShareTemplateList, runStateShareTemplateExec } from "./templateShare.js";
 import { runStateDownloadTemplateList, runStateDownloadTemplateExec } from "./templateDownload.js";
 
-import { processJSONResponse, sendChat } from "../../agent/modules/llm.js";
+import { FENCED_JSON_READER, processJSONResponse, sendChat } from "../../agent/modules/llm.js";
+import { PrivacyLoopScope } from "../../agent/modules/privacyLoop.js";
 import { log, saveChatLog } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
@@ -201,8 +202,12 @@ export async function runStatePlanNextAction() {
   let assistantResp = "";
   let parsedResp = null;
   try {
-    // We are now FSM-only, so we use sendChat without tools and also no session_id
-    const chatResp = await sendChat([systemMsg]);
+    // We are now FSM-only, so we use sendChat without tools and also no session_id. The request filters on the scope
+    // of the round whose tool started the session, which the session holds; read as `processJSONResponse` reads it.
+    const chatResp = await sendChat([systemMsg], {
+      privacyScope: (engine) => PrivacyLoopScope.nested(sess.privacyRound, engine),
+      privacyReader: FENCED_JSON_READER,
+    });
     assistantResp = chatResp?.assistant || "(No response)";
     saveChatLog(
       "tabmail_chatwindow_plannextaction",

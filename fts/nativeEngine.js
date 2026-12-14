@@ -20,6 +20,7 @@ import {
 // 0.7.0:  Semantic search (sqlite-vec embeddings + hybrid FTS5/vector scoring)
 // 0.11.0: Ordered msgId membership fingerprints required by startup reconcile
 const MIN_HOST_VERSION = "0.11.0";
+
 export const MEMORY_SEARCH_NEEDS_HELPER_UPDATE =
   "Chat memory search needs a newer search helper: in TabMail settings, under Full Text Search, choose Check for Updates.";
 
@@ -872,9 +873,30 @@ export const nativeFtsSearch = {
     });
   },
   
+  // `marks` asks for match marks the privacy filter can align (native-fts ADR-NF-028). A helper without
+  // `excerptSourcesV1` cannot give them, so it is not asked; it reads no sources either (`readSources`), so the
+  // search tools withhold its excerpts with a note: a search excerpt goes to the model only through the filter.
   async search(query, options = {}) {
-    const { from, to, limit = 100, ignoreDate = false, sort } = options;
-    return nativeRPC('search', { q: query, from, to, limit, ignoreDate, sort });
+    const { from, to, limit = 100, ignoreDate = false, sort, marks = false } = options;
+    return await nativeRPC('search', connectionHostInfo => {
+      const marked = marks && connectionHostInfo?.capabilities?.excerptSourcesV1 === true;
+      return { q: query, from, to, limit, ignoreDate, sort, ...(marked ? { marks: true } : {}) };
+    });
+  },
+
+  // One result page's excerpt sources: `{ msgIds }` or `{ memIds }` with `maxUnits` (ADR-NF-028). A
+  // helper without `excerptSourcesV1` is not asked: `null`, so the page's excerpts are withheld.
+  async readSources(params) {
+    let unsupported = false;
+    const reply = await nativeRPC('readSources', connectionHostInfo => {
+      unsupported = connectionHostInfo?.capabilities?.excerptSourcesV1 !== true;
+      if (unsupported) throw new Error('readSources needs excerptSourcesV1');
+      return params;
+    }).catch(error => {
+      if (unsupported) return null;
+      throw error;
+    });
+    return reply;
   },
   
   async stats() {
@@ -1254,19 +1276,23 @@ export const nativeMemorySearch = {
   // dated matches after its limit answers a dated search with too few
   // (native-fts ADR-NF-018). Such a request is refused, decided against the
   // connection that would receive it, so the caller can say to update the helper.
+  // `marks` as for the email search: a helper without `excerptSourcesV1` is not asked, and the memory tool
+  // withholds its snippets and previews.
   async search(query, options = {}) {
-    const { from, to, limit = 100, ignoreDate = false, previewChars } = options;
+    const { from, to, limit = 100, ignoreDate = false, previewChars, marks = false } = options;
     let outdated = false;
     try {
-      return await nativeRPC('memorySearch', connectionHostInfo => {
+      const results = await nativeRPC('memorySearch', connectionHostInfo => {
         const capabilities = connectionHostInfo?.capabilities;
         if ((previewChars !== undefined && capabilities?.memoryPreviewV1 !== true)
           || (query && !ignoreDate && capabilities?.memoryFilterBeforeLimitV1 !== true)) {
           outdated = true;
           throw new Error(MEMORY_SEARCH_NEEDS_HELPER_UPDATE);
         }
-        return { q: query, from, to, limit, ignoreDate, previewChars };
+        const marked = marks && capabilities?.excerptSourcesV1 === true;
+        return { q: query, from, to, limit, ignoreDate, previewChars, ...(marked ? { marks: true } : {}) };
       });
+      return results;
     } catch (error) {
       if (outdated) return { error: MEMORY_SEARCH_NEEDS_HELPER_UPDATE };
       throw error;

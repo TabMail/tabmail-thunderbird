@@ -393,6 +393,25 @@ describe('executeToolByName', () => {
     expect(result).toEqual({ ok: true, data: 'test' });
   });
 
+  // The round judges only calls that returned: a call that throws drops what it recorded, and nothing earlier.
+  it('drops what a call that throws recorded, keeping the round\'s earlier pieces', async () => {
+    const recorder = { registrationCount: 3, dropFrom: vi.fn() };
+    mockToolRun.mockImplementationOnce(async (args, options) => {
+      options.privacyRound.recorder.registrationCount = 5;
+      throw new Error('boom');
+    });
+    const result = await executeToolByName('inbox_read', {}, { privacyRound: { recorder } });
+    expect(result).toEqual({ error: 'Error: boom' });
+    expect(recorder.dropFrom).toHaveBeenCalledWith(3);
+  });
+
+  it('keeps what a call that returns recorded, even an error result', async () => {
+    const recorder = { registrationCount: 0, dropFrom: vi.fn() };
+    mockToolRun.mockResolvedValueOnce({ error: 'not found', ok: false });
+    await executeToolByName('inbox_read', {}, { privacyRound: { recorder } });
+    expect(recorder.dropFrom).not.toHaveBeenCalled();
+  });
+
   it('routes attachment_read_pdf to its own module', async () => {
     const result = await executeToolByName('attachment_read_pdf', { unique_id: 'u' });
     expect(mockPdfRun).toHaveBeenCalledWith({ unique_id: 'u' }, expect.anything());
@@ -473,6 +492,20 @@ describe('executeToolsHeadless', () => {
     const output = JSON.parse(results[0].output);
     expect(output.ok).toBe(false);
     expect(output.error).toContain('requires user interaction');
+  });
+
+  it('gives every call the round\'s privacy scope', async () => {
+    const round = { recorder: { registrationCount: 0, dropFrom: vi.fn() } };
+    mockToolRun.mockResolvedValueOnce('text');
+    await executeToolsHeadless([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, { scope: 1 }, round);
+    expect(mockToolRun).toHaveBeenCalledWith({}, expect.objectContaining({ privacyRound: round, headlessRun: { scope: 1 } }));
+  });
+
+  it('gives a call its model-form arguments for a third party beside the restored ones', async () => {
+    mockToolRun.mockResolvedValueOnce('text');
+    const forwardedArguments = { query: 'plan [CODE_ab12c]' };
+    await executeToolsHeadless([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{"query":"plan 482193"}' }, forwardedArguments }], null, null, null);
+    expect(mockToolRun).toHaveBeenCalledWith({ query: 'plan 482193' }, expect.objectContaining({ forwardedArguments }));
   });
 
   it('returns results for empty tool calls array', async () => {

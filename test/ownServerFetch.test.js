@@ -64,6 +64,7 @@ describe('a redirect from our server is not followed', () => {
    through ownServerFetch; only these use fetch directly. */
 const GLOBAL_FETCH_ALLOWED = {
   'agent/modules/ownServerFetch.js': 1,     // the helper itself
+  'agent/modules/privacyLoop.js': 1,        // an add-on file (runtime.getURL): the bundled privacy config
   'agent/modules/promptStore.js': 1,        // an add-on file (runtime.getURL)
   'agent/modules/templateManager.js': 1,    // an add-on file (runtime.getURL)
   'theme/palette/palette.js': 1,            // an add-on file (runtime.getURL)

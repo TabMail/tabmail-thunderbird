@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"],
+  "siteKind": "LINK",
+  "literalKind": "TEXT",
+  "tag": {
+    "length": 5,
+    "firstAlphabet": "abcdefghijklmnopqrstuvwxyz",
+    "alphabet": "abcdefghijklmnopqrstuvwxyz0123456789",
+    "digits": "0123456789",
+    "minimumDigits": 1,
+    "maximumDraws": 64
+  },
+  "site": {
+    "characters": "abcdefghijklmnopqrstuvwxyz0123456789-",
+    "maximumLabelLength": 63,
+    "countrySecondLevel": [
+      "ac.jp", "ac.kr", "ac.nz", "ac.uk", "co.id", "co.il", "co.in", "co.jp", "co.kr", "co.nz", "co.th", "co.uk",
+      "co.za", "com.ar", "com.au", "com.br", "com.cn", "com.co", "com.hk", "com.mx", "com.my", "com.ph", "com.sg",
+      "com.tr", "com.tw", "edu.au", "gov.au", "gov.uk", "ne.jp", "net.au", "or.jp", "org.au", "org.nz", "org.uk"
+    ]
+  },
+  "context": {
+    "maximumEntries": 4096,
+    "maximumBytes": 393216
+  },
+  "toolRound": {
+    "handleOpen": "\ue000",
+    "handleClose": "\ue001",
+    "nonceLength": 16,
+    "nonceAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789"
+  },
+  "toolSources": {
+    "excerptSourceMaximumUnits": 30000,
+    "webReadMaximumBytes": 400000,
+    "webReadMaximumUnits": 100000,
+    "notes": {
+      "excerptWithheld": "(No preview for this result. Open it to read its text.)",
+      "webPageCut": "(The page was longer; only its beginning is included.)"
+    }
+  },
+  "toolCalls": {
+    "deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]},
+    "nameArguments": {"template_read": ["template_id"], "template_download": ["template_id"]},
+    "modelFormArguments": {"template_search": ["query", "category", "sort"]},
+    "results": {
+      "undecodable": "The arguments of this call could not be read, so it was not run.",
+      "privateLink": "This link is private to the user and cannot be opened.",
+      "privateName": "This value is private to the user and cannot be used here.",
+      "unavailable": "A value this call needs was not available, so it was not run."
+    }
+  },
+  "deletion": {
+    "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]]
+  },
+  "detection": {
+    "readThroughRanges": [[173, 173], [847, 847], [1564, 1564], [4447, 4448], [6068, 6069], [6155, 6159], [8203, 8207], [8234, 8238], [8288, 8303], [12644, 12644], [65024, 65039], [65279, 65279], [65440, 65440], [65520, 65528], [65533, 65533], [113824, 113827], [119155, 119162], [917504, 921599]],
+    "candidateEndRanges": [[0, 31], [127, 159]],
+    "whitespaceRanges": [[9, 13], [32, 32], [133, 133], [160, 160], [5760, 5760], [8192, 8202], [8232, 8233], [8239, 8239], [8287, 8287], [12288, 12288]],
+    "link": {
+      "schemes": ["http", "https"],
+      "mailtoScheme": "mailto",
+      "endCharacters": "\"<>\\",
+      "trailingPunctuation": ".,;:!?'。、，．！？；：",
+      "bracketPairs": ["()", "[]", "“”", "‘’", "«»", "「」", "『』", "（）"],
+      "parameterNames": [
+        "token", "code", "otp", "key", "auth", "sig", "signature", "session", "ticket", "nonce", "hash", "magic", "invite",
+        "login", "verify", "confirm", "reset", "secret", "access", "access_token", "id_token", "oobcode", "authtoken", "accesstoken", "refreshtoken", "idtoken", "sessionid", "apikey", "password",
+        "pwd", "t", "k", "u", "e", "s", "id", "uid", "user", "user_id", "userid", "email", "mail", "recipient",
+        "subscriber", "member", "contact", "useremail", "emailaddress", "rid", "mid",
+        "subscriberid", "memberid", "contactid", "recipientid", "username", "customerid", "accountid", "clientid"
+      ],
+      "wordSeparators": "-_.[]",
+      "authWords": [
+        "login", "signin", "sign-in", "magic", "verify", "confirm", "reset", "auth", "activate", "invite",
+        "unsubscribe"
+      ],
+      "identifierCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+      "identifierPieceSeparators": "-_",
+      "mixedIdentifierMinimum": 20,
+      "hexCharacters": "0123456789abcdefABCDEF",
+      "hexIdentifierMinimum": 8,
+      "emailLocalCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.!#$%&'*+/=?^_`{|}~-",
+      "emailDomainCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-",
+      "mailtoAddressSeparator": ",",
+      "ampersandEntities": ["&amp;", "&#38;", "&#038;", "&#x26;", "&#X26;"],
+      "labelWordJoiners": "'’-"
+    },
+    "lineBreaks": "\n\u000b\u000c\r\u0085\u2028\u2029",
+    "overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "ADDRESS"],
+    "code": {
+      "kind": "CODE",
+      "cues": ["code", "codes", "passcode", "one-time password", "one time password", "one-time passcode", "one time passcode", "one-time code", "one time code", "one-time PIN", "OTP", "verification", "verify", "security code", "sign-in code", "login code", "2FA", "two-factor", "authentication", "PIN", "confirmation code", "código", "codice", "Bestätigungscode", "Sicherheitscode", "Verifizierungscode", "Anmeldecode", "Einmalcode", "Zugangscode", "Einmalpasswort", "Einmalkennwort", "clave de verificación", "clave dinámica", "暗証番号", "パスコード", "校验码", "認證碼", "Aktivierungscode", "Freischaltcode", "Verifikationscode", "säkerhetskod", "engångskod", "bekräftelsekod", "engångslösenord", "sikkerhedskode", "sikkerhetskode", "bekreftelseskode", "engangspassord", "suojauskoodi", "beveiligingscode", "bevestigingscode", "toegangscode", "koden", "verifikationskode", "verifiseringskode", "verifikasjonskode", "verifikationskod", "inloggningskod", "koodisi", "turvakoodi", "kirjautumiskoodi", "kódja", "kódod", "Ihre TAN", "die TAN", "deine TAN", "TAN lautet", "TAN-Nummer", "SMS-TAN", "E-Mail-TAN", "mTAN", "mobileTAN", "smsTAN", "pushTAN", "photoTAN", "chipTAN", "Authentifizierungscode", "보안코드", "인증 번호", "动态码", "安全码", "mot de passe à usage unique", "contraseña de un solo uso", "senha de uso único", "password monouso", "kod", "kode", "koodi", "kód", "код", "kodu", "e-posta kodu", "kodunuz", "verificatiecode", "inlogcode", "verifieringskod", "engangskode", "bekræftelseskode", "vahvistuskoodi", "kod weryfikacyjny", "код подтверждения", "인증코드", "ワンタイムパスワード", "动态密码", "一次性密码", "コード", "認証番号", "确认码", "验证码", "驗證碼", "인증번호", "인증 코드"],
+      "nonCues": ["postal code", "post code", "zip code", "posta kodu", "code postal", "código postal", "codice postale", "kod pocztowy"],
+      "cueWindow": 100,
+      "pieceCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_",
+      "digits": "0123456789",
+      "upperCaseLetters": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "lowerCaseLetters": "abcdefghijklmnopqrstuvwxyz",
+      "splitCharacters": " -\u00a0\u202f\u2009",
+      "digitsMinimum": 4,
+      "digitsMaximum": 8,
+      "mixedMinimum": 6,
+      "mixedMaximum": 8,
+      "hyphenDigitsMinimum": 3,
+      "numberSeparators": ".,:/",
+      "currencySymbols": "$€£¥₩₹¢₽₺₫₪฿円元원",
+      "years": [1900, 2099],
+      "structurePrefixes": ["unique_id", "contact_id", "event_id", "calendar_id", "addressbook_id", "tabmail://"]
+    },
+    "password": {
+      "kind": "PASSWORD",
+      "labels": ["password", "passcode", "temporary password", "initial password", "mot de passe temporaire", "mot de passe provisoire", "contraseña temporal", "contraseña provisional", "password temporanea", "password provvisoria", "senha temporária", "senha provisória", "hasło tymczasowe", "Initialpasswort", "Startpasswort", "parolanız", "jelszava", "jelszavad", "passordet ditt", "root password", "admin password", "login password", "passwd", "pwd", "pass", "PW", "passphrase", "token", "secret", "secret key", "secret_key", "secret-key", "secretkey", "api key", "api_key", "api-key", "apikey", "access key", "access_key", "access-key", "accesskey", "private key", "private_key", "private-key", "privatekey", "credential", "credentials", "Passwort", "Kennwort", "mot de passe", "contraseña", "clave", "clave temporal", "clave provisional", "senha", "wachtwoord", "lösenord", "lösenordet", "adgangskode", "adgangskoden", "passord", "passordet", "salasana", "salasanasi", "hasło", "heslo", "jelszó", "parola", "şifre", "şifreniz", "şifren", "ŞİFRE", "ŞİFRENİZ", "PAROLANIZ", "пароль", "パスワード", "パスコード", "密码", "密碼", "비밀번호"],
+      "separatorOnlyLabels": ["pass", "PW"],
+      "separators": ":：=—–",
+      "separatorWords": ["is", "was", "to", "ist", "war", "lautet", "est", "es", "é", "luidt", "är", "er", "on", "jest", "je", "è", "este", "は", "是", "为", "為", "는", "은"],
+      "cellBorders": "|",
+      "quotePairs": ["\"\"", "''", "``", "“”", "‘’", "「」", "«»", "„“"],
+      "trailingPunctuation": ".,;",
+      "bracketPairs": ["()", "（）", "【】", "[]"],
+      "valueRanges": [[33, 126]],
+      "blankLinesBeforeValue": 1,
+      "minimumLength": 6,
+      "digitWithin": 201,
+      "lettersOnlyMinimum": 12,
+      "maximumLength": 512
+    }
+  }
+}

@@ -5,7 +5,9 @@
 // converse.js – handle user interaction that are related to user input
 // Thunderbird 142 MV3
 
-import { sendChat } from "../../agent/modules/llm.js";
+import { sendChat, sendChatLoop } from "../../agent/modules/llm.js";
+import { TEXT_READER } from "../../agent/modules/privacyFilter/exchange.js";
+import { bundledSessionContext, PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusal } from "../../agent/modules/privacyLoop.js";
 import { log, saveChatLog, saveToolCallLog } from "../../agent/modules/utils.js";
 import { appendSystemBubble, createNewAgentBubble } from "../chat.js";
 import { executeToolByName, getToolActivityLabel, isServerSideTool, resetToolPaginationSessions } from "../tools/core.js";
@@ -78,6 +80,10 @@ export async function awaitUserInput() {
   } catch (_) {}
 }
 
+/** What the chat shows when the privacy filter stopped a turn (a round or the answer), as iOS shows it: nothing of the
+ * stopped part was sent or shown, and the turn's earlier tool actions stand. */
+const PRIVACY_STOPPED_MESSAGE = "This answer was stopped to keep private details safe. Anything already done in this turn stands.";
+
 /**
  * Retry the last user message after an error.
  * Removes the error bubble and resends the last message.
@@ -108,8 +114,9 @@ async function resumeInterruptedTurn() {
 
   log(`[TMDBG Converse] Resuming interrupted turn (has_state=${!!resume?.conversationState})`);
   // Continue from the saved conversation_state against the same canonical
-  // message array used by the original turn.
-  await getAgentResponse(ctx.agentConverseMessages, 0, null, resume?.conversationState || null);
+  // message array used by the original turn, on the turn's own privacy chain: its
+  // messages go as it sent them, and any appended since are filtered as new text.
+  await getAgentResponse(ctx.agentConverseMessages, 0, null, resume?.conversationState || null, resume?.privacyLoop || null);
 }
 
 export async function retryLastMessage() {
@@ -451,7 +458,9 @@ export async function agentConverse(userText) {
 // (Removed tool return initializer)
 
 // Main conversation loop - turn-based approach
-async function getAgentResponse(messages, retryCount = 0, existingBubble = null, conversationState = null) {
+// `privacyLoop` is the turn's privacy chain when this continues a turn (a resume, or an empty-response retry that
+// carries the turn's conversation_state); otherwise a new chain on the chat session's context.
+async function getAgentResponse(messages, retryCount = 0, existingBubble = null, conversationState = null, privacyLoop = null) {
   const maxRetries = CHAT_SETTINGS?.llmEmptyResponseMaxRetries ?? 5;
   
   // Reuse existing bubble on retries, create new one only on first attempt
@@ -550,7 +559,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
 
   // Tool execution callback - called when backend returns tool calls
   // Backend loads tool definitions from /tools/*.json, we just execute them
-  const onToolExecution = async (toolCalls, tokenUsage) => {
+  const onToolExecution = async (toolCalls, tokenUsage, round) => {
     log(`[CONVERSE] Executing ${toolCalls.length} tool calls`);
     
     // Check if aborted at the start
@@ -635,12 +644,16 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         resultObj = await executeToolByName(name, processedArgs, {
           agentBubble: toolBubble,
           callId: callId,
+          privacyRound: round,
+          forwardedArguments: tc.forwardedArguments,
         });
         
         // Check if tool returned FSM marker
         if (resultObj && typeof resultObj === "object" && resultObj.fsm) {
           const pid = resultObj.pid || callId;
           log(`[CONVERSE] FSM tool '${name}' started pid=${pid}; waiting for completion`);
+          // The pending session holds the round's privacy scope: the FSM planner's requests filter on it.
+          (ctx.fsmSessions[pid] ||= {}).privacyRound = round;
           
           // Set up waiter for FSM completion
           const waiterPromise = new Promise((resolve) => {
@@ -788,6 +801,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
   };
 
   let resp = null;
+  let turnLoop = privacyLoop;
   const relayStart = Date.now();
   try {
     log(`[CONVERSE] Calling sendChat with turn-based approach`);
@@ -797,6 +811,19 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       log(`[CONVERSE] Privacy opt-out enabled; blocking sendChat`, "warn");
       resp = { err: PRIVACY_OPT_OUT_ERROR_MESSAGE };
     } else {
+      // The chat session's filter context (a value keeps its placeholder across the session's turns) and this turn's
+      // chain on it. A config that cannot be read stops the turn; nothing is sent.
+      try {
+        if (!turnLoop) {
+          ctx.privacySession ??= await bundledSessionContext();
+          turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER);
+        }
+      } catch (e) {
+        log(`[CONVERSE] Privacy filter unavailable: ${e?.code ?? e}`, "debug");
+        resp = privacyRefusal(e);
+      }
+    }
+    if (!resp) {
       resp = await sendChat(messages, {
         disableTools: false,
         abortController: chatAbortController,
@@ -804,6 +831,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         // RESUME: non-null only when continuing a turn cut off in transit — the
         // backend picks up from the preserved tool rounds. null for normal sends.
         conversation_state: conversationState,
+        privacyLoop: turnLoop,
       });
     }
     
@@ -896,6 +924,26 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     return;
   }
 
+  // The privacy filter stopped a round or the answer: a plain error of its own, with no Retry (a resend would be stopped
+  // the same way) and no resume. Never the connection-lost path.
+  if (resp?.[PRIVACY_REFUSED]) {
+    log(`[CONVERSE] Privacy filter stopped the turn: ${resp.err}`, "debug");
+    try {
+      agentBubble.remove();
+    } catch (_) {}
+    try {
+      const systemBubble = appendSystemBubble();
+      const bubbleContent = systemBubble.querySelector(".bubble-content") || systemBubble;
+      bubbleContent.textContent = PRIVACY_STOPPED_MESSAGE;
+    } catch (e) {
+      log(`[CONVERSE] Failed to create privacy stop bubble: ${e}`, "warn");
+    }
+    ctx.canRetry = false;
+    if (window.tmUpdateRetryVisibility) window.tmUpdateRetryVisibility();
+    messages.push({ role: "system", content: PRIVACY_STOPPED_MESSAGE });
+    return;
+  }
+
   // Connection lost mid-turn (stream cut in transit). Offer a RESUME that
   // continues from the preserved conversation_state — completed tool calls and
   // prior thinking are kept and NOT re-run. Intercepts before the generic error
@@ -905,7 +953,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     try {
       agentBubble.remove();
     } catch (_) {}
-    ctx.resumeState = { conversationState: resp.resume_conversation_state || null };
+    ctx.resumeState = { conversationState: resp.resume_conversation_state || null, privacyLoop: turnLoop };
     try {
       const systemBubble = appendSystemBubble();
       const bubbleContent = systemBubble.querySelector(".bubble-content") || systemBubble;
@@ -946,8 +994,9 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     // Immediately retry, passing the existing bubble to reuse (loading spinner still active).
     // Thread conversationState through so an empty response DURING A RESUME keeps the
     // saved tool-round state — otherwise the silent retry would restart from scratch and
-    // re-execute already-completed (possibly side-effecting) tools.
-    return getAgentResponse(messages, nextRetry, agentBubble, conversationState);
+    // re-execute already-completed (possibly side-effecting) tools. Such a retry continues
+    // the turn's privacy chain; one without state starts a new chain, as a new send does.
+    return getAgentResponse(messages, nextRetry, agentBubble, conversationState, conversationState ? turnLoop : null);
   }
 
   try {

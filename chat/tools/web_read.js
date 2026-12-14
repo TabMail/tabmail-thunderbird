@@ -8,11 +8,11 @@
 // crawlers, RFC 9309) is not consulted. tmWebFetch names TabMail in the User-Agent, so a site can
 // still tell it apart.
 
+import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
 import { log } from "../../agent/modules/utils.js";
 
 const CONFIG = {
   TIMEOUT_MS: 30000,
-  MAX_CONTENT_LENGTH: 500000, // 500KB max
 };
 
 /**
@@ -70,12 +70,23 @@ function extractTextFromHTML(html) {
 }
 
 /**
- * Fetch and read content from a URL
+ * Fetch and read content from a URL.
+ *
+ * The page is read up to the privacy config's raw cap (`toolSources.webReadMaximumBytes`; tmWebFetch hands over the
+ * response's bytes, so the cap counts bytes) and converted as before. Its text goes to the round's privacy recorder
+ * (`options.privacyRound.recorder`) as a cut at `webReadMaximumUnits` UTF-16 units, and the handle stands in the output where the
+ * text goes; when the page ran past the cap, the cut's end is unheld, so the filter keeps it back from the bytes past
+ * the cap, which are treated as unread. With no recorder the call throws: the raw text is never written.
+ *
  * @param {object} args - Tool arguments
  * @param {string} args.url - The URL to read
+ * @param {object} options - `privacyRound`, the round's privacy scope (its recorder at `recorder`)
  * @returns {Promise<string|object>} - Content string or error object
  */
 export async function run(args = {}, options = {}) {
+  const round = options.privacyRound?.recorder;
+  if (!round) throw new PrivacyFilterError("noRecorder");
+  const sources = round.config.toolSources;
   try {
     const url = args?.url;
     
@@ -121,13 +132,12 @@ export async function run(args = {}, options = {}) {
       return { error: `HTTP error: ${response.status} ${response.statusText}` };
     }
     
-    // Get content
+    // Get content: the bytes past the raw cap are treated as unread.
     let content = response.responseText;
-    
-    // Check content length
-    if (content.length > CONFIG.MAX_CONTENT_LENGTH) {
-      log(`[TMDBG Tools] web_read: Content too large (${content.length} bytes), truncating`, "warn");
-      content = content.substring(0, CONFIG.MAX_CONTENT_LENGTH);
+    const stoppedAtCap = content.length > sources.webReadMaximumBytes;
+    if (stoppedAtCap) {
+      log(`[TMDBG Tools] web_read: Content too large (${content.length} bytes), read up to ${sources.webReadMaximumBytes}`, "warn");
+      content = content.substring(0, sources.webReadMaximumBytes);
     }
     
     // Get content type
@@ -147,10 +157,10 @@ export async function run(args = {}, options = {}) {
     const lines = [];
     lines.push(`URL: ${url}`);
     lines.push(`Content-Type: ${contentType}`);
-    lines.push(`Content-Length: ${text.length} characters`);
+    if (stoppedAtCap || text.length > sources.webReadMaximumUnits) lines.push(sources.notes.webPageCut);
     lines.push("");
     lines.push("Content:");
-    lines.push(text);
+    lines.push(round.cut(text, sources.webReadMaximumUnits, { unheldEnd: stoppedAtCap }));
     
     return lines.join("\n");
   } catch (e) {

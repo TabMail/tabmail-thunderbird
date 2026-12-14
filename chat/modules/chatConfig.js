@@ -84,8 +84,16 @@ export const CHAT_SETTINGS = {
   memorySearchMaxResults: 100,
   // memory_search: characters shown of each turn. The helper is asked to cut
   // what it returns to this (`previewChars`), so a reply of long turns stays
-  // far below the 1 MiB cap; a helper without that support returns them whole.
+  // far below the 1 MiB cap; the tool cuts nothing itself, and a helper that
+  // cannot mark its cuts has its previews withheld.
   memoryPreviewChars: 400,
+  // Search excerpts (email_search, memory_search) go to the model through the privacy filter, which
+  // aligns each with the text it came from. The helper marks matches with these (U+0001/U+0002, which
+  // the filter's deletion removes) and writes this ellipsis where it cut (native-fts ADR-NF-028).
+  searchExcerptMarks: { open: "\u0001", close: "\u0002", ellipsis: "\u2026" },
+  // Most ids one `readSources` request may name (the helper refuses more); a larger page is read in
+  // requests of this many.
+  readSourcesMaxIds: 100,
   // memory_read: the most turns it returns (the helper's own read stopped at
   // 50), and the window listed this many turns per request with the shortest
   // preview (`previewChars`) before each turn shown is read whole on its own,

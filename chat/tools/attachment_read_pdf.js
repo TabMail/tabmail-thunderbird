@@ -73,6 +73,7 @@ function chooseAttachment(attachments, requestedName) {
   return { attachment: pdfs[0] };
 }
 
+// A page longer than one call can return (`cutPage`, always the call's first) is withheld whole and counts as read.
 function formatResult(uniqueId, attachment, result) {
   const lines = [];
   lines.push(`unique_id: ${uniqueId}`);
@@ -83,8 +84,7 @@ function formatResult(uniqueId, attachment, result) {
 
   const notes = [];
   if (result.cutPage !== null) {
-    const shown = result.pages[0].text.length;
-    notes.push(`page ${result.cutPage} is longer than one call can return; only its first ${shown} of ${result.pages[0].cutFrom} characters are shown`);
+    notes.push(`page ${result.cutPage} is longer than one call can return, so its text is not included; it counts as read`);
   }
   if (result.stoppedAtOutputLimit) {
     notes.push(`stopped at the per-call text limit; continue with start_page ${result.nextStartPage}`);
@@ -98,6 +98,8 @@ function formatResult(uniqueId, attachment, result) {
   for (const p of result.pages) {
     lines.push(`[page ${p.page}]`);
     if (p.unreadable) lines.push("(this page could not be read)");
+    // Withheld whole: a cut could split a value, and the whole page is no bounded text to filter.
+    else if (p.page === result.cutPage) lines.push("(this page is too long to read here)");
     else lines.push(p.text || "(no text on this page)");
   }
   return lines.join("\n");

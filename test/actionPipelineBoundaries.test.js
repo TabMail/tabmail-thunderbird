@@ -39,7 +39,7 @@ vi.mock('../agent/modules/replyGenerator.js',()=>({createReply:(...args)=>depend
 vi.mock('../agent/modules/tagHelper.js',()=>({runThreadAggregation:async()=>{},applyPriorityTag:async(_id,action)=>owner.setAction(header,action)}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:(...a)=>dependencies.peer(...a)}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse}));
+vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 vi.mock('../agent/modules/proactiveCheckin.js',()=>({onInboxUpdated:async()=>{}}));
 
 beforeEach(async()=>{

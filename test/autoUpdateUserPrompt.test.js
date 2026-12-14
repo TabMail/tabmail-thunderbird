@@ -31,6 +31,7 @@ vi.mock('../agent/modules/idbStorage.js', () => ({
   set: vi.fn(async () => {}),
 }));
 vi.mock('../agent/modules/llm.js', () => ({
+  FENCED_JSON_READER: { kind: 'json', read: () => null },
   processJSONResponse: vi.fn(() => null),
   sendChat: vi.fn(async () => null),
 }));
@@ -198,6 +199,8 @@ describe('autoUpdateUserPromptOnTag', () => {
     await autoUpdateUserPromptOnTag(200, 'reply', { source: 'test' });
 
     expect(llm.sendChat).toHaveBeenCalledTimes(1);
+    // The patch's strings are restored after processJSONResponse's own parse.
+    expect(llm.sendChat.mock.calls[0][1]).toEqual({ privacyReader: llm.FENCED_JSON_READER });
     const callArgs = llm.sendChat.mock.calls[0][0];
     expect(Array.isArray(callArgs)).toBe(true);
     const sysMsg = callArgs[0];
@@ -503,6 +506,7 @@ describe('compactActionRulesNow', () => {
     await compactActionRulesNow();
 
     expect(llm.sendChat).toHaveBeenCalledTimes(1);
+    expect(llm.sendChat.mock.calls[0][1]).toEqual({ privacyReader: llm.FENCED_JSON_READER });
     const msgs = llm.sendChat.mock.calls[0][0];
     expect(Array.isArray(msgs)).toBe(true);
     const sysMsg = msgs[0];

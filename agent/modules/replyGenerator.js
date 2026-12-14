@@ -6,7 +6,8 @@ import { formatTimestampForAgent, getSenderName } from "../../chat/modules/helpe
 import { executeToolsHeadless } from "../../chat/tools/core.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
-import { processEditResponse, processReplyJson, sendChat, takesStructuredJson } from "./llm.js";
+import { processEditResponse, processReplyJson, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
+import { PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusedJobs } from "./privacyLoop.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "./promptGenerator.js";
 import { extractBodyFromParts, formatForLog, getIdentityForMessage, getRealSubject, getUniqueMessageKey, log, safeGetFull, saveChatLog, splitConvertedTextForQuote } from "./utils.js";
 
@@ -203,16 +204,26 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
 
     // Use sendChat with headless tool executor for reply generation
     // Backend will filter tools based on system_prompt_compose config
-    const scopedExecutor = (toolCalls, tokenUsage) => executeToolsHeadless(toolCalls, tokenUsage, idContext);
+    const scopedExecutor = (toolCalls, tokenUsage, round) => executeToolsHeadless(toolCalls, tokenUsage, idContext, round);
+    // A reply a privacy stop ended is not asked for again in this process.
+    if (privacyRefusedJobs.has("reply", uniqueMessageKey)) {
+        log(`${PFX}Reply for ${uniqueMessageKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
+        return;
+    }
+    // The job's chain, on a fresh context of its own: every tool round's output filters on it.
     const response = await sendChat([systemMsg], {
         disableTools: false,
         ignoreSemaphore,
         onToolExecution: scopedExecutor,
+        privacyScope: (engine) => PrivacyLoopScope.job(engine),
+        privacyReader: takesStructuredJson() ? STRUCTURED_JSON_READER : null,
     });
+    if (response?.[PRIVACY_REFUSED]) privacyRefusedJobs.add("reply", uniqueMessageKey);
 
     // Handle error response
     if (response?.err) {
-        log(`${PFX}LLM error for reply key ${uniqueMessageKey}: ${response.err}`, "error");
+        // A privacy stop is logged only with debug logging on.
+        log(`${PFX}LLM error for reply key ${uniqueMessageKey}: ${response.err}`, response[PRIVACY_REFUSED] ? "debug" : "error");
         return;
     }
 
