@@ -643,7 +643,8 @@ async function _handleTaskEvaluation() {
       try {
         const result = await _executeTask(task, hash);
         if (result?.[PRIVACY_REFUSED]) {
-          // The privacy filter stopped the run: nothing is delivered, and it counts as fired, so it is not run again.
+          // The privacy filter stopped the run: nothing is delivered, and it counts as fired, so it is not run again
+          // before its next scheduled time.
           await markFired(hash, true, task.timezone);
         } else if (result) {
           await setCachedResult(hash, today, result.content, result.sessionId);

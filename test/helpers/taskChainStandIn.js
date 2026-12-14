@@ -6,9 +6,9 @@
 // chain and its round step, standing in as no filter at all. The chain hands each record back as it is, and the round
 // step runs the executor on the calls as given. test/scheduledTaskPrivacy.test.js runs the real ones.
 
-/** A chain whose `answer` is null and whose `handBack` returns the record it is given. */
+/** A chain whose `handBack` returns the record it is given. */
 export function sendChatLoop() {
-  return { answer: null, handBack: (message) => message };
+  return { handBack: (message) => message };
 }
 
 /** The round's calls run by the executor, with no round scope. */
