@@ -4,6 +4,7 @@
 
 import * as idb from "../../agent/modules/idbStorage.js";
 import { sendChat } from "../../agent/modules/llm.js";
+import { PRIVACY_REFUSED } from "../../agent/modules/privacyLoop.js";
 import { getUserCompositionPrompt } from "../../agent/modules/promptGenerator.js";
 import { log } from "../../agent/modules/utils.js";
 import { formatTimestampForAgent } from "../../chat/modules/helpers.js";
@@ -56,6 +57,12 @@ export async function generateCorrection(context) {
   };
 
   const resp = await sendChat([systemMsg], { ignoreSemaphore: true });
+  // A correction the privacy filter stopped (one that does not keep the draft's placeholders in order, or holds one the
+  // request did not carry) is dropped like any unusable correction.
+  if (resp?.[PRIVACY_REFUSED]) {
+    log(`${PFX}Correction stopped by the privacy filter: ${resp.err}`, "debug");
+    return null;
+  }
   const assistantText = resp?.assistant;
   if (!assistantText) {
     log(`${PFX}Empty assistant response`, "error");

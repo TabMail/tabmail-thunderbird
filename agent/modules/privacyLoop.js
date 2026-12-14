@@ -14,7 +14,8 @@ import { PrivacyFilterChain } from "./privacyFilter/chain.js";
 import { PrivacyFilterContext } from "./privacyFilter/context.js";
 import { PrivacyEngine, PrivacyExchange } from "./privacyFilter/exchange.js";
 import { isJSONObject } from "./privacyFilter/jsonValues.js";
-import { encodedSorted } from "./privacyFilter/parts.js";
+import { PrivacyAnswerCheck } from "./privacyFilter/answerCheck.js";
+import { encodedSorted, partStrings } from "./privacyFilter/parts.js";
 import { placeholderKey } from "./privacyFilter/placeholder.js";
 import { PrivacyCarried } from "./privacyFilter/restore.js";
 
@@ -54,6 +55,13 @@ export const PACKED_FIELDS = Object.freeze({
   ]),
   recipients_json: Object.freeze([]),
 });
+
+/** Corrected texts (autocomplete, Thunderbird only): a message key whose text the answer gives back corrected, with the
+ * key of its caret offset (UTF-16 units into the text). The caret is moved into the filtered text (the offset of the
+ * same character, or the end of the placeholder covering it), and an answer whose placeholders, read in order, are not
+ * exactly those of the sent text is refused (`correctionChanged`): a lost, repeated or swapped placeholder would
+ * delete, repeat or move the user's value. */
+export const CORRECTED_FIELDS = Object.freeze({ text_to_correct: "cursor_position" });
 
 /** The marker on a send's `{ err }` when the privacy filter stopped it: a filter failure before any `fetch`, or an
  * answer holding a placeholder the request did not carry. It is returned, never thrown, so no retry resends it. */
@@ -125,6 +133,8 @@ export class PrivacyToolLoop {
     this.held = null;
     this.written = new Map();
     this.carried = new PrivacyCarried([], this.context);
+    // The placeholders of the sent corrected text, in order, when the request has one.
+    this.corrected = null;
   }
 
   /** Whether the first round was filtered: a request this loop is given again is a resent one. */
@@ -149,6 +159,7 @@ export class PrivacyToolLoop {
     const { slots, parts } = slotsOf(payload.messages);
     const chain = new PrivacyFilterChain(this.scope.engine.filter, this.context, parts);
     const messages = messagesWith(payload.messages, slots, chain.first.parts);
+    this.corrected = correctedField(payload.messages, messages, slots, parts, chain.first.filtered);
     this.chain = chain;
     this.held = { input: JSON.stringify(payload.messages), messages };
     this.record(chain.first.filtered.written);
@@ -167,7 +178,12 @@ export class PrivacyToolLoop {
       // A JSON answer is checked with a token its end cuts dropped, as a text answer is: one the reader cannot decode is
       // restored as text after `sendChat`'s own step, so a cut answer keeps what the reader reads today.
       if (this.reader.kind === "json") restore.requireResolved([restore.trimCutToken(data.assistant, this.carried.placeholders)], this.carried);
-      else out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
+      else {
+        if (this.corrected !== null && !samePlaceholders(data.assistant, this.corrected, this.carried.placeholders)) {
+          throw new PrivacyFilterError("correctionChanged");
+        }
+        out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
+      }
     }
     if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
     for (const key of ["thinking", "error", "error_detail"]) {
@@ -265,6 +281,34 @@ function slotsOf(messages) {
     }
   });
   return { slots, parts };
+}
+
+/** The sent corrected text's placeholders in order (`CORRECTED_FIELDS`), with its caret moved into the filtered text in
+ * `sent` (the request's new message objects), or null when the request has no corrected text. */
+function correctedField(given, sent, slots, parts, filtered) {
+  let corrected = null;
+  let index = 0;
+  slots.forEach((slot, i) => {
+    const caretKey = slot.key === null ? undefined : CORRECTED_FIELDS[slot.key];
+    if (caretKey !== undefined) {
+      const caret = given[slot.message][caretKey];
+      if (typeof caret === "number") sent[slot.message][caretKey] = filtered.offsets[index].filteredOffset(caret);
+      corrected = placeholdersIn(filtered.texts[index], filtered.written);
+    }
+    index += partStrings(parts[i]).length;
+  });
+  return corrected;
+}
+
+/** The keys of the carried placeholders `text` holds, in order. */
+function placeholdersIn(text, carried) {
+  return PrivacyAnswerCheck.exactMatches(text, carried).map((match) => placeholderKey(match.placeholder));
+}
+
+/** Whether `answer` holds exactly the `expected` placeholders, in order. */
+function samePlaceholders(answer, expected, carried) {
+  const found = placeholdersIn(answer, carried);
+  return found.length === expected.length && found.every((key, i) => key === expected[i]);
 }
 
 /** New message objects with each slot's value replaced by its filtered part: a text, a tree kept as a tree, or a packed
