@@ -6,12 +6,15 @@
 // session only from that site's own done page, and a refresh goes to the dev project with its key. Without
 // debug mode everything stays on production, whose done page is matched by exact origin too.
 
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storageData = {};
 const tabUrl = vi.hoisted(() => ({ value: '' }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/deviceSync.js', () => ({ changeAccount: vi.fn(async (storeSession) => storeSession()) }));
+const page = vi.hoisted(() => ({ elements: {} }));
+vi.mock('../config/modules/dom.js', () => ({ $: (id) => page.elements[id] ?? null }));
 vi.mock('../agent/modules/config.js', async () => {
   const actual = await vi.importActual('../agent/modules/config.js');
   return {
@@ -43,12 +46,15 @@ globalThis.browser = {
   windows: { create: vi.fn(async () => ({ id: 41 })), get: vi.fn(async () => ({ id: 41 })), remove: vi.fn(async () => {}) },
   tabs: { query: vi.fn(async () => [{ id: 42 }]), get: vi.fn(async () => ({ id: 42, url: tabUrl.value })), update: vi.fn(async () => {}) },
   webNavigation: { onCreatedNavigationTarget: { addListener: vi.fn(), removeListener: vi.fn() } },
-  runtime: { getURL: (path) => `moz-extension://synthetic/${path}`, getManifest: () => ({ version: '9.9.9' }) },
+  runtime: { getURL: (path) => `moz-extension://synthetic/${path}`, getManifest: () => ({ version: '9.9.9' }), sendMessage: vi.fn(async () => ({ ok: true })) },
 };
+globalThis.document = { querySelectorAll: () => [] };
 
 const { SETTINGS } = await import('../agent/modules/config.js');
 const auth = await import('../agent/modules/supabaseAuth.js');
+const { handleDebugChange } = await import('../config/modules/debugSettings.js');
 auth.initSessionHost();
+const realGet = browser.storage.local.get.getMockImplementation();
 
 async function signIn() {
   const result = auth.ensureSignedIn();
@@ -59,6 +65,8 @@ async function signIn() {
 beforeEach(() => {
   for (const key of Object.keys(storageData)) delete storageData[key];
   vi.clearAllMocks();
+  browser.storage.local.get.mockImplementation(realGet);
+  page.elements = { status: { textContent: '' } };
   vi.useFakeTimers();
   globalThis.fetch = vi.fn(async () => { throw new Error('synthetic network off'); });
 });
@@ -102,6 +110,9 @@ describe("debug mode's sign-in project", () => {
     [false, `https://tabmail.dev/auth/tb-done#s=${encoded}`],
     [false, `https://elsewhere.example.com/?next=tabmail.ai/auth/tb-done#s=${encoded}`],
     [false, `https://tabmail.ai.example.com/auth/tb-done#s=${encoded}`],
+    // The whole done-page address inside another page's address: matched from the start only.
+    [false, `https://elsewhere.example.com/?next=https://tabmail.ai/auth/tb-done#s=${encoded}`],
+    [true, `https://elsewhere.example.com/?next=https://tabmail.dev/auth/tb-done#s=${encoded}`],
   ])('with debug mode %s a session at %s is not taken', async (debugMode, url) => {
     storageData.debugMode = debugMode;
     tabUrl.value = url;
@@ -138,5 +149,90 @@ describe("debug mode's sign-in project", () => {
     });
     expect(await auth.getAccessToken()).toBe(token({ sub: 'account', n: 2 }));
     expect(asked).toEqual([{ url: `${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, apikey: key() }]);
+  });
+});
+
+describe('the consent page', () => {
+  it.each([
+    [false, 'https://tabmail.ai/consent.html?client=thunderbird'],
+    [true, 'https://tabmail.dev/consent.html?client=thunderbird'],
+  ])('with debug mode %s is %s', async (debugMode, url) => {
+    storageData.debugMode = debugMode;
+    expect(await auth.consentPageUrl()).toBe(url);
+  });
+
+  // The popup's consent link, the chat's consent button and the AI request's consent error all open it: none names
+  // a consent page of its own.
+  it.each(['popup/popup.js', 'chat/modules/converse.js', 'agent/modules/llm.js'])('%s opens the sign-in project\'s consent page', (file) => {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    expect(source).toContain('consentPageUrl()');
+    expect(source).not.toMatch(/https?:\/\/[^'"`\s]*consent\.html/);
+  });
+});
+
+describe('a failed read of debug mode', () => {
+  it('names no project, and a refresh then fails as transient without asking either project', async () => {
+    vi.useRealTimers();
+    storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) - 1 };
+    browser.storage.local.get.mockImplementation(async (keys) => {
+      if (keys && typeof keys === 'object' && 'debugMode' in keys) throw new Error('synthetic storage failure');
+      return realGet(keys);
+    });
+    globalThis.fetch = vi.fn(async () => { throw new Error('no request expected'); });
+    await expect(auth.authProject()).rejects.toThrow('synthetic storage failure');
+    await auth.getAccessToken();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    // A transient failure keeps the session for the next try.
+    expect(storageData.supabaseSession.refresh_token).toBe(SESSION.refresh_token);
+  });
+});
+
+describe('switching debug mode', () => {
+  const toggle = (checked) => handleDebugChange({ target: { id: 'debug-mode', checked } }, async () => 'https://backend.example.com');
+
+  it.each([true, false])('to %s signs the account out before the change, so its tokens never reach the other environment', async (to) => {
+    storageData.debugMode = !to;
+    storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    const order = [];
+    browser.storage.local.set.mockImplementation(async (values) => {
+      order.push(Object.keys(values).join(','));
+      Object.assign(storageData, structuredClone(values));
+    });
+    browser.storage.local.remove.mockImplementation(async (keys) => {
+      for (const key of typeof keys === 'string' ? [keys] : keys) { order.push(`-${key}`); delete storageData[key]; }
+    });
+    await toggle(to);
+    expect([storageData.supabaseSession ?? null, storageData.debugMode]).toEqual([null, to]);
+    // The sign-out happened before debug mode changed.
+    expect(order.at(-1)).toBe('debugMode');
+    expect(order.slice(0, -1).length).toBeGreaterThan(0);
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ command: 'update-icon-auth-state', authState: false });
+  });
+
+  it('to the value it already has keeps the sign-in', async () => {
+    storageData.debugMode = true;
+    storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    await toggle(true);
+    expect(storageData.supabaseSession.refresh_token).toBe(SESSION.refresh_token);
+  });
+
+  it('is not made when the sign-out fails: debug mode and the box stay as they were', async () => {
+    storageData.debugMode = false;
+    storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    // The session cannot be removed; debug mode itself could be written.
+    browser.storage.local.remove.mockRejectedValue(new Error('synthetic storage failure'));
+    const target = { id: 'debug-mode', checked: true };
+    await handleDebugChange({ target }, async () => 'https://backend.example.com');
+    expect([storageData.debugMode, target.checked, storageData.supabaseSession.refresh_token]).toEqual([false, false, SESSION.refresh_token]);
+  });
+});
+
+describe("the sign-in pages' content scripts", () => {
+  it('cover every sign-in origin, both projects and both sites', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+    const matches = manifest.content_scripts.flatMap((script) => script.matches);
+    for (const origin of [SETTINGS.siteUrl, SETTINGS.devSiteUrl, SETTINGS.supabaseUrl, SETTINGS.devSupabaseUrl]) {
+      expect(matches, origin).toContain(`${origin}/*`);
+    }
   });
 });

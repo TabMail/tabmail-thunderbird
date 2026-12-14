@@ -242,6 +242,29 @@ async function performTokenRefreshWithRetry(refreshToken) {
   }
 }
 
+/**
+ * The sign-in project and site debug mode names, read once at the start of an operation: production, or in
+ * debug mode the dev project and the dev site serving the same sign-in pages against it. Switching debug mode
+ * signs the account out first (the options page), so a session always refreshes at the project that issued it.
+ * A failed storage read fails the operation; it never picks an environment.
+ * @returns {Promise<{supabaseUrl: string, supabaseAnonKey: string, siteUrl: string}>}
+ */
+export async function authProject() {
+  const debugMode = (await browser.storage.local.get({ debugMode: false })).debugMode === true;
+  return debugMode
+    ? { supabaseUrl: SETTINGS.devSupabaseUrl, supabaseAnonKey: SETTINGS.devSupabaseAnonKey, siteUrl: SETTINGS.devSiteUrl }
+    : { supabaseUrl: SETTINGS.supabaseUrl, supabaseAnonKey: SETTINGS.supabaseAnonKey, siteUrl: SETTINGS.siteUrl };
+}
+
+/**
+ * The consent page (age and Terms) on the sign-in project's site: it writes to that project, so in debug mode
+ * it is the dev site's.
+ * @returns {Promise<string>}
+ */
+export async function consentPageUrl() {
+  return `${(await authProject()).siteUrl}${SETTINGS.consentPath}?client=thunderbird`;
+}
+
 // Sentinel returned by refreshAccessToken when the failure is a network/transient
 // error (as opposed to a definitive auth rejection like 400/401/403).
 const REFRESH_NETWORK_ERROR = Symbol("REFRESH_NETWORK_ERROR");
@@ -259,26 +282,7 @@ const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
  *   - null on definitive auth failure (4xx — token revoked/invalid)
  *   - REFRESH_NETWORK_ERROR on transient failure (network error, 5xx)
  */
-/**
- * The sign-in project and site debug mode names, read once at the start of an operation: production, or in
- * debug mode the dev project and the dev site serving the same sign-in pages against it. A session refreshes
- * at the project that issued it, so switching debug mode while signed in ends that session at its next refresh.
- * @returns {Promise<{supabaseUrl: string, supabaseAnonKey: string, siteUrl: string}>}
- */
-export async function authProject() {
-  let debugMode = false;
-  try {
-    debugMode = (await browser.storage.local.get({ debugMode: false })).debugMode === true;
-  } catch (e) {
-    log(`[SupabaseAuth] Failed to read debugMode, using production sign-in: ${e}`, "warn");
-  }
-  return debugMode
-    ? { supabaseUrl: SETTINGS.devSupabaseUrl, supabaseAnonKey: SETTINGS.devSupabaseAnonKey, siteUrl: SETTINGS.devSiteUrl }
-    : { supabaseUrl: SETTINGS.supabaseUrl, supabaseAnonKey: SETTINGS.supabaseAnonKey, siteUrl: SETTINGS.siteUrl };
-}
-
 async function refreshAccessToken(refreshToken) {
-  const project = await authProject();
   // Deadline for the whole HTTP attempt — connect, headers AND body read. It is
   // deliberately NOT cleared at response headers: a body that never arrives is
   // the same wedge as a connection that never opens (issue #55). Expiry aborts
@@ -289,6 +293,8 @@ async function refreshAccessToken(refreshToken) {
     abortController.abort();
   }, SETTINGS.authTokenRefreshTimeoutMs);
   try {
+    // Inside the deadline and the catch: a failed read is a transient failure, never another project.
+    const project = await authProject();
     log("[SupabaseAuth] Refreshing access token...");
     const response = await ownServerFetch(`${project.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
       method: "POST",
@@ -452,8 +458,7 @@ export async function ensureConsentSatisfied() {
     if (consentPath !== "/consent.html") {
       log(`[SupabaseAuth] Consent path differs from expected (/consent.html): ${consentPath}`, "warn");
     }
-    // The consent page writes to the sign-in project, so it is the one debug mode names.
-    const consentUrl = `${(await authProject()).siteUrl}${SETTINGS.consentPath}?client=thunderbird`;
+    const consentUrl = await consentPageUrl();
     log(`[SupabaseAuth] Opening consent popup: ${consentUrl}`);
 
     const consentWin = await browser.windows.create({

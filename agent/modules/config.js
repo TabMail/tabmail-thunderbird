@@ -7,7 +7,7 @@ export const SETTINGS = {
     supabaseUrl: "https://auth.tabmail.ai",
     supabaseAnonKey: "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD",
     siteUrl: "https://tabmail.ai",
-    // Debug mode's sign-in project (at its own host: a sign-in name on the dev domain would need a paid add-on)
+    // Debug mode's sign-in project, at its own host
     // and the dev site serving the same sign-in pages against it. Only the publishable key ships.
     devSupabaseUrl: "https://oyvjfhhkhsbgqwsgtrzd.supabase.co",
     devSupabaseAnonKey: "sb_publishable_orr_g_XrZXc2BC6GCmA3Ww_XDzqzUXi",

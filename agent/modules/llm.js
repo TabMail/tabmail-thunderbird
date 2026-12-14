@@ -782,7 +782,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
           recordForbidden();
           throw new Error(
             `Consent required before you can use TabMail features.\n\n` +
-            `Please complete consent here: https://tabmail.ai/consent.html?client=thunderbird`
+            `Please complete consent here: ${await (await import("./supabaseAuth.js")).consentPageUrl()}`
           );
         } else if (authResult === null) {
           log(`[COMPLETIONS] Feature disabled`);
