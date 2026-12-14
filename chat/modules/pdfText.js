@@ -71,22 +71,15 @@ function pageTextFromContent(textContent) {
   return text.replace(/[ \t]+\n/g, "\n").trim();
 }
 
-// Cut `text` to `max` UTF-16 units without splitting a surrogate pair.
-function cutToLength(text, max) {
-  let end = max;
-  const code = text.charCodeAt(end - 1);
-  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
-  return text.slice(0, end);
-}
-
 /**
  * Extracts the text of pages [startPage, endPage] (1-based, inclusive).
  *
  * `endPage` null means "as far as the page cap allows". The range is clamped to the document
  * and to `limits.maxPages`. Text is accumulated until `limits.maxOutputChars`: a page that
  * would overflow it is left for the next call (`nextStartPage`), except when it is the FIRST
- * page of the call, which is cut at the limit so every call makes progress. This cap bounds
- * what is handed to the model's context window; nothing is stored either way.
+ * page of the call, which is returned whole as `cutPage` for the caller to cut at the limit (the
+ * privacy filter cuts it, so a value at the limit is never split), so every call makes progress.
+ * This cap bounds what is handed to the model's context window; nothing is stored either way.
  *
  * The whole call shares one deadline, `limits.timeoutMs`. Each call gets its own pdf.js worker,
  * which is terminated outright at the deadline: `loadingTask.destroy()` waits for the worker to
@@ -180,7 +173,7 @@ async function readPages(loadingTask, range, limits) {
 
     if (usedChars + text.length > limits.maxOutputChars) {
       if (pages.length === 0) {
-        pages.push({ page: pageNumber, text: cutToLength(text, limits.maxOutputChars), unreadable, cutFrom: text.length });
+        pages.push({ page: pageNumber, text, unreadable });
         cutPage = pageNumber;
       } else {
         stoppedAt = pageNumber;

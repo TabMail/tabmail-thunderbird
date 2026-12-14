@@ -4,6 +4,8 @@
 
 // idTranslator.test.js — Tests for chat/modules/idTranslator.js
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ---------------------------------------------------------------------------
@@ -56,6 +58,7 @@ globalThis.browser = {
 const {
   createIsolatedContext, toNumericId, toRealId,
   processToolCallLLMtoTB, processToolResultTBtoLLM, processLLMResponseLLMtoTB,
+  PRIVACY_HANDLE_OPEN,
   mergeIdMapFromHeadless, restoreIdMap,
   collectTurnRefs, registerTurnRefs, unregisterTurnRefs,
   buildRefCounts, cleanupEvictedIds, remapUniqueId,
@@ -382,6 +385,33 @@ describe('processToolResultTBtoLLM', () => {
   it('returns null/undefined as-is', () => {
     expect(processToolResultTBtoLLM(null)).toBe(null);
     expect(processToolResultTBtoLLM(undefined)).toBe(undefined);
+  });
+
+  // Text a tool cut or excerpted sits behind a recorder handle; no rewrite's value may run into one, or it would
+  // replace the handle and fail the round.
+  describe('privacy recorder handles', () => {
+    const HANDLE = (n) => `${PRIVACY_HANDLE_OPEN}k3x9q2m7w4p8z1v6${n}\uE001`;
+
+    it('uses the privacy filter config\'s opening delimiter', () => {
+      const config = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../agent/modules/privacyFilter/privacy-filter-config.json'), 'utf8'));
+      expect(PRIVACY_HANDLE_OPEN).toBe(config.toolRound.handleOpen);
+    });
+
+    it('leaves an ID line that shares its line with a later handle as written, and translates the next line', () => {
+      const ctx = createIsolatedContext();
+      const text = `subject: Hi unique_id: msg-x ${HANDLE(0)} tail\nunique_id: msg-y\n${HANDLE(1)}`;
+      const out = processToolResultTBtoLLM(text, ctx);
+      expect(out.startsWith(`subject: Hi unique_id: msg-x ${HANDLE(0)} tail\n`)).toBe(true);
+      expect(out).toMatch(new RegExp(`\\nunique_id: \\d+\\n${HANDLE(1)}$`));
+    });
+
+    it.each(['Email', 'Contact', 'Event'])('never runs a [%s](...) value into a handle', (type) => {
+      const ctx = createIsolatedContext();
+      const text = `[${type}](a:b ${HANDLE(0)}) [${type}](c:d)`;
+      const out = processToolResultTBtoLLM(text, ctx);
+      expect(out).toContain(`[${type}](a:b ${HANDLE(0)})`);
+      expect(out).not.toContain('(c:d)');
+    });
   });
 
   describe('string input', () => {

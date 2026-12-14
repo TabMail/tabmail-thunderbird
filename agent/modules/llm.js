@@ -12,6 +12,7 @@ import { SETTINGS, getBackendUrl } from "./config.js";
 import { setThink } from "./thinkBuffer.js";
 import { log, normalizeUnicode } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
+import { PrivacyFilterError } from "./privacyFilter/config.js";
 import { jsonReader, TEXT_READER } from "./privacyFilter/exchange.js";
 import { FLAG_KEY, PRIVACY_REFUSED, privacyRefusal, singleLoop } from "./privacyLoop.js";
 
@@ -527,6 +528,31 @@ const WITHHELD_ERROR = "the error text was withheld";
  * @param {Error} error - The thrown stream error.
  * @returns {{err: string, connection_lost: true, resume_conversation_state: Object|null}}
  */
+/**
+ * One tool round's results as the model reads them. Each call is prepared first (`privacy.preparedCall`): a refused call
+ * is not run and gets its fixed result; the others run through `onToolExecution` with the round's recorder, which every
+ * call gets on its `options` (`privacyRound`). Every output, after the executor's ID translation, is then filtered in
+ * one call (`privacy.round`). Throws a `PrivacyFilterError` when the round's filter fails: nothing of it is sent.
+ *
+ * @param {Array} toolCalls - The round's calls, as the backend sent them.
+ * @param {Object} tokenUsage - Passed on to the executor.
+ * @param {Function} onToolExecution - `(calls, tokenUsage, recorder) => [{call_id, output}]`.
+ * @param {Object} privacy - The chain's `PrivacyToolLoop`.
+ * @returns {Promise<Array>} - `{call_id, output, ...}` per call, in the round's order.
+ */
+async function executedToolRound(toolCalls, tokenUsage, onToolExecution, privacy) {
+  const recorder = privacy.recorder();
+  const prepared = toolCalls.map((call) => ({ id: call?.id, ...privacy.preparedCall(call) }));
+  const runnable = prepared.filter((entry) => entry.call).map((entry) => entry.call);
+  const ran = runnable.length > 0 ? await onToolExecution(runnable, tokenUsage, recorder) : [];
+  // An executor returns no result for a call it skips (a server-side tool), so results are matched to calls by id.
+  const results = prepared.flatMap((entry) => (entry.call
+    ? ran.filter((result) => result.call_id === entry.id)
+    : [{ call_id: entry.id, output: entry.refused }]));
+  const outputs = privacy.round(results.map((result) => result.output || "{}"), recorder);
+  return results.map((result, i) => ({ ...result, output: outputs[i] }));
+}
+
 function buildConnectionLostResult(payload, error) {
   return {
     err: `SSE stream failed: ${error?.message || String(error)}`,
@@ -545,7 +571,8 @@ function buildConnectionLostResult(payload, error) {
  * @param {boolean} [payload.disable_tools] - Optional: disable all tools
  * @param {Object} [payload.conversation_state] - Optional: state from previous turn
  * @param {AbortSignal|null} abortSignal - Optional abort signal
- * @param {Function|null} onToolExecution - Optional callback when tools need execution
+ * @param {Function|null} onToolExecution - Optional callback when tools need execution: `(calls, tokenUsage, recorder)`,
+ *   where `recorder` is the round's privacy recorder, passed to each call as `options.privacyRound`
  * @param {boolean} [_internal_no_retry] - Internal flag to disable retry (for recursive calls)
  * @returns {Promise<Object>} - Final response with assistant, token_usage, etc.
  */
@@ -937,7 +964,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
             } catch (_) {}
 
             // Execute all tools and collect results
-            const toolResults = await onToolExecution(data.tool_calls, data.token_usage);
+            const toolResults = await executedToolRound(data.tool_calls, data.token_usage, onToolExecution, privacy);
 
             log(`[COMPLETIONS] Tool execution completed, ${toolResults.length} results`);
 
@@ -971,6 +998,10 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
               conversation_state: conversationState,
       }, abortSignal, onToolExecution, true, privacy); // Pass true to disable retry for recursive calls
           } catch (e) {
+            if (e instanceof PrivacyFilterError) {
+              log(`[COMPLETIONS] Privacy filter stopped the tool round: ${e.code}`, "debug");
+              return privacyRefusal(e);
+            }
             log(`[COMPLETIONS] Tool execution failed: ${e}`, "error");
             return { err: `Tool execution failed: ${e.message || String(e)}` };
           }
@@ -1071,7 +1102,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
         } catch (_) {}
 
         // Execute all tools and collect results
-        const toolResults = await onToolExecution(data.tool_calls, data.token_usage);
+        const toolResults = await executedToolRound(data.tool_calls, data.token_usage, onToolExecution, privacy);
 
         log(`[COMPLETIONS] Tool execution completed, ${toolResults.length} results`);
 
@@ -1105,6 +1136,10 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
           conversation_state: conversationState,
         }, abortSignal, onToolExecution, true, privacy); // Pass true to disable retry for recursive calls
       } catch (e) {
+        if (e instanceof PrivacyFilterError) {
+          log(`[COMPLETIONS] Privacy filter stopped the tool round: ${e.code}`, "debug");
+          return privacyRefusal(e);
+        }
         log(`[COMPLETIONS] Tool execution failed: ${e}`, "error");
         return { err: `Tool execution failed: ${e.message || String(e)}` };
       }

@@ -231,7 +231,7 @@ export async function runComposeEdit({
     let response = await sendChat(allMessages, {
       disableTools: false,
       ignoreSemaphore,
-      onToolExecution: (calls, usage) => executeToolsHeadless(calls, usage, idContext),
+      onToolExecution: (calls, usage, recorder) => executeToolsHeadless(calls, usage, idContext, recorder),
     });
 
     // Handle error response

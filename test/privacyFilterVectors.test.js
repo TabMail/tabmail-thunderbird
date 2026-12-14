@@ -28,6 +28,7 @@ import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/r
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
 import { PrivacyToolCall } from "../agent/modules/privacyFilter/toolCall.js";
+import { PrivacyToolRound } from "../agent/modules/privacyFilter/toolRound.js";
 
 // Thunderbird's HTML converter (utils.js `stripHtml`) for the HTML vectors, with the add-on modules it loads stubbed.
 vi.mock("../agent/modules/config.js", () => ({
@@ -286,6 +287,28 @@ describe("shared privacy filter vectors", () => {
         expect(result.withheld, vector.name).toEqual(vector.withheld);
         for (const text of result.filtered.texts) {
           for (const value of vector.absent) expect(text.includes(value), `${vector.name}: ${value}`).toBe(false);
+        }
+      }
+    });
+
+    it("toolRounds", () => {
+      expect(vectors.toolRounds.length).toBeGreaterThan(0);
+      const format = config.toolRound;
+      for (const vector of vectors.toolRounds) {
+        const round = new PrivacyToolRound(config, vector.nonce);
+        for (const record of vector.records) {
+          if (typeof record.cut === "string") round.cut(record.cut, record.limit, { keepingEnd: record.keepingEnd, unheldEnd: record.unheldEnd });
+          else round.excerpt(record.excerpt, record.sources, marks, record.withheld);
+        }
+        if (vector.dropFrom !== null) round.dropFrom(vector.dropFrom);
+        // `{hN}` is the round's handle N; `{open}`, `{close}` and `{nonce}` are the bare delimiters and the round's nonce.
+        const delimited = (text) => text.replaceAll("{open}", format.handleOpen).replaceAll("{close}", format.handleClose)
+          .replaceAll("{nonce}", vector.nonce);
+        const outputs = vector.outputs.map((output) => delimited(output.replace(/\{h(\d+)\}/g, (_, index) => round.handle(Number(index)))));
+        if (vector.fails) {
+          expect(() => round.parts(outputs), vector.name).toThrow(expect.objectContaining({ code: "toolRoundHandles" }));
+        } else {
+          expect(round.parts(outputs), vector.name).toEqual(JSON.parse(delimited(JSON.stringify(vector.parts))).map(part));
         }
       }
     });

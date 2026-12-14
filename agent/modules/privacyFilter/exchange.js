@@ -12,6 +12,7 @@ import { PrivacyFilterContext } from "./context.js";
 import { isJSONObject } from "./jsonValues.js";
 import { PrivacyRequestFilter } from "./requestFilter.js";
 import { PrivacyCarried, PrivacyRestore } from "./restore.js";
+import { PrivacyToolCall } from "./toolCall.js";
 
 /** How a caller reads the answer: as text, or by its own decode of the answer text into a JSON object or array (null
  * when it is not one). A JSON answer's decoded strings are each restored, so a value holding `"` or `\` keeps its exact
@@ -25,6 +26,7 @@ export class PrivacyEngine {
     this.config = config;
     this.filter = new PrivacyRequestFilter(config);
     this.restore = new PrivacyRestore(config);
+    this.toolCalls = new PrivacyToolCall(config);
   }
 }
 

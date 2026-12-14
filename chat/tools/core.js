@@ -276,10 +276,15 @@ export async function executeToolByName(name, args = {}, options = {}) {
     // it caused more harm than good (failed FSM calls were treated as
     // "executed" and blocked legitimate retries). Run the tool unconditionally
     // and let the LLM use the returned result to decide what to do next.
+    // A call that throws drops what it recorded in the round's privacy recorder (`options.privacyRound`): the round
+    // judges only calls that returned, and a dropped call's handle can never name a later call's piece.
+    const recorder = options.privacyRound;
+    const registered = recorder?.registrationCount;
     let result;
     try {
       result = await impl.run(args, options);
     } catch (e) {
+      recorder?.dropFrom(registered);
       return { error: String(e || "tool error") };
     }
     return result;
@@ -314,9 +319,12 @@ export function resetToolPaginationSessions() {
  * 
  * @param {Array} toolCalls - Array of {id, function: {name, arguments}} from backend
  * @param {Object} tokenUsage - Token usage info (logged but not displayed)
+ * @param {Object} [idContext] - The run's isolated ID context
+ * @param {Object} [recorder] - The round's privacy recorder (`sendChatCompletions` hands it to `onToolExecution`),
+ *   passed to every call as `options.privacyRound`; a tool that cuts a text throws without one
  * @returns {Promise<Array>} - Array of {call_id, output} results
  */
-export async function executeToolsHeadless(toolCalls, tokenUsage, idContext) {
+export async function executeToolsHeadless(toolCalls, tokenUsage, idContext, recorder = null) {
   log(`[Tools Headless] Executing ${toolCalls.length} tool(s)${idContext ? ' (scoped ctx)' : ''}`);
   
   if (tokenUsage) {
@@ -377,7 +385,7 @@ export async function executeToolsHeadless(toolCalls, tokenUsage, idContext) {
     try {
       // Search sessions belong to this run alone (#171). A batch with no run
       // context shares them with nothing.
-      const result = await executeToolByName(name, processedArgs, { headlessRun: idContext || {} });
+      const result = await executeToolByName(name, processedArgs, { headlessRun: idContext || {}, privacyRound: recorder });
       const elapsed = Date.now() - startTime;
       log(`[Tools Headless] Completed: ${name} (${elapsed}ms)`);
 
