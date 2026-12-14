@@ -110,6 +110,21 @@ describe("debug mode's sign-in project", () => {
   });
 
   it.each([
+    [false, 'https://tabmail.ai'],
+    [true, 'https://tabmail.dev'],
+  ])("with debug mode %s the consent window opens %s's consent page, which writes to that site's project", async (debugMode, site) => {
+    storageData.debugMode = debugMode;
+    storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    // Consent is required once; the next check finds it given.
+    let asks = 0;
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ consent_required: asks++ === 0 }), { status: 200 }));
+    const done = auth.ensureConsentSatisfied();
+    await vi.runAllTimersAsync();
+    expect(await done).toBe(true);
+    expect(browser.windows.create.mock.calls[0][0].url).toBe(`${site}/consent.html?client=thunderbird`);
+  });
+
+  it.each([
     [false, 'https://auth.tabmail.ai', () => SETTINGS.supabaseAnonKey],
     [true, 'https://oyvjfhhkhsbgqwsgtrzd.supabase.co', () => SETTINGS.devSupabaseAnonKey],
   ])('with debug mode %s a refresh goes to %s with its key', async (debugMode, supabaseUrl, key) => {

@@ -452,7 +452,8 @@ export async function ensureConsentSatisfied() {
     if (consentPath !== "/consent.html") {
       log(`[SupabaseAuth] Consent path differs from expected (/consent.html): ${consentPath}`, "warn");
     }
-    const consentUrl = `${SETTINGS.consentPageUrl}?client=thunderbird`;
+    // The consent page writes to the sign-in project, so it is the one debug mode names.
+    const consentUrl = `${(await authProject()).siteUrl}${SETTINGS.consentPath}?client=thunderbird`;
     log(`[SupabaseAuth] Opening consent popup: ${consentUrl}`);
 
     const consentWin = await browser.windows.create({

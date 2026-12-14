@@ -283,7 +283,7 @@ describe('SETTINGS', () => {
   it('has consent config', () => {
     expect(typeof SETTINGS.authConsentTimeoutMs).toBe('number');
     expect(typeof SETTINGS.authConsentPollIntervalMs).toBe('number');
-    expect(typeof SETTINGS.consentPageUrl).toBe('string');
+    expect(SETTINGS.consentPath).toBe('/consent.html');
   });
 });
 

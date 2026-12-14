@@ -76,7 +76,12 @@ updateChatHotkeyDisplay();
 // Server health check state
 let serverHealthy = true;
 
-const CONSENT_URL = `${SETTINGS.consentPageUrl}?client=thunderbird`;
+// The consent page writes to the sign-in project, so it is on the site debug mode names (as supabaseAuth's
+// authProject reads it).
+async function consentUrl() {
+  const { debugMode } = await browser.storage.local.get({ debugMode: false });
+  return `${debugMode === true ? SETTINGS.devSiteUrl : SETTINGS.siteUrl}${SETTINGS.consentPath}?client=thunderbird`;
+}
 
 // Mirror popup warning conditions onto the toolbar action icon so the toolbar
 // shows a red dot whenever the popup would show an issue (even after it closes).
@@ -98,8 +103,9 @@ function showConsentWarning(show) {
       btn.onclick = async (e) => {
         e.preventDefault();
         try {
-          console.log(`[Popup] Opening consent page in default browser: ${CONSENT_URL}`);
-          await browser.windows.openDefaultBrowser(CONSENT_URL);
+          const url = await consentUrl();
+          console.log(`[Popup] Opening consent page in default browser: ${url}`);
+          await browser.windows.openDefaultBrowser(url);
         } catch (err) {
           console.warn(`[Popup] Failed to open consent page in default browser: ${err}`);
         }

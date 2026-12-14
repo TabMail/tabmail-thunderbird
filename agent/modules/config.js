@@ -46,7 +46,7 @@ export const SETTINGS = {
     // After sign-in, TabMail requires an explicit 18+ + Terms/Privacy consent before features are enabled.
     authConsentTimeoutMs: 300000, // 5 minutes max to complete consent before we give up
     authConsentPollIntervalMs: 2000, // How often to re-check consent status
-    consentPageUrl: "https://tabmail.ai/consent.html",
+    consentPath: "/consent.html", // on the sign-in project's site (siteUrl, or devSiteUrl in debug mode)
     // Auth popup window dimensions (fixed, no scrolling)
     authWindow: {
         defaultWidth: 500,
