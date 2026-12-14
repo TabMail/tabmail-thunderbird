@@ -16,6 +16,9 @@
 // the index, the inbox and the calendar that change between runs.
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrivacyToolRound } from '../agent/modules/privacyFilter/toolRound.js';
+import { config } from './helpers/privacyFilter.js';
+import { shownThrough } from './helpers/searchRound.js';
 
 const world = vi.hoisted(() => ({ memory: [], mail: [], inbox: [], events: [] }));
 
@@ -34,7 +37,8 @@ vi.mock('../agent/modules/utils.js', () => ({
 }));
 // The model, as each runner calls it: a test sets what it does.
 const model = vi.hoisted(() => ({ sendChat: null }));
-vi.mock('../agent/modules/llm.js', () => ({
+vi.mock('../agent/modules/llm.js', async () => ({
+  ...(await import('./helpers/taskChainStandIn.js')),
   sendChat: vi.fn((...args) => model.sendChat(...args)),
   processEditResponse: vi.fn(text => ({ body: text })),
   takesStructuredJson: () => false,
@@ -162,8 +166,9 @@ function call(name, args) {
 
 /** One batch of a headless run: the tool's output, as the model reads it. */
 async function runTool(run, name, args) {
-  const [result] = await core.executeToolsHeadless([call(name, args)], null, run);
-  return JSON.parse(result.output);
+  const round = new PrivacyToolRound(config);
+  const [result] = await core.executeToolsHeadless([call(name, args)], null, run, { recorder: round });
+  return shownThrough(round, JSON.parse(result.output));
 }
 
 // Adds one more of what each tool lists, newer than all before it.
@@ -336,4 +341,21 @@ describe('each check-in and each reply is its own run (#171)', () => {
       expect(next.slice(0, 2)).toEqual(['lantern plan', 'interloper plan']);
     });
   }
+});
+
+// The privacy filter's tool round: the reply generator hands its executor the round's privacy scope, and the executor
+// gives it to every call (`options.privacyRound`), so a tool that cuts a text records it there instead of failing closed.
+describe('a reply hands its tools the round recorder', () => {
+  it('a tool run in a reply gets the recorder the send function passed', async () => {
+    const { cacheReply } = await import('../agent/modules/replyGenerator.js');
+    const recorder = { registrationCount: 0, dropFrom: vi.fn() };
+    otherTool.run.mockClear();
+    model.sendChat = async (messages, options) => {
+      await options.onToolExecution([call('web_read', { url: 'https://example.com/page' })], null, recorder);
+      return { assistant: 'Synthetic reply.' };
+    };
+    await cacheReply('synthetic-key', { id: 1, headerMessageId: 'synthetic@example.com' }, {});
+    expect(otherTool.run).toHaveBeenCalledTimes(1);
+    expect(otherTool.run.mock.calls[0][1].privacyRound).toBe(recorder);
+  });
 });

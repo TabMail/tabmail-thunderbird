@@ -328,8 +328,11 @@ describe('attachment_read_pdf — outcomes from the parser', () => {
     try {
       withPdf(buildPdf({ pages: [block('a', 5), 'tail'] }));
       const cut = await read();
-      expect(cut).toContain(`note: page 1 is longer than one call can return; only its first 100 of ${block('a', 5).length} characters are shown`);
+      expect(cut).toContain('note: page 1 is longer than one call can return, so its text is not included; it counts as read');
       expect(cut).toContain('next_start_page: 2');
+      // Withheld whole: no text of the page is written, so no value in it is split or sent.
+      expect(cut).toContain('[page 1]\n(this page is too long to read here)');
+      expect(cut).not.toContain('a'.repeat(30));
 
       withPdf(buildPdf({ pages: [block('a', 2), block('b', 2), 'tail'] }));
       const stopped = await read();

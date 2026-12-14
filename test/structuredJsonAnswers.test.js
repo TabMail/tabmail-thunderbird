@@ -4,8 +4,8 @@
 
 // structuredJsonAnswers.test.js — from protocol 2.0.0 the backend sends the summary, the precache
 // reply and every compose edit as one JSON object instead of labelled text. The add-on reads the
-// format its protocol gets: JSON at 2.0.0 and later, labelled text below. Its protocol is still
-// below 2.0.0, so every case here sets SETTINGS.protocolVersion for the test (and restores it).
+// format its protocol gets: JSON at 2.0.0 and later, labelled text below. Every case here sets
+// SETTINGS.protocolVersion for the test (and restores it), so both forms are read whatever it ships at.
 //
 // The JSON answers below are the strings the backend's post-processor writes (JSON.stringify of
 // the summary, precache reply and compose edit objects).

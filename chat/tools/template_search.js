@@ -89,10 +89,15 @@ export async function run(args = {}, options = {}) {
       }
 
       if (token && baseUrl) {
+        // The marketplace gets the model's own words for the arguments it forwards (`options.forwardedArguments`, set
+        // when the privacy filter restored them for the device's uses above); a placeholder there matches nothing.
+        const forwarded = options.forwardedArguments || {};
+        const sent = (key, value) => (typeof forwarded[key] === "string" ? forwarded[key].trim() : value);
         const params = new URLSearchParams();
-        if (query) params.set("search", query);
-        if (category) params.set("category", category);
-        if (sort) params.set("sort", sort);
+        const [sentQuery, sentCategory, sentSort] = [sent("query", query), sent("category", category), sent("sort", sort)];
+        if (sentQuery) params.set("search", sentQuery);
+        if (sentCategory) params.set("category", sentCategory);
+        if (sentSort) params.set("sort", sentSort);
         params.set("limit", "10");
 
         const url = `${baseUrl}/list?${params.toString()}`;

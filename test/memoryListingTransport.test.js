@@ -24,6 +24,25 @@ function rowsOf(count, agentChars) {
   }));
 }
 
+// The helper's `readSources` for memory turns: each turn's whole content, or `tooLong` past `maxUnits` UTF-16 units,
+// as many as fit its reply budget (768 KiB), then `next`. A reply over the cap is refused as Thunderbird refuses it.
+const READ_SOURCES_REPLY_MAX_BYTES = 768 * 1024;
+function readSources(rows, msg) {
+  const byId = new Map(rows.map((r) => [r.memId, r]));
+  const results = [];
+  let bytes = 0;
+  for (const memId of msg.memIds) {
+    const row = byId.get(memId);
+    const result = !row ? { memId, missing: true } : row.content.length > msg.maxUnits ? { memId, tooLong: true } : { memId, content: row.content };
+    const size = Buffer.byteLength(JSON.stringify(result), 'utf8') + 1;
+    if (results.length > 0 && bytes + size > READ_SOURCES_REPLY_MAX_BYTES) break;
+    results.push(result);
+    bytes += size;
+  }
+  const reply = { ok: true, results, next: results.length < msg.memIds.length ? results.length : null };
+  return Buffer.byteLength(JSON.stringify({ result: reply }), 'utf8') > NATIVE_MESSAGE_CAP_BYTES ? { error: 'Native helper disconnected' } : reply;
+}
+
 // Every row matches a query, with a snippet as long as the row. A helper from
 // before previews (`whole`) ignores previewChars and answers whole rows.
 function fakeHelper(rows, { whole = false } = {}) {
@@ -31,6 +50,7 @@ function fakeHelper(rows, { whole = false } = {}) {
     storage: PAGE_STORAGE,
     runtime: {
       sendMessage: vi.fn(async (msg) => {
+        if (msg?.cmd === 'readSources') return readSources(rows, msg);
         if (msg?.cmd !== 'memorySearch') return undefined;
         const query = String(msg.q).trim() !== '';
         const to = msg.ignoreDate || msg.to === '' ? Infinity : msg.to;
@@ -48,8 +68,17 @@ function fakeHelper(rows, { whole = false } = {}) {
 
 async function setUp(rows, helper) {
   fakeHelper(rows, helper);
-  const memorySearch = await import('../chat/tools/memory_search.js');
-  memorySearch.resetPaginationSessions();
+  const tool = await import('../chat/tools/memory_search.js');
+  tool.resetPaginationSessions();
+  const { runOnRound } = await import('./helpers/searchRound.js');
+  // Run as the chat loops run it, on a tool round's recorder; `round` keeps the last run's recorder.
+  const memorySearch = {
+    async run(args) {
+      const ran = await runOnRound(tool.run, args);
+      memorySearch.round = ran.round;
+      return ran.result;
+    },
+  };
   const { CHAT_SETTINGS } = await import('../chat/modules/chatConfig.js');
   return { memorySearch, pageSize: CHAT_SETTINGS.searchPageSizeDefault, CHAT_SETTINGS };
 }

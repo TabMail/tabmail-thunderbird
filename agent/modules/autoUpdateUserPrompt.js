@@ -6,7 +6,7 @@ import { readActionConfig, resolveActionConfig } from "./actionCompactConfig.js"
 import { SETTINGS } from "./config.js";
 import { origKey as actionOrigKey, userPromptKey as actionUserPromptKey } from "./actionCache.js";
 import * as idb from "./idbStorage.js";
-import { processJSONResponse, sendChat } from "./llm.js";
+import { FENCED_JSON_READER, processJSONResponse, sendChat } from "./llm.js";
 import { applyActionPatch } from "./patchApplier.js";
 import { readBeforeAI, writeAfterRead } from "./promptStore.js";
 import {
@@ -143,7 +143,8 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
         };
 
         const messages = [systemMsg];
-        const resp = await sendChat(messages);
+        // The patch is read with processJSONResponse: its strings are restored after that parse (the fenced reader).
+        const resp = await sendChat(messages, { privacyReader: FENCED_JSON_READER });
         if (!resp?.assistant) {
             log(`[TMDBG AutoPrompt] LLM returned empty patch for ${uniqueKey}`, "warn");
             return;
@@ -246,7 +247,7 @@ async function _compactActionRulesNowImpl() {
         action_compact_only: true,
     };
 
-    const resp = await sendChat([systemMsg]);
+    const resp = await sendChat([systemMsg], { privacyReader: FENCED_JSON_READER });
     if (!resp?.assistant) {
         log("[TMDBG AutoPrompt] compactActionRulesNow: LLM returned empty response.", "warn");
         return { ok: false, error: "LLM returned empty response" };

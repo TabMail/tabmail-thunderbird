@@ -25,7 +25,7 @@ vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async (body
 }) }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: vi.fn(async () => '') }));
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async s => s }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(async () => { throw new Error('forbidden live or unexpected LLM call'); }) }));
+vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => { throw new Error('forbidden live or unexpected LLM call'); }) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn(async () => { throw new Error('forbidden tools'); }) }));
 
 let data, listeners, alarms, get;

@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readEditAnswer, sendChat } from "../../agent/modules/llm.js";
+import { readEditAnswer, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "../../agent/modules/llm.js";
+import { PrivacyLoopScope } from "../../agent/modules/privacyLoop.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
 import { extractBodyFromParts, safeGetFull, saveChatLog, splitConvertedTextForQuote } from "../../agent/modules/utils.js";
 import { getSenderName } from "../../chat/modules/helpers.js";
@@ -173,8 +174,17 @@ export async function runComposeEdit({
   ignoreSemaphore = false,
   chatHistory = [],
   identityId = "",
+  privacyRound = null,
 } = {}) {
   const startTime = performance.now();
+  // Each request is a chain of its own on the edit's one scope, made at its first request: the round of the chat tool
+  // that started it (a value keeps its placeholder), or a job's fresh context. The answer is read as `readEditAnswer`
+  // reads it.
+  let scope = null;
+  const privacy = {
+    privacyScope: (engine) => (scope ??= PrivacyLoopScope.nested(privacyRound, engine)),
+    privacyReader: takesStructuredJson() ? STRUCTURED_JSON_READER : null,
+  };
   try {
     // Get user composition prompt
     const userCompPrompt = await getUserCompositionPrompt();
@@ -231,7 +241,8 @@ export async function runComposeEdit({
     let response = await sendChat(allMessages, {
       disableTools: false,
       ignoreSemaphore,
-      onToolExecution: (calls, usage) => executeToolsHeadless(calls, usage, idContext),
+      onToolExecution: (calls, usage, round) => executeToolsHeadless(calls, usage, idContext, round),
+      ...privacy,
     });
 
     // Handle error response
@@ -250,7 +261,8 @@ export async function runComposeEdit({
       // conversation history or repeating tool side effects.
       // Worded for either answer format: the prompt itself says how to label or structure the body.
       const retryMessage = {...systemMsg, user_request: `${request}\n\nReturn the complete edited draft. The body must not be empty.`};
-      response = await sendChat([retryMessage], {disableTools: true, ignoreSemaphore});
+      // A new chain on the same scope, since its request differs.
+      response = await sendChat([retryMessage], {disableTools: true, ignoreSemaphore, ...privacy});
       assistantResp = response?.assistant || "";
       wasThrottled ||= response?.wasThrottled || false;
       parsed = readEditAnswer(assistantResp);

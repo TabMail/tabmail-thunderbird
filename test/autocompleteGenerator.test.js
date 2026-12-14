@@ -22,3 +22,12 @@ it.each([true,false])('ignores obsolete accepted reference in mode %s',async isL
  // Neither wire requests nor persisted history may carry the retired reference.
  expect(messages[0]).not.toHaveProperty('previous_accepted_sentence');
 });
+
+it('drops a correction the privacy filter stopped, quietly, like any unusable correction', async () => {
+ const { PRIVACY_REFUSED } = await import('../agent/modules/privacyLoop.js');
+ const { log } = await import('../agent/modules/utils.js');
+ sendChat.mockResolvedValueOnce({ err: 'The privacy filter stopped this request (correctionChanged).', [PRIVACY_REFUSED]: true });
+ expect(await generateCorrection({ userMessage: 'We test the pasdrogram.', cursorPosition: 20, isLocal: true, sessionId: 123 })).toBeNull();
+ expect(set).not.toHaveBeenCalled();
+ expect(log.mock.calls.filter(([, level]) => level === 'error')).toEqual([]);
+});

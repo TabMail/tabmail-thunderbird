@@ -6,10 +6,12 @@
 // TB 145, MV3
 
 import { formatGregorianDate } from "../../agent/modules/gregorianDate.js";
+import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { ftsRequest } from "../../fts/ftsRequest.js";
 import { createToolSessions } from "../modules/toolSessions.js";
+import { pageSources, recordedExcerpt } from "../modules/searchExcerpts.js";
 
 // Per-argument search sessions: the chat window's turn, or one headless run (mirrors email_search)
 const sessions = createToolSessions();
@@ -104,7 +106,7 @@ async function requestMemory({ q, from, to, limit }) {
     // message it sends would never reach its own FTS handler. There a failed
     // search answers { error }, as the handler answers a page, instead of
     // throwing into the not-ready retry below.
-    const fields = { q, from: from ?? "", to: to ?? "", limit, ignoreDate, previewChars: previewChars() };
+    const fields = { q, from: from ?? "", to: to ?? "", limit, ignoreDate, previewChars: previewChars(), marks: true };
     const search = async ({ memorySearch }) => {
       try {
         return await memorySearch.search(fields.q, fields);
@@ -186,6 +188,10 @@ async function fetchListingRows(session) {
 }
 
 export async function run(args = {}, options = {}) {
+  // Its excerpts reach the model only through the round's privacy recorder: without one the call fails closed, before
+  // any search, as every tool that sends a cut of a text does.
+  const round = options.privacyRound?.recorder;
+  if (!round) throw new PrivacyFilterError("noRecorder");
   try {
     const searchSessions = sessions.of(options.headlessRun);
     const norm = normalizeArgs(args);
@@ -270,6 +276,9 @@ export async function run(args = {}, options = {}) {
         totalItems: 0,
       };
     } else {
+      // Each shown text (a match's snippet, or the helper's cut of the turn) goes through the round's privacy recorder
+      // with the turn it came from, recorded afresh on every call.
+      const turnSources = await pageSources("memory", slice.map((item) => item.memId), round.config.toolSources.excerptSourceMaximumUnits);
       // Format results for LLM consumption
       // Each result shows: timestamp (key for memory_read), date, and snippet
       const formatted = slice
@@ -285,8 +294,9 @@ export async function run(args = {}, options = {}) {
                 minute: "2-digit",
               })
             : "";
-          // Use snippet if available (highlighted matches), otherwise truncate content
-          const text = item.snippet || (item.content || "").slice(0, previewChars());
+          // The snippet of a match, otherwise the helper's cut of the turn (already cut to previewChars, ending with its
+          // ellipsis when cut).
+          const text = recordedExcerpt(round, item.snippet || item.content || "", turnSources.get(item.memId));
           // Return timestamp as the key for memory_read
           return `${globalIdx}. [timestamp: ${timestamp}] ${date}\n${text}`;
         })

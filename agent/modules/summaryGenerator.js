@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import * as idb from "./idbStorage.js";
-import { processSummaryJson, processSummaryResponse, sendChat, takesStructuredJson } from "./llm.js";
+import { processSummaryJson, processSummaryResponse, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
+import { PRIVACY_REFUSED, privacyRefusedJobs } from "./privacyLoop.js";
 // We'll build placeholder messages directly
 import { formatTimestampForAgent, getUserName } from "../../chat/modules/helpers.js";
 import { SETTINGS } from "./config.js";
@@ -365,14 +366,25 @@ export async function generateSummary(messageHeader, highPriority = false) {
     ...(recipientStatus ? { recipient_status: recipientStatus } : {}),
   };
 
-  const resp = await sendChat([systemMsg], { ignoreSemaphore: highPriority, disableTools: false });
+  // A summary a privacy stop ended is not asked for again in this process.
+  if (privacyRefusedJobs.has("summary", uniqueKey)) {
+    log(`${PFX}Summary for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
+    return null;
+  }
+  const structured = takesStructuredJson();
+  const resp = await sendChat([systemMsg], {
+    ignoreSemaphore: highPriority,
+    disableTools: false,
+    ...(structured && { privacyReader: STRUCTURED_JSON_READER }),
+  });
+  if (resp?.[PRIVACY_REFUSED]) privacyRefusedJobs.add("summary", uniqueKey);
   if (!resp?.assistant) {
     log(`${PFX}LLM returned empty summary for ${uniqueKey}`, "error");
     return null;
   }
 
   // From protocol 2.0.0 the backend sends the summary as JSON; below it, the labelled text.
-  const result = takesStructuredJson() ? processSummaryJson(resp.assistant) : processSummaryResponse(resp.assistant);
+  const result = structured ? processSummaryJson(resp.assistant) : processSummaryResponse(resp.assistant);
   if (!result) {
     // Not the summary object: cache nothing, so the summary is asked for again later.
     log(`${PFX}LLM summary for ${uniqueKey} is not a readable summary`, "error");

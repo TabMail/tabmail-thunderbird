@@ -123,6 +123,7 @@ const mockProcessJSONResponse = vi.fn();
 vi.mock('../agent/modules/llm.js', () => ({
   sendChat: (...args) => mockSendChat(...args),
   processJSONResponse: (...args) => mockProcessJSONResponse(...args),
+  FENCED_JSON_READER: {},
 }));
 
 vi.mock('../agent/modules/deviceSync.js', () => ({
@@ -744,4 +745,42 @@ it('completed cached reads retire their work without preventing fresh writes',as
   expect(idbStore['action:test-unique-key']).toBe('delete');
   expect(browser.tmHdr.setAction).toHaveBeenCalledWith(1,'delete');
  } finally {spy.mockRestore();for(const token of tokens)owner.finishAutomaticWork(token);}
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Privacy stops: a vote the privacy filter stopped costs one send per process
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('getAction privacy stops', () => {
+  it('sends a vote a privacy stop ended once per process, and a plain failure again', async () => {
+    const { _resetPrivacyRefusedJobs, PRIVACY_REFUSED } = await import('../agent/modules/privacyLoop.js');
+    _resetPrivacyRefusedJobs();
+    mockSendChat.mockResolvedValue({ err: 'stopped', [PRIVACY_REFUSED]: true });
+    expect(await getAction(makeHeader())).toBeNull();
+    const once = mockSendChat.mock.calls.length;
+    expect(once).toBeGreaterThan(0);
+    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything() });
+    expect(await getAction(makeHeader())).toBeNull();
+    expect(await getAction(makeHeader())).toBeNull();
+    expect(mockSendChat.mock.calls.length).toBe(once);
+
+    _resetPrivacyRefusedJobs();
+    mockSendChat.mockClear();
+    mockSendChat.mockResolvedValue(null);
+    await getAction(makeHeader());
+    await getAction(makeHeader());
+    expect(mockSendChat.mock.calls.length).toBe(2 * once);
+  });
+
+  it('also remembers a stop when the votes that answered named no supported action', async () => {
+    const { _resetPrivacyRefusedJobs, PRIVACY_REFUSED } = await import('../agent/modules/privacyLoop.js');
+    _resetPrivacyRefusedJobs();
+    mockProcessJSONResponse.mockReturnValue({ action: 'forward' });
+    mockSendChat.mockResolvedValueOnce({ err: 'stopped', [PRIVACY_REFUSED]: true });
+    mockSendChat.mockResolvedValue({ assistant: '{"action": "forward"}' });
+    expect(await getAction(makeHeader())).toBeNull();
+    const once = mockSendChat.mock.calls.length;
+    expect(await getAction(makeHeader())).toBeNull();
+    expect(mockSendChat.mock.calls.length).toBe(once);
+  });
 });

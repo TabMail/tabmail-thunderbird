@@ -432,6 +432,17 @@ function processStringLLMtoTB(str, overrideCtx) {
   return processed;
 }
 
+// The opening delimiter of a privacy recorder's handle (the privacy filter config's `toolRound.handleOpen`; a test
+// pins the two equal). No rewrite's value crosses it: text a tool cut or excerpted sits behind a handle, and a value
+// that ran into one would replace the handle and fail the round. So an ID line that shares its line with a later
+// handle is left as written.
+export const PRIVACY_HANDLE_OPEN = "\uE000";
+const ID_LINE = new RegExp(`(unique_id|contact_id|event_id|calendar_id|addressbook_id|template_id):\\s+([^\\n${PRIVACY_HANDLE_OPEN}]+?)(?=\\n|$)`, "g");
+const markdownLink = (types) => new RegExp(`\\[(${types})\\]\\(([^\\)${PRIVACY_HANDLE_OPEN}]+?)\\)`, "g");
+const EMAIL_LINK = markdownLink("Email|email");
+const CONTACT_LINK = markdownLink("Contact|contact");
+const EVENT_LINK = markdownLink("Event|event");
+
 // Process string content to convert Thunderbird real IDs to LLM numeric IDs
 function processStringTBtoLLM(str, overrideCtx) {
   if (typeof str !== 'string') return str;
@@ -449,7 +460,7 @@ function processStringTBtoLLM(str, overrideCtx) {
   // Parse until newline since IDs are now single-line
   // Handle folder paths with spaces by matching until newline or end of string
   // Use greedy match to capture full folder paths with spaces
-  processed = processed.replace(/(unique_id|contact_id|event_id|calendar_id|addressbook_id|template_id):\s+([^\n]+?)(?=\n|$)/g, (match, fieldName, realId) => {
+  processed = processed.replace(ID_LINE, (match, fieldName, realId) => {
     log(`[TMDBG IDTranslator] Found pattern: ${match} -> fieldName: ${fieldName}, realId: ${realId}`);
     const numericId = toNumericId(realId, overrideCtx);
     const result = numericId ? `${fieldName}: ${numericId}` : match;
@@ -458,14 +469,14 @@ function processStringTBtoLLM(str, overrideCtx) {
   });
 
   // Replace markdown links
-  processed = processed.replace(/\[(Email|email)\]\(([^\)]+?)\)/g, (match, type, realId) => {
+  processed = processed.replace(EMAIL_LINK, (match, type, realId) => {
     const numericId = toNumericId(realId, overrideCtx);
     return numericId ? `[${type}](${numericId})` : match;
   });
 
   // Handle contact markdown links with compound IDs
   // [Contact](addressbookRealId:contactRealId) -> [Contact](numericAB:numericContact)
-  processed = processed.replace(/\[(Contact|contact)\]\(([^\)]+?)\)/g, (match, type, contactId) => {
+  processed = processed.replace(CONTACT_LINK, (match, type, contactId) => {
     if (contactId.includes(':')) {
       const [addressbookId, contactIdPart] = contactId.split(':');
       const numericAddressbookId = toNumericId(addressbookId, overrideCtx);
@@ -480,7 +491,7 @@ function processStringTBtoLLM(str, overrideCtx) {
 
   // Handle calendar event markdown links with compound IDs
   // [Event](calendarRealId:eventRealId) -> [Event](numericCal:numericEvent)
-  processed = processed.replace(/\[(Event|event)\]\(([^\)]+?)\)/g, (match, type, eventId) => {
+  processed = processed.replace(EVENT_LINK, (match, type, eventId) => {
     if (eventId.includes(':')) {
       const [calendarId, eventIdPart] = eventId.split(':');
       const numericCalendarId = toNumericId(calendarId, overrideCtx);

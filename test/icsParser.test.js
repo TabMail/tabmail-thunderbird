@@ -28,7 +28,7 @@ vi.mock('../chat/modules/helpers.js', async (importOriginal) => ({
   }),
 }));
 
-const { parseIcsToEvents, formatEventsForDisplay, formatIcsAttachmentsAsString, extractIcsFromParts } =
+const { parseIcsToEvents, formatEventsForDisplay, formatIcsAttachmentsAsString, extractIcsFromParts, ICS_PARSER_SETTINGS } =
   await import('../chat/modules/icsParser.js');
 
 // ---------------------------------------------------------------------------
@@ -344,6 +344,21 @@ describe('TB-105: Detect join URLs from LOCATION or DESCRIPTION', () => {
     const events = parseIcsToEvents(ics);
     // findJoinUrl falls back to the first generic URL
     expect(events[0].join_url).toBe('https://custom-meet.example.com/room/123');
+  });
+
+  // The scan for a join link stops at its bound; a link running past it is not given as a fragment of itself (a fragment
+  // of a private link the privacy filter could not recognise).
+  it('never gives a link the scan bound cut as the join link', () => {
+    const link = 'https://zoom.us/j/123456789?pwd=abc123';
+    const max = ICS_PARSER_SETTINGS.joinUrlMaxScanChars;
+    const joinOf = (description) => parseIcsToEvents(wrapIcs(simpleVevent([
+      'UID:bound-106@example.com', 'SUMMARY:Long notes', 'DTSTART:20260315T140000Z', 'DTEND:20260315T150000Z',
+      `DESCRIPTION:${description}`,
+    ])))[0].join_url;
+    const pad = (n) => 'x'.repeat(n - 1) + ' ';
+    expect(joinOf(pad(max - 10) + link + ' tail')).toBe('');
+    expect(joinOf(pad(max - link.length - 1) + link + ' tail')).toBe(link);
+    expect(joinOf(pad(max - link.length) + link)).toBe(link);
   });
 });
 
@@ -1132,7 +1147,7 @@ describe('Additional branch coverage', () => {
     expect(events[0].language).toBe('de');
   });
 
-  it('notes_brief truncation adds warning when exceeding limit', () => {
+  it('long notes are kept whole, with no truncation warning', () => {
     const longDesc = 'A'.repeat(500);
     const ics = wrapIcs(simpleVevent([
       'UID:longdesc@example.com',
@@ -1143,8 +1158,8 @@ describe('Additional branch coverage', () => {
     ]));
 
     const events = parseIcsToEvents(ics);
-    expect(events[0].notes_brief.length).toBeLessThanOrEqual(400);
-    expect(events[0].parse_warnings.some(w => w.includes('truncated'))).toBe(true);
+    expect(events[0].notes_brief).toBe(longDesc);
+    expect(events[0].parse_warnings.some(w => w.includes('truncated'))).toBe(false);
   });
 
   it('DTEND with unmappable TZID warns about resolution when DTSTART also has unmappable TZID', () => {

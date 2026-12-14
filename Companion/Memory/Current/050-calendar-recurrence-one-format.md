@@ -533,7 +533,7 @@ same design (tabmail-ios #421).
   the calendar edit text and agent prompt that describe them (an occurrence named by its start as
   `calendar_event_read` shows it, an edit of every occurrence named at its first one, a new start resetting the
   series, an end alone changing only the length) from protocol 1.11.4; below it the model is told an occurrence
-  named on "all" is ignored. `SETTINGS.protocolVersion` is 1.11.4; TB-212 keeps it at 1.11.4 or later.
+  named on "all" is ignored. TB-212 keeps `SETTINGS.protocolVersion` at 1.11.4 or later.
 
 ## Deleting by scope (#373)
 

@@ -81,6 +81,15 @@ vi.mock('../fts/nativeEngine.js', () => ({
     supportsFolderMembership: vi.fn(() => true),
     getConnectionGeneration: vi.fn(() => 1),
     addConnectionListener: vi.fn(() => () => {}),
+    // The helper's sources read for memory turns: each turn's whole content.
+    readSources: vi.fn(async ({ memIds }) => {
+      failIfDown();
+      const results = memIds.map(memId => {
+        const row = helper.rows.find(r => r.memId === memId);
+        return row ? { memId, content: row.content } : { memId, missing: true };
+      });
+      return { ok: true, results, next: null };
+    }),
   },
   nativeMemorySearch: {
     search: vi.fn(async (q, options) => { failIfDown(); return searchRows(q, options); }),
@@ -136,6 +145,8 @@ const CONTEXTS = {
 
 const HOUR_MS = 60 * 60 * 1000;
 let memorySearch;
+// memory_search as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+let runMemorySearch;
 let memoryRead;
 let entry;
 
@@ -144,6 +155,8 @@ beforeAll(async () => {
   await engine.initFtsEngine();
   expect(handler).toBeTypeOf('function');
   memorySearch = await import('../chat/tools/memory_search.js');
+  const { runOnRound } = await import('./helpers/searchRound.js');
+  runMemorySearch = async (args, options) => (await runOnRound(memorySearch.run, args, options)).result;
   memoryRead = await import('../chat/tools/memory_read.js');
 });
 
@@ -166,7 +179,8 @@ function expectOnlyOwnRequests(name) {
   const sent = browser.runtime.sendMessage.mock.calls.map(c => c[0]);
   if (name === 'a page') {
     expect(sent.length).toBeGreaterThan(0);
-    for (const msg of sent) expect(msg).toMatchObject({ type: 'fts', cmd: 'memorySearch' });
+    // The search, and the read of the page's turns its excerpts are filtered against.
+    for (const msg of sent) expect(msg).toMatchObject({ type: 'fts', cmd: expect.stringMatching(/^(memorySearch|readSources)$/) });
   } else {
     expect(sent).toEqual([]);
   }
@@ -174,9 +188,22 @@ function expectOnlyOwnRequests(name) {
 
 describe('memory tools answer in every context (#155)', () => {
   for (const [name, enter] of Object.entries(CONTEXTS)) {
+    // The search asks for marks, and the excerpt is recorded with the whole turn the helper reads for it.
+    it(`memory_search records its excerpt with the turn it came from, from ${name}`, async () => {
+      enter();
+      const { nativeFtsSearch, nativeMemorySearch } = await import('../fts/nativeEngine.js');
+      nativeMemorySearch.search.mockClear();
+      nativeFtsSearch.readSources.mockClear();
+      const { runOnRound } = await import('./helpers/searchRound.js');
+      const { round } = await runOnRound(memorySearch.run, { query: 'lighthouse' });
+      expect(nativeMemorySearch.search.mock.calls[0][1]).toMatchObject({ marks: true });
+      expect(nativeFtsSearch.readSources.mock.calls.map(c => c[0])).toEqual([{ memIds: [entry.memId], maxUnits: round.config.toolSources.excerptSourceMaximumUnits }]);
+      expect([...round.pieces.values()].map(p => p.sources)).toEqual([[entry.content]]);
+    });
+
     it(`memory_search finds the conversation from ${name}`, async () => {
       enter();
-      const result = await memorySearch.run({ query: 'lighthouse' });
+      const result = await runMemorySearch({ query: 'lighthouse' });
       expect(result.error).toBeUndefined();
       expect(result.results).toContain(`[timestamp: ${entry.dateMs}]`);
       expect(result.results).toContain('lighthouse trip');
@@ -185,7 +212,7 @@ describe('memory tools answer in every context (#155)', () => {
 
     it(`memory_search lists recent conversations from ${name}`, async () => {
       enter();
-      const result = await memorySearch.run({ query: '' });
+      const result = await runMemorySearch({ query: '' });
       expect(result.error).toBeUndefined();
       expect(result.results).toContain(`[timestamp: ${entry.dateMs}]`);
       expectOnlyOwnRequests(name);
@@ -202,7 +229,7 @@ describe('memory tools answer in every context (#155)', () => {
     it(`both tools report a helper failure from ${name} as a page does`, async () => {
       enter();
       helper.down = true;
-      await expect(memorySearch.run({ query: 'lighthouse' })).resolves.toEqual({
+      await expect(runMemorySearch({ query: 'lighthouse' })).resolves.toEqual({
         error: 'memory search failed: Native FTS helper not connected',
       });
       await expect(memoryRead.run({ timestamp: entry.dateMs })).resolves.toEqual({
@@ -241,8 +268,8 @@ describe('the helper is asked the same from every context (#155)', () => {
     return JSON.stringify({ search: nativeMemorySearch.search.mock.calls, read: nativeMemorySearch.read.mock.calls });
   }
   const CALLS = {
-    'a dated search': () => memorySearch.run({ query: 'lighthouse', from_date: day(entry.dateMs), to_date: day(entry.dateMs) }),
-    'a listing': () => memorySearch.run({ query: '' }),
+    'a dated search': () => runMemorySearch({ query: 'lighthouse', from_date: day(entry.dateMs), to_date: day(entry.dateMs) }),
+    'a listing': () => runMemorySearch({ query: '' }),
     'a whole read': () => memoryRead.run({ timestamp: entry.dateMs }),
   };
   for (const [what, act] of Object.entries(CALLS)) {

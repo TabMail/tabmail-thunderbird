@@ -161,8 +161,11 @@ beforeEach(async () => {
   helper.mail = [{ uniqueId: 'account1:/INBOX:trip@example.com', subject: 'Harbour trip plan', author: 'sender@example.com', dateMs: Date.now(), hasAttachments: false }];
   helper.memory = [{ memId: 'turn:a', dateMs: Date.now(), content: '[USER]: the harbour trip', snippet: 'harbour trip' }];
   engine = await import('../fts/engine.js');
-  emailSearch = await import('../chat/tools/email_search.js');
-  memorySearch = await import('../chat/tools/memory_search.js');
+  const { runOnRound } = await import('./helpers/searchRound.js');
+  // The tool as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+  const onRound = (tool) => ({ ...tool, run: async (args, options) => (await runOnRound(tool.run, args, options)).result });
+  emailSearch = onRound(await import('../chat/tools/email_search.js'));
+  memorySearch = onRound(await import('../chat/tools/memory_search.js'));
 });
 
 async function startWithHelperMissing() {

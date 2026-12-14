@@ -178,6 +178,18 @@ export class PrivacyRequestFilter {
         }
       }
 
+      // A placeholder-shaped literal no span took travels as a placeholder of its own, whose original is the literal as
+      // written, so no source text reaches the model as a token. One inside a detected original or a hidden link stays in
+      // that original. Not a value: never searched again (no spread).
+      for (const range of prepared.placeholders[position]) {
+        const span = view.sentRange(range.start, range.end);
+        if (span.end <= span.start || anyMarked(taken, span)) continue;
+        mark(taken, span);
+        replacements.push({ span, placeholder: placeholder(makeDetection({
+          kind: this.config.literalKind, span, evidence: span, original: units.slice(span.start, span.end),
+        })) });
+      }
+
       // Spans that overlap (a known value running into a detection or a hidden link) are hidden as one: their union
       // takes the placeholder of a span that covers it, or else one of its own, of the widest span's kind, so no part of
       // either value is left bare beside the other's placeholder. Ties keep the order found (the sort is stable), so on
