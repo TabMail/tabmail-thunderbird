@@ -926,6 +926,35 @@ describe("a chain's scope", () => {
     expect(loopOn(PrivacyLoopScope.nested(round, engine)).roundScope(null).sent).toEqual([EARLIER]);
   });
 
+  // An excerpt a nested request's tool round reads, whose source cues a value the outer chain sent bare: the value stays
+  // in the shared context, so the outer chain's next check fails; with no outer texts on the scope (the control) the
+  // value is not kept and the check passes.
+  it("keeps a value a nested round's excerpt source cues when an enclosing chain sent it bare", () => {
+    const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
+    const checked = (scopeOf) => {
+      const outer = loopOn(PrivacyLoopScope.job(engine));
+      outer.prepare({ messages: [user(EARLIER)] });
+      const nested = loopOn(scopeOf(outer.roundScope(new PrivacyToolRound(config))));
+      nested.prepare({ messages: [user("Draft a reply.")] });
+      const recorder = nested.recorder();
+      const handle = recorder.excerpt("\u2026It \u0001expires\u0002 soon.", [`${LEARNS} It expires soon.`], marks, "(none)");
+      expect(nested.round([handle], recorder)[0]).not.toContain("771234");
+      return () => outer.check();
+    };
+    expect(checked((round) => PrivacyLoopScope.nested(round, engine))).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+    expect(checked((round) => ({ ...PrivacyLoopScope.nested(round, engine), outer: [] }))).not.toThrow();
+  });
+
+  it("keeps a session's context when its first round stops for anything but the bound", () => {
+    // A config whose tags can never hold enough digits: the first value found exhausts the draws.
+    const undrawable = new PrivacyEngine({ ...config, tag: { ...config.tag, minimumDigits: config.tag.length + 1 } });
+    const session = new PrivacySessionContext(undrawable);
+    const context = session.context;
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    expect(() => loop.prepare({ messages: [user(CODE_TEXT)] })).toThrow(expect.objectContaining({ code: "tagDrawExhausted" }));
+    expect(session.context).toBe(context);
+  });
+
   it("continues a started chain: held messages resent as sent, a handed-back record as it is, any other filtered as new", () => {
     const loop = loopOn(PrivacyLoopScope.job(engine));
     const roundOne = [{ role: "system", content: "system_prompt_agent" }, user(CODE_TEXT)];
@@ -949,7 +978,7 @@ describe("a chain's scope", () => {
     }
   });
 
-  it("stops a started chain whose appended text holds a value an earlier text sent bare", () => {
+  it("stops a started chain whose held text sent bare a value another request on its session found since", () => {
     const session = new PrivacySessionContext(engine);
     const loop = loopOn(PrivacyLoopScope.session(session));
     loop.prepare({ messages: [user(EARLIER)] });
@@ -983,6 +1012,20 @@ describe("a chain's scope", () => {
       expect(refused).toMatchObject({ [PRIVACY_REFUSED]: true, err: expect.stringContaining("readerConflict") });
     }
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // A chain's answer is checked after sendChat's own normalize too: a tag the request did not carry that only the
+  // normalizer makes is refused, while a carried one is restored (the control).
+  it("refuses on a chain a tag the request did not carry that only sendChat's normalize makes", async () => {
+    const { sendChatLoop } = llm;
+    for (const [answer, expected] of [
+      [() => "See \u3010CODE_zz9zz\u3011.", { [PRIVACY_REFUSED]: true }],
+      [(fetchMock) => `See ${sentCode(fetchMock)}.`, { assistant: "See 482193." }],
+    ]) {
+      const fetchMock = stubFetch(async () => json(200, { assistant: answer(fetchMock) }));
+      const loop = sendChatLoop(PrivacyLoopScope.job(engine), TEXT_READER);
+      expect(await sendChat([user(CODE_TEXT)], { privacyLoop: loop, ignoreSemaphore: true })).toMatchObject(expected);
+    }
   });
 
   // A JSON answer on a chain is restored after the caller's parse, so a value holding a quote and a backslash stays
