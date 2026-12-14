@@ -846,3 +846,161 @@ describe("a tool round", () => {
   });
 });
 
+
+// A chain's scope: where its context comes from (a single request's, a job's, a chat session's, or the round of the
+// chain whose tool started it), whether every request is flagged, and how a started chain continues.
+const { PrivacyEngine } = await import("../agent/modules/privacyFilter/exchange.js");
+const { PrivacyToolRound } = await import("../agent/modules/privacyFilter/toolRound.js");
+const { boundConfig, config: testConfig, contextAtTheBound } = await import("./helpers/privacyFilter.js");
+
+describe("a chain's scope", () => {
+  const config = testConfig;
+  const { PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } = loopModule;
+  const engine = new PrivacyEngine(config);
+  const loopOn = (scope) => new PrivacyToolLoop(TEXT_READER, scope);
+  const user = (content) => ({ role: "user", content });
+  const codeOf = (messages) => JSON.stringify(messages).match(CODE)[0];
+  const EARLIER = "Reminder: 771234 expires soon.";
+  const LEARNS = "Your verification code is 771234.";
+
+  it("flags every request of a continuing scope, and a single request's only when it carries a placeholder", () => {
+    for (const [scope, flagged] of [
+      [PrivacyLoopScope.single(engine), false],
+      [PrivacyLoopScope.job(engine), true],
+      [PrivacyLoopScope.session(new PrivacySessionContext(engine)), true],
+      [PrivacyLoopScope.nested(null, engine), true],
+    ]) {
+      const loop = loopOn(scope);
+      loop.prepare({ messages: [user("hello")] });
+      expect(loop.flagged).toBe(flagged);
+    }
+  });
+
+  it("gives a value one placeholder across a chat session's turns, and a fresh one to a new job", () => {
+    const session = new PrivacySessionContext(engine);
+    const first = codeOf(loopOn(PrivacyLoopScope.session(session)).prepare({ messages: [user(CODE_TEXT)] }).messages);
+    const second = codeOf(loopOn(PrivacyLoopScope.session(session)).prepare({ messages: [user(`Again: ${CODE_TEXT}`)] }).messages);
+    expect(second).toBe(first);
+    const job = loopOn(PrivacyLoopScope.job(engine));
+    job.prepare({ messages: [user(CODE_TEXT)] });
+    expect(job.context).not.toBe(session.context);
+  });
+
+  it("filters a session's first round past the bound once more on a fresh session context", () => {
+    const bounded = new PrivacyEngine(boundConfig(1, 393216));
+    const session = new PrivacySessionContext(bounded);
+    const full = contextAtTheBound(bounded.config, ["111111"]);
+    session.context = full;
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    expect(codeOf(loop.prepare({ messages: [user(CODE_TEXT)] }).messages)).toMatch(CODE);
+    expect(session.context).not.toBe(full);
+    expect(loop.context).toBe(session.context);
+    // A job has no session to renew: the bound stops it.
+    const job = loopOn({ ...PrivacyLoopScope.job(bounded), context: contextAtTheBound(bounded.config, ["111111"]) });
+    expect(() => job.prepare({ messages: [user(CODE_TEXT)] })).toThrow(expect.objectContaining({ code: "contextBound" }));
+  });
+
+  it("stops a later round past the bound and renews the session's context, so its next turn starts fresh", () => {
+    const bounded = new PrivacyEngine(boundConfig(1, 393216));
+    const session = new PrivacySessionContext(bounded);
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    loop.prepare({ messages: [user(CODE_TEXT)] });
+    const used = session.context;
+    const recorder = loop.recorder();
+    expect(() => loop.round(["Your verification code is 771234."], recorder)).toThrow(expect.objectContaining({ code: "contextBound" }));
+    expect(session.context).not.toBe(used);
+  });
+
+  it("gives a tool's own request the round's context and every text the chains around it sent", () => {
+    const outer = loopOn(PrivacyLoopScope.job(engine));
+    outer.prepare({ messages: [user(EARLIER)] });
+    const round = outer.roundScope(new PrivacyToolRound(config));
+    expect(round.context).toBe(outer.context);
+    expect(round.sent).toEqual([EARLIER]);
+    const nested = loopOn(PrivacyLoopScope.nested(round, engine));
+    expect(nested.context).toBe(outer.context);
+    // The nested request finds the value the outer chain sent bare: it stays in the shared context, so the outer chain's
+    // next check fails.
+    nested.prepare({ messages: [user(LEARNS)] });
+    expect(() => outer.check()).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+    expect(loopOn(PrivacyLoopScope.nested(round, engine)).roundScope(null).sent).toEqual([EARLIER]);
+  });
+
+  it("continues a started chain: held messages resent as sent, a handed-back record as it is, any other filtered as new", () => {
+    const loop = loopOn(PrivacyLoopScope.job(engine));
+    const roundOne = [{ role: "system", content: "system_prompt_agent" }, user(CODE_TEXT)];
+    const first = loop.prepare({ messages: structuredClone(roundOne) }).messages;
+    // A model-form record holds what the model wrote, here a raw value too: handed back, it is sent exactly as it is.
+    const answer = loop.handBack({ role: "assistant", content: `Saved ${codeOf(first)}; Your verification code is 555123.`, tool_calls: [{ id: "c1" }] });
+    const nudge = user("Also: Your verification code is 771234.");
+    const second = loop.prepare({ messages: [...structuredClone(roundOne), answer, nudge] }).messages;
+    expect(second.slice(0, 2)).toEqual(first);
+    expect(second[2]).toEqual(answer);
+    expect(loop.chain.sent).not.toContain(answer.content);
+    expect(second[3].content).toMatch(/^Also: Your verification code is \[CODE_[a-z0-9]+\]\.$/);
+    expect(loop.chain.sent).toContain(second[3].content);
+    // The same messages again (a retry) are resent as held, with nothing filtered anew.
+    const written = loop.written.size;
+    expect(loop.prepare({ messages: [...structuredClone(roundOne), answer, nudge] }).messages).toEqual(second);
+    expect(loop.written.size).toBe(written);
+    // A held message changed, or missing, stops the chain.
+    for (const messages of [[roundOne[0], user("other"), answer, nudge], roundOne]) {
+      expect(() => loop.prepare({ messages })).toThrow(expect.objectContaining({ code: "startedChainChanged" }));
+    }
+  });
+
+  it("stops a started chain whose appended text holds a value an earlier text sent bare", () => {
+    const session = new PrivacySessionContext(engine);
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    loop.prepare({ messages: [user(EARLIER)] });
+    loopOn(PrivacyLoopScope.session(session)).prepare({ messages: [user(LEARNS)] });
+    expect(() => loop.prepare({ messages: [user(EARLIER), loop.handBack({ role: "assistant", content: "ok" })] }))
+      .toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+  });
+
+  it("continues a caller's chain across sendChat requests, with the loop's own reader", async () => {
+    const { sendChatLoop } = llm;
+    const loop = sendChatLoop(PrivacyLoopScope.job(engine));
+    expect(loop.reader).toBe(TEXT_READER);
+    const fetchMock = stubFetch(
+      async () => json(200, { assistant: `Noted ${sentCode(fetchMock)}.` }),
+      async () => json(200, { assistant: `{"b": 1, "a": "${sentCode(fetchMock)}"}` }),
+    );
+    const roundOne = [{ role: "system", content: "system_prompt_agent" }, user(CODE_TEXT)];
+    const first = await sendChat(structuredClone(roundOne), { privacyLoop: loop, ignoreSemaphore: true });
+    expect(first.assistant).toBe("Noted 482193.");
+    const answer = loop.handBack({ role: "assistant", content: `Noted ${sentCode(fetchMock)}.` });
+    // The loop's own reader (text) restores the answer.
+    const second = await sendChat([...structuredClone(roundOne), answer, user("Thanks.")], { privacyLoop: loop, ignoreSemaphore: true, privacyReader: FENCED_JSON_READER });
+    expect(second.assistant).toBe('{"b": 1, "a": "482193"}');
+    const [one, two] = bodies(fetchMock);
+    expect(two.messages.slice(0, 2)).toEqual(one.messages);
+    expect(two.messages[2]).toEqual(answer);
+    expect(two.messages[3]).toEqual(user("Thanks."));
+    expect(one[FLAG_KEY]).toBe(true);
+    expect(two[FLAG_KEY]).toBe(true);
+    // A JSON-reader loop restores the answer after the caller's parse.
+    expect(sendChatLoop(PrivacyLoopScope.job(engine), FENCED_JSON_READER).reader).toBe(FENCED_JSON_READER);
+  });
+
+  it.each([
+    ["throttle", () => json(429, { retry_after_seconds: 0.001 })],
+    ["re-auth", () => json(401, { error: "expired" })],
+  ])("checks the chain before a %s resend, and sends nothing more when it fails", async (_name, firstReply) => {
+    const session = new PrivacySessionContext(engine);
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    let resent = false;
+    const fetchMock = stubFetch(
+      async () => {
+        // Another request on the same session finds the value this request sent bare, while this one waits.
+        loopOn(PrivacyLoopScope.session(session)).prepare({ messages: [user(LEARNS)] });
+        return firstReply();
+      },
+      async () => { resent = true; return json(200, { assistant: "ok" }); },
+    );
+    const result = await sendChatCompletions({ messages: [user(EARLIER)] }, null, null, true, loop);
+    expect(result[PRIVACY_REFUSED]).toBe(true);
+    expect(resent).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

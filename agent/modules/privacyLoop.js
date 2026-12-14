@@ -108,11 +108,48 @@ export function bundledEngine() {
   return bundled;
 }
 
-/** Where a chain's context comes from, and how its requests are flagged. A single request (a summary, an action vote,
- * the BYOK check) owns a fresh context and is flagged only when it carries a placeholder. */
+/** A chat session's filter context: every turn of the session filters with it, so a value keeps one placeholder across
+ * the session's turns. A turn that fails the context's bound replaces it, so the next turn starts fresh; the session
+ * drops it when it starts over. Memory only: never stored, logged or sent. */
+export class PrivacySessionContext {
+  constructor(engine) {
+    this.engine = engine;
+    this.context = new PrivacyFilterContext(engine.config);
+  }
+
+  /** Replaces the context with a fresh one and returns it. */
+  renew() {
+    this.context = new PrivacyFilterContext(this.engine.config);
+    return this.context;
+  }
+}
+
+/** A session context on the bundled engine. */
+export async function bundledSessionContext() {
+  return new PrivacySessionContext(await bundledEngine());
+}
+
+/** Where a chain's context comes from, and how its requests are flagged. `outer` is every text an enclosing chain sent,
+ * for a chain a tool starts inside one of its rounds; `session` is the chat session the context belongs to. A scope
+ * that continues (a chat session, a reply or compose edit job, a scheduled task run) flags every request; a single
+ * request (a summary, an action vote, the BYOK check) only one that carries a placeholder. */
 export const PrivacyLoopScope = Object.freeze({
-  single: (engine) => Object.freeze({ engine, context: new PrivacyFilterContext(engine.config), flagsEveryRequest: false }),
+  single: (engine) => scope(engine, new PrivacyFilterContext(engine.config), { flagsEveryRequest: false }),
+  /** A job's own fresh context: a reply job, a scheduled task run, or a compose edit no tool round starts. */
+  job: (engine) => scope(engine, new PrivacyFilterContext(engine.config)),
+  /** A chat session's turn, on the session's context. */
+  session: (session) => scope(session.engine, session.context, { session }),
+  /** A request a tool starts inside a round (a compose edit, the FSM planner): the round's context and what its chain
+   * sent (`roundScope`), so a value keeps its placeholder and a value found only now fails the outer chain's next
+   * round. With no round, a job's fresh context. */
+  nested: (round, engine) => (round
+    ? scope(round.engine, round.context, { outer: round.sent })
+    : PrivacyLoopScope.job(engine)),
 });
+
+function scope(engine, context, { outer = [], session = null, flagsEveryRequest = true } = {}) {
+  return Object.freeze({ engine, context, outer, session, flagsEveryRequest });
+}
 
 /** A single request's loop on the bundled engine: a fresh context, flagged only when it carries a placeholder. */
 export async function singleLoop(reader, options = {}) {
@@ -121,9 +158,10 @@ export async function singleLoop(reader, options = {}) {
 
 /** One request chain's filter and restore. The request's own texts are filtered once, in the first round; every
  * re-entry of the send (a retry, a 429 or re-auth resend, a later tool round) sends the held first round in their
- * place, after the chain's check. The answer and the texts the UI shows from the stream are restored against every
- * placeholder the chain carried. `projection` is the caller's own step on a text answer (`sendChat`'s normalize), whose
- * result is checked too. */
+ * place, after the chain's check. A started chain given more messages than it held (a resumed chat turn's nudges, a
+ * scheduled task's next round) sends a record it handed back itself unchanged and filters any other as new text. The
+ * answer and the texts the UI shows from the stream are restored against every placeholder the chain carried.
+ * `projection` is the caller's own step on a text answer (`sendChat`'s normalize), whose result is checked too. */
 export class PrivacyToolLoop {
   constructor(reader, scope, { projection = null } = {}) {
     this.reader = reader;
@@ -132,6 +170,8 @@ export class PrivacyToolLoop {
     this.context = scope.context;
     this.chain = null;
     this.held = null;
+    // The JSON of each record `handBack` was given.
+    this.handedBack = new Set();
     this.written = new Map();
     this.carried = new PrivacyCarried([], this.context);
     // The placeholders of the sent corrected text, in order, when the request has one.
@@ -148,23 +188,77 @@ export class PrivacyToolLoop {
     return this.scope.flagsEveryRequest || this.written.size > 0;
   }
 
-  /** The payload to send: the first round filtered, or, once started, the held first round after the chain's check.
-   * A started chain given messages other than round one's fails closed. Never changes `payload`. Throws a
-   * `PrivacyFilterError`, and nothing is sent. */
+  /** The payload to send: the first round filtered, or, once started, the held messages after the chain's check. A
+   * started chain must be given the messages it held, as given then, followed by any new ones: a record it handed
+   * back (`handBack`) is sent unchanged, any other is filtered as new text of this round, and both are held from now
+   * on. A first round past the context's bound is filtered once more on a fresh session context. Never changes
+   * `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
+   * nothing is sent. */
   prepare(payload) {
-    if (this.started) {
-      if (JSON.stringify(payload.messages) !== this.held.input) throw new PrivacyFilterError("startedChainChanged");
-      this.chain.check();
-      return { ...payload, messages: this.held.messages };
-    }
+    if (this.started) return { ...payload, messages: this.continued(payload.messages) };
     const { slots, parts } = slotsOf(payload.messages);
-    const chain = new PrivacyFilterChain(this.scope.engine.filter, this.context, parts);
+    let chain;
+    try {
+      chain = this.newChain(parts);
+    } catch (e) {
+      if (e?.code !== "contextBound" || !this.scope.session) throw e;
+      this.context = this.scope.session.renew();
+      chain = this.newChain(parts);
+    }
     const messages = messagesWith(payload.messages, slots, chain.first.parts);
     this.corrected = correctedField(payload.messages, messages, slots, parts, chain.first.filtered);
     this.chain = chain;
-    this.held = { input: JSON.stringify(payload.messages), messages };
+    this.held = payload.messages.map((message, i) => ({ input: JSON.stringify(message), sent: messages[i] }));
     this.record(chain.first.filtered.written);
     return { ...payload, messages };
+  }
+
+  newChain(parts) {
+    return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { outer: this.scope.outer });
+  }
+
+  /** A started chain's messages to send: the held ones checked against `messages`, then each new one handed back or
+   * filtered, then the chain's check. */
+  continued(messages) {
+    const inputs = messages.map((message) => JSON.stringify(message));
+    // A held message changed or missing (no input at its index) stops the chain.
+    if (this.held.some((entry, i) => entry.input !== inputs[i])) throw new PrivacyFilterError("startedChainChanged");
+    const added = messages.slice(this.held.length);
+    const fresh = added.map((message, i) => !this.handedBack.has(inputs[this.held.length + i]));
+    const newMessages = added.filter((_, i) => fresh[i]);
+    let filtered = [];
+    if (newMessages.length > 0) {
+      const { slots, parts } = slotsOf(newMessages);
+      const result = this.roundOf(parts);
+      const filteredParts = result.outputs.map((output, i) => (typeof parts[i].text === "string" ? { text: output } : { json: JSON.parse(output) }));
+      filtered = messagesWith(newMessages, slots, filteredParts);
+    } else {
+      this.chain.check();
+    }
+    let next = 0;
+    added.forEach((message, i) => {
+      const sent = fresh[i] ? filtered[next++] : message;
+      this.held.push({ input: inputs[this.held.length], sent });
+    });
+    return this.held.map((entry) => entry.sent);
+  }
+
+  /** A model-form record of this chain (a round's answer as the model wrote it, a round's outputs as the filter wrote
+   * them) that the caller will send back in a later request of the chain: it is sent then as it is. Returns `message`. */
+  handBack(message) {
+    this.handedBack.add(JSON.stringify(message));
+    return message;
+  }
+
+  /** The chain's check alone, before a round is sent again unchanged (a 429 or re-auth resend). */
+  check() {
+    this.chain?.check();
+  }
+
+  /** What a tool call of the round now starting is given for a request it makes itself (`PrivacyLoopScope.nested`): the
+   * round's recorder, the context, and every text this chain and its enclosing chains sent. */
+  roundScope(recorder) {
+    return Object.freeze({ recorder, engine: this.scope.engine, context: this.context, sent: [...this.scope.outer, ...(this.chain?.sent ?? [])] });
   }
 
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
@@ -228,9 +322,22 @@ export class PrivacyToolLoop {
   round(outputs, recorder) {
     const quoted = outputs.map(isJSONString);
     const parts = recorder.parts(outputs.map((output, i) => (quoted[i] ? JSON.parse(output) : output)));
-    const result = this.chain.roundParts(parts);
-    this.record(result.filtered.written);
+    const result = this.roundOf(parts);
     return result.outputs.map((output, i) => (quoted[i] ? JSON.stringify(output) : output));
+  }
+
+  /** `parts` filtered as a later round of the chain, recorded. The bound renews the session's context, so its next turn
+   * starts fresh, and still fails this round. */
+  roundOf(parts) {
+    let result;
+    try {
+      result = this.chain.roundParts(parts);
+    } catch (e) {
+      if (e?.code === "contextBound") this.scope.session?.renew();
+      throw e;
+    }
+    this.record(result.filtered.written);
+    return result;
   }
 
   /** A JSON reader's answer, as `sendChat` hands it over after its own step: each decoded string restored and the tree

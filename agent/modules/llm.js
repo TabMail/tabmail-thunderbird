@@ -14,7 +14,7 @@ import { log, normalizeUnicode } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
 import { jsonReader, TEXT_READER } from "./privacyFilter/exchange.js";
-import { FLAG_KEY, PRIVACY_REFUSED, privacyRefusal, singleLoop } from "./privacyLoop.js";
+import { FLAG_KEY, PRIVACY_REFUSED, PrivacyToolLoop, privacyRefusal, singleLoop } from "./privacyLoop.js";
 
 // 403 exponential backoff state — shared across all completions requests.
 // When the backend returns 403 (unauthorized/dev-access-denied), we back off
@@ -577,6 +577,17 @@ function buildConnectionLostResult(payload, error) {
  * @param {boolean} [_internal_no_retry] - Internal flag to disable retry (for recursive calls)
  * @returns {Promise<Object>} - Final response with assistant, token_usage, etc.
  */
+/** The privacy refusal that stops a resend of an unchanged body when the chain's check fails, else null. */
+function resendStop(privacy) {
+  try {
+    privacy.check();
+    return null;
+  } catch (e) {
+    log(`[COMPLETIONS] Privacy filter stopped the resend: ${e?.code ?? e}`, "debug");
+    return privacyRefusal(e);
+  }
+}
+
 export async function sendChatCompletions(payload, abortSignal = null, onToolExecution = null, _internal_no_retry = false, privacy = null) {
   // The privacy loop alone marks the outermost call: it is made here when none is given, and every re-entry below (each
   // retry attempt, the 429 and re-auth resends, each tool round) gets the same one, so the request's own texts are
@@ -784,6 +795,10 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
           // have been turned off during the wait or the token lookup. Nothing
           // between this check and the resend waits.
           await assertAiBackendAllowed(`llm.sendChatCompletions throttle retry endpoint=${endpointType}`);
+          // The chain's check before the same body goes again: another request on a shared context may have found a
+          // value since, which an earlier text of this chain holds bare. A stop is returned, never thrown.
+          const throttleStop = resendStop(privacy);
+          if (throttleStop) return throttleStop;
 
           // Re-arm connect timeout for the retry fetch
           if (internalAbortController && !internalAbortController.signal.aborted) {
@@ -865,6 +880,9 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
           // while signing in again or during the token lookup. Nothing between
           // this check and the resend waits.
           await assertAiBackendAllowed(`llm.sendChatCompletions re-auth retry endpoint=${endpointType}`);
+          // The chain's check before the same body goes again, as for the throttle resend.
+          const reauthStop = resendStop(privacy);
+          if (reauthStop) return reauthStop;
 
           response = await ownServerFetch(url, {
             method: "POST",
@@ -1688,6 +1706,15 @@ function _release() {
   }
 }
 
+/** `sendChat`'s own step on a text answer: a loop's restore checks its result too. */
+const sendChatProjection = (text) => normalizeUnicode(text.trim());
+
+/** A request chain for `sendChat` requests (`options.privacyLoop`) on `scope`, read with `reader`: every request given
+ * it continues the chain, so its own texts are filtered once and the records it hands back are sent as they are. */
+export function sendChatLoop(scope, reader = TEXT_READER) {
+  return new PrivacyToolLoop(reader, scope, { projection: sendChatProjection });
+}
+
 /**
  * Send a chat completion request.
  * Unified API for all LLM interactions: simple completions, tool execution, etc.
@@ -1700,6 +1727,9 @@ function _release() {
  * @param {Function} options.onToolExecution - Callback for client-side tool execution
  * @param {Object} options.privacyReader - How the caller reads the answer (`TEXT_READER`, or a JSON reader whose decode
  *   step is the caller's own parse): a JSON answer's strings are restored after that parse, before the caller's reader
+ * @param {Object} options.privacyLoop - The chain this request belongs to (`sendChatLoop`): a chat turn, a scheduled task
+ *   run, a reply or compose edit job. Without one the request is its own chain, on a fresh context. A loop's own reader
+ *   is used, whatever `privacyReader` says.
  * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
  */
 export async function sendChat(
@@ -1711,6 +1741,7 @@ export async function sendChat(
     onToolExecution = null,
     conversation_state = null,
     privacyReader = TEXT_READER,
+    privacyLoop = null,
   } = {}
 ) {
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1736,11 +1767,11 @@ export async function sendChat(
       acquired = true;
     }
 
-    // One fresh loop per request. A text answer's normalize step below is the loop's projection: the restore checks its
-    // result too.
-    let privacy;
+    // The caller's chain, or one fresh loop for this request. A text answer's normalize step below is the loop's
+    // projection: the restore checks its result too.
+    let privacy = privacyLoop;
     try {
-      privacy = await singleLoop(privacyReader, { projection: (text) => normalizeUnicode(text.trim()) });
+      privacy ??= await singleLoop(privacyReader, { projection: sendChatProjection });
     } catch (e) {
       log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "debug");
       return privacyRefusal(e);
@@ -1783,7 +1814,7 @@ export async function sendChat(
     // parse, each decoded string restored and the tree encoded again for the caller's own reader.
     if (json && typeof json.assistant === "string") {
       json.assistant = normalizeUnicode(json.assistant.trim());
-      if (privacyReader.kind === "json") {
+      if (privacy.reader.kind === "json") {
         try {
           json.assistant = privacy.restoredAnswer(json.assistant);
         } catch (e) {
