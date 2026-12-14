@@ -34,7 +34,7 @@ globalThis.browser = {
 };
 
 const { _testExports: llmTest } = await import('../agent/modules/llm.js');
-const { PRIVACY_REFUSED, bundledEngine } = await import('../agent/modules/privacyLoop.js');
+const { FLAG_KEY, PRIVACY_REFUSED, bundledEngine } = await import('../agent/modules/privacyLoop.js');
 const { executeToolsHeadless } = await import('../chat/tools/core.js');
 const { _testExports } = await import('../agent/modules/proactiveCheckin.js');
 const { _executeTask } = _testExports;
@@ -97,6 +97,18 @@ describe('a scheduled task run', () => {
     // handed back are not counted again as new text.
     expect(round2.sent).toEqual([...round1.sent, sent[1].messages[3].content]);
     expect(result).toEqual({ content: 'Your code is 482193; the email said 771234.', sessionId: 'task:synthetic-task' });
+  });
+
+  it('flags every request of a run, even one whose texts hold no value, and refuses a placeholder it never sent', async () => {
+    stubFetch(
+      json({ tool_calls: [call('c1', 'date_to_day', {})] }),
+      json({ assistant: 'Your code is [CODE_zz9zz].' }),
+    );
+    executeToolsHeadless.mockImplementationOnce(async calls => calls.map(c => ({ call_id: c.id, output: 'Monday' })));
+    const result = await _executeTask({ instruction: 'Say what day it is.', timezone: 'UTC' }, 'synthetic-plain');
+    expect(bodies().map(body => body[FLAG_KEY])).toEqual([true, true]);
+    expect(JSON.stringify(bodies())).not.toMatch(CODE);
+    expect(result[PRIVACY_REFUSED]).toBe(true);
   });
 
   it('starts each run on a fresh context of its own', async () => {
