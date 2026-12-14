@@ -81,3 +81,70 @@ export class PrivacyPlaceholderPatterns {
     return false;
   }
 }
+
+const BACKSLASH = 0x5c;
+const NORMALIZER_SPACES = new Set([" ", " ", " ", " ", " ", " ", "​", " ", " ", " ", "　"]);
+
+/** Whether a UTF-16 unit is ASCII punctuation, which a Markdown backslash escapes. */
+function isASCIIPunctuation(unit) {
+  return (unit >= 0x21 && unit <= 0x2f) || (unit >= 0x3a && unit <= 0x40) || (unit >= 0x5b && unit <= 0x60) || (unit >= 0x7b && unit <= 0x7e);
+}
+
+/** One scalar as the answer normalizer folds it. */
+function foldedScalar(scalar) {
+  const folded = scalar.normalize("NFKC");
+  if (folded === "【") return "[";
+  if (folded === "】") return "]";
+  if (folded === "…") return "...";
+  if (NORMALIZER_SPACES.has(folded)) return " ";
+  return folded;
+}
+
+/**
+ * A text read as the apps' answer normalizer would show it, for the placeholder grammar only: each Unicode scalar folded
+ * alone (NFKC, then `normalizeUnicode`'s own replacements: `【` and `】` to `[` and `]`, the special spaces to a space,
+ * `…` to `...`), and a Markdown escape (a backslash before ASCII punctuation) read as the character it escapes. Every
+ * projected unit keeps the source units it came from, so a match maps back to the literal's written spelling. The literal
+ * rule and the answer check read text through this one projection.
+ * Follows iOS PrivacyLiteralProjection (Shared/AI/PrivacyFilter/PrivacyPlaceholder.swift).
+ */
+export class PrivacyLiteralProjection {
+  /** @param {string} source */
+  constructor(source) {
+    let units = "";
+    const starts = [];
+    const ends = [];
+    let index = 0;
+    while (index < source.length) {
+      const unit = source.charCodeAt(index);
+      let end = index + 1;
+      if (unit >= 0xd800 && unit <= 0xdbff && end < source.length) {
+        const next = source.charCodeAt(end);
+        if (next >= 0xdc00 && next <= 0xdfff) end += 1;
+      }
+      if (unit === BACKSLASH && end < source.length && isASCIIPunctuation(source.charCodeAt(end))) {
+        units += source[end];
+        starts.push(index);
+        ends.push(end + 1);
+        index = end + 1;
+        continue;
+      }
+      const folded = foldedScalar(source.slice(index, end));
+      for (let i = 0; i < folded.length; i++) {
+        starts.push(index);
+        ends.push(end);
+      }
+      units += folded;
+      index = end;
+    }
+    /** The projected text. */
+    this.units = units;
+    this.starts = starts;
+    this.ends = ends;
+  }
+
+  /** The source units of a non-empty range of projected units. */
+  sourceRange(start, end) {
+    return { start: this.starts[start], end: this.ends[end - 1] };
+  }
+}

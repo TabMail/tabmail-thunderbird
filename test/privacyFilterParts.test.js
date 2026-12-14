@@ -457,6 +457,8 @@ describe("the chain", () => {
     expectFrozenPrefix(() => chain.check());
   });
 
+  // A placeholder-shaped literal the second pass sends as a TEXT placeholder is no value (the check never looks for one),
+  // so the change is read with those literals written back.
   it("agrees with a second filter pass", () => {
     // Tags issued in order, so a placeholder's spelling is known before the call.
     const tags = ["h318h", "k2m9q", "q1zzz", "q2zzz", "q3zzz", "q4zzz", "q5zzz", "q6zzz", "q7zzz", "q8zzz", "q9zzz"];
@@ -474,7 +476,12 @@ describe("the chain", () => {
     for (let i = 0; i < 300; i++) {
       const text = Array.from({ length: 1 + random.below(6) }, () => random.pick(pieces)).join(" ");
       const holds = filter.holdsKnownValue([text], held());
-      const changed = filter.filterTexts([text], held(), { draw }).texts[0] !== text;
+      const againContext = held();
+      let unliteral = filter.filterTexts([text], againContext, { draw }).texts[0];
+      for (const [original, placeholder] of againContext.snapshot.byOriginal) {
+        if (placeholder.kind === config.literalKind) unliteral = unliteral.split(placeholderText(placeholder)).join(original);
+      }
+      const changed = unliteral !== text;
       const detects = filter.detector.detectInSentText(text).length > 0;
       if (holds) {
         flagged += 1;

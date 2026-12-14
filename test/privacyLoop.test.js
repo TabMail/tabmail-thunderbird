@@ -416,6 +416,22 @@ describe("through sendChat", () => {
     expect(await sendChat([{ role: "user", content: CODE_TEXT }])).toMatchObject({ [PRIVACY_REFUSED]: true });
   });
 
+  // The positive control beside it: a token-shaped literal the user quoted in either bracket pair travels as a TEXT
+  // placeholder, and an answer echoing it is not failed; it shows the quote as today's normalizer shows it.
+  it.each([["\uff3b", "\uff3d"], ["\u3010", "\u3011"]])("shows a quoted literal in %s %s brackets that the answer echoes", async (open, close) => {
+    const literal = `${open}CODE_a1b2c${close}`;
+    const fetchMock = stubFetch(async () => json(200, {
+      assistant: `You wrote ${JSON.stringify(bodies(fetchMock)[0].messages).match(/\[TEXT_[a-z0-9]+\]/)[0]}.`,
+    }));
+    const result = await sendChat([{ role: "user", content: `Please quote ${literal} back to me.` }]);
+    expect(result[PRIVACY_REFUSED]).toBeUndefined();
+    expect(result.assistant).toBe("You wrote [CODE_a1b2c].");
+    const wire = JSON.stringify(bodies(fetchMock));
+    expect(wire).toMatch(/\[TEXT_[a-z0-9]+\]/);
+    expect(wire).not.toContain("CODE_a1b2c");
+    expect(bodies(fetchMock)[0][FLAG_KEY]).toBe(true);
+  });
+
   it("normalizes an unflagged answer as before", async () => {
     stubFetch(json(200, { assistant: "– first\n– second " }));
     expect((await sendChat([{ role: "user", content: "hello" }])).assistant).toBe("- first\n- second");

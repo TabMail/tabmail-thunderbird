@@ -41,6 +41,7 @@ const SHAPE = {
   version: INT,
   kinds: STRINGS,
   siteKind: STRING,
+  literalKind: STRING,
   tag: { length: INT, firstAlphabet: STRING, alphabet: STRING, digits: STRING, minimumDigits: INT, maximumDraws: INT },
   site: { characters: STRING, maximumLabelLength: INT, countrySecondLevel: STRINGS },
   context: { maximumEntries: INT, maximumBytes: INT },
@@ -201,7 +202,7 @@ const allAToZ = (kind) => codePoints(kind).every((c) => c >= "A" && c <= "Z");
  * starts with a lower-case letter and holds a digit, from lower-case letters and digits only: the guess space and the
  * unresolved rules rely on all of it, so a longer tag is allowed and nothing narrower is. */
 export function configProblem(config) {
-  const { tag, site, context, toolSources, kinds, siteKind, deletion, detection } = config;
+  const { tag, site, context, toolSources, kinds, siteKind, literalKind, deletion, detection } = config;
   if (tag.length < 5) return "tag length";
   if (!sameSet(setOf(tag.firstAlphabet), setOf(LOWER)) || codePoints(tag.firstAlphabet).length !== LOWER.length) return "tag first alphabet";
   if (!sameSet(setOf(tag.alphabet), setOf(LOWER + DIGITS)) || codePoints(tag.alphabet).length !== LOWER.length + DIGITS.length) return "tag alphabet";
@@ -219,6 +220,7 @@ export function configProblem(config) {
   // Per scalar: `B` + U+0301 is one Character that a Character range would accept.
   if (kinds.some((kind) => kind === "" || !allAToZ(kind))) return "kind spelling";
   if (!kinds.includes(siteKind)) return "site kind";
+  if (!kinds.includes(literalKind) || literalKind === siteKind) return "literal kind";
   // Exactly the host characters of a link placeholder's site within a label (the dot separates labels): the
   // tag-dropped-link rule and the exact spelling of a link placeholder rely on this set.
   const siteSet = LOWER + DIGITS + "-";
@@ -285,12 +287,13 @@ export function configProblem(config) {
 
 /** The first problem with the code, password and overlap fields, or null. */
 function codeAndPasswordProblem(config) {
-  const { kinds, siteKind, detection } = config;
+  const { kinds, siteKind, literalKind, detection } = config;
   const { code, password } = detection;
-  // Every other kind once, so every pair of kinds has a winner.
-  const others = new Set(kinds.filter((kind) => kind !== siteKind));
-  if (detection.overlapOrder.length !== kinds.length - 1 || !sameSet(new Set(detection.overlapOrder), others)) return "overlap order";
-  if (!kinds.includes(code.kind) || !kinds.includes(password.kind) || code.kind === siteKind || password.kind === siteKind || code.kind === password.kind) return "detection kinds";
+  // Every detected kind once, so every pair of them has a winner; the literal kind is never detected.
+  const others = new Set(kinds.filter((kind) => kind !== siteKind && kind !== literalKind));
+  if (detection.overlapOrder.length !== kinds.length - 2 || !sameSet(new Set(detection.overlapOrder), others)) return "overlap order";
+  if (!kinds.includes(code.kind) || !kinds.includes(password.kind) || code.kind === siteKind || password.kind === siteKind || code.kind === password.kind
+    || code.kind === literalKind || password.kind === literalKind) return "detection kinds";
   // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
   const unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
     code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation];

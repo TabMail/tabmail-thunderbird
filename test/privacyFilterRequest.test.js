@@ -353,14 +353,18 @@ describe("the context", () => {
     expect(context.snapshot.bytes).toBe(6);
   });
 
-  it("leaves placeholder-shaped text alone, even where it holds a known value whole", () => {
+  it("sends placeholder-shaped text whole as a TEXT placeholder whose original is the literal, even where it holds a known value whole", () => {
     const context = new PrivacyFilterContext(config);
     const held = makePlaceholder("CODE", "q7rst");
     context.transaction((map) => {
       map.bySpread.set("a1b2c", held);
       map.byOriginal.set("a1b2c", held);
     });
-    expect(filter.filterTexts(["See [CODE_a1b2c] and a1b2c"], context).texts[0]).toBe(`See [CODE_a1b2c] and ${placeholderText(held)}`);
+    const result = filter.filterTexts(["See [CODE_a1b2c] and a1b2c"], context);
+    const literal = result.written.find((placeholder) => placeholder.kind === config.literalKind);
+    expect(literal).toBeDefined();
+    expect(result.texts[0]).toBe(`See ${placeholderText(literal)} and ${placeholderText(held)}`);
+    expect(context.snapshot.byOriginal.get("[CODE_a1b2c]")).toEqual(literal);
   });
 
   it("leaves the context unchanged when a call fails", () => {

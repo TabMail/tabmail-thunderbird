@@ -10,7 +10,7 @@ import { PrivacyCues, scalarText } from "./cues.js";
 import { makeDetection } from "./detection.js";
 import { PrivacyLinkDetector } from "./linkDetector.js";
 import { PrivacyPasswordDetector } from "./passwordDetector.js";
-import { PrivacyPlaceholderPatterns } from "./placeholder.js";
+import { PrivacyLiteralProjection, PrivacyPlaceholderPatterns } from "./placeholder.js";
 import { PrivacyReadingView } from "./readingView.js";
 
 const SPACE = " ";
@@ -122,8 +122,12 @@ export class PrivacyDetector {
     return kept;
   }
 
-  /** The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not. */
-  placeholderRanges(units) {
+  /** The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not, in any spelling
+   * the placeholder grammar accepts once the answer normalizer has read it (`PrivacyLiteralProjection`): each range is the
+   * text as written. */
+  placeholderRanges(source) {
+    const projection = new PrivacyLiteralProjection(source);
+    const units = projection.units;
     const ranges = [];
     for (const match of units.matchAll(this.tagShapedAll)) {
       let end = match.index + match[0].length;
@@ -132,7 +136,7 @@ export class PrivacyDetector {
         while (cursor < units.length && this.patterns.hostCharacters.has(units[cursor])) cursor += 1;
         if (cursor < units.length && units[cursor] === CLOSE_BRACKET) end = cursor + 1;
       }
-      ranges.push({ start: match.index, end });
+      ranges.push(projection.sourceRange(match.index, end));
     }
     return ranges;
   }
