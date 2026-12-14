@@ -752,6 +752,28 @@ describe("a tool round", () => {
     expect(toolMessages(fetchMock)[0].content).toBe("{}");
   });
 
+  it.each(transports)("gives each run call's output to its own call, in the round's order, past a refused and a skipped call (%s)", async (_name, reply) => {
+    let fetchMock = stubFetch(
+      async () => reply(200, { tool_calls: [
+        { ...callOf("date_to_day", {}), id: "c1" },
+        { ...callOf("web_read", { url: `https://example.com/${sentCode(fetchMock)}` }), id: "c2" },
+        { ...callOf("server_tool", {}), id: "c3" },
+        { ...callOf("date_to_day", { date: "2026-01-02" }), id: "c4" },
+      ], conversation_state: {} }),
+      reply(200, { assistant: "ok" }),
+    );
+    // The executor answers in its own order and skips c3 (a server-side tool), as the chat executor does.
+    const onToolExecution = vi.fn(async (calls) => calls.filter((call) => call.id !== "c3").reverse()
+      .map((call) => ({ call_id: call.id, output: `out ${call.id}` })));
+    await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, onToolExecution, true);
+    expect(onToolExecution.mock.calls[0][0].map((call) => call.id)).toEqual(["c1", "c3", "c4"]);
+    expect(toolMessages(fetchMock).map((m) => [m.tool_call_id, m.content])).toEqual([
+      ["c1", "out c1"],
+      ["c2", "This link is private to the user and cannot be opened."],
+      ["c4", "out c4"],
+    ]);
+  });
+
   it.each(transports)("runs an unflagged chain's call exactly as written (%s)", async (_name, reply) => {
     const call = callOf("email_search", "{\"query\": \"[CODE_zz9zz]\"}");
     stubFetch(reply(200, { tool_calls: [call], conversation_state: {} }), reply(200, { assistant: "ok" }));

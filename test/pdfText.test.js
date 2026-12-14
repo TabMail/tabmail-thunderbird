@@ -125,7 +125,7 @@ describe('extractPdfText — output limit', () => {
   });
 
   it('returns an oversized FIRST page whole as the cut page and moves on, so every call makes progress', async () => {
-    // The caller cuts it at the limit through the privacy filter, which never splits a value or a character.
+    // The tool withholds it whole: a cut could split a value the privacy filter must see whole.
     const r = await extract(buildPdf({ pages: [block('a', 5), 'next'] }), {}, { ...LIMITS, maxOutputChars: 100 });
     expect(r.pages).toHaveLength(1);
     expect(r.pages[0].text).toBe(block('a', 5));
