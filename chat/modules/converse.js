@@ -80,6 +80,10 @@ export async function awaitUserInput() {
   } catch (_) {}
 }
 
+/** What the chat shows when the privacy filter stopped a turn (a round or the answer), as iOS shows it: nothing of the
+ * stopped part was sent or shown, and the turn's earlier tool actions stand. */
+const PRIVACY_STOPPED_MESSAGE = "This answer was stopped to keep private details safe. Anything already done in this turn stands.";
+
 /**
  * Retry the last user message after an error.
  * Removes the error bubble and resends the last message.
@@ -91,10 +95,6 @@ export async function awaitUserInput() {
  * the user's message is NOT re-sent. Reuses getAgentResponse's full machinery
  * (tool execution, bubbles, assistant-turn persistence).
  */
-/** What the chat shows when the privacy filter stopped a turn (a round or the answer), as iOS shows it: nothing of the
- * stopped part was sent or shown, and the turn's earlier tool actions stand. */
-const PRIVACY_STOPPED_MESSAGE = "This answer was stopped to keep private details safe. Anything already done in this turn stands.";
-
 async function resumeInterruptedTurn() {
   const resume = ctx.resumeState;
   ctx.resumeState = null;

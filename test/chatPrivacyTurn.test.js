@@ -34,6 +34,7 @@ let replies;
 let systemBubbles;
 let sessionContexts;
 let configUnreadable;
+let agentBubbles;
 
 /** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. */
 const sendChat = vi.fn(async (messages, options) => {
@@ -66,7 +67,11 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   AbortController,
   DOMException,
   PRIVACY_STOPPED_MESSAGE: 'privacy stopped (the constant)',
-  createNewAgentBubble: async () => bubble(),
+  createNewAgentBubble: async () => {
+    const made = bubble();
+    agentBubbles.push(made);
+    return made;
+  },
   appendSystemBubble,
   agentConverse: vi.fn(),
   streamText: async () => {},
@@ -114,6 +119,7 @@ beforeEach(() => {
   systemBubbles = [];
   sessionContexts = [];
   configUnreadable = false;
+  agentBubbles = [];
   sendChat.mockClear();
 });
 
@@ -122,6 +128,8 @@ describe("a chat turn's privacy chain", () => {
     const { getAgentResponse } = converse();
     replies.push({ assistant: 'Noted.' }, { assistant: 'Again.' }, { assistant: 'New.' });
     await getAgentResponse(ctx.agentConverseMessages);
+    // An answered turn keeps its bubble (the control for the stop's removal).
+    expect(agentBubbles[0].remove).not.toHaveBeenCalled();
     ctx.agentConverseMessages.push({ role: 'assistant', content: 'Noted.' }, user(`Again: ${CODE_TEXT}`));
     await getAgentResponse(ctx.agentConverseMessages);
     expect(sessionContexts).toHaveLength(1);
@@ -187,6 +195,9 @@ describe("a chat turn's privacy chain", () => {
     expect(ctx.canRetry).toBe(false);
     expect(ctx.resumeState).toBeNull();
     expect(ctx.agentConverseMessages.at(-1)).toEqual({ role: 'system', content: 'privacy stopped (the constant)' });
+    // The turn's "Thinking..." bubble goes; the stop message stands alone.
+    expect(agentBubbles).toHaveLength(1);
+    expect(agentBubbles[0].remove).toHaveBeenCalled();
   });
 
   it('keeps Retry for any other error', async () => {
