@@ -140,7 +140,7 @@ vi.mock('../agent/modules/messageDebugDump.js',()=>({debugDumpSelectedMessages:v
 vi.mock('../agent/modules/tagCleanup.js',()=>({clearTabMailActionTags:vi.fn()}));
 vi.mock('../agent/modules/userNotice.js',()=>({notifyCannotTagSelf:vi.fn()}));
 it('actual recompute menu clears selected state before creating durable fresh work',async()=>{
- let listener;const created=[];let disk={debugMode:true};
+ let listener;const created=[];let disk={debugModeDevProject:true};
  browser.storage.local={get:async()=>structuredClone(disk),set:async v=>Object.assign(disk,structuredClone(v)),remove:async keys=>{for(const k of [].concat(keys))delete disk[k];}};
  browser.menus={removeAll:async()=>{},create:v=>created.push(v),refresh:async()=>{},onClicked:{addListener:f=>{listener=f;},removeListener:()=>{}},onShown:{addListener:()=>{},removeListener:()=>{}}};
  h.resolve.mockResolvedValue({weID:1,weFolder:folder,headerID:header.headerMessageId});
@@ -163,7 +163,7 @@ it('ordinary menu clicks work before and during menu reconstruction without stac
  browser.menus={removeAll:vi.fn(()=>new Promise(resolve=>{releaseRemove=resolve;})),create:item=>created.push(item.id),refresh:async()=>{},
   onClicked:{addListener:fn=>clicked.add(fn),removeListener:fn=>clicked.delete(fn)},
   onShown:{addListener:()=>{},removeListener:()=>{}}};
- browser.storage.local.get=async()=>({debugMode:false});
+ browser.storage.local.get=async()=>({debugModeDevProject:false});
  h.native.set(999,'archive');h.store.unrelated='keep';
  const menus=await import('../agent/modules/contextMenus.js');
  expect(clicked.size).toBe(1);
@@ -214,7 +214,7 @@ it('unknown member lookup prevents partial thread writes while a complete retry 
 });
 
 it('actual menu replaces retained failed work with an effective new recompute',async()=>{
- let listener;const disk={debugMode:true};
+ let listener;const disk={debugModeDevProject:true};
  browser.storage.local={get:async()=>structuredClone(disk),set:async v=>Object.assign(disk,structuredClone(v)),remove:async keys=>{for(const k of [].concat(keys))delete disk[k];}};
  browser.menus={removeAll:async()=>{},create:()=>{},refresh:async()=>{},onClicked:{addListener:f=>{listener=f;},removeListener:()=>{}},onShown:{addListener:()=>{},removeListener:()=>{}}};
  h.resolve.mockResolvedValue({weID:1,weFolder:folder,headerID:header.headerMessageId});
@@ -257,7 +257,7 @@ it.each(['outside','gone'])('%s terminal work leaves no retained cancellation au
 });
 
 it('older completion cannot consume a later actual menu recompute',async()=>{
- let listener;const disk={debugMode:true};
+ let listener;const disk={debugModeDevProject:true};
  browser.storage.local={get:async()=>structuredClone(disk),set:async v=>Object.assign(disk,structuredClone(v)),remove:async keys=>{for(const k of [].concat(keys))delete disk[k];}};
  browser.menus={removeAll:async()=>{},create:()=>{},refresh:async()=>{},onClicked:{addListener:f=>{listener=f;},removeListener:()=>{}},onShown:{addListener:()=>{},removeListener:()=>{}}};
  h.resolve.mockResolvedValue({weID:1,weFolder:folder,headerID:header.headerMessageId});

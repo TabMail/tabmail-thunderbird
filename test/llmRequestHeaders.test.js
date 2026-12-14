@@ -23,6 +23,7 @@ vi.mock("../agent/modules/supabaseAuth.js", () => ({
   getAccessToken: vi.fn(async () => "access-token"),
   isAuthError: (response) => response.status === 401 || response.status === 403,
   handleAuthError: vi.fn(async () => true),
+  consentPageUrl: vi.fn(async () => "https://site.example.com/consent.html?client=thunderbird"),
 }));
 
 const ADDON_VERSION = "9.8.7";
@@ -39,7 +40,7 @@ globalThis.browser = {
 };
 
 const { SETTINGS } = await import("../agent/modules/config.js");
-const { getAccessToken } = await import("../agent/modules/supabaseAuth.js");
+const { getAccessToken, handleAuthError } = await import("../agent/modules/supabaseAuth.js");
 const { sendChatCompletions, _testExports } = await import("../agent/modules/llm.js");
 
 function json(status, body) {
@@ -77,6 +78,17 @@ describe("completions request headers", () => {
         "X-Client-Protocol": SETTINGS.protocolVersion,
       });
     }
+    vi.unstubAllGlobals();
+  });
+
+  // The consent error names the sign-in project's consent page (supabaseAuth's consentPageUrl, both modes pinned
+  // in devSignInProject), awaited: never "[object Promise]".
+  it("names the sign-in project's consent page when consent is required", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(403, { error: "consent_required" })));
+    handleAuthError.mockResolvedValueOnce("consent_required");
+    await expect(
+      sendChatCompletions({ messages: [{ role: "user", content: "hello" }] }, null, null, true),
+    ).rejects.toThrow("Please complete consent here: https://site.example.com/consent.html?client=thunderbird");
     vi.unstubAllGlobals();
   });
 

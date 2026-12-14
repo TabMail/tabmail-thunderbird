@@ -208,9 +208,19 @@ async function performTokenRefreshWithRetry(refreshToken) {
   const maxRetries = SETTINGS.authTokenRefreshRetries;
   let allTransient = true; // track whether every failure was transient (network/5xx)
 
+  // The sign-in project, read once for every attempt: a debug mode switch during the retries never sends this
+  // refresh token to the other project. A failed read sends nothing and keeps the session, like a network failure.
+  let project;
+  try {
+    project = await authProject();
+  } catch (e) {
+    log(`[SupabaseAuth] Could not read the sign-in project, keeping session for later retry: ${e}`, "warn");
+    return;
+  }
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     log(`[SupabaseAuth] Refresh attempt ${attempt}/${maxRetries}`);
-    const refreshed = await refreshAccessToken(refreshToken);
+    const refreshed = await refreshAccessToken(refreshToken, project);
 
     if (refreshed === REFRESH_ANSWERED) return;
 
@@ -250,7 +260,7 @@ async function performTokenRefreshWithRetry(refreshToken) {
  * @returns {Promise<{supabaseUrl: string, supabaseAnonKey: string, siteUrl: string}>}
  */
 export async function authProject() {
-  const debugMode = (await browser.storage.local.get({ debugMode: false })).debugMode === true;
+  const debugMode = (await browser.storage.local.get({ debugModeDevProject: false })).debugModeDevProject === true;
   return debugMode
     ? { supabaseUrl: SETTINGS.devSupabaseUrl, supabaseAnonKey: SETTINGS.devSupabaseAnonKey, siteUrl: SETTINGS.devSiteUrl }
     : { supabaseUrl: SETTINGS.supabaseUrl, supabaseAnonKey: SETTINGS.supabaseAnonKey, siteUrl: SETTINGS.siteUrl };
@@ -277,12 +287,13 @@ const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
  * against the one it started from.
  *
  * @param {string} refreshToken
+ * @param {{supabaseUrl: string, supabaseAnonKey: string}} project - the sign-in project the refresh started at
  * @returns {Promise<null|Symbol>}
  *   - REFRESH_ANSWERED when the server answered with a new session (stored, or not: the stored session says)
  *   - null on definitive auth failure (4xx — token revoked/invalid)
  *   - REFRESH_NETWORK_ERROR on transient failure (network error, 5xx)
  */
-async function refreshAccessToken(refreshToken) {
+async function refreshAccessToken(refreshToken, project) {
   // Deadline for the whole HTTP attempt — connect, headers AND body read. It is
   // deliberately NOT cleared at response headers: a body that never arrives is
   // the same wedge as a connection that never opens (issue #55). Expiry aborts
@@ -293,8 +304,6 @@ async function refreshAccessToken(refreshToken) {
     abortController.abort();
   }, SETTINGS.authTokenRefreshTimeoutMs);
   try {
-    // Inside the deadline and the catch: a failed read is a transient failure, never another project.
-    const project = await authProject();
     log("[SupabaseAuth] Refreshing access token...");
     const response = await ownServerFetch(`${project.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
       method: "POST",

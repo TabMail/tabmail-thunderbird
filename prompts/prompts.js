@@ -401,7 +401,7 @@ function updateKbEntryCount() {
 // Check if debug mode is enabled
 async function checkDebugMode() {
   try {
-    const { debugMode } = await browser.storage.local.get({ debugMode: false });
+    const { debugModeDevProject: debugMode } = await browser.storage.local.get({ debugModeDevProject: false });
     isDebugMode = debugMode;
     
     // Show/hide developer tab

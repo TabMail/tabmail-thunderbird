@@ -56,8 +56,8 @@ export async function initEventLogger() {
 
     try {
         // Check debug mode first
-        const debugStored = await browser.storage.local.get({ debugMode: false });
-        _debugMode = !!debugStored.debugMode;
+        const debugStored = await browser.storage.local.get({ debugModeDevProject: false });
+        _debugMode = !!debugStored.debugModeDevProject;
         
         // Don't load full history into memory - we use append-only approach
         // Session buffer starts empty, gets appended to storage on persist
@@ -66,8 +66,8 @@ export async function initEventLogger() {
         
         // Listen for debug mode changes
         _storageChangeListener = (changes, area) => {
-            if (area === "local" && changes.debugMode !== undefined) {
-                const newValue = !!changes.debugMode.newValue;
+            if (area === "local" && changes.debugModeDevProject !== undefined) {
+                const newValue = !!changes.debugModeDevProject.newValue;
                 if (newValue !== _debugMode) {
                     _debugMode = newValue;
                     console.log(`[EventLogger] Debug mode changed to ${_debugMode ? "ON" : "OFF"}`);

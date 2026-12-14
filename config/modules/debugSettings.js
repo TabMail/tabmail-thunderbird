@@ -31,9 +31,9 @@ export function updateDebugModeUI(isDebugMode) {
 export async function loadDebugSettings() {
   try {
     const stored = await browser.storage.local.get({
-      debugMode: false,
+      debugModeDevProject: false,
     });
-    const isDebugMode = stored.debugMode;
+    const isDebugMode = stored.debugModeDevProject;
     $("debug-mode").checked = isDebugMode;
 
     // Update UI based on debug mode
@@ -49,7 +49,7 @@ export async function handleDebugChange(e, getBackendUrl) {
     const enabled = e.target.checked;
     // Debug mode moves the add-on to the other environment (servers and sign-in project). The session belongs
     // to the project that issued it, so it is signed out first: its tokens never go to the other environment.
-    const { debugMode } = await browser.storage.local.get({ debugMode: false });
+    const { debugModeDevProject: debugMode } = await browser.storage.local.get({ debugModeDevProject: false });
     const changed = (debugMode === true) !== enabled;
     if (changed) {
       // signOut reports a failed session write as done, so the stored session is read back.
@@ -60,7 +60,7 @@ export async function handleDebugChange(e, getBackendUrl) {
       }
       browser.runtime.sendMessage({ command: "update-icon-auth-state", authState: false }).catch(() => {});
     }
-    await browser.storage.local.set({ debugMode: enabled });
+    await browser.storage.local.set({ debugModeDevProject: enabled });
 
     // Update UI to show/hide debug-only sections
     updateDebugModeUI(enabled);

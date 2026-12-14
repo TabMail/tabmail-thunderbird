@@ -130,8 +130,8 @@ export async function initContextMenus() {
     // NOTE: Do not rely on SETTINGS.debugMode here because init timing can race module init.
     let debugMode = false;
     try {
-        const stored = await browser.storage.local.get({ debugMode: false });
-        debugMode = stored.debugMode === true;
+        const stored = await browser.storage.local.get({ debugModeDevProject: false });
+        debugMode = stored.debugModeDevProject === true;
     } catch (e) {
         debugMode = false;
     }

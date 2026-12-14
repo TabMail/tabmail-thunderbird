@@ -299,13 +299,13 @@ describe('getBackendUrl', () => {
   });
 
   it('returns production URL when debugMode is false', async () => {
-    storageData.debugMode = false;
+    storageData.debugModeDevProject = false;
     const url = await getBackendUrl();
     expect(url).toBe('https://api.tabmail.ai');
   });
 
   it('returns dev URL when debugMode is true', async () => {
-    storageData.debugMode = true;
+    storageData.debugModeDevProject = true;
     const url = await getBackendUrl();
     expect(url).toBe('https://api.tabmail.dev');
   });
@@ -316,7 +316,7 @@ describe('getBackendUrl', () => {
   });
 
   it('ignores endpointType parameter (unified backend)', async () => {
-    storageData.debugMode = false;
+    storageData.debugModeDevProject = false;
     const url = await getBackendUrl('completions');
     expect(url).toBe('https://api.tabmail.ai');
   });
@@ -340,13 +340,13 @@ describe('getDeviceSyncUrl', () => {
   });
 
   it('returns production sync URL when debugMode is false', async () => {
-    storageData.debugMode = false;
+    storageData.debugModeDevProject = false;
     const url = await getDeviceSyncUrl();
     expect(url).toBe('https://sync.tabmail.ai');
   });
 
   it('returns dev sync URL when debugMode is true', async () => {
-    storageData.debugMode = true;
+    storageData.debugModeDevProject = true;
     const url = await getDeviceSyncUrl();
     expect(url).toBe('https://sync.tabmail.dev');
   });
@@ -374,13 +374,13 @@ describe('getTemplateWorkerUrl', () => {
   });
 
   it('returns production template URL when debugMode is false', async () => {
-    storageData.debugMode = false;
+    storageData.debugModeDevProject = false;
     const url = await getTemplateWorkerUrl();
     expect(url).toBe('https://templates.tabmail.ai');
   });
 
   it('returns dev template URL when debugMode is true', async () => {
-    storageData.debugMode = true;
+    storageData.debugModeDevProject = true;
     const url = await getTemplateWorkerUrl();
     expect(url).toBe('https://templates.tabmail.dev');
   });

@@ -164,6 +164,9 @@ export const SETTINGS = {
     // Debug mode - default value, will be overridden by storage on init
     // When enabled: uses development backend URL and saves chat logs
     // When disabled: uses production backend URL and does not save chat logs
+    // Stored as `debugModeDevProject`, not the earlier `debugMode`: debug mode now signs in at the dev project, and
+    // an install that had it on holds a production session. The new key starts every install with debug mode off
+    // once, and turning it on signs out first (the options page), so no session reaches the other project.
     debugMode: false,
     // Relative folder (inside the default Downloads directory) where chat logs
     // should be written. If missing, utils.js falls back to "logs".
@@ -562,11 +565,11 @@ function serverDomain(debugMode) {
 // Endpoint type is no longer used for subdomain routing
 export async function getBackendUrl(endpointType = null) {
     try {
-        const stored = await browser.storage.local.get({ debugMode: false });
-        SETTINGS.debugMode = stored.debugMode; // Keep local state in sync
+        const stored = await browser.storage.local.get({ debugModeDevProject: false });
+        SETTINGS.debugMode = stored.debugModeDevProject; // Keep local state in sync
         
         // Unified Backend uses single base URL (not subdomain per endpoint)
-        const baseUrl = `https://${SETTINGS.backendBase}.${serverDomain(stored.debugMode)}`;
+        const baseUrl = `https://${SETTINGS.backendBase}.${serverDomain(stored.debugModeDevProject)}`;
         
         // Log for debugging (endpoint type is now ignored, kept for API compatibility)
         if (SETTINGS.debugLogging) {
@@ -589,10 +592,10 @@ export async function getBackendUrl(endpointType = null) {
 //   - Dev: https://sync.tabmail.dev
 export async function getDeviceSyncUrl() {
     try {
-        const stored = await browser.storage.local.get({ debugMode: false });
-        SETTINGS.debugMode = stored.debugMode;
+        const stored = await browser.storage.local.get({ debugModeDevProject: false });
+        SETTINGS.debugMode = stored.debugModeDevProject;
 
-        const url = `https://sync.${serverDomain(stored.debugMode)}`;
+        const url = `https://sync.${serverDomain(stored.debugModeDevProject)}`;
 
         if (SETTINGS.debugLogging) console.log(`[Config] getDeviceSyncUrl: url=${url}`);
         return url;
@@ -609,10 +612,10 @@ export async function getDeviceSyncUrl() {
 //   - Dev: https://templates.tabmail.dev
 export async function getTemplateWorkerUrl() {
     try {
-        const stored = await browser.storage.local.get({ debugMode: false });
-        SETTINGS.debugMode = stored.debugMode; // Keep local state in sync
+        const stored = await browser.storage.local.get({ debugModeDevProject: false });
+        SETTINGS.debugMode = stored.debugModeDevProject; // Keep local state in sync
         
-        const templateUrl = `https://templates.${serverDomain(stored.debugMode)}`;
+        const templateUrl = `https://templates.${serverDomain(stored.debugModeDevProject)}`;
         
         if (SETTINGS.debugLogging) console.log(`[Config] getTemplateWorkerUrl: url=${templateUrl}`);
         return templateUrl;
@@ -630,8 +633,8 @@ let _storageChangeListener = null;
 // Initialize listener with cleanup tracking
 if (!_storageChangeListener) {
     _storageChangeListener = async (changes, area) => {
-        if (area === "local" && changes.debugMode) {
-            SETTINGS.debugMode = changes.debugMode.newValue;
+        if (area === "local" && changes.debugModeDevProject) {
+            SETTINGS.debugMode = changes.debugModeDevProject.newValue;
             if (SETTINGS.debugLogging) console.log(`[TMDBG Config] debugMode updated to: ${SETTINGS.debugMode}, domain: ${serverDomain(SETTINGS.debugMode)}`);
         }
     };
@@ -642,8 +645,8 @@ if (!_storageChangeListener) {
 // This avoids async module loading issues while ensuring we get the current value
 (async () => {
     try {
-        const stored = await browser.storage.local.get({ debugMode: false });
-        SETTINGS.debugMode = stored.debugMode;
+        const stored = await browser.storage.local.get({ debugModeDevProject: false });
+        SETTINGS.debugMode = stored.debugModeDevProject;
         if (SETTINGS.debugLogging) console.log(`[TMDBG Config] debugMode initialized: ${SETTINGS.debugMode}, domain: ${serverDomain(SETTINGS.debugMode)}`);
     } catch (e) {
         if (SETTINGS.debugLogging) console.warn("[TMDBG Config] Failed to load debugMode from storage, using default:", e);
