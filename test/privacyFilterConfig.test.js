@@ -149,6 +149,31 @@ const BROKEN = [
     "\"siteKind\": \"URL\""
   ],
   [
+    "literal kind",
+    "\"literalKind\": \"TEXT\"",
+    "\"literalKind\": \"QUOTE\""
+  ],
+  [
+    "literal kind",
+    "\"literalKind\": \"TEXT\"",
+    "\"literalKind\": \"LINK\""
+  ],
+  [
+    "overlap order",
+    "\"overlapOrder\": [\"CARD\"",
+    "\"overlapOrder\": [\"TEXT\", \"CARD\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CODE\"",
+    "\"kind\": \"TEXT\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"PASSWORD\"",
+    "\"kind\": \"TEXT\""
+  ],
+  [
     "site characters",
     "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
     "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-.\""
@@ -829,8 +854,9 @@ describe("privacy filter config", () => {
   it("loads the bundled config", () => {
     const result = decodeConfig(configText());
     expect(result.ok).toBe(true);
-    expect(result.config.kinds).toEqual(["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD"]);
+    expect(result.config.kinds).toEqual(["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"]);
     expect(result.config.siteKind).toBe("LINK");
+    expect(result.config.literalKind).toBe("TEXT");
     expect(Object.isFrozen(result.config.detection.link)).toBe(true);
     expect(unheldEndLookAhead(result.config)).toBe(Math.max(result.config.detection.code.cueWindow, result.config.detection.password.maximumLength));
   });
@@ -843,7 +869,7 @@ describe("privacy filter config", () => {
   });
 
   it("holds every iOS broken-config row", () => {
-    expect(BROKEN.length).toBe(161);
+    expect(BROKEN.length).toBe(166);
   });
 
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {

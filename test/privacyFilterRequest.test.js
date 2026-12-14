@@ -20,6 +20,7 @@ import { filterParts, filterToolOutputs, partForToolOutput } from "../agent/modu
 import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
+import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
 import {
   boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, pad6, sameMap, seeded, timed,
@@ -353,14 +354,34 @@ describe("the context", () => {
     expect(context.snapshot.bytes).toBe(6);
   });
 
-  it("leaves placeholder-shaped text alone, even where it holds a known value whole", () => {
+  it("sends placeholder-shaped text whole as a TEXT placeholder whose original is the literal, even where it holds a known value whole", () => {
     const context = new PrivacyFilterContext(config);
     const held = makePlaceholder("CODE", "q7rst");
     context.transaction((map) => {
       map.bySpread.set("a1b2c", held);
       map.byOriginal.set("a1b2c", held);
     });
-    expect(filter.filterTexts(["See [CODE_a1b2c] and a1b2c"], context).texts[0]).toBe(`See [CODE_a1b2c] and ${placeholderText(held)}`);
+    const result = filter.filterTexts(["See [CODE_a1b2c] and a1b2c"], context);
+    const literal = result.written.find((placeholder) => placeholder.kind === config.literalKind);
+    expect(literal).toBeDefined();
+    expect(result.texts[0]).toBe(`See ${placeholderText(literal)} and ${placeholderText(held)}`);
+    expect(context.snapshot.byOriginal.get("[CODE_a1b2c]")).toEqual(literal);
+  });
+
+  // A token-shaped literal inside a personalized link stays inside the link's original: one link placeholder, no literal
+  // entry of its own, and restore writes the link back exactly (iOS aLiteralInsideAPersonalizedLinkStaysInTheLink).
+  it("keeps a literal inside a personalized link in the link's original", () => {
+    const context = new PrivacyFilterContext(config);
+    const link = "https://example.com/reset?token=8f3k2j9dq7&next=[CODE_a1b2c]";
+    const text = `Reset your password: ${link}`;
+    const result = filter.filterTexts([text], context);
+    expect(result.written.map((placeholder) => placeholder.kind)).toEqual([config.siteKind]);
+    const map = context.snapshot.byOriginal;
+    expect(map.size).toBe(1);
+    expect([...map.values()].some((placeholder) => placeholder.kind === config.literalKind)).toBe(false);
+    expect(map.get(link)).toEqual(result.written[0]);
+    const carried = new PrivacyCarried(result.written, context);
+    expect(new PrivacyRestore(config).restoreText(result.texts[0], carried)).toBe(text);
   });
 
   it("leaves the context unchanged when a call fails", () => {

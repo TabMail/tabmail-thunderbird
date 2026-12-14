@@ -7,7 +7,7 @@
 // left over is unresolved: it is not shown, stored or acted on.
 // Follows iOS Shared/AI/PrivacyFilter/PrivacyAnswerCheck.swift.
 
-import { fillableSpellings, PrivacyPlaceholderPatterns } from "./placeholder.js";
+import { fillableSpellings, PrivacyLiteralProjection, PrivacyPlaceholderPatterns } from "./placeholder.js";
 
 /** Set in place of each exact match before the leftover rules run: no rule's pattern holds it, so taking a match out can
  * never join its two neighbours into a new match. */
@@ -64,9 +64,12 @@ export class PrivacyAnswerCheck {
     standIns += answer.slice(copied);
     // Swift decodes the units into a String first, which reads a lone surrogate as U+FFFD. Both are outside every tag run,
     // the tag alphabet and the host characters, so the lone surrogate is kept here with the same result.
+    // The token forms are read as the literal rule reads the request (`PrivacyLiteralProjection`), so a literal the request
+    // sent as a `[TEXT_n]` is a token here in every spelling that one was.
+    const projected = new PrivacyLiteralProjection(standIns).units;
+    if (this.patterns.tagShaped.test(projected)) return true;
+    if (this.patterns.holdsTagDroppedLink(projected)) return true;
     const folded = standIns.normalize("NFKC");
-    if (this.patterns.tagShaped.test(folded)) return true;
-    if (this.patterns.holdsTagDroppedLink(folded)) return true;
     const tags = new Set([...issuedTags, ...carried.map((placeholder) => placeholder.tag)].map((tag) => tag.toLowerCase()));
     return PrivacyAnswerCheck.holdsBareTag(folded.toLowerCase(), tags);
   }
