@@ -37,7 +37,8 @@ vi.mock('../agent/modules/utils.js', () => ({
 }));
 // The model, as each runner calls it: a test sets what it does.
 const model = vi.hoisted(() => ({ sendChat: null }));
-vi.mock('../agent/modules/llm.js', () => ({
+vi.mock('../agent/modules/llm.js', async () => ({
+  ...(await import('./helpers/taskChainStandIn.js')),
   sendChat: vi.fn((...args) => model.sendChat(...args)),
   processEditResponse: vi.fn(text => ({ body: text })),
   takesStructuredJson: () => false,

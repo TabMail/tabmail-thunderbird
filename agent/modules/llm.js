@@ -532,7 +532,7 @@ const WITHHELD_ERROR = "the error text was withheld";
  * @param {Object} privacy - The chain's `PrivacyToolLoop`.
  * @returns {Promise<Array>} - `{call_id, output, ...}` per call, in the round's order.
  */
-async function executedToolRound(toolCalls, tokenUsage, onToolExecution, privacy) {
+export async function executedToolRound(toolCalls, tokenUsage, onToolExecution, privacy) {
   const recorder = privacy.recorder();
   const prepared = toolCalls.map((call) => ({ id: call?.id, ...privacy.preparedCall(call) }));
   const runnable = prepared.filter((entry) => entry.call).map((entry) => entry.call);
