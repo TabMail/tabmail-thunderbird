@@ -636,7 +636,20 @@ describe("an autocomplete correction", () => {
     expect(resp.assistant).toBe(draft.replace("wiht", "with"));
   });
 
-  it("checks nothing on a draft with no value, and nothing on a request with no draft", async () => {
+  it("refuses a correction that adds a value another field carried to a draft holding none, and offers one that does not", async () => {
+    const draft = "We test the pasdrogram.";
+    const withSubject = [{ ...request(draft, 5)[0], subject: "Your verification code is 482193" }];
+    let fetchMock = stubFetch(async () => json(200, {
+      assistant: `We test the program ${tagsOf(bodies(fetchMock)[0].messages[0].subject)[0]}.` }));
+    const added = await sendChat(withSubject, { ignoreSemaphore: true });
+    expect(bodies(fetchMock)[0].messages[0].text_to_correct).toBe(draft);
+    expect(added).toMatchObject({ [PRIVACY_REFUSED]: true });
+    expect(added.err).toContain("correctionChanged");
+    fetchMock = stubFetch(json(200, { assistant: "We test the program." }));
+    expect((await sendChat(withSubject, { ignoreSemaphore: true })).assistant).toBe("We test the program.");
+  });
+
+  it("checks nothing on an unflagged draft, and nothing on a request with no draft", async () => {
     stubFetch(json(200, { assistant: "We test the [CODE_1] program." }));
     expect((await sendChat(request("We test the pasdrogram.", 5), { ignoreSemaphore: true })).assistant).toBe("We test the [CODE_1] program.");
     let fetchMock = stubFetch(async () => json(200, { assistant: `Sure, ${sentCode(fetchMock)} twice ${sentCode(fetchMock)}.` }));
