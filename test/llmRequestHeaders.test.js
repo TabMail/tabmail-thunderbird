@@ -40,7 +40,7 @@ globalThis.browser = {
 
 const { SETTINGS } = await import("../agent/modules/config.js");
 const { getAccessToken } = await import("../agent/modules/supabaseAuth.js");
-const { sendChatCompletions, _testExports } = await import("../agent/modules/llm.js");
+const { sendChatCompletions, takesStructuredJson, _testExports } = await import("../agent/modules/llm.js");
 
 function json(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -108,5 +108,20 @@ describe("completions request headers", () => {
         : minor !== minMinor ? minor > minMinor
           : patch >= minPatch;
     expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
+  });
+
+  // A request the privacy filter sends carries placeholders and the flag that says so; the backend tells the model
+  // what they mean, and sends the summary, the precache reply and every compose edit as one JSON object, from
+  // protocol 2.0.0. Below it, the model is not told about the placeholders, and those answers come as labelled text.
+  it("asks for the texts that explain the privacy filter's placeholders, with JSON answers (protocol 2.0.0 or later)", () => {
+    const parts = (version) => version.split(".").map(Number);
+    const [major, minor, patch] = parts(SETTINGS.protocolVersion);
+    const [minMajor, minMinor, minPatch] = parts("2.0.0");
+    const atLeast =
+      major !== minMajor ? major > minMajor
+        : minor !== minMinor ? minor > minMinor
+          : patch >= minPatch;
+    expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
+    expect(takesStructuredJson()).toBe(true);
   });
 });

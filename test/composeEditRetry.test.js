@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import {beforeEach,it,expect,vi} from 'vitest';
 vi.mock('../agent/modules/config.js',()=>({SETTINGS:{},getBackendUrl:()=> 'https://example.com'}));
-// The add-on's protocol is below 2.0.0, so the edit is read with processEditResponse (readEditAnswer delegates to it).
+// The edit is read with the labelled reader here (takesStructuredJson is false, readEditAnswer delegates to processEditResponse); the retry does not depend on the format.
 vi.mock('../agent/modules/llm.js',()=>{const processEditResponse=vi.fn();return {sendChat:vi.fn(),processEditResponse,readEditAnswer:(...a)=>processEditResponse(...a),takesStructuredJson:()=>false};});
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserCompositionPrompt:async()=>'',getUserKBPrompt:async()=>''}));
 vi.mock('../agent/modules/utils.js',()=>({extractBodyFromParts:vi.fn(),safeGetFull:vi.fn(),saveChatLog:vi.fn(),stripHtml:vi.fn(),log:vi.fn()}));
