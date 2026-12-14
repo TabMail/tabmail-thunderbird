@@ -11,7 +11,7 @@ import { fillableSpellings, PrivacyPlaceholderPatterns } from "./placeholder.js"
 
 /** Set in place of each exact match before the leftover rules run: no rule's pattern holds it, so taking a match out can
  * never join its two neighbours into a new match. */
-export const MATCH_STAND_IN = "￼";
+export const MATCH_STAND_IN = "\ufffc";
 
 export class PrivacyAnswerCheck {
   constructor(config) {
@@ -33,8 +33,10 @@ export class PrivacyAnswerCheck {
     let index = 0;
     while (index < answer.length) {
       const reach = Math.min(answer.length, index + longest);
-      const end = answer[index] === "[" && index + 1 < reach ? answer.indexOf("]", index + 1) : -1;
-      if (end === -1 || end >= reach) {
+      // The search stops at `reach`: a scan to the end from every bracket would cost time quadratic in a bracket run.
+      const found = answer[index] === "[" && index + 1 < reach ? answer.slice(index + 1, reach).indexOf("]") : -1;
+      const end = found === -1 ? -1 : index + 1 + found;
+      if (end === -1) {
         index += 1;
         continue;
       }

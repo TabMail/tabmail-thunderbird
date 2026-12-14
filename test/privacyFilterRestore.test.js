@@ -67,9 +67,13 @@ describe("restore", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
     expect(restore.restoreText("", carried)).toBe("");
     expect(restore.restoreText("  \n", carried)).toBe("  \n");
-    expectUnresolved(() => restore.restoreText("  [CODE_h3", carried));
-    // U+FEFF is no blank in Swift's whitespace set: the trim leaves text.
-    expect(restore.restoreText("﻿[CODE_h3", carried)).toBe("﻿");
+    expectUnresolved(() => restore.restoreText(" \u2028[CODE_h3", carried));
+    // Each member of Swift's whitespace set left alone by a trim refuses; U+FEFF and U+200B are no members, so the trim
+    // leaves text.
+    for (const blank of [" ", "\t", "\n", "\v", "\f", "\r", "\u0085", "\u00a0", "\u3000", "\u2028", "\u2029"]) {
+      expectUnresolved(() => restore.restoreText(`${blank}[CODE_h3`, carried));
+    }
+    for (const text of ["\ufeff", "\u200b"]) expect(restore.restoreText(`${text}[CODE_h3`, carried)).toBe(text);
   });
 
   it("restores an original holding a placeholder shape on every path", () => {
@@ -138,8 +142,10 @@ describe("the answer check", () => {
     expect(matches.map((m) => m.placeholder)).toEqual([link, code, link]);
   });
 
+  // The `]` is looked for only as far as the longest carried spelling reaches. A million brackets between two-byte
+  // characters take milliseconds that way; a scan to the end from every bracket takes far past the budget.
   it("reads a long bracket run in linear time", () => {
-    const answer = "[".repeat(400_000);
+    const answer = `\u00e9${"[".repeat(1_000_000)}\u4e00`;
     const { elapsed } = timed(() => {
       PrivacyAnswerCheck.exactMatches(answer, [code]);
       check.isUnresolved(answer, [code], new Set([code.tag]));
@@ -224,7 +230,7 @@ describe("the placeholder-safe cut", () => {
   });
 
   it("moves past a combining mark after a placeholder when keeping the end", () => {
-    expect(cut(`pre ${codeText}́ more`, 10, [code], true)).toEqual({ text: " more", kept: [] });
+    expect(cut(`pre ${codeText}\u0301 more`, 10, [code], true)).toEqual({ text: " more", kept: [] });
   });
 
   it("carries a placeholder written twice once, and when one copy is kept", () => {
@@ -234,9 +240,20 @@ describe("the placeholder-safe cut", () => {
   });
 
   it("carries a placeholder before a combining mark", () => {
-    const text = `Password: ${codeText}́ more`;
+    const text = `Password: ${codeText}\u0301 more`;
     expect(cut(text, 1000, [code]).kept).toEqual([code]);
     expect(cut(text, text.length - 2, [code]).kept).toEqual([code]);
+  });
+
+  // 4096 written placeholders (the context's bound) against about 100,000 units of placeholders, open brackets or one
+  // long bracketed run: each cut is one pass and finishes inside the budget.
+  it.each([0, 1, 2])("stays inside the budget on hostile shape %i", (shape) => {
+    const many = Array.from({ length: 4096 }, (_, i) => makePlaceholder("CODE", `t${String(i).padStart(4, "0")}`));
+    const text = shape === 0 ? many.map(placeholderText).join(" ").repeat(2)
+      : shape === 1 ? "[".repeat(100_000) : `[${"a".repeat(100_000)}]`;
+    const { result, elapsed } = timed(() => cut(text, 20_000, many));
+    expect(elapsed).toBeLessThan(BUDGET_MS);
+    if (shape === 0) expect(result.kept.length).toBeGreaterThan(0);
   });
 
   it("handles a placeholder longer than the text and a text of brackets", () => {
@@ -290,6 +307,27 @@ describe("the exchange", () => {
     const before = exchange.context.snapshot;
     expect([...exchange.originals()].sort()).toEqual(["482193", "Xk7/mQ2p9"]);
     expect(exchange.context.snapshot).toEqual(before);
+  });
+
+  it("hides a value its scan-only texts cue wherever the request repeats it", () => {
+    const bare = new PrivacyExchange(TEXT_READER, engine);
+    expect(bare.filter(["Repeat: Xk7/mQ2p9"]).sent.flagged).toBe(false);
+    const cued = new PrivacyExchange(TEXT_READER, engine, ["Password: Xk7/mQ2p9"]);
+    const { texts, sent } = cued.filter(["Repeat: Xk7/mQ2p9"]);
+    expect(sent.flagged).toBe(true);
+    expect(texts).toEqual([`Repeat: ${placeholderText(sent.carried.placeholders[0])}`]);
+  });
+
+  // An escaped Markdown destination is written with its backslash and read without it: both spellings are named, from
+  // the context and from a scan-only text.
+  it("names a value as written and as read", () => {
+    const written = "https://example.com/a\\)b?token=a1b2c3d4e5f6";
+    const read = "https://example.com/a)b?token=a1b2c3d4e5f6";
+    const held = new PrivacyExchange(TEXT_READER, engine);
+    held.filter([`[x](${written})`]);
+    expect([...held.originals()].sort()).toEqual([written, read].sort());
+    const scanned = new PrivacyExchange(TEXT_READER, engine, [`[x](${written})`]);
+    expect([...scanned.originals()].sort()).toEqual([written, read].sort());
   });
 
   it("keeps a context of its own", () => {
