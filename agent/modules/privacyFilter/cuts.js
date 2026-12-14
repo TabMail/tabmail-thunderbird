@@ -3,11 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // cuts.js - cuts that never leave part of a hidden value.
-// Follows iOS Shared/AI/PrivacyFilter/PrivacyRequestFilter+Cuts.swift. Its `placeholderSafeCut` reads the answer check,
-// so it comes with that step. Each function takes the request filter (`PrivacyRequestFilter`) first.
+// Follows iOS Shared/AI/PrivacyFilter/PrivacyRequestFilter+Cuts.swift. `safeCut` takes the request filter
+// (`PrivacyRequestFilter`) first.
 
 import { markdownLinkRanges } from "../markdownLinks.js";
+import { PrivacyAnswerCheck } from "./answerCheck.js";
 import { copyMap } from "./context.js";
+import { placeholderKey } from "./placeholder.js";
 import { deleteFrom } from "./textDeletion.js";
 
 // Character boundaries are extended grapheme cluster edges, as a Swift String's indices are.
@@ -30,6 +32,17 @@ export function safeCut(filter, text, limit, context, { keepingEnd = false, scan
   const protectedRanges = protectedRangesOf(filter, filter.prepare([text], filter.scanned(scanOnly)), context.snapshot)[0];
   const kept = cut(sent, limit, keepingEnd, protectedRanges);
   return { text: sent.slice(kept.start, kept.end), scanOnly: [...scanOnly, text] };
+}
+
+/** Filtered `text` cut to at most `limit` UTF-16 units so that no placeholder among `written` is cut through, as
+ * `{ text, kept }`: the cut text and the placeholders of `written`, in their order, that it still holds whole. Its edge
+ * moves out of each exact spelling as `safeCut`'s does out of a value, so a placeholder is kept or dropped whole. */
+export function placeholderSafeCut(text, limit, { keepingEnd = false, written }) {
+  const matches = PrivacyAnswerCheck.exactMatches(text, written);
+  const window = cut(text, limit, keepingEnd, matches.map((match) => match.range));
+  const inside = new Set(matches.filter((match) => window.start <= match.range.start && match.range.end <= window.end)
+    .map((match) => placeholderKey(match.placeholder)));
+  return { text: text.slice(window.start, window.end), kept: written.filter((placeholder) => inside.has(placeholderKey(placeholder))) };
 }
 
 /** Per prepared text, the ranges of its sent text a cut keeps whole or drops whole: every span the filter would replace
