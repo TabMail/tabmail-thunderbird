@@ -710,6 +710,32 @@ describe("a tool round", () => {
     expect(result.assistant).toBe("It says 482193.");
   });
 
+  // A search excerpt recorded as the search tools record it (the add-on's marks, its hit's sources) is aligned with its
+  // source and filtered in the round's one call: no mark, no value, and a value the excerpt's edge cuts is not sent.
+  it.each(transports)("filters a search excerpt recorded with the add-on's marks against its source (%s)", async (_name, reply) => {
+    const { recordedExcerpt } = await import("../chat/modules/searchExcerpts.js");
+    const fetchMock = stubFetch(
+      reply(200, { tool_calls: [callOf("email_search", { query: "code" })], conversation_state: {} }),
+      reply(200, { assistant: "ok" }),
+    );
+    const source = "Hello. Your verification code is 771234. Thanks.";
+    await sendChatCompletions({ messages: [{ role: "user", content: "Find the code." }] }, null, async (calls, _usage, recorder) => [{
+      call_id: calls[0].id,
+      output: [
+        `whole: ${recordedExcerpt(recorder, "\u2026verification \u0001code\u0002 is 771234. Thanks.", ["account1:/INBOX:a@example.com", source])}`,
+        `edge: ${recordedExcerpt(recorder, "\u2026verification \u0001code\u0002 is 771\u2026", ["account1:/INBOX:a@example.com", source])}`,
+        `unfound: ${recordedExcerpt(recorder, "\u2026a \u0001code\u0002 never written", [source])}`,
+      ].join("\n"),
+    }], true);
+    const [tool] = toolMessages(fetchMock);
+    expect(tool.content).toMatch(new RegExp([
+      "^whole: \u2026verification code is \\[CODE_[a-z0-9]+\\]\\. Thanks\\.",
+      "edge: \u2026verification \u2026",
+      "unfound: \\(No preview for this result\\. Open it to read its text\\.\\)$",
+    ].join("\n")));
+    expect(tool.content).not.toMatch(/771|\u0001|\u0002/);
+  });
+
   it.each(transports)("cuts a recorded text at its limit as the filter cuts it, never splitting a value (%s)", async (_name, reply) => {
     const fetchMock = stubFetch(
       reply(200, { tool_calls: [callOf("web_read", { url: "https://example.com/a" })], conversation_state: {} }),

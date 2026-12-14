@@ -16,6 +16,9 @@
 // the index, the inbox and the calendar that change between runs.
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrivacyToolRound } from '../agent/modules/privacyFilter/toolRound.js';
+import { config } from './helpers/privacyFilter.js';
+import { shownThrough } from './helpers/searchRound.js';
 
 const world = vi.hoisted(() => ({ memory: [], mail: [], inbox: [], events: [] }));
 
@@ -162,8 +165,9 @@ function call(name, args) {
 
 /** One batch of a headless run: the tool's output, as the model reads it. */
 async function runTool(run, name, args) {
-  const [result] = await core.executeToolsHeadless([call(name, args)], null, run);
-  return JSON.parse(result.output);
+  const round = new PrivacyToolRound(config);
+  const [result] = await core.executeToolsHeadless([call(name, args)], null, run, round);
+  return shownThrough(round, JSON.parse(result.output));
 }
 
 // Adds one more of what each tool lists, newer than all before it.

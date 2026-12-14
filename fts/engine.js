@@ -83,8 +83,8 @@ function attachCommandInterface() {
         try {
           switch (msg.cmd) {
             case "search": {
-              const { q, from, to, limit, ignoreDate, sort } = msg;
-              const result = await ftsSearch.search(q, { from, to, limit, ignoreDate, sort });
+              const { q, from, to, limit, ignoreDate, sort, marks } = msg;
+              const result = await ftsSearch.search(q, { from, to, limit, ignoreDate, sort, marks });
               console.log(`[FTS Engine] Search completed, returning ${Array.isArray(result) ? result.length : 'non-array'} results`);
               sendResponse(result);
               return;
@@ -170,6 +170,9 @@ function attachCommandInterface() {
               return;
             case "getAttachmentFlags":
               sendResponse(await ftsSearch.getAttachmentFlags(msg.msgIds || []));
+              return;
+            case "readSources":
+              sendResponse(await ftsSearch.readSources({ msgIds: msg.msgIds, memIds: msg.memIds, maxUnits: msg.maxUnits }));
               return;
             case "rewriteStoredIcs": {
               const { rewriteStoredIcs } = await import("./indexer.js");
@@ -333,8 +336,8 @@ function attachCommandInterface() {
             }
             // Memory database commands (separate from email FTS)
             case "memorySearch": {
-              const { q, from, to, limit, ignoreDate, previewChars } = msg;
-              const result = await memorySearch.search(q, { from, to, limit, ignoreDate, previewChars });
+              const { q, from, to, limit, ignoreDate, previewChars, marks } = msg;
+              const result = await memorySearch.search(q, { from, to, limit, ignoreDate, previewChars, marks });
               log(`[FTS Engine] Memory search completed, returning ${Array.isArray(result) ? result.length : 'non-array'} results`);
               sendResponse(result);
               return;
@@ -696,6 +699,10 @@ export const ftsSearch = {
     return await nativeFtsSearch.getMessageByMsgId(msgId);
   },
 
+  async readSources(params) {
+    return await nativeFtsSearch.readSources(params);
+  },
+
   async getAttachmentFlags(msgIds) {
     return await nativeFtsSearch.getAttachmentFlags(msgIds);
   },
@@ -803,9 +810,9 @@ export const memorySearch = {
   },
 
   async search(query, options = {}) {
-    const { from, to, limit, ignoreDate, previewChars } = options;
+    const { from, to, limit, ignoreDate, previewChars, marks } = options;
     log(`[TMDBG Memory] search called: "${query}" from=${from || '-'} to=${to || '-'}`);
-    return await nativeMemorySearch.search(query, { from, to, limit, ignoreDate, previewChars });
+    return await nativeMemorySearch.search(query, { from, to, limit, ignoreDate, previewChars, marks });
   },
 
   async stats() {

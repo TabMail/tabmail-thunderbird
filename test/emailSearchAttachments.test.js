@@ -17,7 +17,10 @@ vi.mock('../chat/modules/context.js', () => ({ ctx: {} }));
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: vi.fn((t) => t), attachSpecialLinkListeners: vi.fn() }));
 
 const { log, resolveUniqueMessageKey } = await import('../agent/modules/utils.js');
-const { run } = await import('../chat/tools/email_search.js');
+// The tool as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+const { run: runTool } = await import('../chat/tools/email_search.js');
+const { runOnRound } = await import('./helpers/searchRound.js');
+const run = async (args, options) => (await runOnRound(runTool, args, options)).result;
 
 const REPAIRED_KEY = 'fts_attachment_repaired_accounts';
 const now = Date.now();
