@@ -86,7 +86,7 @@ vi.mock('../fts/nativeEngine.js', () => ({
         const row = helper.rows.find(r => r.uniqueId === msgId);
         return row ? { msgId, subject: row.subject, from_: row.author, to_: '', cc: '', bcc: '', body: row.body, attachmentNames: '' } : { msgId, missing: true };
       });
-      return maxUnits > 0 ? { ok: true, results, next: results.length } : { error: 'maxUnits out of range' };
+      return maxUnits > 0 ? { ok: true, results, next: null } : { error: 'maxUnits out of range' };
     }),
     checkReindexNeeded: vi.fn(async () => ({ needsReindex: false, isFirstRun: false })),
     getHostAvailability: vi.fn(() => true),

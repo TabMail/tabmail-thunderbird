@@ -39,7 +39,7 @@ function readSources(rows, msg) {
     results.push(result);
     bytes += size;
   }
-  const reply = { ok: true, results, next: results.length };
+  const reply = { ok: true, results, next: results.length < msg.memIds.length ? results.length : null };
   return Buffer.byteLength(JSON.stringify({ result: reply }), 'utf8') > NATIVE_MESSAGE_CAP_BYTES ? { error: 'Native helper disconnected' } : reply;
 }
 

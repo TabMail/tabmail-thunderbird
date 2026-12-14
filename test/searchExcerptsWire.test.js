@@ -40,7 +40,7 @@ function readSources(fields) {
     if (results.length > 0 && bytes(JSON.stringify({ ok: true, results: [...results, result], next: results.length + 1 })) > REPLY_BUDGET) break;
     results.push(result);
   }
-  const reply = { ok: true, results, next: results.length };
+  const reply = { ok: true, results, next: results.length < fields[idsKey].length ? results.length : null };
   helper.replies.push(bytes(JSON.stringify(reply)));
   return reply;
 }
@@ -49,6 +49,8 @@ vi.mock('../fts/ftsRequest.js', () => ({
   ftsRequest: vi.fn(async (cmd, fields) => {
     if (cmd === 'search') return helper.hits.map(hit => ({ ...hit }));
     if (cmd === 'memorySearch') return helper.turns.map(turn => ({ ...turn }));
+    // A read that never ends fails the test instead of running on: past this many replies the helper answers nothing.
+    if (cmd === 'readSources' && helper.replies.length >= 50) return { ok: true, results: [], next: null };
     if (cmd === 'readSources') return helper.readSources ? helper.readSources(fields) : null;
     return undefined;
   }),

@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({ requests: [], answer: null }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../fts/ftsRequest.js', () => ({
   ftsRequest: vi.fn(async (cmd, fields) => {
+    // A read that never ends fails the test instead of running on: past this many requests the helper answers nothing.
+    if (h.requests.length >= 50) return { ok: true, results: [], next: null };
     h.requests.push({ cmd, ...fields });
     return h.answer(fields);
   }),
@@ -24,11 +26,12 @@ const { CHAT_SETTINGS } = await import('../chat/modules/chatConfig.js');
 const EMAIL_COLUMNS = ['msgId', 'subject', 'from_', 'to_', 'cc', 'bcc', 'body', 'attachmentNames'];
 const emailRow = (msgId) => ({ msgId, subject: `subject ${msgId}`, from_: 'a@example.com', to_: 'b@example.com', cc: '', bcc: '', body: `body of ${msgId}`, attachmentNames: 7 });
 
-// A helper that answers at most `perReply` ids a reply, with `next`, as `readSources` does at its byte budget.
+// A helper that answers at most `perReply` ids a reply, as `readSources` does at its byte budget: `next` is the first id
+// not answered, or null when every asked id was.
 const helperAnswering = (perReply, row = emailRow) => (fields) => {
   const ids = fields.msgIds ?? fields.memIds;
   const results = ids.slice(0, perReply).map(row);
-  return { ok: true, results, next: results.length };
+  return { ok: true, results, next: results.length < ids.length ? results.length : null };
 };
 
 beforeEach(() => {
@@ -46,6 +49,9 @@ describe('pageSources', () => {
     // Each request starts at the first id not yet answered.
     expect(h.requests.map((r) => r.msgIds[0])).toEqual(unique.filter((_, i) => i % 40 === 0));
     expect([...sources.keys()]).toEqual(unique);
+    // No request asks for an id twice, or for an empty one.
+    for (const r of h.requests) expect(new Set(r.msgIds).size).toBe(r.msgIds.length);
+    expect(new Set(h.requests.flatMap((r) => r.msgIds))).toEqual(new Set(unique));
     // The sources are the columns a snippet can come from, msgId first; a column that is not text is empty.
     expect(sources.get(unique[5])).toEqual([unique[5], `subject ${unique[5]}`, 'a@example.com', 'b@example.com', '', '', `body of ${unique[5]}`, '']);
     expect(EMAIL_COLUMNS).toHaveLength(sources.get(unique[5]).length);
@@ -58,8 +64,15 @@ describe('pageSources', () => {
     expect([...sources]).toEqual([['turn:1', ['turn turn:1']], ['turn:2', ['turn turn:2']]]);
   });
 
+  it('ends the read when a reply answers every id it was asked', async () => {
+    h.answer = helperAnswering(100);
+    const sources = await pageSources('email', ['a', 'b', 'c'], 30000);
+    expect(h.requests).toHaveLength(1);
+    expect([...sources.keys()]).toEqual(['a', 'b', 'c']);
+  });
+
   it('leaves out an id answered missing or too long', async () => {
-    h.answer = () => ({ ok: true, results: [{ msgId: 'gone', missing: true }, { msgId: 'long', tooLong: true }, emailRow('kept')], next: 3 });
+    h.answer = () => ({ ok: true, results: [{ msgId: 'gone', missing: true }, { msgId: 'long', tooLong: true }, emailRow('kept')], next: null });
     const sources = await pageSources('email', ['gone', 'long', 'kept'], 30000);
     expect([...sources.keys()]).toEqual(['kept']);
   });

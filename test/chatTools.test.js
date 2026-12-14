@@ -688,7 +688,7 @@ describe('search excerpts are recorded with their sources', () => {
     browser.runtime.sendMessage.mockImplementation(async (msg) => {
       if (msg?.cmd === 'search') return hits;
       if (msg?.cmd === 'readSources') {
-        return { ok: true, next: msg.msgIds.length, results: msg.msgIds.map((msgId) => ({ msgId, subject: 'Budget', from_: '', to_: '', cc: '', bcc: '', body: `body of ${msgId}`, attachmentNames: '' })) };
+        return { ok: true, next: null, results: msg.msgIds.map((msgId) => ({ msgId, subject: 'Budget', from_: '', to_: '', cc: '', bcc: '', body: `body of ${msgId}`, attachmentNames: '' })) };
       }
       return undefined;
     });
@@ -716,7 +716,7 @@ describe('search excerpts are recorded with their sources', () => {
   it('email_search: a hit whose source is not read is recorded with none, to be withheld', async () => {
     const hit = { uniqueId: 'account1:/INBOX:a@example.com', subject: 'Budget', author: 'a@example.com', dateMs: Date.now(), snippet: 'the \u0001budget\u0002' };
     browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'search' ? [hit]
-      : msg?.cmd === 'readSources' ? { ok: true, results: [{ msgId: hit.uniqueId, tooLong: true }], next: 1 } : undefined));
+      : msg?.cmd === 'readSources' ? { ok: true, results: [{ msgId: hit.uniqueId, tooLong: true }], next: null } : undefined));
     const { round } = await runOnRound(emailSearch.run, { query: 'budget' });
     expect([...round.pieces.values()].map((p) => p.sources)).toEqual([[]]);
   });
@@ -729,7 +729,7 @@ describe('search excerpts are recorded with their sources', () => {
     ];
     browser.runtime.sendMessage.mockImplementation(async (msg) => {
       if (msg?.cmd === 'memorySearch') return turns.slice(0, msg.limit);
-      if (msg?.cmd === 'readSources') return { ok: true, next: msg.memIds.length, results: msg.memIds.map((memId) => ({ memId, content: `whole ${memId}` })) };
+      if (msg?.cmd === 'readSources') return { ok: true, next: null, results: msg.memIds.map((memId) => ({ memId, content: `whole ${memId}` })) };
       return undefined;
     });
     const { round } = await runOnRound(memorySearch.run, { query: 'budget' });

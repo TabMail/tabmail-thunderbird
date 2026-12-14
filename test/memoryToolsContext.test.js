@@ -88,7 +88,7 @@ vi.mock('../fts/nativeEngine.js', () => ({
         const row = helper.rows.find(r => r.memId === memId);
         return row ? { memId, content: row.content } : { memId, missing: true };
       });
-      return { ok: true, results, next: results.length };
+      return { ok: true, results, next: null };
     }),
   },
   nativeMemorySearch: {
