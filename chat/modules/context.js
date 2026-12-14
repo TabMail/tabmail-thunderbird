@@ -83,6 +83,9 @@ export function initFsmSession(pid, toolName) {
       startedAt: Date.now(),
       fsmPrevState: ctx.state || null,
       fsmUserInput: null,
+      // The privacy scope of the round whose tool started this session (`converse.js` sets it when the tool returns its
+      // FSM marker, before or after this runs): kept, since the FSM planner's requests filter on it.
+      privacyRound: ctx.fsmSessions[pid]?.privacyRound ?? null,
     };
     ctx.fsmSessions[pid] = sess;
     return sess;

@@ -33,6 +33,7 @@ vi.mock('../chat/modules/converse.js', () => ({
 }));
 
 vi.mock('../agent/modules/llm.js', () => ({
+  FENCED_JSON_READER: { kind: 'json' },
   processJSONResponse: vi.fn(),
   sendChat: vi.fn(),
 }));
@@ -226,5 +227,47 @@ describe('FSM completion receives the pre-terminal state (#381)', () => {
     const r = await waited;
     expect(sendChat.mock.calls.at(-1)[0][0].prev_state).toBe('template_edit_exec');
     expect(r.output).toMatchObject({ result: 'Template updated successfully.', template_id: 'tpl-2' });
+  });
+});
+
+// The FSM planner's request filters on the scope of the round whose tool started the session, which the pending
+// session holds (also after a session break gave the chat a new context), and is read as processJSONResponse reads it.
+describe('the FSM planner and the privacy filter', () => {
+  it('sends on the round the session holds, kept when the tool sets its session up after the round was handed over', async () => {
+    const { PrivacyEngine } = await import('../agent/modules/privacyFilter/exchange.js');
+    const { TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
+    const { PrivacyLoopScope, PrivacyToolLoop } = await import('../agent/modules/privacyLoop.js');
+    const { config } = await import('./helpers/privacyFilter.js');
+    const { FENCED_JSON_READER } = await import('../agent/modules/llm.js');
+    const engine = new PrivacyEngine(config);
+    const outer = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.job(engine));
+    outer.prepare({ messages: [{ role: 'user', content: 'Your verification code is 482193.' }] });
+    const round = outer.roundScope(outer.recorder());
+    // The chat executor holds the round on the pending session when the tool returns its FSM marker; the tool sets the
+    // session up on the next frame, which keeps it.
+    ctx.fsmSessions[PID] = { privacyRound: round };
+    initFsmSession(PID, 'template_edit');
+    expect(ctx.fsmSessions[PID].privacyRound).toBe(round);
+    // A session break since gave the chat a new context: the planner still uses the round's.
+    ctx.privacySession = { context: 'a later session' };
+    ctx.activePid = PID;
+    ctx.activeToolCallId = PID;
+    ctx.fsmSessions[PID].fsmPrevState = 'template_edit_list';
+    sendChat.mockResolvedValueOnce({ assistant: '{"action":"exec_fail"}' });
+    processJSONResponse.mockReturnValueOnce({ action: 'exec_fail' });
+    ctx.fsmWaiters[PID] = { resolve() {} };
+    ctx.state = 'plan_next_action';
+    await executeAgentAction();
+    const options = sendChat.mock.calls.at(-1)[1];
+    expect(options.privacyReader).toBe(FENCED_JSON_READER);
+    const scope = options.privacyScope(engine);
+    expect(scope.context).toBe(outer.context);
+    expect(scope.outer).toEqual(outer.chain.sent);
+    ctx.privacySession = null;
+  });
+
+  it('a session set up with no round held gets none', () => {
+    initFsmSession(PID, 'template_edit');
+    expect(ctx.fsmSessions[PID].privacyRound).toBeNull();
   });
 });

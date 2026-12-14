@@ -73,7 +73,7 @@ export function privacyRefusal(error) {
   return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, [PRIVACY_REFUSED]: true };
 }
 
-/** The queue jobs (a summary, an action vote) a privacy stop ended, for this process: each is sent at most once per
+/** The queue jobs (a summary, an action vote, a reply precompute) a privacy stop ended, for this process: each is sent at most once per
  * process, not again at every queue pass (as iOS `ActiveAIQueue.privacyRefusedJobs`). Keyed by the job's kind and
  * the queue item's key. Memory only. */
 const refusedJobs = new Set();
@@ -290,8 +290,9 @@ export class PrivacyToolLoop {
     return out;
   }
 
-  /** A new recorder for a tool round, on the scope's config: each call of the round gets it on its `options`
-   * (`privacyRound`), and a tool that cuts a text records it there and writes the handle it gets back. */
+  /** A new recorder for a tool round, on the scope's config: each call of the round gets it on its `options`, in the
+   * round's scope (`privacyRound.recorder`), and a tool that cuts a text records it there and writes the handle it
+   * gets back. */
   recorder() {
     return new PrivacyToolRound(this.scope.engine.config);
   }

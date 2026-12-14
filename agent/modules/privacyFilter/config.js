@@ -15,8 +15,8 @@ import { folded } from "./cues.js";
  * unresolvedAnswer, frozenPrefix, toolRoundHandles, packedField, noRecorder; and the add-on's own send path's
  * unfilteredField (a request value that is neither text nor a plain value), startedChainChanged (a started chain
  * given other messages than its first round's), correctionChanged (an autocomplete correction that does not keep the
- * sent text's placeholders in order) and readerConflict (a request given a chain and a reader of its own: the chain's
- * reader reads its answers). */
+ * sent text's placeholders in order) and readerConflict (a request given a chain and a reader or a scope of its own:
+ * the chain's reader reads its answers, on the chain's scope). */
 export class PrivacyFilterError extends Error {
   constructor(code, detail = null) {
     super(detail ? `${code}: ${detail}` : code);

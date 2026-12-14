@@ -559,7 +559,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
 
   // Tool execution callback - called when backend returns tool calls
   // Backend loads tool definitions from /tools/*.json, we just execute them
-  const onToolExecution = async (toolCalls, tokenUsage, recorder) => {
+  const onToolExecution = async (toolCalls, tokenUsage, round) => {
     log(`[CONVERSE] Executing ${toolCalls.length} tool calls`);
     
     // Check if aborted at the start
@@ -644,7 +644,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         resultObj = await executeToolByName(name, processedArgs, {
           agentBubble: toolBubble,
           callId: callId,
-          privacyRound: recorder,
+          privacyRound: round,
           forwardedArguments: tc.forwardedArguments,
         });
         
@@ -652,6 +652,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         if (resultObj && typeof resultObj === "object" && resultObj.fsm) {
           const pid = resultObj.pid || callId;
           log(`[CONVERSE] FSM tool '${name}' started pid=${pid}; waiting for completion`);
+          // The pending session holds the round's privacy scope: the FSM planner's requests filter on it.
+          (ctx.fsmSessions[pid] ||= {}).privacyRound = round;
           
           // Set up waiter for FSM completion
           const waiterPromise = new Promise((resolve) => {

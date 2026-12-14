@@ -230,6 +230,8 @@ async function _runEmailCompose(args = {}, options = {}) {
     body: ctx.composeDraft.body,
     request: ctx.composeDraft.request,
     mode: "new",
+    // The edit's request filters on the calling round's scope, so a value keeps its placeholder.
+    privacyRound: options.privacyRound,
   });
   saveChatLog(
     "tabmail_chatwindow_email_compose_email_edit",
