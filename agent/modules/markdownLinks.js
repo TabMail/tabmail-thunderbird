@@ -72,9 +72,12 @@ function isLineTerminatorCode(v) {
 const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
 
 /**
- * Renders Markdown links as their bare label, for DISPLAY only (card snippets,
- * thread bubbles): `[label](address)` becomes `label`, with the escapes
- * `markdownLink` adds reversed. Search and the agent keep the full link.
+ * Where each Markdown link sits in `s` (an array of code points, as `Array.from(text)`
+ * gives), left to right, in code point offsets `{ start, end }`: the whole link as
+ * written (`source`), its label between the brackets and its destination between the
+ * parentheses, both still escaped. The one scanner of the grammar below, as iOS
+ * `EmailFilter.markdownLinks` is: `unwrapMarkdownLinks` and the privacy filter's link
+ * detector both read it.
  *
  * The grammar is iOS `EmailFilter.unwrapMarkdownLinks`: a link sits on one line;
  * a label is a run of `\x` escape pairs (`x` not a line terminator) and
@@ -83,16 +86,15 @@ const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
  * than `)`, `\` and whitespace, closed by `)`. Scanning is leftmost, greedy
  * without backtracking, and resumes after a link. Anything else (a bare
  * `[note]`, an unterminated `[label](...`, `[x] (...)`, a dangling `\`) is
- * copied through unchanged.
+ * not a link.
  *
  * Linear in the input: two right-to-left passes record where a label or address
  * scan starting at each position closes, so each `[` is decided in O(1). A regex
  * over the same grammar is quadratic on a run of unclosed `[](`.
- * @param {string} text
- * @returns {string}
+ * @param {string[]} s
+ * @returns {{source: {start: number, end: number}, label: {start: number, end: number}, destination: {start: number, end: number}}[]}
  */
-export function unwrapMarkdownLinks(text) {
-    const s = Array.from(String(text || ""));
+export function markdownLinkRanges(s) {
     const n = s.length;
     const fail = -1;
     // labelEnd[j]: index of the `]` a label scan starting at j stops on, or fail.
@@ -112,25 +114,56 @@ export function unwrapMarkdownLinks(text) {
             addressEnd[j] = ch === ")" ? j : WHITE_SPACE_CHAR.test(ch) ? fail : addressEnd[j + 1];
         }
     }
-    let out = "";
+    const links = [];
     let c = 0;
     while (c < n) {
         if (s[c] === "[") {
             const k = labelEnd[c + 1];
             if (k !== fail && k + 1 < n && s[k + 1] === "(" && addressEnd[k + 2] !== fail) {
-                // A link: emit the label with its escapes reversed, skip the address.
-                let label = "";
-                for (let i = c + 1; i < k; i++) {
-                    if (s[i] === "\\" && i + 1 < k) i++;
-                    label += s[i];
-                }
-                out += label.replaceAll("&amp;", "&");
-                c = addressEnd[k + 2] + 1;
+                const close = addressEnd[k + 2];
+                links.push({ source: { start: c, end: close + 1 }, label: { start: c + 1, end: k }, destination: { start: k + 2, end: close } });
+                c = close + 1;
                 continue;
             }
         }
-        out += s[c];
         c++;
     }
+    return links;
+}
+
+/**
+ * The code points of `s` in `range` with each escape pair's `\` dropped (iOS
+ * `EmailFilter.markdownUnescaped`).
+ * @param {string[]} s
+ * @param {{start: number, end: number}} range
+ * @returns {string}
+ */
+export function markdownUnescaped(s, range) {
+    let out = "";
+    for (let i = range.start; i < range.end; i++) {
+        if (s[i] === "\\" && i + 1 < range.end) i++;
+        out += s[i];
+    }
     return out;
+}
+
+/**
+ * Renders Markdown links as their bare label, for DISPLAY only (card snippets,
+ * thread bubbles): `[label](address)` becomes `label`, with the escapes
+ * `markdownLink` adds reversed. Search and the agent keep the full link. The
+ * grammar is `markdownLinkRanges`'s; anything that is not a link is copied
+ * through unchanged.
+ * @param {string} text
+ * @returns {string}
+ */
+export function unwrapMarkdownLinks(text) {
+    const s = Array.from(String(text || ""));
+    let out = "";
+    let copied = 0;
+    for (const link of markdownLinkRanges(s)) {
+        out += s.slice(copied, link.source.start).join("");
+        out += markdownUnescaped(s, link.label).replaceAll("&amp;", "&");
+        copied = link.source.end;
+    }
+    return out + s.slice(copied).join("");
 }
