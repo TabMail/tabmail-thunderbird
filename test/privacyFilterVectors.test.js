@@ -11,11 +11,21 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { JSDOM } from "jsdom";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeConfig } from "../agent/modules/privacyFilter/config.js";
+import { PrivacyDetector } from "../agent/modules/privacyFilter/detector.js";
 import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
+
+// Thunderbird's HTML converter (utils.js `stripHtml`) for the HTML vectors, with the add-on modules it loads stubbed.
+vi.mock("../agent/modules/config.js", () => ({
+  SETTINGS: { verboseLogging: false, debugLogging: false, debugMode: false, logTruncateLength: 100, getFullDiag: {} },
+}));
+vi.mock("../agent/modules/thinkBuffer.js", () => ({ getAndClearThink: vi.fn(() => null) }));
+vi.mock("../agent/modules/quoteAndSignature.js", () => ({}));
+const { stripHtml } = await import("../agent/modules/utils.js");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json");
@@ -56,5 +66,47 @@ describe("shared privacy filter vectors", () => {
     for (const vector of vectors.placeholders) {
       expect(placeholderText(makePlaceholder(vector.kind, vector.tag, vector.site ?? null))).toBe(vector.text);
     }
+  });
+
+  // Each input goes through the deletion, then detection: exactly the listed spans are found, as written, with their
+  // evidence ranges, sites and spread values, and nothing else.
+  it("detection", () => {
+    const detector = new PrivacyDetector(config);
+    expect(vectors.detection.length).toBeGreaterThan(0);
+    for (const vector of vectors.detection) {
+      const sent = deleteFrom(vector.input, config.deletion);
+      const found = detector.detectInSentText(sent).map((d) => ({
+        kind: d.kind, span: [d.span.start, d.span.end], evidence: [d.evidence.start, d.evidence.end],
+        original: d.original, site: d.site, spread: d.spread,
+      }));
+      const expected = vector.detections.map((d) => ({ ...d, site: d.site ?? null, spread: d.spread ?? null }));
+      expect(found, vector.name).toEqual(expected);
+    }
+  });
+
+  // HTML through Thunderbird's own converter, then detection: kinds and originals only, since each app's converter
+  // writes its own text.
+  describe("HTML detection", () => {
+    let savedNode;
+    beforeAll(() => {
+      const { window } = new JSDOM("");
+      savedNode = globalThis.Node;
+      globalThis.Node = window.Node;
+      globalThis.DOMParser = window.DOMParser;
+    });
+    afterAll(() => {
+      globalThis.Node = savedNode;
+      delete globalThis.DOMParser;
+    });
+
+    it("htmlDetection", () => {
+      const detector = new PrivacyDetector(config);
+      expect(vectors.htmlDetection.length).toBeGreaterThan(0);
+      for (const vector of vectors.htmlDetection) {
+        const sent = deleteFrom(stripHtml(vector.html), config.deletion);
+        const found = detector.detectInSentText(sent).map((d) => ({ kind: d.kind, original: d.original }));
+        expect(found, vector.name).toEqual(vector.detections.map((d) => ({ kind: d.kind, original: d.original })));
+      }
+    });
   });
 });
