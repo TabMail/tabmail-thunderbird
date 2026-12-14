@@ -338,6 +338,8 @@ async function _runEmailForward(args = {}, options = {}) {
       relatedEmailId: internalId,
       mode: "forward",
       identityId: identity?.identityId || "",
+      // The edit's request filters on the calling round's scope, so a value keeps its placeholder.
+      privacyRound: options.privacyRound,
     });
     saveChatLog(
       "tabmail_chatwindow_compose_email_edit",

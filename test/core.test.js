@@ -397,10 +397,10 @@ describe('executeToolByName', () => {
   it('drops what a call that throws recorded, keeping the round\'s earlier pieces', async () => {
     const recorder = { registrationCount: 3, dropFrom: vi.fn() };
     mockToolRun.mockImplementationOnce(async (args, options) => {
-      options.privacyRound.registrationCount = 5;
+      options.privacyRound.recorder.registrationCount = 5;
       throw new Error('boom');
     });
-    const result = await executeToolByName('inbox_read', {}, { privacyRound: recorder });
+    const result = await executeToolByName('inbox_read', {}, { privacyRound: { recorder } });
     expect(result).toEqual({ error: 'Error: boom' });
     expect(recorder.dropFrom).toHaveBeenCalledWith(3);
   });
@@ -408,7 +408,7 @@ describe('executeToolByName', () => {
   it('keeps what a call that returns recorded, even an error result', async () => {
     const recorder = { registrationCount: 0, dropFrom: vi.fn() };
     mockToolRun.mockResolvedValueOnce({ error: 'not found', ok: false });
-    await executeToolByName('inbox_read', {}, { privacyRound: recorder });
+    await executeToolByName('inbox_read', {}, { privacyRound: { recorder } });
     expect(recorder.dropFrom).not.toHaveBeenCalled();
   });
 
@@ -494,11 +494,11 @@ describe('executeToolsHeadless', () => {
     expect(output.error).toContain('requires user interaction');
   });
 
-  it('gives every call the round\'s recorder', async () => {
-    const recorder = { registrationCount: 0, dropFrom: vi.fn() };
+  it('gives every call the round\'s privacy scope', async () => {
+    const round = { recorder: { registrationCount: 0, dropFrom: vi.fn() } };
     mockToolRun.mockResolvedValueOnce('text');
-    await executeToolsHeadless([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, { scope: 1 }, recorder);
-    expect(mockToolRun).toHaveBeenCalledWith({}, expect.objectContaining({ privacyRound: recorder, headlessRun: { scope: 1 } }));
+    await executeToolsHeadless([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, { scope: 1 }, round);
+    expect(mockToolRun).toHaveBeenCalledWith({}, expect.objectContaining({ privacyRound: round, headlessRun: { scope: 1 } }));
   });
 
   it('gives a call its model-form arguments for a third party beside the restored ones', async () => {

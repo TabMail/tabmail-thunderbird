@@ -69,7 +69,7 @@ import { run as runTool } from '../chat/tools/web_read.js';
 let recorded = [];
 async function run(args) {
   const round = new PrivacyToolRound(config);
-  const result = await runTool(args, { privacyRound: round });
+  const result = await runTool(args, { privacyRound: { recorder: round } });
   if (typeof result !== 'string') {
     recorded = [];
     return result;

@@ -74,17 +74,17 @@ function extractTextFromHTML(html) {
  *
  * The page is read up to the privacy config's raw cap (`toolSources.webReadMaximumBytes`; tmWebFetch hands over the
  * response's bytes, so the cap counts bytes) and converted as before. Its text goes to the round's privacy recorder
- * (`options.privacyRound`) as a cut at `webReadMaximumUnits` UTF-16 units, and the handle stands in the output where the
+ * (`options.privacyRound.recorder`) as a cut at `webReadMaximumUnits` UTF-16 units, and the handle stands in the output where the
  * text goes; when the page ran past the cap, the cut's end is unheld, so the filter keeps it back from the bytes past
  * the cap, which are treated as unread. With no recorder the call throws: the raw text is never written.
  *
  * @param {object} args - Tool arguments
  * @param {string} args.url - The URL to read
- * @param {object} options - `privacyRound`, the round's recorder
+ * @param {object} options - `privacyRound`, the round's privacy scope (its recorder at `recorder`)
  * @returns {Promise<string|object>} - Content string or error object
  */
 export async function run(args = {}, options = {}) {
-  const round = options.privacyRound;
+  const round = options.privacyRound?.recorder;
   if (!round) throw new PrivacyFilterError("noRecorder");
   const sources = round.config.toolSources;
   try {

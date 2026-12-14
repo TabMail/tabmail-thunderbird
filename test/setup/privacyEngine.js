@@ -15,7 +15,8 @@ vi.mock("../../agent/modules/privacyLoop.js", async (importOriginal) => {
   const { PrivacyEngine } = await import("../../agent/modules/privacyFilter/exchange.js");
   const text = readFileSync(new URL("../../agent/modules/privacyFilter/privacy-filter-config.json", import.meta.url), "utf8");
   const engine = new PrivacyEngine(decodeConfig(text).config);
-  const bundledEngine = async () => engine;
+  // A mock function, so a test can make the config read fail where a job's scope is made.
+  const bundledEngine = vi.fn(async () => engine);
   return {
     ...actual,
     bundledEngine,

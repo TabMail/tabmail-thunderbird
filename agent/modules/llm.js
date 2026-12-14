@@ -14,7 +14,7 @@ import { log, normalizeUnicode } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
 import { jsonReader, TEXT_READER } from "./privacyFilter/exchange.js";
-import { FLAG_KEY, PRIVACY_REFUSED, PrivacyToolLoop, privacyRefusal, singleLoop } from "./privacyLoop.js";
+import { bundledEngine, FLAG_KEY, PRIVACY_REFUSED, PrivacyToolLoop, privacyRefusal, singleLoop } from "./privacyLoop.js";
 
 // 403 exponential backoff state — shared across all completions requests.
 // When the backend returns 403 (unauthorized/dev-access-denied), we back off
@@ -520,14 +520,15 @@ const WITHHELD_ERROR = "the error text was withheld";
 
 /**
  * One tool round's results as the model reads them. Each call is prepared first (`privacy.preparedCall`): a refused call
- * is not run and gets its fixed result; the others run through `onToolExecution` with the round's recorder, which every
- * call gets on its `options` (`privacyRound`), and a call's model-form arguments for a third party on its
+ * is not run and gets its fixed result; the others run through `onToolExecution` with the round's scope (`roundScope`:
+ * its recorder, and the context and sent texts a request the tool makes filters with), which every call gets on its
+ * `options` (`privacyRound`), and a call's model-form arguments for a third party on its
  * `forwardedArguments`, passed on as `options.forwardedArguments`. Every output, after the executor's ID translation, is then filtered in
  * one call (`privacy.round`). Throws a `PrivacyFilterError` when the round's filter fails: nothing of it is sent.
  *
  * @param {Array} toolCalls - The round's calls, as the backend sent them.
  * @param {Object} tokenUsage - Passed on to the executor.
- * @param {Function} onToolExecution - `(calls, tokenUsage, recorder) => [{call_id, output}]`.
+ * @param {Function} onToolExecution - `(calls, tokenUsage, round) => [{call_id, output}]`.
  * @param {Object} privacy - The chain's `PrivacyToolLoop`.
  * @returns {Promise<Array>} - `{call_id, output, ...}` per call, in the round's order.
  */
@@ -535,7 +536,7 @@ async function executedToolRound(toolCalls, tokenUsage, onToolExecution, privacy
   const recorder = privacy.recorder();
   const prepared = toolCalls.map((call) => ({ id: call?.id, ...privacy.preparedCall(call) }));
   const runnable = prepared.filter((entry) => entry.call).map((entry) => entry.call);
-  const ran = runnable.length > 0 ? await onToolExecution(runnable, tokenUsage, recorder) : [];
+  const ran = runnable.length > 0 ? await onToolExecution(runnable, tokenUsage, privacy.roundScope(recorder)) : [];
   // An executor returns no result for a call it skips (a server-side tool), so results are matched to calls by id.
   const results = prepared.flatMap((entry) => (entry.call
     ? ran.filter((result) => result.call_id === entry.id)
@@ -583,8 +584,9 @@ function resendStop(privacy) {
  * @param {boolean} [payload.disable_tools] - Optional: disable all tools
  * @param {Object} [payload.conversation_state] - Optional: state from previous turn
  * @param {AbortSignal|null} abortSignal - Optional abort signal
- * @param {Function|null} onToolExecution - Optional callback when tools need execution: `(calls, tokenUsage, recorder)`,
- *   where `recorder` is the round's privacy recorder, passed to each call as `options.privacyRound`
+ * @param {Function|null} onToolExecution - Optional callback when tools need execution: `(calls, tokenUsage, round)`,
+ *   where `round` is the round's privacy scope (its recorder at `round.recorder`), passed to each call as
+ *   `options.privacyRound`
  * @param {boolean} [_internal_no_retry] - Internal flag to disable retry (for recursive calls)
  * @returns {Promise<Object>} - Final response with assistant, token_usage, etc.
  */
@@ -1732,6 +1734,9 @@ export function sendChatLoop(scope, reader) {
  * @param {Object} options.privacyLoop - The chain this request belongs to (`sendChatLoop`): a chat turn, a scheduled task
  *   run, a reply or compose edit job. Without one the request is its own chain, on a fresh context. The chain's reader
  *   reads the answer, so a request given both a chain and `privacyReader` is refused, with nothing sent.
+ * @param {Function} options.privacyScope - `(engine) => scope` (`PrivacyLoopScope`): this request starts a chain of its
+ *   own on that scope, read with `privacyReader`, flagged as a continuing scope is (a reply job, a compose edit, the FSM
+ *   planner). A config that cannot be read returns the privacy stop, as for a request with no scope.
  * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
  */
 export async function sendChat(
@@ -1744,6 +1749,7 @@ export async function sendChat(
     conversation_state = null,
     privacyReader = null,
     privacyLoop = null,
+    privacyScope = null,
   } = {}
 ) {
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1773,7 +1779,8 @@ export async function sendChat(
     // projection: the restore checks its result too.
     let privacy = privacyLoop;
     try {
-      if (privacyLoop && privacyReader) throw new PrivacyFilterError("readerConflict");
+      if (privacyLoop && (privacyReader || privacyScope)) throw new PrivacyFilterError("readerConflict");
+      if (privacyScope) privacy = sendChatLoop(privacyScope(await bundledEngine()), privacyReader ?? TEXT_READER);
       privacy ??= await singleLoop(privacyReader ?? TEXT_READER, { projection: sendChatProjection });
     } catch (e) {
       log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "debug");

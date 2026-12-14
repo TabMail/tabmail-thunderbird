@@ -75,7 +75,7 @@ async function sentOutput(tool, args) {
   const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.single(new PrivacyEngine(config)));
   loop.prepare({ messages: [{ role: 'user', content: 'Find it.' }] });
   const recorder = loop.recorder();
-  const result = await tool.run(args, { privacyRound: recorder });
+  const result = await tool.run(args, { privacyRound: { recorder } });
   return loop.round([JSON.stringify(result)], recorder)[0];
 }
 

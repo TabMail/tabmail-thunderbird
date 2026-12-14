@@ -24,9 +24,9 @@ export function shownThrough(round, value) {
   return value;
 }
 
-/** `run(args, options)` on a fresh round's recorder; returns the result as `shownThrough` gives it, and the round. */
+/** `run(args, options)` on a fresh round's recorder (in the round's scope, `privacyRound.recorder`); returns the result as `shownThrough` gives it, and the round. */
 export async function runOnRound(run, args, options = {}) {
   const round = new PrivacyToolRound(config);
-  const result = await run(args, { ...options, privacyRound: round });
+  const result = await run(args, { ...options, privacyRound: { recorder: round } });
   return { result: shownThrough(round, result), round };
 }

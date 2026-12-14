@@ -97,7 +97,7 @@ async function readAttachmentFlags(hits) {
 export async function run(args = {}, options = {}) {
   // Its excerpts reach the model only through the round's privacy recorder: without one the call fails closed, before
   // any search, as every tool that sends a cut of a text does.
-  const round = options.privacyRound;
+  const round = options.privacyRound?.recorder;
   if (!round) throw new PrivacyFilterError("noRecorder");
   try {
     const searchSessions = sessions.of(options.headlessRun);

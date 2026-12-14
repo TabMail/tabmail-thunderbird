@@ -166,7 +166,7 @@ function call(name, args) {
 /** One batch of a headless run: the tool's output, as the model reads it. */
 async function runTool(run, name, args) {
   const round = new PrivacyToolRound(config);
-  const [result] = await core.executeToolsHeadless([call(name, args)], null, run, round);
+  const [result] = await core.executeToolsHeadless([call(name, args)], null, run, { recorder: round });
   return shownThrough(round, JSON.parse(result.output));
 }
 
@@ -342,8 +342,8 @@ describe('each check-in and each reply is its own run (#171)', () => {
   }
 });
 
-// The privacy filter's tool round: the reply generator hands its executor the round's recorder, and the executor gives
-// it to every call (`options.privacyRound`), so a tool that cuts a text records it there instead of failing closed.
+// The privacy filter's tool round: the reply generator hands its executor the round's privacy scope, and the executor
+// gives it to every call (`options.privacyRound`), so a tool that cuts a text records it there instead of failing closed.
 describe('a reply hands its tools the round recorder', () => {
   it('a tool run in a reply gets the recorder the send function passed', async () => {
     const { cacheReply } = await import('../agent/modules/replyGenerator.js');
