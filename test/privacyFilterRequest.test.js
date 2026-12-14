@@ -7,14 +7,16 @@
 // the occurrence search agrees with a plain comparison and stays inside its time budget on hostile input, and JSON values
 // are read in one order. Translated from iOS PrivacyRequestFilterTests and the JSON tests of PrivacyFilterChainTests.
 // The iOS tests that restore an answer come with the restore step; JS runs one call at a time, so the iOS test of
-// parallel calls on one context has no counterpart (a transaction is synchronous).
+// parallel calls on one context has no counterpart (a transaction is synchronous). The test at the working map's bound
+// measures time only; its heap reading stays on iOS.
 
 import { describe, expect, it } from "vitest";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { makeDetection } from "../agent/modules/privacyFilter/detection.js";
 import { jsonReplacing, jsonStrings, PACKED_FIELD_STRUCTURAL_KEYS } from "../agent/modules/privacyFilter/jsonValues.js";
 import { PrivacyOccurrenceIndex } from "../agent/modules/privacyFilter/occurrenceIndex.js";
-import { filterToolOutputs, partForToolOutput } from "../agent/modules/privacyFilter/parts.js";
+import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
+import { filterParts, filterToolOutputs, partForToolOutput } from "../agent/modules/privacyFilter/parts.js";
 import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
@@ -620,5 +622,68 @@ describe("JSON values", () => {
     expect(Object.keys(PACKED_FIELD_STRUCTURAL_KEYS)).toEqual(["user_reminders_json", "recipients_json"]);
     expect([...PACKED_FIELD_STRUCTURAL_KEYS.user_reminders_json]).toEqual(["dueDate", "dueTime", "type", "source", "uniqueId", "messageId"]);
     expect([...PACKED_FIELD_STRUCTURAL_KEYS.recipients_json]).toEqual([]);
+  });
+});
+
+describe("an excerpt after an earlier text", () => {
+  const filter = new PrivacyRequestFilter(config);
+  const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
+  const source = "Meeting notes kinkajou. Your verification code is 482193.";
+  const piece = () => ({ excerpt: "\u0001Meeting\u0002 notes kinkajou\u2026", sources: [source], marks, withheld: "" });
+
+  // An excerpt's source alone cues a value an earlier text sent bare: the value stays, so a chain's check fails its
+  // round. With no earlier text it leaves.
+  it("keeps a value its source cues when an earlier text sent it", () => {
+    const earlier = new PrivacyFilterContext(config);
+    const kept = filterParts(filter, [{ pieces: [piece()] }], earlier, { sentBefore: ["Reminder: 482193 expires soon."] });
+    expect(kept.withheld).toEqual([false]);
+    expect([...earlier.snapshot.byOriginal.keys()]).toEqual(["482193"]);
+    const none = new PrivacyFilterContext(config);
+    const dropped = filterParts(filter, [{ pieces: [piece()] }], none);
+    expect(dropped.withheld).toEqual([false]);
+    expect(none.snapshot.byOriginal.size).toBe(0);
+  });
+
+  it("fails a chain's round that sends such an excerpt", () => {
+    const context = new PrivacyFilterContext(config);
+    const chain = new PrivacyFilterChain(filter, context, [{ text: "Hello." }]);
+    chain.round(["Reminder: 482193 expires soon."]);
+    expect(() => chain.roundParts([{ pieces: [piece()] }])).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+    expect(chain.sent).toEqual(["Hello.", "Reminder: 482193 expires soon."]);
+  });
+});
+
+// Scan-only passwords of the longest length, each one different (a five-digit number then a rotation of one alphabet),
+// whose bytes reach the bound exactly: the largest search a call can build. On each path (a plain call, a chain's later
+// round, an excerpt whose sources hold the load) it finishes inside the time budget; one password more fails closed.
+describe("the working map at the bound", () => {
+  const filter = new PrivacyRequestFilter(config);
+  const length = config.detection.password.maximumLength;
+  const count = Math.floor(config.context.maximumBytes / length);
+  const alphabet = "aB3dE5gH7jK9mN2pQ4sT6vW8yZ";
+  const passwords = Array.from({ length: count }, (_, index) => String(index).padStart(5, "0")
+    + Array.from({ length: length - 5 }, (_, i) => alphabet[(i + index) % alphabet.length]).join(""));
+  const sources = [];
+  for (let start = 0; start < count; start += 64) sources.push(passwords.slice(start, start + 64).map((p) => `Password: ${p}`).join("\n"));
+  const plain = "Nothing to hide here.";
+  const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
+  const call = (path, load) => {
+    const context = new PrivacyFilterContext(config);
+    if (path === "texts") return () => filter.filterTexts([plain], context, { scanOnly: load }).texts;
+    if (path === "chainRound") {
+      const chain = new PrivacyFilterChain(filter, context, [{ text: "Hello there." }]);
+      return () => chain.round([plain], { scanOnly: load }).outputs;
+    }
+    const piece = { excerpt: "\u0001Nothing\u0002 to hide here.", sources: [plain, ...load], marks, withheld: "" };
+    return () => filterParts(filter, [{ pieces: [piece] }], context).filtered.texts;
+  };
+
+  it.each(["texts", "chainRound", "excerpt"])("stays inside the time budget on the %s path, and one more fails", (path) => {
+    expect(count * length).toBe(config.context.maximumBytes);
+    const { result, elapsed } = timed(call(path, sources));
+    expect(result).toEqual([plain]);
+    expect(elapsed).toBeLessThan(BUDGET_MS);
+    const extra = `Password: 99999${passwords[0].slice(5)}`;
+    expectContextBound(call(path, [...sources, extra]));
   });
 });

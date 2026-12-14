@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { decodeConfig } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyDetector } from "../agent/modules/privacyFilter/detector.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
-import { parseURL, percentDecoded } from "../agent/modules/privacyFilter/urlParts.js";
+import { parseURL, percentDecoded, percentDecodedLeniently } from "../agent/modules/privacyFilter/urlParts.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const config = decodeConfig(fs.readFileSync(path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json"), "utf8")).config;
@@ -90,6 +90,15 @@ describe("the URL splitter", () => {
   it("drops a byte-order mark only at the start of a decoded component", () => {
     expect(percentDecoded("%EF%BB%BFtoken")).toBe("token");
     expect(percentDecoded("a%EF%BB%BF")).toBe("a\uFEFF");
+  });
+
+  // iOS reads a link whatever it holds with `String(decoding:as: UTF8.self)`: every byte-order mark is kept, a `%` not
+  // followed by two hex digits stays as written, and bytes that are not UTF-8 read as U+FFFD.
+  it("decodes leniently as iOS does", () => {
+    expect(percentDecodedLeniently("%EF%BB%BFtoken")).toBe("\uFEFFtoken");
+    expect(percentDecodedLeniently("50% off %zz")).toBe("50% off %zz");
+    expect(percentDecodedLeniently("%C3%28")).toBe("\uFFFD(");
+    expect(percentDecodedLeniently("caf%C3%A9")).toBe("caf\u00E9");
   });
 
   it("reads a parameter name with an encoded byte-order mark first as iOS does", () => {
