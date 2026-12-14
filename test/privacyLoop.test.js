@@ -958,29 +958,80 @@ describe("a chain's scope", () => {
       .toThrow(expect.objectContaining({ code: "frozenPrefix" }));
   });
 
-  it("continues a caller's chain across sendChat requests, with the loop's own reader", async () => {
+  it("continues a caller's chain across sendChat requests, and refuses one given a reader of its own beside the chain", async () => {
     const { sendChatLoop } = llm;
-    const loop = sendChatLoop(PrivacyLoopScope.job(engine));
-    expect(loop.reader).toBe(TEXT_READER);
+    const loop = sendChatLoop(PrivacyLoopScope.job(engine), TEXT_READER);
     const fetchMock = stubFetch(
       async () => json(200, { assistant: `Noted ${sentCode(fetchMock)}.` }),
-      async () => json(200, { assistant: `{"b": 1, "a": "${sentCode(fetchMock)}"}` }),
+      async () => json(200, { assistant: `Again ${sentCode(fetchMock)}.` }),
     );
     const roundOne = [{ role: "system", content: "system_prompt_agent" }, user(CODE_TEXT)];
     const first = await sendChat(structuredClone(roundOne), { privacyLoop: loop, ignoreSemaphore: true });
     expect(first.assistant).toBe("Noted 482193.");
     const answer = loop.handBack({ role: "assistant", content: `Noted ${sentCode(fetchMock)}.` });
-    // The loop's own reader (text) restores the answer.
-    const second = await sendChat([...structuredClone(roundOne), answer, user("Thanks.")], { privacyLoop: loop, ignoreSemaphore: true, privacyReader: FENCED_JSON_READER });
-    expect(second.assistant).toBe('{"b": 1, "a": "482193"}');
+    const second = await sendChat([...structuredClone(roundOne), answer, user("Thanks.")], { privacyLoop: loop, ignoreSemaphore: true });
+    expect(second.assistant).toBe("Again 482193.");
     const [one, two] = bodies(fetchMock);
     expect(two.messages.slice(0, 2)).toEqual(one.messages);
     expect(two.messages[2]).toEqual(answer);
     expect(two.messages[3]).toEqual(user("Thanks."));
     expect(one[FLAG_KEY]).toBe(true);
     expect(two[FLAG_KEY]).toBe(true);
-    // A JSON-reader loop restores the answer after the caller's parse.
-    expect(sendChatLoop(PrivacyLoopScope.job(engine), FENCED_JSON_READER).reader).toBe(FENCED_JSON_READER);
+    // The chain's reader reads its answers: a request that also names a reader is refused, and nothing is sent.
+    for (const privacyReader of [FENCED_JSON_READER, TEXT_READER]) {
+      const refused = await sendChat([...structuredClone(roundOne), answer, user("Thanks.")], { privacyLoop: loop, ignoreSemaphore: true, privacyReader });
+      expect(refused).toMatchObject({ [PRIVACY_REFUSED]: true, err: expect.stringContaining("readerConflict") });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // A JSON answer on a chain is restored after the caller's parse, so a value holding a quote and a backslash stays
+  // valid JSON; the same answer on a text chain is restored as text, which breaks the JSON (the control).
+  it("restores a JSON answer on a JSON-reader chain after the caller's parse", async () => {
+    const { sendChatLoop } = llm;
+    const password = 'Qv8"Tn3\\w2';
+    const answerOf = (fetchMock) => {
+      const tag = JSON.stringify(bodies(fetchMock).at(-1).messages).match(/\[[A-Z]+_[a-z0-9]+\]/)[0];
+      return json(200, { assistant: `{"note": "use ${tag}"}` });
+    };
+    const results = [];
+    for (const reader of [FENCED_JSON_READER, TEXT_READER]) {
+      const fetchMock = stubFetch(async () => answerOf(fetchMock));
+      const loop = sendChatLoop(PrivacyLoopScope.job(engine), reader);
+      results.push(await sendChat([user(`Password: ${password}`)], { privacyLoop: loop, ignoreSemaphore: true }));
+      expect(JSON.stringify(bodies(fetchMock))).not.toContain("Qv8");
+    }
+    expect(JSON.parse(results[0].assistant)).toEqual({ note: `use ${password}` });
+    expect(() => JSON.parse(results[1].assistant)).toThrow();
+  });
+
+  it("filters an appended message's packed and list fields as new text, keeping their structure", () => {
+    const loop = loopOn(PrivacyLoopScope.job(engine));
+    const roundOne = [user(CODE_TEXT)];
+    loop.prepare({ messages: structuredClone(roundOne) });
+    const dueDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const reminders = JSON.stringify([{ content: LEARNS, dueDate, source: "kb", uniqueId: 7, type: "reminder" }]);
+    const appended = { role: "system", content: "system_prompt_agent", user_reminders_json: reminders, related_to: ["a@example.com", LEARNS] };
+    const messages = [...structuredClone(roundOne), appended];
+    const sent = loop.prepare({ messages: structuredClone(messages) }).messages;
+    const [reminder] = JSON.parse(sent[1].user_reminders_json);
+    expect(reminder).toEqual({ content: expect.stringMatching(/^Your verification code is \[CODE_[a-z0-9]+\]\.$/), dueDate, source: "kb", uniqueId: 7, type: "reminder" });
+    expect(sent[1].user_reminders_json.indexOf('"content"')).toBeLessThan(sent[1].user_reminders_json.indexOf('"dueDate"'));
+    expect(sent[1].related_to).toEqual(["a@example.com", expect.stringMatching(/^Your verification code is \[CODE_[a-z0-9]+\]\.$/)]);
+    expect(JSON.stringify(sent)).not.toContain("771234");
+    expect(loop.chain.sent).toEqual(expect.arrayContaining([reminder.content, sent[1].related_to[1]]));
+    expect(loop.prepare({ messages: structuredClone(messages) }).messages).toEqual(sent);
+  });
+
+  it("keeps a session's context when a later round stops for anything but the bound, so its next turn hides the value", () => {
+    const session = new PrivacySessionContext(engine);
+    const loop = loopOn(PrivacyLoopScope.session(session));
+    loop.prepare({ messages: [user(EARLIER)] });
+    const context = session.context;
+    expect(() => loop.round([LEARNS], loop.recorder())).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+    expect(session.context).toBe(context);
+    const next = loopOn(PrivacyLoopScope.session(session)).prepare({ messages: [user(EARLIER)] }).messages;
+    expect(next[0].content).toMatch(/^Reminder: \[CODE_[a-z0-9]+\] expires soon\.$/);
   });
 
   it.each([

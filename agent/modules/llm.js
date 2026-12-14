@@ -1709,9 +1709,10 @@ function _release() {
 /** `sendChat`'s own step on a text answer: a loop's restore checks its result too. */
 const sendChatProjection = (text) => normalizeUnicode(text.trim());
 
-/** A request chain for `sendChat` requests (`options.privacyLoop`) on `scope`, read with `reader`: every request given
- * it continues the chain, so its own texts are filtered once and the records it hands back are sent as they are. */
-export function sendChatLoop(scope, reader = TEXT_READER) {
+/** A request chain for `sendChat` requests (`options.privacyLoop`) on `scope`, read with `reader` (`TEXT_READER`, or the
+ * caller's JSON reader; always given, as iOS requires it): every request given it continues the chain, so its own texts
+ * are filtered once and the records it hands back are sent as they are. */
+export function sendChatLoop(scope, reader) {
   return new PrivacyToolLoop(reader, scope, { projection: sendChatProjection });
 }
 
@@ -1725,11 +1726,12 @@ export function sendChatLoop(scope, reader = TEXT_READER) {
  * @param {boolean} options.disableTools - Disable server-side tools (default: true)
  * @param {AbortController} options.abortController - Abort controller for cancellation
  * @param {Function} options.onToolExecution - Callback for client-side tool execution
- * @param {Object} options.privacyReader - How the caller reads the answer (`TEXT_READER`, or a JSON reader whose decode
- *   step is the caller's own parse): a JSON answer's strings are restored after that parse, before the caller's reader
+ * @param {Object} options.privacyReader - How the caller reads the answer (`TEXT_READER` when not given, or a JSON reader
+ *   whose decode step is the caller's own parse): a JSON answer's strings are restored after that parse, before the
+ *   caller's reader
  * @param {Object} options.privacyLoop - The chain this request belongs to (`sendChatLoop`): a chat turn, a scheduled task
- *   run, a reply or compose edit job. Without one the request is its own chain, on a fresh context. A loop's own reader
- *   is used, whatever `privacyReader` says.
+ *   run, a reply or compose edit job. Without one the request is its own chain, on a fresh context. The chain's reader
+ *   reads the answer, so a request given both a chain and `privacyReader` is refused, with nothing sent.
  * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
  */
 export async function sendChat(
@@ -1740,7 +1742,7 @@ export async function sendChat(
     abortController = null,
     onToolExecution = null,
     conversation_state = null,
-    privacyReader = TEXT_READER,
+    privacyReader = null,
     privacyLoop = null,
   } = {}
 ) {
@@ -1771,7 +1773,8 @@ export async function sendChat(
     // projection: the restore checks its result too.
     let privacy = privacyLoop;
     try {
-      privacy ??= await singleLoop(privacyReader, { projection: sendChatProjection });
+      if (privacyLoop && privacyReader) throw new PrivacyFilterError("readerConflict");
+      privacy ??= await singleLoop(privacyReader ?? TEXT_READER, { projection: sendChatProjection });
     } catch (e) {
       log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "debug");
       return privacyRefusal(e);

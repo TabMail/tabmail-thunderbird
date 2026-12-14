@@ -14,8 +14,9 @@ import { folded } from "./cues.js";
  * `code` is one of the iOS `PrivacyFilterError` cases: invalidConfig (with `detail`), tagDrawExhausted, contextBound,
  * unresolvedAnswer, frozenPrefix, toolRoundHandles, packedField, noRecorder; and the add-on's own send path's
  * unfilteredField (a request value that is neither text nor a plain value), startedChainChanged (a started chain
- * given other messages than its first round's) and correctionChanged (an autocomplete correction that does not keep the
- * sent text's placeholders in order). */
+ * given other messages than its first round's), correctionChanged (an autocomplete correction that does not keep the
+ * sent text's placeholders in order) and readerConflict (a request given a chain and a reader of its own: the chain's
+ * reader reads its answers). */
 export class PrivacyFilterError extends Error {
   constructor(code, detail = null) {
     super(detail ? `${code}: ${detail}` : code);
