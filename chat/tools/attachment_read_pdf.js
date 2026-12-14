@@ -8,7 +8,6 @@
 // pdf.js (chat/modules/pdfText.js). The text goes to the model for the current request only; it
 // is never cached or stored (ADR-004).
 
-import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
 import { log, resolveUniqueMessageKey } from "../../agent/modules/utils.js";
 import { bundledCMapUrl, extractPdfText, hasPdfSignature, loadBundledPdfjs, PDF_TEXT_OUTCOME } from "../modules/pdfText.js";
 
@@ -74,11 +73,8 @@ function chooseAttachment(attachments, requestedName) {
   return { attachment: pdfs[0] };
 }
 
-// A page longer than one call can return (`cutPage`, always the call's first) goes to the round's privacy recorder
-// (`round`) as a cut at the output limit, and its handle stands where the text goes; with no recorder the call throws,
-// so the page's raw text is never written.
-function formatResult(uniqueId, attachment, result, round) {
-  if (result.cutPage !== null && !round) throw new PrivacyFilterError("noRecorder");
+// A page longer than one call can return (`cutPage`, always the call's first) is withheld whole and counts as read.
+function formatResult(uniqueId, attachment, result) {
   const lines = [];
   lines.push(`unique_id: ${uniqueId}`);
   lines.push(`attachment: ${attachment.name}`);
@@ -88,7 +84,7 @@ function formatResult(uniqueId, attachment, result, round) {
 
   const notes = [];
   if (result.cutPage !== null) {
-    notes.push(`page ${result.cutPage} is longer than one call can return; only its beginning (up to ${CONFIG.MAX_OUTPUT_CHARS} of its ${result.pages[0].text.length} characters) is shown`);
+    notes.push(`page ${result.cutPage} is longer than one call can return, so its text is not included; it counts as read`);
   }
   if (result.stoppedAtOutputLimit) {
     notes.push(`stopped at the per-call text limit; continue with start_page ${result.nextStartPage}`);
@@ -102,7 +98,8 @@ function formatResult(uniqueId, attachment, result, round) {
   for (const p of result.pages) {
     lines.push(`[page ${p.page}]`);
     if (p.unreadable) lines.push("(this page could not be read)");
-    else if (p.page === result.cutPage) lines.push(round.cut(p.text, CONFIG.MAX_OUTPUT_CHARS));
+    // Withheld whole: a cut could split a value, and the whole page is no bounded text to filter.
+    else if (p.page === result.cutPage) lines.push("(this page is too long to read here)");
     else lines.push(p.text || "(no text on this page)");
   }
   return lines.join("\n");
@@ -179,7 +176,7 @@ export async function run(args = {}, options = {}, deps = defaultDeps) {
 
     switch (result.outcome) {
       case PDF_TEXT_OUTCOME.OK:
-        return formatResult(uniqueId, attachment, result, options.privacyRound);
+        return formatResult(uniqueId, attachment, result);
       case PDF_TEXT_OUTCOME.ENCRYPTED:
         return { error: "the PDF is password-protected, so its text cannot be read" };
       case PDF_TEXT_OUTCOME.MALFORMED:

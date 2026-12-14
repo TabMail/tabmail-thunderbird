@@ -636,6 +636,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
           agentBubble: toolBubble,
           callId: callId,
           privacyRound: recorder,
+          forwardedArguments: tc.forwardedArguments,
         });
         
         // Check if tool returned FSM marker

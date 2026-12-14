@@ -432,7 +432,6 @@ function processStringLLMtoTB(str, overrideCtx) {
   return processed;
 }
 
-// Process string content to convert Thunderbird real IDs to LLM numeric IDs
 // The opening delimiter of a privacy recorder's handle (the privacy filter config's `toolRound.handleOpen`; a test
 // pins the two equal). No rewrite's value crosses it: text a tool cut or excerpted sits behind a handle, and a value
 // that ran into one would replace the handle and fail the round. So an ID line that shares its line with a later
@@ -444,6 +443,7 @@ const EMAIL_LINK = markdownLink("Email|email");
 const CONTACT_LINK = markdownLink("Contact|contact");
 const EVENT_LINK = markdownLink("Event|event");
 
+// Process string content to convert Thunderbird real IDs to LLM numeric IDs
 function processStringTBtoLLM(str, overrideCtx) {
   if (typeof str !== 'string') return str;
 

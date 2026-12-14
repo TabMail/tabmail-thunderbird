@@ -728,6 +728,30 @@ describe("a tool round", () => {
     ]);
   });
 
+  it.each(transports)("runs a forwarding call with its arguments restored for the device and in model form beside them (%s)", async (_name, reply) => {
+    const args = (code) => ({ query: `plan ${code}`, category: code, sort: "newest" });
+    let fetchMock = stubFetch(
+      async () => reply(200, { tool_calls: [callOf("template_search", args(sentCode(fetchMock)))], conversation_state: {} }),
+      reply(200, { assistant: "ok" }),
+    );
+    const onToolExecution = vi.fn(async (calls) => [{ call_id: calls[0].id, output: "none" }]);
+    await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, onToolExecution, true);
+    const [[[call]]] = onToolExecution.mock.calls;
+    expect(JSON.parse(call.function.arguments)).toEqual(args("482193"));
+    expect(call.forwardedArguments).toEqual(args(sentCode(fetchMock)));
+  });
+
+  it.each(transports)("runs a flagged call with empty arguments as one with none, and sends an output-less result as {} (%s)", async (_name, reply) => {
+    const fetchMock = stubFetch(
+      reply(200, { tool_calls: [callOf("date_to_day", "  ")], conversation_state: {} }),
+      reply(200, { assistant: "ok" }),
+    );
+    const onToolExecution = vi.fn(async (calls) => [{ call_id: calls[0].id, output: undefined }]);
+    await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, onToolExecution, true);
+    expect(onToolExecution.mock.calls[0][0][0].function.arguments).toBe("{}");
+    expect(toolMessages(fetchMock)[0].content).toBe("{}");
+  });
+
   it.each(transports)("runs an unflagged chain's call exactly as written (%s)", async (_name, reply) => {
     const call = callOf("email_search", "{\"query\": \"[CODE_zz9zz]\"}");
     stubFetch(reply(200, { tool_calls: [call], conversation_state: {} }), reply(200, { assistant: "ok" }));
@@ -755,9 +779,21 @@ describe("a tool round", () => {
       reply(200, { assistant: "ok" }),
     );
     await sendChatCompletions({ messages: [{ role: "user", content: "Read." }] }, null, async (calls, _usage, recorder) =>
-      [{ call_id: "c1", output: JSON.stringify(`Page "quoted": ${recorder.cut("Your verification code is 771234.", 1000)}`) }], true);
+      [{ call_id: "c1", output: JSON.stringify(`Page "quoted": ${recorder.cut("Line one\nYour verification code is 771234.", 1000)}`) }], true);
     const decoded = JSON.parse(toolMessages(fetchMock)[0].content);
-    expect(decoded).toMatch(/^Page "quoted": Your verification code is \[CODE_[a-z0-9]+\]\.$/);
+    expect(decoded).toMatch(/^Page "quoted": Line one\nYour verification code is \[CODE_[a-z0-9]+\]\.$/);
+  });
+
+  it.each(transports)("filters a JSON-string output with no handle as its decoded text (%s)", async (_name, reply) => {
+    const fetchMock = stubFetch(
+      reply(200, { tool_calls: [callOf("web_read", { url: "https://example.com/a" })], conversation_state: {} }),
+      reply(200, { assistant: "ok" }),
+    );
+    await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, async () =>
+      [{ call_id: "c1", output: JSON.stringify("Note:\n\"Your verification code is 771234.\"") }], true);
+    const content = toolMessages(fetchMock)[0].content;
+    expect(JSON.parse(content)).toMatch(/^Note:\n"Your verification code is \[CODE_[a-z0-9]+\]\."$/);
+    expect(content).not.toContain("771234");
   });
 });
 

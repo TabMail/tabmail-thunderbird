@@ -77,8 +77,8 @@ function pageTextFromContent(textContent) {
  * `endPage` null means "as far as the page cap allows". The range is clamped to the document
  * and to `limits.maxPages`. Text is accumulated until `limits.maxOutputChars`: a page that
  * would overflow it is left for the next call (`nextStartPage`), except when it is the FIRST
- * page of the call, which is returned whole as `cutPage` for the caller to cut at the limit (the
- * privacy filter cuts it, so a value at the limit is never split), so every call makes progress.
+ * page of the call, which is returned whole as `cutPage` (the tool withholds it: a cut could split a
+ * value the privacy filter must see whole), so every call makes progress.
  * This cap bounds what is handed to the model's context window; nothing is stored either way.
  *
  * The whole call shares one deadline, `limits.timeoutMs`. Each call gets its own pdf.js worker,

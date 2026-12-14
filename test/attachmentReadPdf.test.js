@@ -9,10 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import fs from 'node:fs';
 import { buildPdf } from './helpers/pdfFixtures.js';
-import { decodeConfig } from '../agent/modules/privacyFilter/config.js';
-import { PrivacyToolRound } from '../agent/modules/privacyFilter/toolRound.js';
 
 vi.mock('../agent/modules/utils.js', () => ({
   log: vi.fn(),
@@ -22,7 +19,6 @@ vi.mock('../agent/modules/utils.js', () => ({
 const { log } = await import('../agent/modules/utils.js');
 const tool = await import('../chat/tools/attachment_read_pdf.js');
 const { CONFIG } = tool._testing;
-const privacyConfig = decodeConfig(fs.readFileSync(path.resolve(import.meta.dirname, '../agent/modules/privacyFilter/privacy-filter-config.json'), 'utf8')).config;
 
 const LIB_DIR = path.resolve(import.meta.dirname, '../chat/libs/pdfjs');
 const pdfjs = await import(pathToFileURL(path.join(LIB_DIR, 'pdf.min.mjs')).href);
@@ -49,20 +45,7 @@ function setMessage(attachments, bytesByPart = {}) {
   };
 }
 
-// The tool run on a round's recorder. A text result is given back with each handle replaced by the text it recorded,
-// as the model would read it before the filter's cut; `recorded` holds the round's cut pieces.
-let recorded = [];
-const read = async (args = {}) => {
-  const round = new PrivacyToolRound(privacyConfig);
-  const result = await tool.run({ unique_id: UNIQUE_ID, ...args }, { privacyRound: round }, deps);
-  if (typeof result !== 'string') {
-    recorded = [];
-    return result;
-  }
-  const [part] = round.parts([result]);
-  recorded = (part.pieces ?? []).filter((piece) => typeof piece.cut === 'string');
-  return part.pieces ? part.pieces.map((piece) => piece.text ?? piece.cut).join('') : part.text;
-};
+const read = (args = {}) => tool.run({ unique_id: UNIQUE_ID, ...args }, {}, deps);
 
 // A pdf.js stand-in whose document is `doc` (or never loads), with a worker class of its own.
 function fakePdfjs(promise, destroy = vi.fn(async () => {})) {
@@ -345,15 +328,11 @@ describe('attachment_read_pdf — outcomes from the parser', () => {
     try {
       withPdf(buildPdf({ pages: [block('a', 5), 'tail'] }));
       const cut = await read();
-      expect(cut).toContain(`note: page 1 is longer than one call can return; only its beginning (up to 100 of its ${block('a', 5).length} characters) is shown`);
+      expect(cut).toContain('note: page 1 is longer than one call can return, so its text is not included; it counts as read');
       expect(cut).toContain('next_start_page: 2');
-      // The whole page goes to the recorder, cut by the privacy filter at the limit, so a value at the limit is never split.
-      expect(recorded).toEqual([{ cut: block('a', 5), limit: 100, keepingEnd: false, unheldEnd: false }]);
-
-      // With no recorder the cut page's text is never written: the call ends in an error.
-      withPdf(buildPdf({ pages: [block('a', 5), 'tail'] }));
-      const unrecorded = await tool.run({ unique_id: UNIQUE_ID }, {}, deps);
-      expect(unrecorded).toEqual({ error: expect.stringContaining('noRecorder') });
+      // Withheld whole: no text of the page is written, so no value in it is split or sent.
+      expect(cut).toContain('[page 1]\n(this page is too long to read here)');
+      expect(cut).not.toContain('a'.repeat(30));
 
       withPdf(buildPdf({ pages: [block('a', 2), block('b', 2), 'tail'] }));
       const stopped = await read();

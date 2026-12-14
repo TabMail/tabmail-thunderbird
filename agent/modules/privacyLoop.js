@@ -214,8 +214,10 @@ export class PrivacyToolLoop {
     const toolCalls = this.scope.engine.toolCalls;
     const prepared = toolCalls.prepare(name, text.trim() === "" ? "{}" : text, this.carried);
     if (prepared.refused) return { refused: toolCalls.result(prepared.refused) };
-    const args = { ...prepared.run.arguments, ...prepared.run.forwarded };
-    return { call: { ...call, function: { ...call.function, arguments: JSON.stringify(args) } } };
+    // The run copy carries both forms: the restored arguments for the device's uses (matching the user's own data, the
+    // activity label), and beside them the model form of each argument the tool forwards to a third party.
+    const run = { ...call, function: { ...call.function, arguments: JSON.stringify(prepared.run.arguments) } };
+    return { call: { ...run, forwardedArguments: prepared.run.forwarded } };
   }
 
   /** One later round: the round's outputs, after the ID translator, split at `recorder`'s handles and filtered in one

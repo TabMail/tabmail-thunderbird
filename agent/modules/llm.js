@@ -519,19 +519,10 @@ async function retryWithBackoff(fn, maxRetries = 3, baseDelay = 1000, abortSigna
 const WITHHELD_ERROR = "the error text was withheld";
 
 /**
- * Build the resumable "connection lost" result returned when an SSE stream is cut
- * in transit. Surfaces THIS request level's input conversation_state as the resume
- * checkpoint (the last good state, carrying every completed tool round). Pure so it
- * can be unit-tested without the fetch/auth machinery around it.
- *
- * @param {Object} payload - The request payload for the level that failed.
- * @param {Error} error - The thrown stream error.
- * @returns {{err: string, connection_lost: true, resume_conversation_state: Object|null}}
- */
-/**
  * One tool round's results as the model reads them. Each call is prepared first (`privacy.preparedCall`): a refused call
  * is not run and gets its fixed result; the others run through `onToolExecution` with the round's recorder, which every
- * call gets on its `options` (`privacyRound`). Every output, after the executor's ID translation, is then filtered in
+ * call gets on its `options` (`privacyRound`), and a call's model-form arguments for a third party on its
+ * `forwardedArguments`, passed on as `options.forwardedArguments`. Every output, after the executor's ID translation, is then filtered in
  * one call (`privacy.round`). Throws a `PrivacyFilterError` when the round's filter fails: nothing of it is sent.
  *
  * @param {Array} toolCalls - The round's calls, as the backend sent them.
@@ -553,6 +544,16 @@ async function executedToolRound(toolCalls, tokenUsage, onToolExecution, privacy
   return results.map((result, i) => ({ ...result, output: outputs[i] }));
 }
 
+/**
+ * Build the resumable "connection lost" result returned when an SSE stream is cut
+ * in transit. Surfaces THIS request level's input conversation_state as the resume
+ * checkpoint (the last good state, carrying every completed tool round). Pure so it
+ * can be unit-tested without the fetch/auth machinery around it.
+ *
+ * @param {Object} payload - The request payload for the level that failed.
+ * @param {Error} error - The thrown stream error.
+ * @returns {{err: string, connection_lost: true, resume_conversation_state: Object|null}}
+ */
 function buildConnectionLostResult(payload, error) {
   return {
     err: `SSE stream failed: ${error?.message || String(error)}`,

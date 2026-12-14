@@ -385,7 +385,7 @@ export async function executeToolsHeadless(toolCalls, tokenUsage, idContext, rec
     try {
       // Search sessions belong to this run alone (#171). A batch with no run
       // context shares them with nothing.
-      const result = await executeToolByName(name, processedArgs, { headlessRun: idContext || {}, privacyRound: recorder });
+      const result = await executeToolByName(name, processedArgs, { headlessRun: idContext || {}, privacyRound: recorder, forwardedArguments: tc.forwardedArguments });
       const elapsed = Date.now() - startTime;
       log(`[Tools Headless] Completed: ${name} (${elapsed}ms)`);
 

@@ -501,6 +501,13 @@ describe('executeToolsHeadless', () => {
     expect(mockToolRun).toHaveBeenCalledWith({}, expect.objectContaining({ privacyRound: recorder, headlessRun: { scope: 1 } }));
   });
 
+  it('gives a call its model-form arguments for a third party beside the restored ones', async () => {
+    mockToolRun.mockResolvedValueOnce('text');
+    const forwardedArguments = { query: 'plan [CODE_ab12c]' };
+    await executeToolsHeadless([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{"query":"plan 482193"}' }, forwardedArguments }], null, null, null);
+    expect(mockToolRun).toHaveBeenCalledWith({ query: 'plan 482193' }, expect.objectContaining({ forwardedArguments }));
+  });
+
   it('returns results for empty tool calls array', async () => {
     const results = await executeToolsHeadless([]);
     expect(results).toHaveLength(0);
