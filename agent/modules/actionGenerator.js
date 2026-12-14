@@ -234,7 +234,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
       // An action vote a privacy stop ended is not sent again in this process. Each vote is its own request,
       // with its own fresh privacy context.
       if (privacyRefusedJobs.has("action", uniqueKey)) {
-        log(`${PFX}Action vote for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "warn");
+        log(`${PFX}Action vote for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
         return null;
       }
       const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg], { privacyReader: FENCED_JSON_READER }));

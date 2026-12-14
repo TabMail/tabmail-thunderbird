@@ -368,7 +368,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
 
   // A summary a privacy stop ended is not asked for again in this process.
   if (privacyRefusedJobs.has("summary", uniqueKey)) {
-    log(`${PFX}Summary for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "warn");
+    log(`${PFX}Summary for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
     return null;
   }
   const structured = takesStructuredJson();

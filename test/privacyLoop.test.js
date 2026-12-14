@@ -14,7 +14,7 @@ vi.mock("../agent/modules/config.js", async (importOriginal) => ({
 }));
 vi.mock("../agent/modules/utils.js", async (importOriginal) => ({ ...(await importOriginal()), log: vi.fn() }));
 vi.mock("../agent/modules/thinkBuffer.js", () => ({ setThink: vi.fn() }));
-vi.mock("../chat/modules/privacySettings.js", () => ({ assertAiBackendAllowed: vi.fn() }));
+vi.mock("../chat/modules/privacySettings.js", async (importOriginal) => ({ ...(await importOriginal()), assertAiBackendAllowed: vi.fn() }));
 vi.mock("../config/modules/webSearch.js", () => ({ getWebSearchEnabled: async () => false }));
 vi.mock("../agent/modules/byokStorage.js", () => ({ buildByokPayload: async () => null }));
 vi.mock("../chat/chat.js", () => ({ createNewAgentBubble: async () => ({ classList: { add() {} }, remove() {} }) }));
@@ -40,6 +40,8 @@ const { sendChat, sendChatCompletions, processSummaryJson, processJSONResponse, 
 const loopModule = await import("../agent/modules/privacyLoop.js");
 const { FLAG_KEY, PACKED_FIELDS, PRIVACY_REFUSED, STRUCTURAL_KEYS, isPromptAlias, singleLoop } = loopModule;
 const { TEXT_READER } = await import("../agent/modules/privacyFilter/exchange.js");
+const { log, normalizeUnicode } = await import("../agent/modules/utils.js");
+const { assertAiBackendAllowed } = await import("../chat/modules/privacySettings.js");
 
 const CODE_TEXT = "Your verification code is 482193.";
 const CODE = /\[CODE_[a-z0-9]+\]/;
@@ -101,7 +103,8 @@ describe("the request fields", () => {
 
   it("filters text, keeps structure, keeps a list a list and leaves the caller's messages unchanged", async () => {
     const loop = await singleLoop(TEXT_READER);
-    const reminders = JSON.stringify([{ content: CODE_TEXT, dueDate: "2030-01-02", source: "kb", uniqueId: 7, type: "reminder" }]);
+    const dueDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const reminders = JSON.stringify([{ content: CODE_TEXT, dueDate, source: "kb", uniqueId: 7, type: "reminder" }]);
     const messages = [
       { role: "system", content: "system_prompt_compose_interactive", mode: "edit_reply", current_time: CODE_TEXT,
         user_request: CODE_TEXT, related_to: ["a@example.com", CODE_TEXT], use_selection: false, max_bullets: 3,
@@ -123,7 +126,7 @@ describe("the request fields", () => {
     expect(system.related_to[1]).toMatch(CODE);
     expect([system.use_selection, system.max_bullets, system.prev_state, system.recipients_json]).toEqual([false, 3, null, ""]);
     const reminder = JSON.parse(system.user_reminders_json)[0];
-    expect(reminder).toMatchObject({ dueDate: "2030-01-02", source: "kb", uniqueId: 7, type: "reminder" });
+    expect(reminder).toMatchObject({ dueDate, source: "kb", uniqueId: 7, type: "reminder" });
     expect(reminder.content).toMatch(CODE);
     expect(assistant.content).toMatch(/^system_prompt_summary said: Your verification code is \[CODE_[a-z0-9]+\]\.$/);
     expect(loop.flagged).toBe(true);
@@ -163,6 +166,16 @@ describe("the bundled config", () => {
       expect(fetchMock.mock.calls[0][0]).toBe("moz-extension://addon/agent/modules/privacyFilter/privacy-filter-config.json");
       expect(engine.config).toBeDefined();
       expect(await actual.bundledEngine()).toBe(engine);
+
+      // The add-on's own loop keeps the caller's projection: a tag the request did not carry, which only the normalizer
+      // turns into a bracketed tag, fails the check.
+      const loop = await actual.singleLoop(TEXT_READER, { projection: (answer) => normalizeUnicode(answer.trim()) });
+      expect(loop.flagged).toBe(false);
+      const tag = JSON.stringify(loop.prepare({ messages: [{ role: "user", content: CODE_TEXT }] }).messages).match(CODE)[0];
+      expect(loop.flagged).toBe(true);
+      expect(loop.restored({ assistant: `Use ${tag}.` }).assistant).toBe("Use 482193.");
+      expect(() => loop.restored({ assistant: "See \u3010CODE_zz9zz\u3011." })).toThrow(expect.objectContaining({ code: "unresolvedAnswer" }));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
 
       vi.resetModules();
       const broken = await vi.importActual("../agent/modules/privacyLoop.js");
@@ -224,6 +237,25 @@ describe("one loop per outermost call", () => {
     expect(result.err).toContain("packedField");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("logs a stop only with debug logging on", async () => {
+    log.mockClear();
+    stubFetch(json(200, { assistant: "Use [CODE_zz9zz]." }));
+    expect(await sendChat([{ role: "user", content: CODE_TEXT }])).toMatchObject({ [PRIVACY_REFUSED]: true });
+    expect(await sendChatCompletions({ messages: [{ role: "system", content: "system_prompt_agent", user_reminders_json: "{" }] }))
+      .toMatchObject({ [PRIVACY_REFUSED]: true });
+    const lines = log.mock.calls.filter(([message]) => /privacy filter/i.test(message));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter(([, level]) => level !== "debug")).toEqual([]);
+  });
+
+  it("refuses with AI turned off before the filter reads the request", async () => {
+    const fetchMock = stubFetch(json(200, { assistant: "ok" }));
+    assertAiBackendAllowed.mockRejectedValueOnce(new Error("AI is turned off"));
+    await expect(sendChatCompletions({ messages: [{ role: "system", content: "system_prompt_agent", user_reminders_json: "{" }] }))
+      .rejects.toThrow("AI is turned off");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("the answer", () => {
@@ -253,6 +285,25 @@ describe("the answer", () => {
       .toBe("Server error: the error text was withheld");
   });
 
+  it("restores an error detail beside an answer, and drops one that does not resolve", async () => {
+    let fetchMock = stubFetch(async () => json(200, { assistant: "ok", error_detail: `quota for ${sentCode(fetchMock)}` }));
+    expect((await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true)).error_detail)
+      .toBe("quota for 482193");
+    stubFetch(json(200, { assistant: "ok", error_detail: "quota for [CODE_zz9zz]" }));
+    const dropped = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
+    expect(dropped.assistant).toBe("ok");
+    expect("error_detail" in dropped).toBe(false);
+  });
+
+  it("reads an unflagged answer as today, placeholder-shaped text included", async () => {
+    stubFetch(json(200, { assistant: "See [CODE_1].", thinking: "about [CODE_1]", error_detail: "[CODE_1]" }));
+    expect(await sendChatCompletions({ messages: [{ role: "user", content: "hello" }] }, null, null, true))
+      .toMatchObject({ assistant: "See [CODE_1].", thinking: "about [CODE_1]", error_detail: "[CODE_1]" });
+    stubFetch(json(200, { error: "failed on [CODE_1]" }));
+    expect((await sendChatCompletions({ messages: [{ role: "user", content: "hello" }] }, null, null, true)).err)
+      .toBe("Server error: failed on [CODE_1]");
+  });
+
   it("shows a status label restored while the stream runs, and never one that does not resolve", async () => {
     const shown = [];
     const started = [];
@@ -266,6 +317,79 @@ describe("the answer", () => {
     await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
     expect(started).toEqual(["Checking 482193", undefined]);
     expect(shown.filter((text) => text !== "")).toEqual(["Checking 482193"]);
+  });
+
+  it("shows a failed tool's error restored, and never one that does not resolve", async () => {
+    const statuses = [];
+    window.onServerToolExecutionStatus = (status) => statuses.push(status.error);
+    const fetchMock = stubFetch(async () => sse([
+      ["tool_started", { execution_id: "e1", display_label: "Searching", tool_name: "web_search" }],
+      ["tool_failed", { execution_id: "e1", display_label: "Searching", error: `no page for ${sentCode(fetchMock)}` }],
+      ["tool_started", { execution_id: "e2", display_label: "Searching", tool_name: "web_search" }],
+      ["tool_failed", { execution_id: "e2", display_label: "Searching", error: "no page for [CODE_zz9zz]" }],
+      ["final", { assistant: "ok" }],
+    ]));
+    try {
+      await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
+    } finally {
+      delete window.onServerToolExecutionStatus;
+    }
+    expect(statuses).toEqual(["no page for 482193", undefined]);
+  });
+
+  it("shows an unflagged label as today", async () => {
+    const started = [];
+    window.onServerToolExecutionsStarted = (executions) => started.push(executions[0].display_label);
+    stubFetch(sse([["tool_started", { execution_id: "e1", display_label: "Checking [CODE_1]" }], ["final", { assistant: "ok" }]]));
+    await sendChatCompletions({ messages: [{ role: "user", content: "hello" }] }, null, null, true);
+    expect(started).toEqual(["Checking [CODE_1]"]);
+  });
+});
+
+describe("the streamed answer", () => {
+  it("comes back with its real values; an unknown tag is a stop, not a lost connection", async () => {
+    let fetchMock = stubFetch(async () => sse([["final", { assistant: `Use ${sentCode(fetchMock)}.`, thinking: `Saw ${sentCode(fetchMock)}` }]]));
+    expect(await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true))
+      .toMatchObject({ assistant: "Use 482193.", thinking: "Saw 482193" });
+    expect(setThink).toHaveBeenLastCalledWith("Saw 482193");
+
+    stubFetch(sse([["final", { assistant: "Use [CODE_zz9zz]." }]]));
+    const refused = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
+    expect(refused).toMatchObject({ [PRIVACY_REFUSED]: true });
+    expect(refused.connection_lost).toBeUndefined();
+  });
+
+  it("restores a streamed error line, or withholds it", async () => {
+    let fetchMock = stubFetch(async () => sse([["error", { error: `failed on ${sentCode(fetchMock)}` }]]));
+    expect((await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true)).err)
+      .toBe("Server error: failed on 482193");
+    stubFetch(sse([["error", { error: "failed on [CODE_zz9zz]" }]]));
+    expect((await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true)).err)
+      .toBe("Server error: the error text was withheld");
+  });
+
+  it("sends round one's texts on the next streamed tool round and restores its answer with the same loop", async () => {
+    const fetchMock = stubFetch(
+      sse([["final", { tool_calls: [{ id: "c1", function: { name: "date_to_day", arguments: "{}" } }], conversation_state: {} }]]),
+      async () => sse([["final", { assistant: `Got ${sentCode(fetchMock)}` }]]),
+    );
+    const onToolExecution = vi.fn(async () => [{ call_id: "c1", output: "{}" }]);
+    const result = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, onToolExecution, true);
+    expect(result.assistant).toBe("Got 482193");
+    const sent = bodies(fetchMock);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].messages).toEqual(sent[0].messages);
+    expect(sent[1][FLAG_KEY]).toBe(true);
+  });
+
+  it("resends round one's texts after signing in again", async () => {
+    const fetchMock = stubFetch(json(401, {}), async () => json(200, { assistant: `Use ${sentCode(fetchMock)}.` }));
+    const result = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
+    expect(result.assistant).toBe("Use 482193.");
+    const sent = bodies(fetchMock);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[1][FLAG_KEY]).toBe(true);
   });
 });
 
@@ -287,17 +411,41 @@ describe("through sendChat", () => {
     expect((await sendChat([{ role: "user", content: "hello" }])).assistant).toBe("- first\n- second");
   });
 
-  it("restores a 2.0.0 summary's strings after the reader's parse, a password holding quote and backslash included", async () => {
+  it("reads an unflagged answer as today with either reader, placeholder-shaped text included", async () => {
+    stubFetch(json(200, { assistant: "See [CODE_1]." }));
+    expect((await sendChat([{ role: "user", content: "hello" }])).assistant).toBe("See [CODE_1].");
+    stubFetch(json(200, { assistant: '{"action": "reply", "why": "[CODE_1]"}' }));
+    expect((await sendChat([{ role: "system", content: "system_prompt_action", body: "hello" }], { privacyReader: FENCED_JSON_READER })).assistant)
+      .toBe('{"action": "reply", "why": "[CODE_1]"}');
+  });
+
+  // The model-form answer is normalized, then decoded, then restored: a JSON escape of a compatibility character keeps
+  // its character, and a restored value is never normalized again. Each stored result equals the reader's result on the
+  // same answer written with the real value.
+  const summaryOf = async (body, answerFor) => {
+    const fetchMock = stubFetch(async () => json(200, { assistant: answerFor(JSON.stringify(bodies(fetchMock)[0])) }));
+    const resp = await sendChat([{ role: "system", content: "system_prompt_summary", body }], { privacyReader: STRUCTURED_JSON_READER });
+    expect(JSON.stringify(bodies(fetchMock))).not.toContain(body.slice(-6));
+    return processSummaryJson(resp.assistant);
+  };
+  const realValueSummary = (text) => processSummaryJson(normalizeUnicode(text.trim()));
+
+  it("restores a 2.0.0 summary's strings after the reader's parse, a password holding quote and backslash beside an escaped fullwidth quote", async () => {
     const password = 'Xk7"q\\9';
-    const text = `Password: ${password}`;
-    const fetchMock = stubFetch(async () => {
-      const token = JSON.stringify(bodies(fetchMock)[0]).match(/\[PASSWORD_[a-z0-9]+\]/)[0];
-      return json(200, { assistant: JSON.stringify({ blurb: `Sign in with ${token}`, detailed: "", todos: "", reminder: null }) });
-    });
-    const resp = await sendChat([{ role: "system", content: "system_prompt_summary", body: text }], { privacyReader: STRUCTURED_JSON_READER });
-    const realValue = JSON.stringify({ blurb: `Sign in with ${password}`, detailed: "", todos: "", reminder: null });
-    expect(processSummaryJson(resp.assistant)).toEqual(processSummaryJson(realValue));
-    expect(JSON.stringify(bodies(fetchMock))).not.toContain("Xk7");
+    const answer = (value) => `{"summary": "Sign in with ${value} \\uff02now\\uff02", "todos": ["Use ${value}"], "reminder": null}`;
+    const stored = await summaryOf(`Password: ${password}`, (sent) => answer(sent.match(/\[PASSWORD_[a-z0-9]+\]/)[0]));
+    const escaped = JSON.stringify(password).slice(1, -1);
+    expect(stored).toEqual(realValueSummary(answer(escaped)));
+    expect(stored.blurb).toBe(`Sign in with ${password} \uff02now\uff02`);
+    expect(stored.todos).toBe(`• Use ${password}`);
+  });
+
+  it("restores a carried link with a fullwidth letter in its exact spelling", async () => {
+    const link = "https://docs.example.com/\uff44raft?token=abc123";
+    const answer = (value) => `{"summary": "Open ${value}", "todos": [], "reminder": null}`;
+    const stored = await summaryOf(`Open ${link} now.`, (sent) => answer(sent.match(/\[LINK_[a-z0-9]+ [^\]]+\]/)[0]));
+    expect(stored).toEqual(realValueSummary(answer(link.replace("\uff44", "\\uff44"))));
+    expect(stored.blurb).toBe(`Open ${link}`);
   });
 
   it("keeps a cut-off action vote's label: an answer the reader cannot decode is restored as text", async () => {
@@ -315,5 +463,31 @@ describe("through sendChat", () => {
     fetchMock = stubFetch(json(200, { assistant: '{"action": "reply", "why": "[CODE_zz9zz]"}' }));
     expect(await sendChat([{ role: "system", content: "system_prompt_action", body: CODE_TEXT }], { privacyReader: FENCED_JSON_READER }))
       .toMatchObject({ [PRIVACY_REFUSED]: true });
+  });
+});
+
+describe("the privacy stop memo", () => {
+  it("forgets every stopped job when AI is turned back on, and only then", async () => {
+    const { forgetPrivacyStopsOnAiReenabled, privacyRefusedJobs, _resetPrivacyRefusedJobs } = loopModule;
+    const { PRIVACY_STORAGE_KEYS } = await import("../chat/modules/privacySettings.js");
+    const key = PRIVACY_STORAGE_KEYS.optOutAllAi;
+    _resetPrivacyRefusedJobs();
+    privacyRefusedJobs.add("summary", "acct:/INBOX:a@example.com");
+    for (const [changes, area] of [
+      [{ [key]: { oldValue: false, newValue: true } }, "local"],
+      [{ [key]: { oldValue: true, newValue: false } }, "sync"],
+      [{ other: { oldValue: true, newValue: false } }, "local"],
+    ]) {
+      forgetPrivacyStopsOnAiReenabled(changes, area);
+      expect(privacyRefusedJobs.has("summary", "acct:/INBOX:a@example.com")).toBe(true);
+    }
+    forgetPrivacyStopsOnAiReenabled({ [key]: { oldValue: true, newValue: false } }, "local");
+    expect(privacyRefusedJobs.has("summary", "acct:/INBOX:a@example.com")).toBe(false);
+  });
+
+  it("is wired to storage changes in the background", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../chat/background.js", import.meta.url), "utf8");
+    expect(source).toContain("browser.storage.onChanged.addListener(forgetPrivacyStopsOnAiReenabled);");
   });
 });

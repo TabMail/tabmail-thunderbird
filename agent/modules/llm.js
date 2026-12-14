@@ -13,7 +13,7 @@ import { setThink } from "./thinkBuffer.js";
 import { log, normalizeUnicode } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
 import { jsonReader, TEXT_READER } from "./privacyFilter/exchange.js";
-import { FLAG_KEY, privacyRefusal, singleLoop } from "./privacyLoop.js";
+import { FLAG_KEY, PRIVACY_REFUSED, privacyRefusal, singleLoop } from "./privacyLoop.js";
 
 // 403 exponential backoff state — shared across all completions requests.
 // When the backend returns 403 (unauthorized/dev-access-denied), we back off
@@ -557,7 +557,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     try {
       privacy = await singleLoop(TEXT_READER);
     } catch (e) {
-      log(`[COMPLETIONS] Privacy filter unavailable: ${e?.code ?? e}`, "error");
+      log(`[COMPLETIONS] Privacy filter unavailable: ${e?.code ?? e}`, "debug");
       return privacyRefusal(e);
     }
   }
@@ -577,19 +577,20 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
 
   const endpointType = getEndpointType(payload.messages);
 
-  // The request as sent: its own texts filtered (or the held first round, resent after the chain's check). Any failure
-  // stops the request before any fetch and is returned, never thrown, so no retry resends it.
+  // Privacy: allow users to opt out from sending any email data to TabMail backend.
+  // This hard-blocks ALL AI calls (chat, tools, autocomplete, summaries, etc).
+  await assertAiBackendAllowed(`llm.sendChatCompletions endpoint=${endpointType}`);
+
+  // The request as sent: its own texts filtered (or the held first round, resent after the chain's check), after the
+  // opt-out check so AI turned off refuses first. Any failure stops the request before any fetch and is returned,
+  // never thrown, so no retry resends it.
   let sendPayload;
   try {
     sendPayload = privacy.prepare(payload);
   } catch (e) {
-    log(`[COMPLETIONS] Privacy filter stopped the request: ${e?.code ?? e}`, "error");
+    log(`[COMPLETIONS] Privacy filter stopped the request: ${e?.code ?? e}`, "debug");
     return privacyRefusal(e);
   }
-
-  // Privacy: allow users to opt out from sending any email data to TabMail backend.
-  // This hard-blocks ALL AI calls (chat, tools, autocomplete, summaries, etc).
-  await assertAiBackendAllowed(`llm.sendChatCompletions endpoint=${endpointType}`);
   const base = await getBackendUrl(endpointType);
   const url = `${base}/${endpointType}/completions/chat`;
   
@@ -991,7 +992,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
       try {
         data = privacy.restored(data);
       } catch (e) {
-        log(`[COMPLETIONS] Privacy filter refused the answer: ${e?.code ?? e}`, "error");
+        log(`[COMPLETIONS] Privacy filter refused the answer: ${e?.code ?? e}`, "debug");
         return privacyRefusal(e);
       }
       
@@ -1125,7 +1126,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   try {
     data = privacy.restored(data);
   } catch (e) {
-    log(`[COMPLETIONS] Privacy filter refused the answer: ${e?.code ?? e}`, "error");
+    log(`[COMPLETIONS] Privacy filter refused the answer: ${e?.code ?? e}`, "debug");
     return privacyRefusal(e);
   }
   
@@ -1705,7 +1706,7 @@ export async function sendChat(
     try {
       privacy = await singleLoop(privacyReader, { projection: (text) => normalizeUnicode(text.trim()) });
     } catch (e) {
-      log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "error");
+      log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "debug");
       return privacyRefusal(e);
     }
 
@@ -1718,7 +1719,8 @@ export async function sendChat(
     );
 
     if (json.err) {
-      log(`sendChat error: ${json.err}`, "error");
+      // A privacy stop is logged only with debug logging on.
+      log(`sendChat error: ${json.err}`, json[PRIVACY_REFUSED] ? "debug" : "error");
       return json;
     }
 
@@ -1749,7 +1751,7 @@ export async function sendChat(
         try {
           json.assistant = privacy.restoredAnswer(json.assistant);
         } catch (e) {
-          log(`sendChat privacy filter refused the answer: ${e?.code ?? e}`, "error");
+          log(`sendChat privacy filter refused the answer: ${e?.code ?? e}`, "debug");
           return privacyRefusal(e);
         }
       }

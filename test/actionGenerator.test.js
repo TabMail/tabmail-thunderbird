@@ -771,4 +771,16 @@ describe('getAction privacy stops', () => {
     await getAction(makeHeader());
     expect(mockSendChat.mock.calls.length).toBe(2 * once);
   });
+
+  it('also remembers a stop when the votes that answered named no supported action', async () => {
+    const { _resetPrivacyRefusedJobs, PRIVACY_REFUSED } = await import('../agent/modules/privacyLoop.js');
+    _resetPrivacyRefusedJobs();
+    mockProcessJSONResponse.mockReturnValue({ action: 'forward' });
+    mockSendChat.mockResolvedValueOnce({ err: 'stopped', [PRIVACY_REFUSED]: true });
+    mockSendChat.mockResolvedValue({ assistant: '{"action": "forward"}' });
+    expect(await getAction(makeHeader())).toBeNull();
+    const once = mockSendChat.mock.calls.length;
+    expect(await getAction(makeHeader())).toBeNull();
+    expect(mockSendChat.mock.calls.length).toBe(once);
+  });
 });

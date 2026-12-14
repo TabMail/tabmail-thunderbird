@@ -8,6 +8,7 @@
 // (`PrivacyRequestFields`) and PrivacyJSONValues.swift (`PrivacyPackedFields`), with this add-on's own field names.
 // The context lives in memory only: never stored, logged or sent.
 
+import { PRIVACY_STORAGE_KEYS } from "../../chat/modules/privacySettings.js";
 import { CONFIG_RESOURCE, decodeConfig, PrivacyFilterError } from "./privacyFilter/config.js";
 import { PrivacyFilterChain } from "./privacyFilter/chain.js";
 import { PrivacyFilterContext } from "./privacyFilter/context.js";
@@ -72,6 +73,13 @@ export const privacyRefusedJobs = Object.freeze({
   has: (kind, key) => refusedJobs.has(`${kind}\n${key}`),
   add: (kind, key) => refusedJobs.add(`${kind}\n${key}`),
 });
+
+/** A `storage.onChanged` listener: turning AI back on forgets every refused job, so a summary or vote a privacy stop
+ * ended is sent again (as iOS clears its set when AI is re-enabled). */
+export function forgetPrivacyStopsOnAiReenabled(changes, area) {
+  const change = changes?.[PRIVACY_STORAGE_KEYS.optOutAllAi];
+  if (area === "local" && change && change.oldValue === true && change.newValue !== true) refusedJobs.clear();
+}
 
 /** Test-only: forget every refused job, as a new process does. */
 export function _resetPrivacyRefusedJobs() {

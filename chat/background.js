@@ -6,6 +6,7 @@
 // Thunderbird 140 MV3 compatible.
 
 import { log } from "../agent/modules/utils.js";
+import { forgetPrivacyStopsOnAiReenabled } from "../agent/modules/privacyLoop.js";
 import {
   getFtsHelperAvailable,
   getFtsHelperStatus,
@@ -522,6 +523,9 @@ browser.storage.onChanged.addListener((changes, area) => {
     setWarning("server", changes.tabmailServerHealthy.newValue === false).catch(() => {});
   }
 });
+
+// A summary or action vote a privacy stop ended is sent once per process; turning AI back on lets it be sent again.
+browser.storage.onChanged.addListener(forgetPrivacyStopsOnAiReenabled);
 
 // Initialize selection listener on startup
 initMessageSelectionListener();
