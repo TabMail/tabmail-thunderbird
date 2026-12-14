@@ -683,6 +683,33 @@ describe("a tool round", () => {
     expect(result.assistant).toBe("It says 771234.");
   });
 
+  // Handles never outlive their round: each round gets a recorder of its own, so a second recording round in one turn is
+  // filtered as the first was, never stopped for the first round's piece.
+  it.each(transports)("gives each tool round a recorder of its own (%s)", async (_name, reply) => {
+    let fetchMock = stubFetch(
+      reply(200, { tool_calls: [callOf("web_read", { url: "https://example.com/a" })], conversation_state: {} }),
+      reply(200, { tool_calls: [{ ...callOf("web_read", { url: "https://example.com/b" }), id: "c2" }], conversation_state: {} }),
+      async () => reply(200, { assistant: `It says ${toolMessages(fetchMock, 2).at(-1).content.match(CODE)[0]}.` }),
+    );
+    const recorders = [];
+    const onToolExecution = vi.fn(async (calls, _usage, recorder) => {
+      recorders.push(recorder);
+      const code = recorders.length === 1 ? "771234" : "482193";
+      return [{ call_id: calls[0].id, output: `Page:\n${recorder.cut(`Your verification code is ${code}. Thanks.`, 1000)}` }];
+    });
+    const result = await sendChatCompletions({ messages: [{ role: "user", content: "Read both pages." }] }, null, onToolExecution, true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(recorders).toHaveLength(2);
+    expect(recorders[1]).not.toBe(recorders[0]);
+    expect(recorders[1].nonce).not.toBe(recorders[0].nonce);
+    // Each request carries its round's tool message last.
+    const tools = [toolMessages(fetchMock, 1).at(-1), toolMessages(fetchMock, 2).at(-1)];
+    expect(tools.map((m) => m.tool_call_id)).toEqual(["c1", "c2"]);
+    for (const tool of tools) expect(tool.content).toMatch(/^Page:\nYour verification code is \[CODE_[a-z0-9]+\]\. Thanks\.$/);
+    expect(JSON.stringify(bodies(fetchMock))).not.toMatch(/771234|482193/);
+    expect(result.assistant).toBe("It says 482193.");
+  });
+
   it.each(transports)("cuts a recorded text at its limit as the filter cuts it, never splitting a value (%s)", async (_name, reply) => {
     const fetchMock = stubFetch(
       reply(200, { tool_calls: [callOf("web_read", { url: "https://example.com/a" })], conversation_state: {} }),
