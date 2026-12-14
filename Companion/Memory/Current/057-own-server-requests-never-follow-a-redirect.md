@@ -1,6 +1,7 @@
 # Requests to TabMail's own servers never follow a redirect (2026-11-28)
 
-TabMail's own servers (the backend and its `whoami` host, sign-in at `auth.tabmail.ai`, templates, ChatLink)
+TabMail's own servers (the backend and its `whoami` host, sign-in at `auth.tabmail.ai`, templates, ChatLink, the
+Device Sync worker's connect pass request `POST /ws/pass`)
 never answer with a redirect, and most requests to them carry the user's access token, the refresh token or a
 session cookie. Every such request goes through `ownServerFetch(url, init)` in
 `agent/modules/ownServerFetch.js`, which is `fetch` with `redirect: "error"` (a caller's own `redirect` is
@@ -27,7 +28,8 @@ session is kept and the refresh retries (memory 035). Nothing turns a redirect i
 - `web_read`, which reads arbitrary pages through the `tmWebFetch` experiment and must keep following
   redirects (memory 028).
 
-WebSocket connections (Device Sync, ChatLink) are not changed by this. The add-on makes no request through
+WebSocket connections (Device Sync, ChatLink) are not changed by this; Device Sync's HTTPS request for its
+one-time connect pass, which carries the access token, does go through `ownServerFetch`. The add-on makes no request through
 `XMLHttpRequest`, `EventSource` or `navigator.sendBeacon`; the census covers `fetch` only.
 
 ## The check
