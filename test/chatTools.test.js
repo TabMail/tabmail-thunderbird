@@ -180,6 +180,9 @@ vi.mock('../chat/modules/chatConfig.js', () => ({
     memoryListFetchRows: 2,
     memorySearchMaxResults: 15,
     memoryPreviewChars: 400,
+    searchExcerptMarks: { open: '\u0001', close: '\u0002', ellipsis: '\u2026' },
+    // A page of more hits than this is read in several requests.
+    readSourcesMaxIds: 2,
     memoryReadMaxTurns: 50,
     memoryReadListRows: 20,
     memoryReadListPreviewChars: 1,
@@ -259,6 +262,10 @@ const taskDel = await import('../chat/tools/task_del.js');
 const taskEdit = await import('../chat/tools/task_edit.js');
 const memoryRead = await import('../chat/tools/memory_read.js');
 const memorySearch = await import('../chat/tools/memory_search.js');
+const { runOnRound } = await import('./helpers/searchRound.js');
+const runEmailSearch = async (args, options) => (await runOnRound(emailSearch.run, args, options)).result;
+// memory_search as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+const runMemorySearch = async (args, options) => (await runOnRound(memorySearch.run, args, options)).result;
 const changeSetting = await import('../chat/tools/change_setting.js');
 const inboxRead = await import('../chat/tools/inbox_read.js');
 const calendarSearch = await import('../chat/tools/calendar_search.js');
@@ -307,7 +314,7 @@ describe('TB-051: run() returns JSON-serializable result', () => {
   });
 
   it('email_search returns serializable result', async () => {
-    const result = await emailSearch.run({ query: 'test' });
+    const result = await runEmailSearch({ query: 'test' });
     const serialized = JSON.stringify(result);
     expect(serialized).toBeTruthy();
     const parsed = JSON.parse(serialized);
@@ -523,7 +530,7 @@ describe('TB-062: email_search query construction', () => {
   });
 
   it('sends FTS search message with query', async () => {
-    await emailSearch.run({ query: 'invoice' });
+    await runEmailSearch({ query: 'invoice' });
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'fts',
@@ -534,7 +541,7 @@ describe('TB-062: email_search query construction', () => {
   });
 
   it('passes date range to FTS backend', async () => {
-    await emailSearch.run({ query: 'meeting', from_date: '2026-01-01', to_date: '2026-03-01' });
+    await runEmailSearch({ query: 'meeting', from_date: '2026-01-01', to_date: '2026-03-01' });
     const call = browser.runtime.sendMessage.mock.calls.find(
       c => c[0]?.type === 'fts' && c[0]?.cmd === 'search'
     );
@@ -546,7 +553,7 @@ describe('TB-062: email_search query construction', () => {
   });
 
   it('sets ignoreDate when no dates provided', async () => {
-    await emailSearch.run({ query: 'hello' });
+    await runEmailSearch({ query: 'hello' });
     const call = browser.runtime.sendMessage.mock.calls.find(
       c => c[0]?.type === 'fts' && c[0]?.cmd === 'search'
     );
@@ -555,7 +562,7 @@ describe('TB-062: email_search query construction', () => {
   });
 
   it('returns paginated result structure', async () => {
-    const result = await emailSearch.run({ query: 'test' });
+    const result = await runEmailSearch({ query: 'test' });
     expect(result).toHaveProperty('results');
     expect(result).toHaveProperty('page');
     expect(result).toHaveProperty('totalPages');
@@ -569,7 +576,7 @@ describe('TB-062: email_search query construction', () => {
       .mockResolvedValueOnce([
         { uniqueId: 'uid1', subject: 'Recovered', author: 'a@b.com', dateMs: Date.now(), snippet: 'recovered' },
       ]);
-    const result = await emailSearch.run({ query: 'late-ready' });
+    const result = await runEmailSearch({ query: 'late-ready' });
     expect(result).toHaveProperty('results');
     expect(result.totalItems).toBe(1);
     const calls = browser.runtime.sendMessage.mock.calls.filter(
@@ -582,7 +589,7 @@ describe('TB-062: email_search query construction', () => {
     const originalImpl = browser.runtime.sendMessage.getMockImplementation();
     browser.runtime.sendMessage.mockResolvedValue(undefined);
     try {
-      const result = await emailSearch.run({ query: 'never-ready' });
+      const result = await runEmailSearch({ query: 'never-ready' });
       expect(result).toHaveProperty('error');
       expect(result.error).toContain('invalid response format');
       const calls = browser.runtime.sendMessage.mock.calls.filter(
@@ -622,7 +629,7 @@ describe('TB-062c: a search sends only its own search request', () => {
       if (unanswered > 0) { unanswered -= 1; return undefined; }
       return [];
     });
-    const result = await tool.run(args);
+    const { result } = await runOnRound(tool.run, args);
     expect(result).not.toHaveProperty('error');
     return browser.runtime.sendMessage.mock.calls.map((c) => c[0]);
   }
@@ -649,6 +656,98 @@ describe('TB-062c: a search sends only its own search request', () => {
 // ---------------------------------------------------------------------------
 // TB-062b: email_search sorts in the search, then pages its best matches (#150)
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Search excerpts through the privacy recorder
+// ---------------------------------------------------------------------------
+// A search snippet is a cut of a longer text: each tool asks the helper for marked snippets, reads the page's sources,
+// and records each snippet on the call's round with its own hit's sources, so the round's filter call aligns it (or
+// withholds it). Every call records afresh, a page served from the tool's session included.
+describe('search excerpts are recorded with their sources', () => {
+  let originalImpl;
+  beforeEach(() => {
+    clearStorage();
+    vi.clearAllMocks();
+    emailSearch.resetPaginationSessions();
+    memorySearch.resetPaginationSessions();
+    originalImpl = browser.runtime.sendMessage.getMockImplementation();
+  });
+  afterEach(() => {
+    browser.runtime.sendMessage.mockImplementation(originalImpl);
+  });
+  const sent = (cmd) => browser.runtime.sendMessage.mock.calls.map((c) => c[0]).filter((m) => m?.type === 'fts' && m?.cmd === cmd);
+  const maxUnits = () => sourcesConfig().toolSources.excerptSourceMaximumUnits;
+  let sourcesConfig;
+
+  it('email_search: marked snippets, the page sources of the hits with one, each excerpt recorded with its own hit', async () => {
+    const now = Date.now();
+    const hits = [
+      { uniqueId: 'account1:/INBOX:a@example.com', subject: 'Budget', author: 'a@example.com', dateMs: now - 1000, snippet: 'the \u0001budget\u0002 plan' },
+      { uniqueId: 'account1:/INBOX:b@example.com', subject: 'Lunch', author: 'b@example.com', dateMs: now - 2000, snippet: '' },
+      { uniqueId: 'account1:/INBOX:c@example.com', subject: 'Budget 2', author: 'c@example.com', dateMs: now - 3000, snippet: '\u2026next \u0001budget\u0002' },
+    ];
+    browser.runtime.sendMessage.mockImplementation(async (msg) => {
+      if (msg?.cmd === 'search') return hits;
+      if (msg?.cmd === 'readSources') {
+        return { ok: true, next: msg.msgIds.length, results: msg.msgIds.map((msgId) => ({ msgId, subject: 'Budget', from_: '', to_: '', cc: '', bcc: '', body: `body of ${msgId}`, attachmentNames: '' })) };
+      }
+      return undefined;
+    });
+    const { result, round } = await runOnRound(emailSearch.run, { query: 'budget' });
+    sourcesConfig = () => round.config;
+    expect(sent('search')[0]).toMatchObject({ q: 'budget', marks: true });
+    expect(sent('readSources')).toEqual([{ type: 'fts', cmd: 'readSources', msgIds: [hits[0].uniqueId, hits[2].uniqueId], maxUnits: maxUnits() }]);
+    expect([...round.pieces.values()].every((p) => p.marks.open === '\u0001' && p.withheld === round.config.toolSources.notes.excerptWithheld)).toBe(true);
+    expect([...round.pieces.values()].map((p) => [p.excerpt, p.sources])).toEqual([
+      [hits[0].snippet, [hits[0].uniqueId, 'Budget', '', '', '', '', `body of ${hits[0].uniqueId}`, '']],
+      [hits[2].snippet, [hits[2].uniqueId, 'Budget', '', '', '', '', `body of ${hits[2].uniqueId}`, '']],
+    ]);
+    // Each hit's snippet is written as its handle; a hit with no snippet writes none.
+    const { formatMailList } = await import('../chat/modules/helpers.js');
+    expect(formatMailList.mock.calls.at(-1)[0].map((item) => item.snippet)).toEqual([round.handle(0), '', round.handle(1)]);
+    expect(result.results).toBeTruthy();
+    // The same page again (from the session): a new round, recorded afresh.
+    const again = await runOnRound(emailSearch.run, { query: 'budget' });
+    expect(sent('search')).toHaveLength(1);
+    expect(sent('readSources')).toHaveLength(2);
+    expect(again.round.pieces.size).toBe(2);
+    expect(formatMailList.mock.calls.at(-1)[0].map((item) => item.snippet)).toEqual([again.round.handle(0), '', again.round.handle(1)]);
+  });
+
+  it('email_search: a hit whose source is not read is recorded with none, to be withheld', async () => {
+    const hit = { uniqueId: 'account1:/INBOX:a@example.com', subject: 'Budget', author: 'a@example.com', dateMs: Date.now(), snippet: 'the \u0001budget\u0002' };
+    browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'search' ? [hit]
+      : msg?.cmd === 'readSources' ? { ok: true, results: [{ msgId: hit.uniqueId, tooLong: true }], next: 1 } : undefined));
+    const { round } = await runOnRound(emailSearch.run, { query: 'budget' });
+    expect([...round.pieces.values()].map((p) => p.sources)).toEqual([[]]);
+  });
+
+  it("memory_search: a match's snippet and a listed turn's preview each recorded with their turn", async () => {
+    const now = Date.now();
+    const turns = [
+      { memId: 'turn:1', dateMs: now - 1000, content: '[USER]: the budget\u2026', snippet: 'the \u0001budget\u0002' },
+      { memId: 'turn:2', dateMs: now - 2000, content: '[USER]: lunch plans', snippet: null },
+    ];
+    browser.runtime.sendMessage.mockImplementation(async (msg) => {
+      if (msg?.cmd === 'memorySearch') return turns.slice(0, msg.limit);
+      if (msg?.cmd === 'readSources') return { ok: true, next: msg.memIds.length, results: msg.memIds.map((memId) => ({ memId, content: `whole ${memId}` })) };
+      return undefined;
+    });
+    const { round } = await runOnRound(memorySearch.run, { query: 'budget' });
+    expect(sent('memorySearch')[0]).toMatchObject({ q: 'budget', marks: true, previewChars: 400 });
+    expect(sent('readSources')).toEqual([{ type: 'fts', cmd: 'readSources', memIds: ['turn:1', 'turn:2'], maxUnits: round.config.toolSources.excerptSourceMaximumUnits }]);
+    expect([...round.pieces.values()].map((p) => [p.excerpt, p.sources])).toEqual([
+      ['the \u0001budget\u0002', ['whole turn:1']],
+      ['[USER]: lunch plans', ['whole turn:2']],
+    ]);
+  });
+
+  it.each([['email_search', () => emailSearch, 'search'], ['memory_search', () => memorySearch, 'memorySearch']])(
+    '%s fails closed with no recorder, before any search', async (_name, tool, cmd) => {
+      await expect(tool().run({ query: 'budget' })).rejects.toMatchObject({ code: 'noRecorder' });
+      expect(sent(cmd)).toEqual([]);
+    });
+});
+
 describe('TB-062b: email_search sort and fetch size', () => {
   const day = 86_400_000;
   const now = Date.now();
@@ -678,9 +777,9 @@ describe('TB-062b: email_search sort and fetch size', () => {
 
   it('asks the search for its sort, relevance when none is given', async () => {
     await withSearchAnswer(hitsOf([1]), async () => {
-      await emailSearch.run({ query: 'invoice' });
-      await emailSearch.run({ query: 'invoice', sort: 'date_asc' });
-      await emailSearch.run({ query: 'invoice', sort: 'date_desc' });
+      await runEmailSearch({ query: 'invoice' });
+      await runEmailSearch({ query: 'invoice', sort: 'date_asc' });
+      await runEmailSearch({ query: 'invoice', sort: 'date_desc' });
     });
     expect(searchCalls().map(c => c[0].sort)).toEqual(['relevance', 'date_asc', 'date_desc']);
   });
@@ -690,7 +789,7 @@ describe('TB-062b: email_search sort and fetch size', () => {
     // Each its own query: an unknown sort shares the relevance session, so a reused query sends no search.
     await withSearchAnswer(hitsOf([1]), async () => {
       for (const [i, sort] of ['newest', 'DATE_DESC', 7, null].entries()) {
-        await emailSearch.run({ query: `invoice ${i}`, sort });
+        await runEmailSearch({ query: `invoice ${i}`, sort });
       }
     });
     expect(searchCalls().map(c => c[0].sort)).toEqual(['relevance', 'relevance', 'relevance', 'relevance']);
@@ -701,10 +800,10 @@ describe('TB-062b: email_search sort and fetch size', () => {
     const pageSize = CHAT_SETTINGS.searchPageSizeDefault;
     try {
       await withSearchAnswer(hitsOf(Array.from({ length: 40 }, (_, i) => i + 1)), async () => {
-        const atDefault = await emailSearch.run({ query: 'invoice' });
+        const atDefault = await runEmailSearch({ query: 'invoice' });
         expect(atDefault).toMatchObject({ totalItems: 13, totalPages: 3 });
         CHAT_SETTINGS.searchPageSizeDefault = CHAT_SETTINGS.searchPageSizeMax;
-        const atMax = await emailSearch.run({ query: 'receipt' });
+        const atMax = await runEmailSearch({ query: 'receipt' });
         expect(atMax).toMatchObject({ totalItems: 13, totalPages: 1 });
         expect(atMax.results).toContain('Subject 12');
         expect(atMax.results).not.toContain('Subject 13');
@@ -717,7 +816,7 @@ describe('TB-062b: email_search sort and fetch size', () => {
 
   it('serves fewer matches than the fetch size as they are', async () => {
     await withSearchAnswer(hitsOf([1, 2, 3]), async () => {
-      const result = await emailSearch.run({ query: 'invoice' });
+      const result = await runEmailSearch({ query: 'invoice' });
       expect(result).toMatchObject({ page: 1, totalPages: 1, totalItems: 3 });
       expect(result.comment).toBeUndefined();
     });
@@ -727,7 +826,7 @@ describe('TB-062b: email_search sort and fetch size', () => {
     // Out of date order on purpose: the search's order is the answer, the tool does not re-sort.
     await withSearchAnswer(hitsOf([3, 1, 2]), async () => {
       for (const sort of ['date_desc', 'date_asc', 'relevance']) {
-        const result = await emailSearch.run({ query: 'invoice', sort });
+        const result = await runEmailSearch({ query: 'invoice', sort });
         const at = ['Subject 0', 'Subject 1', 'Subject 2'].map(subject => result.results.indexOf(subject));
         expect(at.every(i => i >= 0), sort).toBe(true);
         expect([...at].sort((a, b) => a - b), sort).toEqual(at);
@@ -737,15 +836,15 @@ describe('TB-062b: email_search sort and fetch size', () => {
 
   it('serves the fetched matches in pages and ends at the last one', async () => {
     await withSearchAnswer(hitsOf(Array.from({ length: 40 }, (_, i) => i + 1)), async () => {
-      const first = await emailSearch.run({ query: 'invoice' });
+      const first = await runEmailSearch({ query: 'invoice' });
       expect(first).toMatchObject({ page: 1, totalPages: 3, totalItems: 13 });
       expect(first.comment).toContain('page_index: 2');
-      const last = await emailSearch.run({ query: 'invoice', page_index: 3 });
+      const last = await runEmailSearch({ query: 'invoice', page_index: 3 });
       expect(last).toMatchObject({ page: 3, totalPages: 3 });
       expect(last.comment).toBeUndefined();
       expect(last.results).toContain('Subject 12');
       expect(last.results).not.toContain('Subject 13');
-      const past = await emailSearch.run({ query: 'invoice', page_index: 9 });
+      const past = await runEmailSearch({ query: 'invoice', page_index: 9 });
       expect(past).toMatchObject({ page: 3, totalPages: 3 });
     });
     expect(searchCalls().length).toBe(1);
@@ -1163,7 +1262,7 @@ describe('TB-069: memory_search handler logic', () => {
   async function listAll(args = {}) {
     const pages = [];
     for (let page = 1; page < 50; page++) {
-      const result = await memorySearch.run({ ...args, page_index: page });
+      const result = await runMemorySearch({ ...args, page_index: page });
       pages.push(result);
       if (!result.comment) break;
     }
@@ -1174,9 +1273,9 @@ describe('TB-069: memory_search handler logic', () => {
     const rows = helperWithConversations(12);
     const newest = rows.map((r) => r.dateMs);
 
-    const first = await memorySearch.run(args);
+    const first = await runMemorySearch(args);
     expect(first).not.toHaveProperty('error');
-    expect(memorySearchCalls()[0]).toEqual({ type: 'fts', cmd: 'memorySearch', q: '', from: '', to: '', limit: FETCH_ROWS + 1, ignoreDate: true, previewChars: 400 });
+    expect(memorySearchCalls()[0]).toEqual({ type: 'fts', cmd: 'memorySearch', q: '', from: '', to: '', limit: FETCH_ROWS + 1, ignoreDate: true, previewChars: 400, marks: true });
     expect(first.page).toBe(1);
     // How many there are is known only once all are listed.
     expect(first).not.toHaveProperty('totalPages');
@@ -1188,8 +1287,8 @@ describe('TB-069: memory_search handler logic', () => {
     expect(first.results).not.toContain('request 5');
     expect(first.comment).toContain('page_index: 2');
 
-    const second = await memorySearch.run({ ...args, page_index: 2 });
-    const third = await memorySearch.run({ ...args, page_index: 3 });
+    const second = await runMemorySearch({ ...args, page_index: 2 });
+    const third = await runMemorySearch({ ...args, page_index: 3 });
     expect(shownTimestamps(second)).toEqual(newest.slice(5, 10));
     expect(second.comment).toContain('page_index: 3');
     expect(shownTimestamps(third)).toEqual(newest.slice(10, 12));
@@ -1202,14 +1301,14 @@ describe('TB-069: memory_search handler logic', () => {
     expect(calls.slice(1).map((m) => m.to)).toEqual(calls.slice(1).map((m) => m.to).sort((a, b) => b - a));
     // A page asked again comes from what was fetched.
     const before = calls.length;
-    expect(shownTimestamps(await memorySearch.run({ ...args, page_index: 2 }))).toEqual(newest.slice(5, 10));
+    expect(shownTimestamps(await runMemorySearch({ ...args, page_index: 2 }))).toEqual(newest.slice(5, 10));
     expect(memorySearchCalls()).toHaveLength(before);
   });
 
   // A page past a listing's end is its last page, with the totals.
   it('answers a page past the end of a listing with its last page', async () => {
     const rows = helperWithConversations(12);
-    const past = await memorySearch.run({ page_index: 99 });
+    const past = await runMemorySearch({ page_index: 99 });
     expect(past).toMatchObject({ page: 3, totalPages: 3, totalItems: 12 });
     expect(past).not.toHaveProperty('comment');
     expect(shownTimestamps(past)).toEqual(rows.slice(10).map((r) => r.dateMs));
@@ -1220,7 +1319,7 @@ describe('TB-069: memory_search handler logic', () => {
   // memory.
   it('lists at most a search\'s worth of turns for a far page', async () => {
     const rows = helperWithConversations(40);
-    const far = await memorySearch.run({ page_index: 1e9 });
+    const far = await runMemorySearch({ page_index: 1e9 });
     expect(far).toMatchObject({ page: 3, totalPages: 3, totalItems: 15 });
     expect(far).not.toHaveProperty('comment');
     expect(shownTimestamps(far)).toEqual(rows.slice(10, 15).map((r) => r.dateMs));
@@ -1253,8 +1352,8 @@ describe('TB-069: memory_search handler logic', () => {
     const from = rows[5].dateMs - HOUR;
     const to = rows[2].dateMs + HOUR;
 
-    const window = await memorySearch.run({ from_date: iso(from), to_date: iso(to) });
-    expect(memorySearchCalls()[0]).toEqual({ type: 'fts', cmd: 'memorySearch', q: '', from, to, limit: FETCH_ROWS + 1, ignoreDate: false, previewChars: 400 });
+    const window = await runMemorySearch({ from_date: iso(from), to_date: iso(to) });
+    expect(memorySearchCalls()[0]).toEqual({ type: 'fts', cmd: 'memorySearch', q: '', from, to, limit: FETCH_ROWS + 1, ignoreDate: false, previewChars: 400, marks: true });
     expect(shownTimestamps(window)).toEqual(rows.slice(2, 6).map((r) => r.dateMs));
     expect(window.totalItems).toBe(4);
 
@@ -1333,7 +1432,7 @@ describe('TB-069: memory_search handler logic', () => {
   // An empty memory lists nothing and says no more pages follow.
   it('ends an empty listing on its first page', async () => {
     helperWithRows([]);
-    const result = await memorySearch.run({});
+    const result = await runMemorySearch({});
     expect(memorySearchCalls().length).toBeGreaterThan(0);
     expect(result).toMatchObject({ results: 'No relevant memories found for this query.', totalItems: 0, totalPages: 1 });
     expect(result.comment).toBeUndefined();
@@ -1342,14 +1441,14 @@ describe('TB-069: memory_search handler logic', () => {
   // A full timestamp bounds to the millisecond.
   it('sends a full timestamp to the helper to the millisecond', async () => {
     const ms = Date.now() - 5 * HOUR + 250;
-    await memorySearch.run({ query: 'tabmail', from_date: new Date(ms).toISOString(), to_date: new Date(ms + 1).toISOString() });
+    await runMemorySearch({ query: 'tabmail', from_date: new Date(ms).toISOString(), to_date: new Date(ms + 1).toISOString() });
     expect(memorySearchCalls()[0]).toMatchObject({ from: ms, to: ms + 1, ignoreDate: false });
   });
 
   // A date the tool can't read is left out, as no date.
   it('leaves out a date it cannot read', async () => {
     const year = new Date().getFullYear();
-    await memorySearch.run({ query: 'tabmail', from_date: 'last week', to_date: `${year}-02-30` });
+    await runMemorySearch({ query: 'tabmail', from_date: 'last week', to_date: `${year}-02-30` });
     expect(memorySearchCalls()[0]).toMatchObject({ from: '', to: '', ignoreDate: true });
   });
 
@@ -1366,11 +1465,11 @@ describe('TB-069: memory_search handler logic', () => {
       }
       return helper(msg);
     });
-    await memorySearch.run({});
+    await runMemorySearch({});
     failNext = true;
-    const failed = await memorySearch.run({ page_index: 2 });
+    const failed = await runMemorySearch({ page_index: 2 });
     expect(failed.error).toContain('memory search failed');
-    const second = await memorySearch.run({ page_index: 2 });
+    const second = await runMemorySearch({ page_index: 2 });
     expect(shownTimestamps(second)).toEqual(rows.slice(5, 10).map((r) => r.dateMs));
   });
 
@@ -1378,9 +1477,9 @@ describe('TB-069: memory_search handler logic', () => {
   it('lists the right pages for calls that run at once', async () => {
     const rows = helperWithConversations(12);
     const [first, second, third] = await Promise.all([
-      memorySearch.run({}),
-      memorySearch.run({ page_index: 2 }),
-      memorySearch.run({ page_index: 3 }),
+      runMemorySearch({}),
+      runMemorySearch({ page_index: 2 }),
+      runMemorySearch({ page_index: 3 }),
     ]);
     expect(shownTimestamps(first)).toEqual(rows.slice(0, 5).map((r) => r.dateMs));
     expect(shownTimestamps(second)).toEqual(rows.slice(5, 10).map((r) => r.dateMs));
@@ -1395,9 +1494,9 @@ describe('TB-069: memory_search handler logic', () => {
     const listing = browser.runtime.sendMessage.getMockImplementation();
     browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'memorySearch' && msg.q === 'vacation' ? [found] : listing(msg)));
 
-    const list = await memorySearch.run({});
-    const search = await memorySearch.run({ query: 'vacation' });
-    const listAgain = await memorySearch.run({});
+    const list = await runMemorySearch({});
+    const search = await runMemorySearch({ query: 'vacation' });
+    const listAgain = await runMemorySearch({});
 
     expect(memorySearchCalls().filter((m) => m.q === 'vacation').map((m) => m.limit)).toEqual([15]);
     expect(shownTimestamps(list)).toEqual(rows.slice(0, 5).map((r) => r.dateMs));
@@ -1409,12 +1508,14 @@ describe('TB-069: memory_search handler logic', () => {
     expect(listAgain.results).not.toContain('vacation');
   });
 
-  // With no snippet, a listed conversation shows its first 400 characters.
+  // With no snippet, a listed conversation shows the helper's cut of it: its first 400 characters and the helper's
+  // ellipsis (asked for with marks). The tool cuts nothing itself: a cut of its own could split a value.
   it('shows the first 400 characters of each conversation listed', async () => {
     const content = `[USER]: ${'q'.repeat(100)}\n\n[AGENT]: ${'a'.repeat(280)}TAIL-START${'z'.repeat(600)}`;
-    browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'memorySearch' && msg.q === '' ? [{ memId: 'one', dateMs: Date.now() - HOUR, content, snippet: null }] : null));
-    const listed = await memorySearch.run({});
-    expect(String(listed.results).split('\n').slice(1).join('\n')).toBe(content.slice(0, 400));
+    browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'memorySearch' && msg.q === '' && msg.marks === true
+      ? [{ memId: 'one', dateMs: Date.now() - HOUR, content: `${content.slice(0, msg.previewChars)}\u2026`, snippet: null }] : null));
+    const listed = await runMemorySearch({});
+    expect(String(listed.results).split('\n').slice(1).join('\n')).toBe(`${content.slice(0, 400)}\u2026`);
   });
 
   // A search asks once for its best matches (memorySearchMaxResults), each cut
@@ -1430,7 +1531,7 @@ describe('TB-069: memory_search handler logic', () => {
   });
 
   it('sends memorySearch message to FTS backend', async () => {
-    await memorySearch.run({ query: 'tabmail' });
+    await runMemorySearch({ query: 'tabmail' });
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'fts',
@@ -1441,7 +1542,7 @@ describe('TB-069: memory_search handler logic', () => {
   });
 
   it('returns paginated result structure on success', async () => {
-    const result = await memorySearch.run({ query: 'tabmail' });
+    const result = await runMemorySearch({ query: 'tabmail' });
     expect(result).toHaveProperty('results');
     expect(result).toHaveProperty('page');
     expect(result).toHaveProperty('totalPages');
@@ -1454,7 +1555,7 @@ describe('TB-069: memory_search handler logic', () => {
   it('returns no-results message when backend returns empty array', async () => {
     browser.runtime.sendMessage
       .mockResolvedValueOnce([]);
-    const result = await memorySearch.run({ query: 'nonexistent' });
+    const result = await runMemorySearch({ query: 'nonexistent' });
     expect(result.totalItems).toBe(0);
     expect(result.results).toContain('No relevant memories');
   });
@@ -1462,7 +1563,7 @@ describe('TB-069: memory_search handler logic', () => {
   it('returns error when backend returns error object', async () => {
     browser.runtime.sendMessage
       .mockResolvedValueOnce({ error: 'index corrupted' });
-    const result = await memorySearch.run({ query: 'test' });
+    const result = await runMemorySearch({ query: 'test' });
     expect(result).toHaveProperty('error');
     expect(result.error).toContain('memory search failed');
   });
@@ -1473,12 +1574,12 @@ describe('TB-069: memory_search handler logic', () => {
     const update = 'Chat memory search needs a newer search helper: in TabMail settings, under Full Text Search, choose Check for Updates.';
     browser.runtime.sendMessage.mockImplementation(async (msg) =>
       (msg?.type === 'fts' && msg?.cmd === 'memorySearch' ? { error: update } : null));
-    const refused = await memorySearch.run(args);
+    const refused = await runMemorySearch(args);
     expect(refused.error).toBe(`memory search failed: ${update}`);
 
     memorySearch.resetPaginationSessions();
     helperWithConversations(3);
-    const answered = await memorySearch.run({ ...args, query: '' });
+    const answered = await runMemorySearch({ ...args, query: '' });
     expect(answered).not.toHaveProperty('error');
     expect(shownTimestamps(answered)).toHaveLength(3);
   });
@@ -1486,7 +1587,7 @@ describe('TB-069: memory_search handler logic', () => {
   it('returns error when backend returns non-array', async () => {
     browser.runtime.sendMessage
       .mockResolvedValueOnce('not an array');
-    const result = await memorySearch.run({ query: 'test' });
+    const result = await runMemorySearch({ query: 'test' });
     expect(result).toHaveProperty('error');
     expect(result.error).toContain('invalid response format');
   });
@@ -1498,7 +1599,7 @@ describe('TB-069: memory_search handler logic', () => {
       .mockResolvedValueOnce([
         { dateMs: Date.now(), content: 'recovered', snippet: 'recovered' },
       ]);
-    const result = await memorySearch.run({ query: 'late-ready' });
+    const result = await runMemorySearch({ query: 'late-ready' });
     expect(result.totalItems).toBe(1);
     const calls = browser.runtime.sendMessage.mock.calls.filter(
       (c) => c[0]?.type === 'fts' && c[0]?.cmd === 'memorySearch'
@@ -1512,7 +1613,7 @@ describe('TB-069: memory_search handler logic', () => {
     const originalImpl = browser.runtime.sendMessage.getMockImplementation();
     browser.runtime.sendMessage.mockResolvedValue(undefined);
     try {
-      const result = await memorySearch.run({ query: 'never-ready' });
+      const result = await runMemorySearch({ query: 'never-ready' });
       expect(result).toHaveProperty('error');
       expect(result.error).toContain('invalid response format');
       const calls = browser.runtime.sendMessage.mock.calls.filter(
@@ -1525,7 +1626,7 @@ describe('TB-069: memory_search handler logic', () => {
   });
 
   it('passes date range to FTS backend', async () => {
-    await memorySearch.run({ query: 'meeting', from_date: '2026-01-01', to_date: '2026-03-01' });
+    await runMemorySearch({ query: 'meeting', from_date: '2026-01-01', to_date: '2026-03-01' });
     const call = browser.runtime.sendMessage.mock.calls.find(
       c => c[0]?.type === 'fts' && c[0]?.cmd === 'memorySearch'
     );
@@ -1536,7 +1637,7 @@ describe('TB-069: memory_search handler logic', () => {
   });
 
   it('sets ignoreDate when no dates provided', async () => {
-    await memorySearch.run({ query: 'hello' });
+    await runMemorySearch({ query: 'hello' });
     const call = browser.runtime.sendMessage.mock.calls.find(
       c => c[0]?.type === 'fts' && c[0]?.cmd === 'memorySearch'
     );
@@ -1545,16 +1646,16 @@ describe('TB-069: memory_search handler logic', () => {
   });
 
   it('formats results with timestamp for memory_read follow-up', async () => {
-    const result = await memorySearch.run({ query: 'tabmail' });
+    const result = await runMemorySearch({ query: 'tabmail' });
     expect(result.results).toContain('timestamp:');
   });
 
   it('reuses session for same query (no duplicate FTS call)', async () => {
-    await memorySearch.run({ query: 'tabmail' });
+    await runMemorySearch({ query: 'tabmail' });
     const callCount1 = browser.runtime.sendMessage.mock.calls.filter(
       c => c[0]?.cmd === 'memorySearch'
     ).length;
-    await memorySearch.run({ query: 'tabmail', page_index: 1 });
+    await runMemorySearch({ query: 'tabmail', page_index: 1 });
     const callCount2 = browser.runtime.sendMessage.mock.calls.filter(
       c => c[0]?.cmd === 'memorySearch'
     ).length;
@@ -1562,9 +1663,9 @@ describe('TB-069: memory_search handler logic', () => {
   });
 
   it('creates new session for different query', async () => {
-    await memorySearch.run({ query: 'tabmail' });
+    await runMemorySearch({ query: 'tabmail' });
     memorySearch.resetPaginationSessions();
-    await memorySearch.run({ query: 'different query' });
+    await runMemorySearch({ query: 'different query' });
     const calls = browser.runtime.sendMessage.mock.calls.filter(
       c => c[0]?.cmd === 'memorySearch'
     );
@@ -1849,14 +1950,14 @@ describe('Additional tool edge cases', () => {
 
   it('email_search handles missing query gracefully', async () => {
     emailSearch.resetPaginationSessions();
-    const result = await emailSearch.run({});
+    const result = await runEmailSearch({});
     // email_search may return results or error depending on implementation
     expect(result).toBeTruthy();
   });
 
   it('email_search with from_date only uses date range', async () => {
     emailSearch.resetPaginationSessions();
-    const result = await emailSearch.run({ query: 'test', from_date: '2026-01-01' });
+    const result = await runEmailSearch({ query: 'test', from_date: '2026-01-01' });
     expect(result).toHaveProperty('results');
     expect(result).toHaveProperty('page');
   });
@@ -2011,7 +2112,7 @@ describe('Additional tool edge cases', () => {
       .mockResolvedValueOnce([
         { dateMs: Date.now(), content: 'recovered', snippet: 'recovered' },
       ]);
-    const result = await memorySearch.run({ query: 'test' });
+    const result = await runMemorySearch({ query: 'test' });
     expect(result.totalItems).toBe(1);
   });
 

@@ -348,6 +348,56 @@ describe('memory search on a helper without previews or the dated filter', () =>
   });
 });
 
+// Search excerpts reach the model only through the privacy filter, which needs match marks it can tell from the text and
+// the texts they came from (native-fts ADR-NF-028, capability excerptSourcesV1). A helper without it is never asked for
+// marks or sources, and its snippets and previews are not passed on.
+describe('native search excerpt wire', () => {
+  const EXCERPTS = { ...CURRENT_MEMORY_SEARCH, excerptSourcesV1: true };
+  const MARKED = [{ uniqueId: 'account1:INBOX:a@example.com', snippet: 'the \u0001budget\u0002 plan', dateMs: 1 }];
+  const params = (port, method) => port.messages.filter(m => m.method === method).map(m => JSON.parse(JSON.stringify(m.params)));
+
+  it('asks a helper with excerpt sources for marks only when the caller does, and answers its results as they are', async () => {
+    const { nativeFtsSearch, nativeMemorySearch, port } = await initializedMemory({ capabilities: EXCERPTS, memoryResults: { search: MARKED, memorySearch: ROWS } });
+    expect(await nativeFtsSearch.search('budget', { ignoreDate: true, marks: true })).toEqual(MARKED);
+    await nativeFtsSearch.search('budget', { ignoreDate: true });
+    expect(await nativeMemorySearch.search('hi', { ignoreDate: true, previewChars: 400, marks: true })).toEqual(ROWS);
+    await nativeMemorySearch.search('hi', { ignoreDate: true, previewChars: 400 });
+    expect(params(port, 'search')).toEqual([{ q: 'budget', limit: 100, ignoreDate: true, marks: true }, { q: 'budget', limit: 100, ignoreDate: true }]);
+    expect(params(port, 'memorySearch')).toEqual([
+      { q: 'hi', limit: 100, ignoreDate: true, previewChars: 400, marks: true },
+      { q: 'hi', limit: 100, ignoreDate: true, previewChars: 400 },
+    ]);
+  });
+
+  it.each([
+    ['no capabilities', CURRENT_MEMORY_SEARCH],
+    ['the flag not true', { ...CURRENT_MEMORY_SEARCH, excerptSourcesV1: 'yes' }],
+  ])('never asks a helper without excerpt sources (%s) for marks, and passes on none of its snippets or previews', async (_name, capabilities) => {
+    const { nativeFtsSearch, nativeMemorySearch, port } = await initializedMemory({ capabilities, memoryResults: { search: MARKED, memorySearch: ROWS } });
+    expect(await nativeFtsSearch.search('budget', { ignoreDate: true, marks: true })).toEqual([{ ...MARKED[0], snippet: '' }]);
+    expect(await nativeMemorySearch.search('hi', { ignoreDate: true, previewChars: 400, marks: true })).toEqual([{ ...ROWS[0], snippet: '', content: '' }]);
+    expect(params(port, 'search')).toEqual([{ q: 'budget', limit: 100, ignoreDate: true }]);
+    expect(params(port, 'memorySearch')).toEqual([{ q: 'hi', limit: 100, ignoreDate: true, previewChars: 400 }]);
+    // A search that does not ask for marks is answered as before.
+    expect(await nativeFtsSearch.search('budget', { ignoreDate: true })).toEqual(MARKED);
+  });
+
+  it('reads sources from a helper that has them, and answers null without asking one that does not', async () => {
+    const reply = { ok: true, results: [{ msgId: 'account1:INBOX:a@example.com', body: 'the budget plan' }], next: 1 };
+    const current = await initializedMemory({ capabilities: EXCERPTS, memoryResults: { readSources: reply } });
+    expect(await current.nativeFtsSearch.readSources({ msgIds: ['account1:INBOX:a@example.com'], maxUnits: 30000 })).toEqual(reply);
+    expect(params(current.port, 'readSources')).toEqual([{ msgIds: ['account1:INBOX:a@example.com'], maxUnits: 30000 }]);
+    const older = await initializedMemory({ capabilities: CURRENT_MEMORY_SEARCH, memoryResults: { readSources: reply } });
+    expect(await older.nativeFtsSearch.readSources({ memIds: ['turn:1'], maxUnits: 30000 })).toBeNull();
+    expect(params(older.port, 'readSources')).toEqual([]);
+  });
+
+  it("rejects with a current helper's own error from a sources read", async () => {
+    const { nativeFtsSearch } = await initializedMemory({ capabilities: EXCERPTS, memoryErrors: { readSources: 'maxUnits out of range' } });
+    await expect(nativeFtsSearch.readSources({ msgIds: ['x'], maxUnits: 0 })).rejects.toThrow('maxUnits out of range');
+  });
+});
+
 describe('native memory size limit wire', () => {
   it('sends the stored limit with every memory write to a helper that advertises it', async () => {
     const { nativeMemorySearch, port } = await initializedMemory({

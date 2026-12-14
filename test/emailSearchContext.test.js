@@ -142,7 +142,10 @@ beforeAll(async () => {
   const engine = await import('../fts/engine.js');
   await engine.initFtsEngine();
   expect(handler).toBeTypeOf('function');
-  emailSearch = await import('../chat/tools/email_search.js');
+  const emailSearchTool = await import('../chat/tools/email_search.js');
+  const { runOnRound } = await import('./helpers/searchRound.js');
+  // The tool as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
+  emailSearch = { ...emailSearchTool, run: async (args, options) => (await runOnRound(emailSearchTool.run, args, options)).result };
   native = await import('../fts/nativeEngine.js');
 });
 
