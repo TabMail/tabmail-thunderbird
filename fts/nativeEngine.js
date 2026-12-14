@@ -20,11 +20,6 @@ import {
 // 0.7.0:  Semantic search (sqlite-vec embeddings + hybrid FTS5/vector scoring)
 // 0.11.0: Ordered msgId membership fingerprints required by startup reconcile
 const MIN_HOST_VERSION = "0.11.0";
-/** `results` with each of `keys` emptied in every result (an `{ error }` or other non-list as given). */
-function withoutExcerpts(results, keys) {
-  if (!Array.isArray(results)) return results;
-  return results.map(result => ({ ...result, ...Object.fromEntries(keys.map(key => [key, ""])) }));
-}
 
 export const MEMORY_SEARCH_NEEDS_HELPER_UPDATE =
   "Chat memory search needs a newer search helper: in TabMail settings, under Full Text Search, choose Check for Updates.";
@@ -879,16 +874,14 @@ export const nativeFtsSearch = {
   },
   
   // `marks` asks for match marks the privacy filter can align (native-fts ADR-NF-028). A helper without
-  // `excerptSourcesV1` cannot give them, so it is not asked, and its snippets are not passed on: a search
-  // excerpt goes to the model only through the filter.
+  // `excerptSourcesV1` cannot give them, so it is not asked; it reads no sources either (`readSources`), so the
+  // search tools withhold its excerpts with a note: a search excerpt goes to the model only through the filter.
   async search(query, options = {}) {
     const { from, to, limit = 100, ignoreDate = false, sort, marks = false } = options;
-    let unmarked = false;
-    const results = await nativeRPC('search', connectionHostInfo => {
-      unmarked = marks && connectionHostInfo?.capabilities?.excerptSourcesV1 !== true;
-      return { q: query, from, to, limit, ignoreDate, sort, ...(marks && !unmarked ? { marks: true } : {}) };
+    return await nativeRPC('search', connectionHostInfo => {
+      const marked = marks && connectionHostInfo?.capabilities?.excerptSourcesV1 === true;
+      return { q: query, from, to, limit, ignoreDate, sort, ...(marked ? { marks: true } : {}) };
     });
-    return unmarked ? withoutExcerpts(results, ["snippet"]) : results;
   },
 
   // One result page's excerpt sources: `{ msgIds }` or `{ memIds }` with `maxUnits` (ADR-NF-028). A
@@ -1283,12 +1276,11 @@ export const nativeMemorySearch = {
   // dated matches after its limit answers a dated search with too few
   // (native-fts ADR-NF-018). Such a request is refused, decided against the
   // connection that would receive it, so the caller can say to update the helper.
-  // `marks` as for the email search: a helper without `excerptSourcesV1` is not asked, and its
-  // snippets and previews are not passed on.
+  // `marks` as for the email search: a helper without `excerptSourcesV1` is not asked, and the memory tool
+  // withholds its snippets and previews.
   async search(query, options = {}) {
     const { from, to, limit = 100, ignoreDate = false, previewChars, marks = false } = options;
     let outdated = false;
-    let unmarked = false;
     try {
       const results = await nativeRPC('memorySearch', connectionHostInfo => {
         const capabilities = connectionHostInfo?.capabilities;
@@ -1297,10 +1289,10 @@ export const nativeMemorySearch = {
           outdated = true;
           throw new Error(MEMORY_SEARCH_NEEDS_HELPER_UPDATE);
         }
-        unmarked = marks && capabilities?.excerptSourcesV1 !== true;
-        return { q: query, from, to, limit, ignoreDate, previewChars, ...(marks && !unmarked ? { marks: true } : {}) };
+        const marked = marks && capabilities?.excerptSourcesV1 === true;
+        return { q: query, from, to, limit, ignoreDate, previewChars, ...(marked ? { marks: true } : {}) };
       });
-      return unmarked ? withoutExcerpts(results, ["snippet", "content"]) : results;
+      return results;
     } catch (error) {
       if (outdated) return { error: MEMORY_SEARCH_NEEDS_HELPER_UPDATE };
       throw error;

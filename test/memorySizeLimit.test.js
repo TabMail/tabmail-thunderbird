@@ -372,14 +372,13 @@ describe('native search excerpt wire', () => {
   it.each([
     ['no capabilities', CURRENT_MEMORY_SEARCH],
     ['the flag not true', { ...CURRENT_MEMORY_SEARCH, excerptSourcesV1: 'yes' }],
-  ])('never asks a helper without excerpt sources (%s) for marks, and passes on none of its snippets or previews', async (_name, capabilities) => {
+  ])('never asks a helper without excerpt sources (%s) for marks, and answers its results as they are', async (_name, capabilities) => {
+    // The search tools withhold such a helper's excerpts: it reads no sources (below), so nothing aligns them.
     const { nativeFtsSearch, nativeMemorySearch, port } = await initializedMemory({ capabilities, memoryResults: { search: MARKED, memorySearch: ROWS } });
-    expect(await nativeFtsSearch.search('budget', { ignoreDate: true, marks: true })).toEqual([{ ...MARKED[0], snippet: '' }]);
-    expect(await nativeMemorySearch.search('hi', { ignoreDate: true, previewChars: 400, marks: true })).toEqual([{ ...ROWS[0], snippet: '', content: '' }]);
+    expect(await nativeFtsSearch.search('budget', { ignoreDate: true, marks: true })).toEqual(MARKED);
+    expect(await nativeMemorySearch.search('hi', { ignoreDate: true, previewChars: 400, marks: true })).toEqual(ROWS);
     expect(params(port, 'search')).toEqual([{ q: 'budget', limit: 100, ignoreDate: true }]);
     expect(params(port, 'memorySearch')).toEqual([{ q: 'hi', limit: 100, ignoreDate: true, previewChars: 400 }]);
-    // A search that does not ask for marks is answered as before.
-    expect(await nativeFtsSearch.search('budget', { ignoreDate: true })).toEqual(MARKED);
   });
 
   it('reads sources from a helper that has them, and answers null without asking one that does not', async () => {
