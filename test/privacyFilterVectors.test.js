@@ -14,8 +14,15 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeConfig } from "../agent/modules/privacyFilter/config.js";
+import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
+import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
+import { safeCut } from "../agent/modules/privacyFilter/cuts.js";
 import { PrivacyDetector } from "../agent/modules/privacyFilter/detector.js";
-import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
+import { alignedExcerpt } from "../agent/modules/privacyFilter/excerpts.js";
+import { jsonReplacing, jsonStrings } from "../agent/modules/privacyFilter/jsonValues.js";
+import { filterParts, partForToolOutput, partStrings, Pieces } from "../agent/modules/privacyFilter/parts.js";
+import { makePlaceholder, placeholderKey, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
+import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
 
@@ -106,6 +113,177 @@ describe("shared privacy filter vectors", () => {
         const sent = deleteFrom(stripHtml(vector.html), config.deletion);
         const found = detector.detectInSentText(sent).map((d) => ({ kind: d.kind, original: d.original }));
         expect(found, vector.name).toEqual(vector.detections.map((d) => ({ kind: d.kind, original: d.original })));
+      }
+    });
+  });
+
+  // The request side. Placeholders are numbered `{n}` in first-written order across every call of a vector, so a
+  // vector names them without knowing their random tags.
+  describe("request filter", () => {
+    const filter = new PrivacyRequestFilter(config);
+    const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
+
+    class Numbering {
+      constructor() {
+        this.written = [];
+        this.keys = new Set();
+      }
+      add(placeholders) {
+        for (const placeholder of placeholders) {
+          if (this.keys.has(placeholderKey(placeholder))) continue;
+          this.keys.add(placeholderKey(placeholder));
+          this.written.push(placeholder);
+        }
+      }
+      spell(text) {
+        return this.written.reduce((spelled, placeholder, i) => spelled.replaceAll(placeholderText(placeholder), `{${i + 1}}`), text);
+      }
+      // A filtered part with every placeholder numbered, as a value comparable to a vector's part.
+      spellPart(part) {
+        if (typeof part.text === "string") return { text: this.spell(part.text) };
+        const none = new Set();
+        const strings = jsonStrings(part.json, none).map((text) => this.spell(text));
+        return { json: jsonReplacing(part.json, none, strings), structural: [...part.structural].sort() };
+      }
+    }
+
+    // A vector's part: a text, pieces, or JSON whose `{"$pieces": [...]}` objects are `Pieces` values.
+    const piece = (raw) => {
+      if (typeof raw.text === "string") return { text: raw.text };
+      if (typeof raw.cut === "string") return { cut: raw.cut, limit: raw.limit, keepingEnd: raw.keepingEnd, unheldEnd: raw.unheldEnd ?? false };
+      return { excerpt: raw.excerpt, sources: raw.sources, marks, withheld: raw.withheld };
+    };
+    const tree = (raw) => {
+      if (Array.isArray(raw)) return raw.map(tree);
+      if (raw !== null && typeof raw === "object") {
+        if (Array.isArray(raw.$pieces)) return new Pieces(raw.$pieces.map(piece));
+        return Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, tree(value)]));
+      }
+      return raw;
+    };
+    const part = (raw) => {
+      if (typeof raw.text === "string") return { text: raw.text };
+      if (Array.isArray(raw.pieces)) return { pieces: raw.pieces.map(piece) };
+      return { json: tree(raw.json), structural: new Set(raw.structural) };
+    };
+    const normalized = (raw) => (raw.structural ? { ...raw, structural: [...raw.structural].sort() } : raw);
+    // Two tool outputs are the same when both are JSON with equal decoded values, or both are the same text.
+    const sameOutput = (actual, expected) => {
+      const left = partForToolOutput(actual), right = partForToolOutput(expected);
+      if (left.json !== undefined && right.json !== undefined) return JSON.stringify(sorted(left.json)) === JSON.stringify(sorted(right.json));
+      return actual === expected;
+    };
+    const sorted = (value) => {
+      if (Array.isArray(value)) return value.map(sorted);
+      if (value !== null && typeof value === "object") return Object.keys(value).sort().map((key) => [key, sorted(value[key])]);
+      return value;
+    };
+    const withContext = (contextTexts) => {
+      const context = new PrivacyFilterContext(config);
+      if (contextTexts.length > 0) filter.filterTexts(contextTexts, context);
+      return context;
+    };
+
+    it("requestFilter", () => {
+      expect(vectors.requestFilter.length).toBeGreaterThan(0);
+      for (const vector of vectors.requestFilter) {
+        const context = new PrivacyFilterContext(config);
+        const result = filter.filterTexts(vector.texts, context, { scanOnly: vector.scanOnly });
+        const originals = new Map([...context.snapshot.byOriginal].map(([original, placeholder]) => [placeholderKey(placeholder), original]));
+        const numbering = new Numbering();
+        numbering.add(result.written);
+        expect(result.texts.map((text) => numbering.spell(text)), vector.name).toEqual(vector.filtered);
+        expect(result.written.map((p) => p.kind), vector.name).toEqual(vector.written.map((w) => w.kind));
+        // Compared by code units (JS strings are UTF-16): two spellings that only render alike are two originals.
+        expect(result.written.map((p) => originals.get(placeholderKey(p))), vector.name).toEqual(vector.written.map((w) => w.original));
+        expect(result.written.map((p) => p.site), vector.name).toEqual(vector.written.map((w) => w.site ?? null));
+        if (vector.contextBytes !== undefined) expect(context.snapshot.bytes, vector.name).toBe(vector.contextBytes);
+        for (const offset of vector.offsets) {
+          expect(offset.length === 3 && offset[0] < result.offsets.length, `${vector.name} ${offset}`).toBe(true);
+          expect(result.offsets[offset[0]].filteredOffset(offset[1]), `${vector.name} ${offset}`).toBe(offset[2]);
+        }
+      }
+    });
+
+    it("requestParts", () => {
+      expect(vectors.requestParts.length).toBeGreaterThan(0);
+      for (const vector of vectors.requestParts) {
+        const result = filterParts(filter, vector.parts.map(part), new PrivacyFilterContext(config), { scanOnly: vector.scanOnly });
+        const numbering = new Numbering();
+        numbering.add(result.filtered.written);
+        expect(result.parts.map((p) => numbering.spellPart(p)), vector.name).toEqual(vector.filtered.map(normalized));
+      }
+    });
+
+    it("chain", () => {
+      expect(vectors.chain.length).toBeGreaterThan(0);
+      for (const vector of vectors.chain) {
+        const numbering = new Numbering();
+        const chain = new PrivacyFilterChain(filter, new PrivacyFilterContext(config), vector.parts.map(part), { scanOnly: vector.scanOnly });
+        numbering.add(chain.first.filtered.written);
+        expect(chain.first.parts.map((p) => numbering.spellPart(p)), vector.name).toEqual(vector.first.map(normalized));
+        for (const round of vector.rounds) {
+          // A round's scan-only texts; none when absent.
+          const scanOnly = round.scanOnly ?? [];
+          if (round.outputs === null) {
+            expect(() => chain.round(round.toolOutputs, { scanOnly }), vector.name).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
+            break;
+          }
+          const result = chain.round(round.toolOutputs, { scanOnly });
+          numbering.add(result.filtered.written);
+          // The outputs as sent hold no original the context holds, read as text (a value a JSON parser drops) and as
+          // the model reads them (a JSON output's values decoded).
+          const originals = [...chain.context.snapshot.byOriginal.keys()];
+          for (const output of result.outputs) {
+            const read = [output, ...partStrings(partForToolOutput(output))];
+            expect(originals.filter((original) => read.some((text) => text.includes(original))), `${vector.name}: ${output}`).toEqual([]);
+          }
+          const spelled = result.outputs.map((output) => numbering.spell(output));
+          expect(spelled.length, vector.name).toBe(round.outputs.length);
+          spelled.forEach((actual, i) => expect(sameOutput(actual, round.outputs[i]), `${vector.name}: ${actual}`).toBe(true));
+        }
+      }
+    });
+
+    it("cuts", () => {
+      expect(vectors.cuts.length).toBeGreaterThan(0);
+      for (const vector of vectors.cuts) {
+        const context = withContext(vector.contextTexts);
+        const cut = safeCut(filter, vector.text, vector.limit, context, { keepingEnd: vector.keepingEnd, scanOnly: vector.scanOnly });
+        const wantedScanOnly = deleteFrom(vector.text, config.deletion).length > vector.limit ? [...vector.scanOnly, vector.text] : vector.scanOnly;
+        expect(cut.text, vector.name).toBe(vector.cut);
+        expect(cut.scanOnly, vector.name).toEqual(wantedScanOnly);
+        const [sent] = filter.filterTexts([cut.text], context, { scanOnly: cut.scanOnly }).texts;
+        for (const value of vector.absent) expect(sent.includes(value), `${vector.name}: ${value}`).toBe(false);
+      }
+    });
+
+    it("excerpts", () => {
+      expect(vectors.excerpts.length).toBeGreaterThan(0);
+      for (const vector of vectors.excerpts) {
+        const context = withContext(vector.contextTexts);
+        const aligned = alignedExcerpt(filter, vector.excerpt, vector.sources, marks, vector.scanOnly, context);
+        expect(aligned?.text ?? null, vector.name).toBe(vector.result ?? null);
+        if (aligned === null) continue;
+        expect(aligned.scanOnly, vector.name).toEqual([...vector.scanOnly, ...vector.sources]);
+        const [sent] = filter.filterTexts([aligned.text], context, { scanOnly: aligned.scanOnly }).texts;
+        for (const value of vector.absent) expect(sent.includes(value), `${vector.name}: ${value}`).toBe(false);
+      }
+    });
+
+    it("pieceParts", () => {
+      expect(vectors.pieceParts.length).toBeGreaterThan(0);
+      for (const vector of vectors.pieceParts) {
+        const context = withContext(vector.contextTexts);
+        const result = filterParts(filter, vector.parts.map(part), context, { scanOnly: vector.scanOnly });
+        const numbering = new Numbering();
+        numbering.add(result.filtered.written);
+        expect(result.parts.map((p) => numbering.spellPart(p)), vector.name).toEqual(vector.filtered.map(normalized));
+        expect(result.cuts.map((range) => [range.start, range.end]), vector.name).toEqual(vector.cuts);
+        expect(result.withheld, vector.name).toEqual(vector.withheld);
+        for (const text of result.filtered.texts) {
+          for (const value of vector.absent) expect(text.includes(value), `${vector.name}: ${value}`).toBe(false);
+        }
       }
     });
   });

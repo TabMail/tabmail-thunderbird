@@ -18,7 +18,8 @@ function emptyMap() {
   return { byOriginal: new Map(), bySpread: new Map(), tags: new Set(), bytes: 0 };
 }
 
-function copyMap(map) {
+/** A copy of `map` a caller may change without touching the original. */
+export function copyMap(map) {
   return { byOriginal: new Map(map.byOriginal), bySpread: new Map(map.bySpread), tags: new Set(map.tags), bytes: map.bytes };
 }
 
