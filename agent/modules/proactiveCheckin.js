@@ -13,6 +13,7 @@
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { isChatWindowOpen, openOrFocusChatWindow } from "../../chat/modules/chatWindowUtils.js";
+import { PRIVACY_REFUSED } from "./privacyLoop.js";
 import { hashReminder } from "./reminderStateStore.js";
 import { log } from "./utils.js";
 
@@ -641,7 +642,10 @@ async function _handleTaskEvaluation() {
       // Execute the task (agent invocation)
       try {
         const result = await _executeTask(task, hash);
-        if (result) {
+        if (result?.[PRIVACY_REFUSED]) {
+          // The privacy filter stopped the run: nothing is delivered, and it counts as fired, so it is not run again.
+          await markFired(hash, true, task.timezone);
+        } else if (result) {
           await setCachedResult(hash, today, result.content, result.sessionId);
           await _deliverTaskResult(task, hash, result.content, result.sessionId);
           await markFired(hash, true, task.timezone);
@@ -682,7 +686,8 @@ async function _handleTaskEvaluation() {
 
 /**
  * Execute a task by sending the instruction as a user message in an isolated agent session.
- * Returns { content, sessionId } on success, null on failure.
+ * Returns { content, sessionId } on success, null on failure, or the privacy stop (marked `PRIVACY_REFUSED`) when the
+ * privacy filter stopped the run.
  */
 async function _executeTask(task, taskHash) {
   const now = new Date();
@@ -717,7 +722,10 @@ async function _executeTask(task, taskHash) {
   log(`[ProActReach] Executing task ${taskHash}: "${task.instruction.slice(0, 80)}..."`);
 
   try {
-    const { sendChat } = await import("./llm.js");
+    const { executedToolRound, sendChat, sendChatLoop } = await import("./llm.js");
+    const { bundledEngine, PrivacyLoopScope, privacyRefusal } = await import("./privacyLoop.js");
+    const { PrivacyFilterError } = await import("./privacyFilter/config.js");
+    const { TEXT_READER } = await import("./privacyFilter/exchange.js");
     const { executeToolsHeadless } = await import("../../chat/tools/core.js");
     const { createIsolatedContext, processLLMResponseLLMtoTB } = await import("../../chat/modules/idTranslator.js");
     const idContext = createIsolatedContext();
@@ -764,6 +772,17 @@ async function _executeTask(task, taskHash) {
       recent_chat_history: "",
     };
 
+    // One privacy chain for the whole run, on a fresh context of its own: round one's texts are filtered once, and
+    // each later round sends the records the chain handed back (the model's answer as it wrote it, the tool outputs as
+    // the filter wrote them) as they are. A privacy stop ends the run, and nothing is delivered.
+    let loop;
+    try {
+      loop = sendChatLoop(PrivacyLoopScope.job(await bundledEngine()), TEXT_READER);
+    } catch (e) {
+      log(`[ProActReach] Task ${taskHash} privacy filter unavailable: ${e?.code ?? e}`, "debug");
+      return privacyRefusal(e);
+    }
+
     // Multi-turn agent loop: send message, handle tool calls, repeat until done
     let messages = [systemMessage, { role: "user", content: messageWithMissed }];
     let finalResponse = null;
@@ -773,21 +792,36 @@ async function _executeTask(task, taskHash) {
       const response = await sendChat(messages, {
         disableTools: false,
         onToolExecution: null,
+        privacyLoop: loop,
       });
 
       if (!response) {
         log(`[ProActReach] Task ${taskHash} sendChat returned null on turn ${turn}`, "warn");
         break;
       }
+      if (response[PRIVACY_REFUSED]) {
+        log(`[ProActReach] Task ${taskHash} stopped by the privacy filter on turn ${turn}`, "debug");
+        return response;
+      }
 
       // If there are tool calls, execute them headlessly and feed results back
       if (response.tool_calls && response.tool_calls.length > 0) {
         log(`[ProActReach] Task ${taskHash} turn ${turn}: ${response.tool_calls.length} tool call(s)`);
-        messages.push({ role: "assistant", content: response.assistant || "", tool_calls: response.tool_calls });
+        // A tool-call answer comes back as the model wrote it (its calls, no text): it is sent back as it is.
+        messages.push(loop.handBack({ role: "assistant", content: "", tool_calls: response.tool_calls }));
 
-        const toolResults = await executeToolsHeadless(response.tool_calls, response.token_usage, idContext);
+        // The round's calls run as the send function runs them: each prepared by the chain, every output filtered.
+        let toolResults;
+        try {
+          toolResults = await executedToolRound(response.tool_calls, response.token_usage,
+            (calls, usage, round) => executeToolsHeadless(calls, usage, idContext, round), loop);
+        } catch (e) {
+          if (!(e instanceof PrivacyFilterError)) throw e;
+          log(`[ProActReach] Task ${taskHash} stopped by the privacy filter on turn ${turn}: ${e.code}`, "debug");
+          return privacyRefusal(e);
+        }
         for (const tr of toolResults) {
-          messages.push({ role: "tool", tool_call_id: tr.call_id, content: tr.output });
+          messages.push(loop.handBack({ role: "tool", tool_call_id: tr.call_id, content: tr.output }));
         }
         continue;
       }

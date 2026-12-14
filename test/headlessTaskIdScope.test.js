@@ -19,7 +19,7 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
   const context = vm.createContext({
     console, Date, Map, Set, JSON, formatGregorianDate,
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {},
-    log(message) { if (message.includes('failed')) console.log(message); }, TASK_EVAL_SYSTEM_PROMPT: 'synthetic-task-prompt',
+    log(message) { if (message.includes('failed')) console.log(message); }, TASK_EVAL_SYSTEM_PROMPT: 'synthetic-task-prompt', PRIVACY_REFUSED: 'privacy_refused',
     browser: { messages: { get: async () => ({ subject: 'Synthetic task result', author: 'Synthetic sender', recipients: [] }) }, storage: { local: {
       get: async key => ({ [key]: stored[key] }),
       set: async fields => { Object.assign(stored, structuredClone(fields)); writes.push(structuredClone(fields)); },
@@ -34,7 +34,12 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
     'agent/modules/taskScheduler.js': 'export async function getExecutionState(){return {}}; export async function consumeMissed(){}',
     'agent/modules/promptGenerator.js': 'export async function getUserKBPrompt(){return ""}',
     'agent/modules/reminderBuilder.js': 'export async function buildReminderList(){return {reminders:[]}}; export function formatRemindersForSystem(){return "[]"}',
-    'agent/modules/llm.js': 'export const sendChat = globalThis.sendChat',
+    // The run's privacy chain stands in as no filter (test/helpers/taskChainStandIn.js); test/scheduledTaskPrivacy.test.js
+    // runs the real one.
+    'agent/modules/llm.js': 'export const sendChat = globalThis.sendChat; export function sendChatLoop() { return { answer: null, handBack: (m) => m }; }; export async function executedToolRound(calls, usage, run) { return run(calls, usage, null); }',
+    'agent/modules/privacyLoop.js': 'export const PRIVACY_REFUSED = "privacy_refused"; export async function bundledEngine() { return {}; }; export const PrivacyLoopScope = { job: () => ({}) }; export function privacyRefusal(e) { return { err: String(e), [PRIVACY_REFUSED]: true }; }',
+    'agent/modules/privacyFilter/config.js': 'export class PrivacyFilterError extends Error {}',
+    'agent/modules/privacyFilter/exchange.js': 'export const TEXT_READER = {}',
   };
   function load(file) {
     if (modules.has(file) && (file !== 'agent/modules/utils.js' || modules.get(file).status === 'evaluated')) return modules.get(file);

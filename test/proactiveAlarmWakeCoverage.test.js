@@ -21,7 +21,7 @@ vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async (body
 }) }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: vi.fn(async () => '') }));
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async s => s }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(async () => { throw new Error('forbidden live or unexpected LLM call'); }) }));
+vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => { throw new Error('forbidden live or unexpected LLM call'); }) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn(async () => { throw new Error('forbidden tools'); }) }));
 
 let data, listeners, alarms, get;
@@ -256,4 +256,18 @@ beforeEach(async()=>{
  const {isChatWindowOpen}=await import('../chat/modules/chatWindowUtils.js');isChatWindowOpen.mockReset().mockResolvedValue(false);
  const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockReset().mockImplementation(async()=>{throw new Error('forbidden live or unexpected LLM call');});
  const {executeToolsHeadless}=await import('../chat/tools/core.js');executeToolsHeadless.mockReset().mockImplementation(async()=>{throw new Error('forbidden tools');});
+});
+it('a task the privacy filter stopped delivers nothing, caches nothing and counts as fired, so it is not run again',async()=>{
+ data['notifications.proactive_enabled']=false;data['task.enabled']=true;
+ const {hash,date,getExecutionState}=await setDueTaskText();
+ const {PRIVACY_REFUSED}=await import('../agent/modules/privacyLoop.js');
+ const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({err:'Synthetic privacy stop',[PRIVACY_REFUSED]:true});
+ const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();const alarm=[...listeners][0];
+ await alarm({name:'tabmail-task-eval'});
+ const state=await getExecutionState(hash);
+ expect(state.lastFiredTs).toBeGreaterThan(0);expect(state.consecutiveErrors).toBe(0);
+ expect(data.task_execution_cache?.[`${hash}_${date}`]).toBeUndefined();expect(data.chat_turns?.some(t=>t._type==='task_result')).toBeFalsy();
+ expect(browser.notifications.create).not.toHaveBeenCalled();
+ await alarm({name:'tabmail-task-eval'});
+ expect(sendChat).toHaveBeenCalledTimes(1);
 });
