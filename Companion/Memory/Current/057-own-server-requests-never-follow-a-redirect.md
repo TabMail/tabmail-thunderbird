@@ -9,7 +9,8 @@ overridden). A redirect answer then rejects the fetch with a `TypeError`, the sa
 nothing the request carries goes to another address.
 
 Two layers: the add-on's content security policy (`connect-src` in `manifest.json`) already refuses a
-request, a redirected one included, to a host outside its list (`*.tabmail.ai`, `*.supabase.co`); the helper
+request, a redirected one included, to a host outside its list (`*.tabmail.ai`, `*.supabase.co`, and debug mode's
+`*.tabmail.dev`; debug mode signs in at the dev project's own `*.supabase.co` host); the helper
 also refuses a redirect to a host inside it, where a 307 or 308 would re-send a POST's body, the refresh token
 included.
 

@@ -218,12 +218,11 @@ async function updateDebugModeIndicator() {
     // Get base domain for display (no endpoint type)
     const currentBackendUrl = await getBackendUrl();
     
-    console.log(`[Popup] Checking debug mode - currentBackendUrl: ${currentBackendUrl}, devBase: ${SETTINGS.backendBaseDev}, prodBase: ${SETTINGS.backendBaseProd}`);
+    console.log(`[Popup] Checking debug mode - currentBackendUrl: ${currentBackendUrl}, devDomain: ${SETTINGS.devBackendDomain}`);
     
     if (debugIndicator) {
-      // Show indicator if we're using the dev backend
-      // Path-based routing: dev.tabmail.ai instead of -dev subdomain
-      const isDebugMode = currentBackendUrl.includes(`${SETTINGS.backendBaseDev}.${SETTINGS.backendDomain}`);
+      // Show indicator if we're using the dev backend (api on the dev domain)
+      const isDebugMode = currentBackendUrl === `https://${SETTINGS.backendBase}.${SETTINGS.devBackendDomain}`;
       console.log(`[Popup] Debug mode indicator should be: ${isDebugMode ? 'visible' : 'hidden'}`);
       debugIndicator.style.display = isDebugMode ? "block" : "none";
     }

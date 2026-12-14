@@ -14,7 +14,7 @@ vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/deviceSync.js', () => ({ changeAccount: vi.fn(async (storeSession) => storeSession()) }));
 vi.mock('../agent/modules/config.js', () => ({
   getBackendUrl: vi.fn(async () => 'https://backend.example.com'),
-  SETTINGS: { authSignInTimeoutMs: 60 * 1000, authWindow: { defaultWidth: 500, defaultHeight: 700 } },
+  SETTINGS: { authSignInTimeoutMs: 60 * 1000, authWindow: { defaultWidth: 500, defaultHeight: 700 }, siteUrl: 'https://tabmail.ai' },
 }));
 
 /** An access token whose payload is `claims` (base64url, unsigned here). */

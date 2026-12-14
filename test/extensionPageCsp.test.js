@@ -226,7 +226,8 @@ describe('the page policy', () => {
     expect(csp['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'"]);
     expect(csp['worker-src']).toEqual(["'self'"]);
     expect(csp['object-src']).toEqual(["'self'"]);
-    expect(csp['connect-src']).toEqual(["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://*.tabmail.ai', 'wss://*.tabmail.ai']);
+    // Debug mode's servers are on the dev domain; its sign-in project is on supabase.co like production's.
+    expect(csp['connect-src']).toEqual(["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://*.tabmail.ai', 'wss://*.tabmail.ai', 'https://*.tabmail.dev', 'wss://*.tabmail.dev']);
     expect(Object.keys(csp).sort()).toEqual(['connect-src', 'frame-src', 'img-src', 'object-src', 'script-src', 'worker-src']);
   });
 

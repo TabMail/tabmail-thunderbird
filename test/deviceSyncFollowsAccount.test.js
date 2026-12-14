@@ -108,7 +108,7 @@ async function start({ refreshRetries = 1 } = {}) {
     webNavigation: { onCreatedNavigationTarget: { addListener() {}, removeListener() {} } },
   };
   const settings = {
-    supabaseUrl: SUPABASE, supabaseAnonKey: 'synthetic-anon', authTokenRefreshRetries: refreshRetries, authTokenRefreshTimeoutMs: 5000,
+    supabaseUrl: SUPABASE, supabaseAnonKey: 'synthetic-anon', siteUrl: 'https://tabmail.ai', authTokenRefreshRetries: refreshRetries, authTokenRefreshTimeoutMs: 5000,
     authSignInTimeoutMs: 60000, authWindow: { defaultWidth: 500, defaultHeight: 700 }, authAutoReauthEnabled: true,
   };
   const d = await new BulletDevice('D', new DeviceStore({ supabaseSession: session('A') }), groups.A, {

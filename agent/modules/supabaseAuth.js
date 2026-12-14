@@ -259,7 +259,26 @@ const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
  *   - null on definitive auth failure (4xx — token revoked/invalid)
  *   - REFRESH_NETWORK_ERROR on transient failure (network error, 5xx)
  */
+/**
+ * The sign-in project and site debug mode names, read once at the start of an operation: production, or in
+ * debug mode the dev project and the dev site serving the same sign-in pages against it. A session refreshes
+ * at the project that issued it, so switching debug mode while signed in ends that session at its next refresh.
+ * @returns {Promise<{supabaseUrl: string, supabaseAnonKey: string, siteUrl: string}>}
+ */
+export async function authProject() {
+  let debugMode = false;
+  try {
+    debugMode = (await browser.storage.local.get({ debugMode: false })).debugMode === true;
+  } catch (e) {
+    log(`[SupabaseAuth] Failed to read debugMode, using production sign-in: ${e}`, "warn");
+  }
+  return debugMode
+    ? { supabaseUrl: SETTINGS.devSupabaseUrl, supabaseAnonKey: SETTINGS.devSupabaseAnonKey, siteUrl: SETTINGS.devSiteUrl }
+    : { supabaseUrl: SETTINGS.supabaseUrl, supabaseAnonKey: SETTINGS.supabaseAnonKey, siteUrl: SETTINGS.siteUrl };
+}
+
 async function refreshAccessToken(refreshToken) {
+  const project = await authProject();
   // Deadline for the whole HTTP attempt — connect, headers AND body read. It is
   // deliberately NOT cleared at response headers: a body that never arrives is
   // the same wedge as a connection that never opens (issue #55). Expiry aborts
@@ -271,11 +290,11 @@ async function refreshAccessToken(refreshToken) {
   }, SETTINGS.authTokenRefreshTimeoutMs);
   try {
     log("[SupabaseAuth] Refreshing access token...");
-    const response = await ownServerFetch(`${SETTINGS.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+    const response = await ownServerFetch(`${project.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "apikey": SETTINGS.supabaseAnonKey,
+        "apikey": project.supabaseAnonKey,
       },
       body: JSON.stringify({
         refresh_token: refreshToken,
@@ -550,7 +569,10 @@ export async function ensureSignedIn() {
 
     // Open the signin page which shows all available providers
     // The signin page will handle provider selection and redirect to OAuth
-    const signinUrl = "https://tabmail.ai/signin.html?client=thunderbird";
+    const project = await authProject();
+    const signinUrl = `${project.siteUrl}/signin.html?client=thunderbird`;
+    // The session arrives only on this site's own done page, compared by exact origin and path.
+    const donePrefix = `${project.siteUrl}/auth/tb-done#s=`;
     log(`[SupabaseAuth] Opening signin page: ${signinUrl}`);
 
     // 1) Open a popup window for the signin page with initial dimensions from config
@@ -635,7 +657,7 @@ export async function ensureSignedIn() {
           // Check if we've reached the TB done page (session in URL hash)
           // URL format: /auth/tb-done#s=<base64-encoded-session>
           // This approach requires NO host permissions or script injection!
-          if (tab.url && tab.url.includes('tabmail.ai/auth/tb-done#s=')) {
+          if (tab.url && tab.url.startsWith(donePrefix)) {
             log(`[SupabaseAuth] Detected TB done page with session in URL`);
             
             try {

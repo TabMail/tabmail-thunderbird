@@ -11,7 +11,7 @@
  * Protocol:
  * 1. Ask the sync relay worker for a one-time connect pass over HTTPS (POST /ws/pass, the Supabase JWT
  *    in the Authorization header)
- * 2. Connect via WebSocket with that pass only (wss://sync[-dev].tabmail.ai/ws?pass=...)
+ * 2. Connect via WebSocket with that pass only (wss://sync.tabmail.ai/ws?pass=..., sync.tabmail.dev in debug mode)
  * 3. The knowledge base, composition rules and action rules sync as labelled bullets
  *    (`bullet_state`, promptStore.js): each is sent on connect, after a local change, and after a
  *    merge of a peer's state that differed from this device's.

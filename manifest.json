@@ -63,7 +63,7 @@
   ],
   "host_permissions": [
     "https://api.tabmail.ai/*",
-    "https://dev.tabmail.ai/*",
+    "https://api.tabmail.dev/*",
     "https://auth.tabmail.ai/*",
     "https://tabmail.ai/*",
     "https://accounts.google.com/*",
@@ -71,15 +71,17 @@
     "<all_urls>"
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'self'; img-src 'self'; frame-src 'none'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.tabmail.ai wss://*.tabmail.ai"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'self'; img-src 'self'; frame-src 'none'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.tabmail.ai wss://*.tabmail.ai https://*.tabmail.dev wss://*.tabmail.dev"
   },
   "content_scripts": [
     {
       "matches": [
         "https://api.tabmail.ai/*",
-        "https://dev.tabmail.ai/*",
+        "https://api.tabmail.dev/*",
         "https://auth.tabmail.ai/*",
+        "https://oyvjfhhkhsbgqwsgtrzd.supabase.co/*",
         "https://tabmail.ai/*",
+        "https://tabmail.dev/*",
         "https://accounts.google.com/*",
         "https://github.com/*",
         "http://localhost:8000/signin.html*",

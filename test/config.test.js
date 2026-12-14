@@ -65,9 +65,17 @@ describe('SETTINGS', () => {
   });
 
   it('has backend base and domain', () => {
-    expect(SETTINGS.backendBaseProd).toBe('api');
-    expect(SETTINGS.backendBaseDev).toBe('dev');
+    expect(SETTINGS.backendBase).toBe('api');
     expect(SETTINGS.backendDomain).toBe('tabmail.ai');
+    expect(SETTINGS.devBackendDomain).toBe('tabmail.dev');
+  });
+
+  it("names debug mode's sign-in project and site apart from production's, with only publishable keys", () => {
+    expect(SETTINGS.siteUrl).toBe('https://tabmail.ai');
+    expect(SETTINGS.devSupabaseUrl).toBe('https://oyvjfhhkhsbgqwsgtrzd.supabase.co');
+    expect(SETTINGS.devSiteUrl).toBe('https://tabmail.dev');
+    expect(SETTINGS.devSupabaseAnonKey).not.toBe(SETTINGS.supabaseAnonKey);
+    for (const key of [SETTINGS.supabaseAnonKey, SETTINGS.devSupabaseAnonKey]) expect(key).toMatch(/^sb_publishable_/);
   });
 
   it('has health check configuration', () => {
@@ -299,7 +307,7 @@ describe('getBackendUrl', () => {
   it('returns dev URL when debugMode is true', async () => {
     storageData.debugMode = true;
     const url = await getBackendUrl();
-    expect(url).toBe('https://dev.tabmail.ai');
+    expect(url).toBe('https://api.tabmail.dev');
   });
 
   it('returns production URL when debugMode is not set (default)', async () => {
@@ -340,7 +348,7 @@ describe('getDeviceSyncUrl', () => {
   it('returns dev sync URL when debugMode is true', async () => {
     storageData.debugMode = true;
     const url = await getDeviceSyncUrl();
-    expect(url).toBe('https://sync-dev.tabmail.ai');
+    expect(url).toBe('https://sync.tabmail.dev');
   });
 
   it('returns production sync URL when debugMode is not set', async () => {
@@ -374,7 +382,7 @@ describe('getTemplateWorkerUrl', () => {
   it('returns dev template URL when debugMode is true', async () => {
     storageData.debugMode = true;
     const url = await getTemplateWorkerUrl();
-    expect(url).toBe('https://templates-dev.tabmail.ai');
+    expect(url).toBe('https://templates.tabmail.dev');
   });
 
   it('handles storage.local.get failure gracefully', async () => {

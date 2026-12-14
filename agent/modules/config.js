@@ -3,13 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const SETTINGS = {
-    // Supabase Authentication Configuration
+    // Supabase Authentication Configuration: production's sign-in project and the site its sign-in pages are on.
     supabaseUrl: "https://auth.tabmail.ai",
     supabaseAnonKey: "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD",
-    // Base domain for single-level subdomain routing (SSL certificate compatibility)
-    backendBaseProd: "api", // for production (e.g., autocomplete-api.tabmail.ai)
-    backendBaseDev: "dev", // for development (e.g., autocomplete-dev.tabmail.ai)
-    backendDomain: "tabmail.ai", // root domain
+    siteUrl: "https://tabmail.ai",
+    // Debug mode's sign-in project (at its own host: a sign-in name on the dev domain would need a paid add-on)
+    // and the dev site serving the same sign-in pages against it. Only the publishable key ships.
+    devSupabaseUrl: "https://oyvjfhhkhsbgqwsgtrzd.supabase.co",
+    devSupabaseAnonKey: "sb_publishable_orr_g_XrZXc2BC6GCmA3Ww_XDzqzUXi",
+    devSiteUrl: "https://tabmail.dev",
+    // Server names: the same subdomains on production's domain, or on the dev domain in debug mode.
+    backendBase: "api", // the backend (api.tabmail.ai, api.tabmail.dev)
+    backendDomain: "tabmail.ai", // production's domain (ChatLink is production only)
+    devBackendDomain: "tabmail.dev", // debug mode's domain
     // Sent as X-Client-Protocol: the version the backend picks this add-on's prompts and chat tools at.
     // It is a protocol version, not this add-on's release number. Raise it, in the change that needs it,
     // to the version of the prompt or tool text that change needs, once that text is deployed.
@@ -543,22 +549,24 @@ export const SETTINGS = {
     },
 };
 
+// The domain debug mode's servers are on: production's, or the dev domain in debug mode.
+function serverDomain(debugMode) {
+    return debugMode ? SETTINGS.devBackendDomain : SETTINGS.backendDomain;
+}
+
 // Helper function to get the current backend URL based on debugMode
 // Always reads from storage to ensure correct value across all contexts (MV3)
 // Unified Backend architecture with path-based routing:
 //   - Production: https://api.tabmail.ai
-//   - Dev: https://dev.tabmail.ai
+//   - Dev: https://api.tabmail.dev
 // Endpoint type is no longer used for subdomain routing
 export async function getBackendUrl(endpointType = null) {
     try {
         const stored = await browser.storage.local.get({ debugMode: false });
         SETTINGS.debugMode = stored.debugMode; // Keep local state in sync
         
-        const baseEnv = stored.debugMode ? SETTINGS.backendBaseDev : SETTINGS.backendBaseProd;
-        const domain = SETTINGS.backendDomain;
-        
         // Unified Backend uses single base URL (not subdomain per endpoint)
-        const baseUrl = `https://${baseEnv}.${domain}`;
+        const baseUrl = `https://${SETTINGS.backendBase}.${serverDomain(stored.debugMode)}`;
         
         // Log for debugging (endpoint type is now ignored, kept for API compatibility)
         if (SETTINGS.debugLogging) {
@@ -572,23 +580,19 @@ export async function getBackendUrl(endpointType = null) {
         return baseUrl;
     } catch (e) {
         if (SETTINGS.debugLogging) console.warn("[Config] Failed to load debugMode from storage, using default:", e);
-        const baseEnv = SETTINGS.backendBaseProd;
-        const domain = SETTINGS.backendDomain;
-        return `https://${baseEnv}.${domain}`;
+        return `https://${SETTINGS.backendBase}.${SETTINGS.backendDomain}`;
     }
 }
 
 // Helper function to get the device sync worker URL based on debugMode
 //   - Production: https://sync.tabmail.ai
-//   - Dev: https://sync-dev.tabmail.ai
+//   - Dev: https://sync.tabmail.dev
 export async function getDeviceSyncUrl() {
     try {
         const stored = await browser.storage.local.get({ debugMode: false });
         SETTINGS.debugMode = stored.debugMode;
 
-        const domain = SETTINGS.backendDomain;
-        const subdomain = stored.debugMode ? "sync-dev" : "sync";
-        const url = `https://${subdomain}.${domain}`;
+        const url = `https://sync.${serverDomain(stored.debugMode)}`;
 
         if (SETTINGS.debugLogging) console.log(`[Config] getDeviceSyncUrl: url=${url}`);
         return url;
@@ -602,15 +606,13 @@ export async function getDeviceSyncUrl() {
 // Helper function to get the template marketplace worker URL based on debugMode
 // Template worker is a separate service for template sharing/marketplace
 //   - Production: https://templates.tabmail.ai
-//   - Dev: https://templates-dev.tabmail.ai
+//   - Dev: https://templates.tabmail.dev
 export async function getTemplateWorkerUrl() {
     try {
         const stored = await browser.storage.local.get({ debugMode: false });
         SETTINGS.debugMode = stored.debugMode; // Keep local state in sync
         
-        const domain = SETTINGS.backendDomain;
-        const subdomain = stored.debugMode ? "templates-dev" : "templates";
-        const templateUrl = `https://${subdomain}.${domain}`;
+        const templateUrl = `https://templates.${serverDomain(stored.debugMode)}`;
         
         if (SETTINGS.debugLogging) console.log(`[Config] getTemplateWorkerUrl: url=${templateUrl}`);
         return templateUrl;
@@ -630,8 +632,7 @@ if (!_storageChangeListener) {
     _storageChangeListener = async (changes, area) => {
         if (area === "local" && changes.debugMode) {
             SETTINGS.debugMode = changes.debugMode.newValue;
-            const baseEnv = SETTINGS.debugMode ? SETTINGS.backendBaseDev : SETTINGS.backendBaseProd;
-            if (SETTINGS.debugLogging) console.log(`[TMDBG Config] debugMode updated to: ${SETTINGS.debugMode}, baseEnv: ${baseEnv}`);
+            if (SETTINGS.debugLogging) console.log(`[TMDBG Config] debugMode updated to: ${SETTINGS.debugMode}, domain: ${serverDomain(SETTINGS.debugMode)}`);
         }
     };
     browser.storage.onChanged.addListener(_storageChangeListener);
@@ -643,8 +644,7 @@ if (!_storageChangeListener) {
     try {
         const stored = await browser.storage.local.get({ debugMode: false });
         SETTINGS.debugMode = stored.debugMode;
-        const baseEnv = SETTINGS.debugMode ? SETTINGS.backendBaseDev : SETTINGS.backendBaseProd;
-        if (SETTINGS.debugLogging) console.log(`[TMDBG Config] debugMode initialized: ${SETTINGS.debugMode}, baseEnv: ${baseEnv}`);
+        if (SETTINGS.debugLogging) console.log(`[TMDBG Config] debugMode initialized: ${SETTINGS.debugMode}, domain: ${serverDomain(SETTINGS.debugMode)}`);
     } catch (e) {
         if (SETTINGS.debugLogging) console.warn("[TMDBG Config] Failed to load debugMode from storage, using default:", e);
     }
