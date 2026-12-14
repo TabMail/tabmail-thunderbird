@@ -524,7 +524,8 @@ describe("through sendChat", () => {
   });
 
   // A JSON answer cut at the provider's limit inside a carried tag is read as text with the fragment dropped, as a text
-  // answer is: the vote keeps its label and the summary is stored as today's cut answer is, never a privacy stop.
+  // answer is: the vote keeps its label and a cut summary is read as today (unreadable, asked for again), never a
+  // privacy stop.
   it.each([
     ["a code, before its bracket", CODE_TEXT, CODE, 1],
     ["a link, inside its site", "Open https://docs.example.com/draft?token=abc123 now.", /\[LINK_[a-z0-9]+ [^\]]+\]/, 3],
