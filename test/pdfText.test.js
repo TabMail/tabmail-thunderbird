@@ -124,11 +124,11 @@ describe('extractPdfText — output limit', () => {
     expect(r.nextStartPage).toBe(3);
   });
 
-  it('cuts an oversized FIRST page at the limit and moves on, so every call makes progress', async () => {
+  it('returns an oversized FIRST page whole as the cut page and moves on, so every call makes progress', async () => {
+    // The tool withholds it whole: a cut could split a value the privacy filter must see whole.
     const r = await extract(buildPdf({ pages: [block('a', 5), 'next'] }), {}, { ...LIMITS, maxOutputChars: 100 });
     expect(r.pages).toHaveLength(1);
-    expect(r.pages[0].text).toBe(block('a', 5).slice(0, 100));
-    expect(r.pages[0].cutFrom).toBe(block('a', 5).length);
+    expect(r.pages[0].text).toBe(block('a', 5));
     expect(r.cutPage).toBe(1);
     expect(r.stoppedAtOutputLimit).toBe(false);
     expect(r.nextStartPage).toBe(2);
@@ -308,19 +308,6 @@ describe('extractPdfText — edge cases', () => {
     expect(r.cutPage).toBeNull();
     expect(r.stoppedAtOutputLimit).toBe(true);
     expect(r.nextStartPage).toBe(3);
-  });
-
-  it('does not split a surrogate pair when cutting a page at the limit', async () => {
-    const text = 'ab' + '😀'.repeat(5); // the 4th UTF-16 unit is the second half of the first emoji
-    const doc = { numPages: 1, getPage: async () => ({ getTextContent: async () => ({ items: [{ str: text }] }), cleanup() {} }) };
-    const r = await extractPdfText(new Uint8Array([1]), { startPage: 1, endPage: null }, { pdfjs: fakeLib(doc), cMapUrl, limits: { ...LIMITS, maxOutputChars: 3 } });
-    expect(r.pages[0].text).toBe('ab');
-  });
-
-  it('keeps a whole surrogate pair that ends exactly at the limit', async () => {
-    const doc = { numPages: 1, getPage: async () => ({ getTextContent: async () => ({ items: [{ str: 'ab😀😀' }] }), cleanup() {} }) };
-    const r = await extractPdfText(new Uint8Array([1]), { startPage: 1, endPage: null }, { pdfjs: fakeLib(doc), cMapUrl, limits: { ...LIMITS, maxOutputChars: 4 } });
-    expect(r.pages[0].text).toBe('ab😀');
   });
 
   it('drops spaces before line breaks, trims, and treats a whitespace-only page as empty', async () => {

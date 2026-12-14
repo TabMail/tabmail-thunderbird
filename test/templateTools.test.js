@@ -303,6 +303,26 @@ describe('template_search tool', () => {
     expect(fetchUrl).toContain('limit=10');
   });
 
+  // A flagged chain's call carries both forms: the restored words match the user's own templates, and the marketplace
+  // gets the model's own words, where a placeholder matches nothing.
+  it('matches local templates with the restored arguments and sends the marketplace the forwarded ones', async () => {
+    seedTemplate({ id: 'local-4', name: 'Call 4825551234 back' });
+    storageData['supabaseSession'] = { access_token: 'valid-token', refresh_token: 'rt', expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ templates: [], pagination: { total: 0, has_more: false } }),
+    });
+    const result = await templateSearch.run(
+      { query: '4825551234', category: 'calls 4825551234', sort: 'by 4825551234' },
+      { forwardedArguments: { query: '  [PHONE_ab12c] ', category: 'calls [PHONE_ab12c]', sort: 'by [PHONE_ab12c]' } },
+    );
+    expect(result.templates.map((t) => t.template_id)).toEqual(['local-4']);
+    const params = new URL(globalThis.fetch.mock.calls[0][0]).searchParams;
+    expect([params.get('search'), params.get('category'), params.get('sort')]).toEqual(['[PHONE_ab12c]', 'calls [PHONE_ab12c]', 'by [PHONE_ab12c]']);
+    expect(globalThis.fetch.mock.calls[0][0]).not.toContain('4825551234');
+  });
+
   it('shows all local templates when query is empty', async () => {
     seedTemplate({ id: 'all-1', name: 'Template A' });
     seedTemplate({ id: 'all-2', name: 'Template B' });

@@ -11,7 +11,6 @@ import { allDayLastDay, formatTimestampForAgent, toIsoNoMs } from "./helpers.js"
 
 export const ICS_PARSER_SETTINGS = {
   attendeeDisplayLimit: 5,
-  notesBriefMaxChars: 400,
   joinUrlMaxScanChars: 120000,
 };
 
@@ -206,12 +205,15 @@ function wallTimeInZoneToUtcMs(components, timeZone) {
 
 function findJoinUrl(text) {
   try {
-    const src = String(text || "").slice(0, ICS_PARSER_SETTINGS.joinUrlMaxScanChars);
+    const full = String(text || "");
+    const src = full.slice(0, ICS_PARSER_SETTINGS.joinUrlMaxScanChars);
+    // A match running to the end of a scan the bound cut may be only a link's beginning: it is not given as the link.
+    const whole = (match) => match && (src.length === full.length || match.index + match[0].length < src.length);
     const re = /(https?:\/\/[^\s"']*(?:zoom\.(?:us|com)|teams\.microsoft|teams\.live|meet\.google|webex\.com|gotomeeting|whereby\.com|bluejeans\.com)[^\s"']*)/i;
     const m = src.match(re);
-    if (m) return m[1];
+    if (whole(m)) return m[1];
     const soft = src.match(/https?:\/\/[^\s"']+/i);
-    return soft ? soft[0] : "";
+    return whole(soft) ? soft[0] : "";
   } catch (_) { return ""; }
 }
 
@@ -280,11 +282,9 @@ export function parseIcsToEvents(icsText, icsFilename = "") {
     const srcMethod = top.METHOD || "";
     // Description and notes
     let rawNotes = ev.__desc_alt || ev.__desc || "";
-    let notesBrief = stripHtmlAndNormalize(rawNotes);
-    if (notesBrief.length > ICS_PARSER_SETTINGS.notesBriefMaxChars) {
-      notesBrief = notesBrief.slice(0, ICS_PARSER_SETTINGS.notesBriefMaxChars).trim();
-      evWarnings.push("HTML body truncated");
-    }
+    // Whole (rule 11): a cut could split a value (a passcode, a join link) the privacy filter must see whole, and the
+    // invite is already held in full.
+    const notesBrief = stripHtmlAndNormalize(rawNotes);
 
     // Join URL
     const joinUrl = findJoinUrl(rawNotes || ev.location || "");

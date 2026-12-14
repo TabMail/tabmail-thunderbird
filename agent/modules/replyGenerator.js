@@ -203,7 +203,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
 
     // Use sendChat with headless tool executor for reply generation
     // Backend will filter tools based on system_prompt_compose config
-    const scopedExecutor = (toolCalls, tokenUsage) => executeToolsHeadless(toolCalls, tokenUsage, idContext);
+    const scopedExecutor = (toolCalls, tokenUsage, recorder) => executeToolsHeadless(toolCalls, tokenUsage, idContext, recorder);
     const response = await sendChat([systemMsg], {
         disableTools: false,
         ignoreSemaphore,

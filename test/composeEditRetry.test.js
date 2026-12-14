@@ -93,3 +93,18 @@ it('keeps tool IDs scoped across one edit and separate from other edits and chat
  expect(scopes[0]).toBeDefined(); expect(scopes[0]).toBe(scopes[1]);
  expect(scopes[2]).toBe(scopes[3]); expect(scopes[0]).not.toBe(scopes[2]);
 });
+
+
+it('hands the round recorder to the headless executor', async () => {
+ const {executeToolsHeadless} = await import('../chat/tools/core.js');
+ executeToolsHeadless.mockImplementation(async () => []);
+ const recorder = {registrationCount: 0};
+ sendChat.mockImplementation(async (_messages, options) => {
+  await options.onToolExecution(['synthetic-call'], {total_tokens: 1}, recorder);
+  return {assistant:'valid'};
+ });
+ await runComposeEdit({body:'Draft.'});
+ const [calls, usage, , passed] = executeToolsHeadless.mock.calls.at(-1);
+ expect([calls, usage, passed]).toEqual([['synthetic-call'], {total_tokens: 1}, recorder]);
+ expect(passed).toBe(recorder);
+});

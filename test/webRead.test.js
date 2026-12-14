@@ -6,7 +6,16 @@
 //
 // Tests URL validation, that robots.txt is not asked, content extraction, and run().
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { decodeConfig } from '../agent/modules/privacyFilter/config.js';
+import { PrivacyToolRound } from '../agent/modules/privacyFilter/toolRound.js';
+
+const config = decodeConfig(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)),
+  '../agent/modules/privacyFilter/privacy-filter-config.json'), 'utf8')).config;
+const { webReadMaximumBytes, webReadMaximumUnits, notes } = config.toolSources;
 
 // ---------------------------------------------------------------------------
 // globalThis mocks
@@ -53,7 +62,22 @@ vi.mock('../agent/modules/utils.js', () => ({
 // ---------------------------------------------------------------------------
 // Import after mocks
 // ---------------------------------------------------------------------------
-import { run } from '../chat/tools/web_read.js';
+import { run as runTool } from '../chat/tools/web_read.js';
+
+// The tool run on a round's recorder. A text result is given back with its handle replaced by the text it recorded,
+// as the model would read it before the filter's cut; `recorded` holds the round's pieces.
+let recorded = [];
+async function run(args) {
+  const round = new PrivacyToolRound(config);
+  const result = await runTool(args, { privacyRound: round });
+  if (typeof result !== 'string') {
+    recorded = [];
+    return result;
+  }
+  const [part] = round.parts([result]);
+  recorded = (part.pieces ?? []).filter((piece) => typeof piece.cut === 'string');
+  return part.pieces ? part.pieces.map((piece) => piece.text ?? piece.cut).join('') : part.text;
+}
 
 describe('web_read', () => {
   beforeEach(() => {
@@ -178,15 +202,51 @@ describe('web_read', () => {
       expect(result).toContain('Hello World');
     });
 
-    it('should truncate content exceeding max length', async () => {
-      const longContent = 'x'.repeat(600000);
-      browser.tmWebFetch.fetch.mockImplementation(async (url) => {
-        return { status: 200, statusText: 'OK', responseText: longContent, contentType: 'text/plain' };
-      });
-      const result = await run({ url: 'https://example.com/big' });
-      expect(typeof result).toBe('string');
-      // Content should be truncated to 500000 chars
-      expect(result).toContain('Content-Length:');
+    it('records the page text as a cut at the text limit, with a held end, and writes no length line', async () => {
+      browser.tmWebFetch.fetch.mockImplementation(async () => ({ status: 200, statusText: 'OK', responseText: 'Just plain text', contentType: 'text/plain' }));
+      const result = await run({ url: 'https://example.com/text' });
+      expect(recorded).toEqual([{ cut: 'Just plain text', limit: webReadMaximumUnits, keepingEnd: false, unheldEnd: false }]);
+      expect(result).not.toContain('Content-Length');
+      expect(result).not.toContain(notes.webPageCut);
+      expect(result.endsWith('Content:\nJust plain text')).toBe(true);
     });
+
+    it('reads a page up to the raw cap, marks the cut end unheld, and says the page was cut', async () => {
+      const page = 'x'.repeat(webReadMaximumBytes) + 'TAIL';
+      browser.tmWebFetch.fetch.mockImplementation(async () => ({ status: 200, statusText: 'OK', responseText: page, contentType: 'text/plain' }));
+      const result = await run({ url: 'https://example.com/big' });
+      expect(recorded).toEqual([{ cut: 'x'.repeat(webReadMaximumBytes), limit: webReadMaximumUnits, keepingEnd: false, unheldEnd: true }]);
+      expect(result).toContain(notes.webPageCut);
+      expect(result).not.toContain('TAIL');
+    });
+
+    it('holds a page exactly the raw cap long whole, its end held, and says only that the text was cut', async () => {
+      const page = 'y'.repeat(webReadMaximumBytes);
+      browser.tmWebFetch.fetch.mockImplementation(async () => ({ status: 200, statusText: 'OK', responseText: page, contentType: 'text/plain' }));
+      const result = await run({ url: 'https://example.com/exact' });
+      expect(recorded[0].unheldEnd).toBe(false);
+      expect(recorded[0].cut).toBe(page);
+      expect(result).toContain(notes.webPageCut);
+    });
+
+    it('says the page was cut when its text alone passes the text limit, the read held whole', async () => {
+      const page = 'z'.repeat(webReadMaximumUnits + 1);
+      browser.tmWebFetch.fetch.mockImplementation(async () => ({ status: 200, statusText: 'OK', responseText: page, contentType: 'text/plain' }));
+      const result = await run({ url: 'https://example.com/long' });
+      expect(recorded[0].unheldEnd).toBe(false);
+      expect(result).toContain(notes.webPageCut);
+    });
+
+    it('does not say the page was cut when its text is exactly the text limit', async () => {
+      const page = 'w'.repeat(webReadMaximumUnits);
+      browser.tmWebFetch.fetch.mockImplementation(async () => ({ status: 200, statusText: 'OK', responseText: page, contentType: 'text/plain' }));
+      expect(await run({ url: 'https://example.com/fits' })).not.toContain(notes.webPageCut);
+    });
+  });
+
+  // A page's text is never written raw: with no recorder the call throws before it fetches anything.
+  it('throws with no recorder, fetching nothing', async () => {
+    await expect(runTool({ url: 'https://example.com/page' }, {})).rejects.toMatchObject({ code: 'noRecorder' });
+    expect(browser.tmWebFetch.fetch).not.toHaveBeenCalled();
   });
 });

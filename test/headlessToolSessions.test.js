@@ -337,3 +337,20 @@ describe('each check-in and each reply is its own run (#171)', () => {
     });
   }
 });
+
+// The privacy filter's tool round: the reply generator hands its executor the round's recorder, and the executor gives
+// it to every call (`options.privacyRound`), so a tool that cuts a text records it there instead of failing closed.
+describe('a reply hands its tools the round recorder', () => {
+  it('a tool run in a reply gets the recorder the send function passed', async () => {
+    const { cacheReply } = await import('../agent/modules/replyGenerator.js');
+    const recorder = { registrationCount: 0, dropFrom: vi.fn() };
+    otherTool.run.mockClear();
+    model.sendChat = async (messages, options) => {
+      await options.onToolExecution([call('web_read', { url: 'https://example.com/page' })], null, recorder);
+      return { assistant: 'Synthetic reply.' };
+    };
+    await cacheReply('synthetic-key', { id: 1, headerMessageId: 'synthetic@example.com' }, {});
+    expect(otherTool.run).toHaveBeenCalledTimes(1);
+    expect(otherTool.run.mock.calls[0][1].privacyRound).toBe(recorder);
+  });
+});

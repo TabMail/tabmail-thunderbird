@@ -18,6 +18,7 @@ import { PrivacyAnswerCheck } from "./privacyFilter/answerCheck.js";
 import { encodedSorted, partStrings } from "./privacyFilter/parts.js";
 import { placeholderKey } from "./privacyFilter/placeholder.js";
 import { PrivacyCarried } from "./privacyFilter/restore.js";
+import { PrivacyToolRound } from "./privacyFilter/toolRound.js";
 
 /** The request flag's key: the request carries placeholders the backend's instruction explains. */
 export const FLAG_KEY = "redacted_placeholders";
@@ -195,6 +196,43 @@ export class PrivacyToolLoop {
     return out;
   }
 
+  /** A new recorder for a tool round, on the scope's config: each call of the round gets it on its `options`
+   * (`privacyRound`), and a tool that cuts a text records it there and writes the handle it gets back. */
+  recorder() {
+    return new PrivacyToolRound(this.scope.engine.config);
+  }
+
+  /** A tool call ready to run: `{ call }`, the call with its arguments as the tool uses them, or `{ refused }`, the result
+   * the model gets in its place (the call is not run). A flagged chain's call goes through `PrivacyToolCall`: every
+   * string argument restored on a copy, and the arguments a tool sends on to a third party kept as the model wrote them;
+   * empty argument text is the empty object, as the backend reads it. An unflagged chain's call runs as written. The
+   * call as written stays in the conversation state the backend replays. */
+  preparedCall(call) {
+    if (!this.flagged) return { call };
+    const name = call?.function?.name;
+    const text = typeof call?.function?.arguments === "string" ? call.function.arguments : "";
+    const toolCalls = this.scope.engine.toolCalls;
+    const prepared = toolCalls.prepare(name, text.trim() === "" ? "{}" : text, this.carried);
+    if (prepared.refused) return { refused: toolCalls.result(prepared.refused) };
+    // The run copy carries both forms: the restored arguments for the device's uses (matching the user's own data, the
+    // activity label), and beside them the model form of each argument the tool forwards to a third party.
+    const run = { ...call, function: { ...call.function, arguments: JSON.stringify(prepared.run.arguments) } };
+    return { call: { ...run, forwardedArguments: prepared.run.forwarded } };
+  }
+
+  /** One later round: the round's outputs, after the ID translator, split at `recorder`'s handles and filtered in one
+   * call, then the chain's check. Returns each output as the model reads it. An output that is a JSON string (the
+   * headless executor encodes a tool's text result as one) is read as its text and encoded again. Throws, and nothing of
+   * the round is sent, on a handle that is missing, repeated or names no piece (`toolRoundHandles`), or a bare earlier
+   * value (`frozenPrefix`). */
+  round(outputs, recorder) {
+    const quoted = outputs.map(isJSONString);
+    const parts = recorder.parts(outputs.map((output, i) => (quoted[i] ? JSON.parse(output) : output)));
+    const result = this.chain.roundParts(parts);
+    this.record(result.filtered.written);
+    return result.outputs.map((output, i) => (quoted[i] ? JSON.stringify(output) : output));
+  }
+
   /** A JSON reader's answer, as `sendChat` hands it over after its own step: each decoded string restored and the tree
    * encoded again; an answer the reader cannot decode is restored as text. Unflagged, the answer as given. Throws
    * `unresolvedAnswer`. */
@@ -232,6 +270,15 @@ export class PrivacyToolLoop {
   record(written) {
     for (const placeholder of written) this.written.set(placeholderKey(placeholder), placeholder);
     this.carried = new PrivacyCarried([...this.written.values()], this.context);
+  }
+}
+
+/** Whether `output` is JSON text holding one string. */
+function isJSONString(output) {
+  try {
+    return typeof JSON.parse(output) === "string";
+  } catch {
+    return false;
   }
 }
 

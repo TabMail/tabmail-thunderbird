@@ -132,15 +132,13 @@ describe('calendar notes read as text in their own document', () => {
     expect(notesOf(['DESCRIPTION:Plain notes', 'X-ALT-DESC;FMTTYPE=text/html:'])).toBe('Plain notes');
   });
 
-  it('notes up to the brief limit stay whole; longer ones are cut to it with a warning', () => {
-    const limit = ICS_PARSER_SETTINGS.notesBriefMaxChars;
-    for (const [length, kept, warned] of [[limit - 1, limit - 1, false], [limit, limit, false], [limit + 1, limit, true]]) {
-      const text = 'x'.repeat(length);
-      for (const lines of [[`DESCRIPTION:${text}`], [`X-ALT-DESC;FMTTYPE=text/html:<p><b>${text}</b></p>`]]) {
-        const ev = eventOf(lines);
-        expect(ev.notes_brief).toBe('x'.repeat(kept));
-        expect(truncated(ev)).toEqual(warned ? ['HTML body truncated'] : []);
-      }
+  // Notes go to the model whole: a cut could split a value the privacy filter must see whole (a passcode, a join link).
+  it('notes of any length stay whole, with no warning', () => {
+    const text = `${'x'.repeat(395)} Passcode: Ab3cD4 ${'y'.repeat(5000)}`;
+    for (const lines of [[`DESCRIPTION:${text}`], [`X-ALT-DESC;FMTTYPE=text/html:<p><b>${text}</b></p>`]]) {
+      const ev = eventOf(lines);
+      expect(ev.notes_brief).toBe(text);
+      expect(truncated(ev)).toEqual([]);
     }
   });
 });

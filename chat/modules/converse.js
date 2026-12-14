@@ -550,7 +550,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
 
   // Tool execution callback - called when backend returns tool calls
   // Backend loads tool definitions from /tools/*.json, we just execute them
-  const onToolExecution = async (toolCalls, tokenUsage) => {
+  const onToolExecution = async (toolCalls, tokenUsage, recorder) => {
     log(`[CONVERSE] Executing ${toolCalls.length} tool calls`);
     
     // Check if aborted at the start
@@ -635,6 +635,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         resultObj = await executeToolByName(name, processedArgs, {
           agentBubble: toolBubble,
           callId: callId,
+          privacyRound: recorder,
+          forwardedArguments: tc.forwardedArguments,
         });
         
         // Check if tool returned FSM marker
