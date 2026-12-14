@@ -483,6 +483,12 @@ function recursiveHtmlToText(node, linkAddresses = true) {
             innerText += '\n';
         }
         
+        // A table cell ends with a space, as in iOS HTMLText, so two cells never run together: a `Password` cell
+        // beside its value reads as a row the privacy filter finds (`Password Xk7mQ2pL9`), and search reads two words.
+        if ((tagName === 'TD' || tagName === 'TH') && !/\s$/.test(innerText)) {
+            innerText += ' ';
+        }
+
         return innerText;
     }
 

@@ -95,6 +95,23 @@ describe('stripHtml writes a link as [label](address)', () => {
   });
 });
 
+// A table cell ends with a space, as iOS HTMLText ends it, so two cells never run together: a label cell beside its
+// value reads as one row (`Password Xk7mQ2pL9`, which the privacy filter's row rule finds), and search reads two words.
+describe('stripHtml separates table cells', () => {
+  it('ends each td and th with a space', () => {
+    expect(stripHtml('<table><tr><th>Username</th><td>jdoe</td></tr><tr><th>Password</th><td>Xk7mQ2pL9</td></tr></table>'))
+      .toBe('Username jdoe \nPassword Xk7mQ2pL9');
+  });
+
+  it('adds nothing to a cell that already ends with whitespace', () => {
+    expect(stripHtml('<table><tr><td>a\n</td><td>b </td><td>c</td></tr></table>')).toBe('a\nb c');
+  });
+
+  it('leaves text outside cells as it was', () => {
+    expect(stripHtml('<p>one</p><div>two</div>')).toBe('one\ntwo');
+  });
+});
+
 describe('markdownLink', () => {
   it('returns the label unchanged when the href trims to nothing', () => {
     expect(markdownLink('  a  b ', null)).toBe('  a  b ');
