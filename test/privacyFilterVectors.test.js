@@ -43,7 +43,7 @@ const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filt
 const VECTORS_PATH = path.join(HERE, "fixtures/privacy-filter-vectors.json");
 // iOS main's files at the time of the copy. A changed copy fails here first: update both files from iOS together.
 const CONFIG_SHA256 = "3761e782c9494f8a09fb3d7d0e23fd0f92b5210cac28dd57266564f91707fd4d";
-const VECTORS_SHA256 = "f948d2693e301b5f9917679857ca12b09fa7f9352a2dd89042b3c2a03c4a858d";
+const VECTORS_SHA256 = "2f663a5780ea25fca84365a0c4da833d321cbcf86c14c3c9f136efb6eb967db0";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
@@ -118,6 +118,26 @@ describe("shared privacy filter vectors", () => {
         const found = detector.detectInSentText(sent).map((d) => ({ kind: d.kind, original: d.original }));
         expect(found, vector.name).toEqual(vector.detections.map((d) => ({ kind: d.kind, original: d.original })));
       }
+    });
+
+    // A link label the real HTML writer converted, holding a token-shaped literal: the writer escapes its brackets, the
+    // literal is a TEXT placeholder in that written spelling, and an answer quoting the label without the escapes shows
+    // the literal as written there, never the code the same request carries (iOS aLinkLabelLiteralIsRestoredInTheWritersSpelling).
+    it("restores a link label literal in the writer's spelling", () => {
+      const html = '<p><a href="https://example.com/help">[CODE_a1b2c]</a></p><p>Your verification code is 482193.</p>';
+      const sent = stripHtml(html);
+      const written = "\\[CODE\\_a1b2c\\]";
+      expect(sent).toContain(written);
+      const context = new PrivacyFilterContext(config);
+      const result = new PrivacyRequestFilter(config).filterTexts([sent], context);
+      const literal = result.written.find((placeholder) => placeholder.kind === config.literalKind);
+      const code = result.written.find((placeholder) => placeholder.kind === config.detection.code.kind);
+      expect(literal).toBeDefined();
+      expect(code).toBeDefined();
+      expect(context.snapshot.byOriginal.get(written)).toEqual(literal);
+      const carried = new PrivacyCarried(result.written, context);
+      const answer = `The label reads ${placeholderText(literal)}; the code is ${placeholderText(code)}.`;
+      expect(new PrivacyRestore(config).restoreText(answer, carried)).toBe(`The label reads ${written}; the code is 482193.`);
     });
   });
 

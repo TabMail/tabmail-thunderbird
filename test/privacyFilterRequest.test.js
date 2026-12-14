@@ -20,6 +20,7 @@ import { filterParts, filterToolOutputs, partForToolOutput } from "../agent/modu
 import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
+import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
 import {
   boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, pad6, sameMap, seeded, timed,
@@ -365,6 +366,22 @@ describe("the context", () => {
     expect(literal).toBeDefined();
     expect(result.texts[0]).toBe(`See ${placeholderText(literal)} and ${placeholderText(held)}`);
     expect(context.snapshot.byOriginal.get("[CODE_a1b2c]")).toEqual(literal);
+  });
+
+  // A token-shaped literal inside a personalized link stays inside the link's original: one link placeholder, no literal
+  // entry of its own, and restore writes the link back exactly (iOS aLiteralInsideAPersonalizedLinkStaysInTheLink).
+  it("keeps a literal inside a personalized link in the link's original", () => {
+    const context = new PrivacyFilterContext(config);
+    const link = "https://example.com/reset?token=8f3k2j9dq7&next=[CODE_a1b2c]";
+    const text = `Reset your password: ${link}`;
+    const result = filter.filterTexts([text], context);
+    expect(result.written.map((placeholder) => placeholder.kind)).toEqual([config.siteKind]);
+    const map = context.snapshot.byOriginal;
+    expect(map.size).toBe(1);
+    expect([...map.values()].some((placeholder) => placeholder.kind === config.literalKind)).toBe(false);
+    expect(map.get(link)).toEqual(result.written[0]);
+    const carried = new PrivacyCarried(result.written, context);
+    expect(new PrivacyRestore(config).restoreText(result.texts[0], carried)).toBe(text);
   });
 
   it("leaves the context unchanged when a call fails", () => {
