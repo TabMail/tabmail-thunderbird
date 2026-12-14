@@ -54,7 +54,7 @@ var tmDeviceSync = class extends DeviceSyncExtensionCommon.ExtensionAPIPersisten
   connect(url) {
     const uri = Services.io.newURI(url);
     // The socket opens with a one-time connect pass and nothing else in its address.
-    if (uri.scheme !== "wss" || !["sync.tabmail.ai", "sync-dev.tabmail.ai"].includes(uri.host) || uri.filePath !== "/ws" || uri.userPass || !/^pass=[^&]+$/.test(uri.query)) {
+    if (uri.scheme !== "wss" || !["sync.tabmail.ai", "sync.tabmail.dev"].includes(uri.host) || uri.filePath !== "/ws" || uri.userPass || !/^pass=[^&]+$/.test(uri.query)) {
       throw new DeviceSyncExtensionCommon.ExtensionError("Invalid Device Sync endpoint");
     }
     if (this.state() !== "closed") return this.state();

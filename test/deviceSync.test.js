@@ -1818,7 +1818,7 @@ describe('Device Sync', () => {
     describe('one-time connect pass', () => {
       afterEach(() => { passAnswer = issuePass; });
 
-      it.each(['https://sync.tabmail.ai', 'https://sync-dev.tabmail.ai'])("asks %s for a fresh pass and opens the socket there with only that pass; the token goes only in the pass request's Authorization header", async (workerUrl) => {
+      it.each(['https://sync.tabmail.ai', 'https://sync.tabmail.dev'])("asks %s for a fresh pass and opens the socket there with only that pass; the token goes only in the pass request's Authorization header", async (workerUrl) => {
         const { getDeviceSyncUrl } = await import('../agent/modules/config.js');
         getDeviceSyncUrl.mockImplementation(async () => workerUrl);
         try {
@@ -2380,7 +2380,7 @@ describe('Device Sync', () => {
       deviceSync.disconnect();
       const fresh = deviceSync.connect();
       await vi.waitFor(() => expect(releaseFresh).toBeTypeOf('function'));
-      releaseStale('https://sync-dev.tabmail.ai');
+      releaseStale('https://sync.tabmail.dev');
       await stale;
       const third = deviceSync.connect();
       releaseFresh('https://sync.tabmail.ai');

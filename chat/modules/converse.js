@@ -1108,9 +1108,11 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
           consentBtn.addEventListener("click", async (e) => {
             e.preventDefault();
             e.stopPropagation();
-            const consentUrl = "https://tabmail.ai/consent.html?client=thunderbird";
-            log(`[CONVERSE] Consent required; opening consent in default browser: ${consentUrl}`);
             try {
+              // The sign-in project's consent page (the dev site's in debug mode).
+              const { consentPageUrl } = await import("../../agent/modules/supabaseAuth.js");
+              const consentUrl = await consentPageUrl();
+              log(`[CONVERSE] Consent required; opening consent in default browser: ${consentUrl}`);
               // TB 145: open in the user's default system browser
               await browser.windows.openDefaultBrowser(consentUrl);
             } catch (err) {

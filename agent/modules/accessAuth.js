@@ -142,7 +142,7 @@ export async function ensureSignedIn() {
     }
 
     // Use whoami endpoint for authentication
-    const whoamiBase = await getBackendUrl("whoami"); // https://whoami.dev.tabmail.ai or https://whoami.api.tabmail.ai
+    const whoamiBase = await getBackendUrl("whoami"); // https://api.tabmail.ai, or https://api.tabmail.dev in debug mode
     const signinUrl = `${whoamiBase}/whoami`;   // use /whoami to trigger Cloudflare Access
 
     log("[Auth] Opening popup window for sign-in (content script will prevent external browser)");

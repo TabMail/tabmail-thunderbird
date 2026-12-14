@@ -208,9 +208,19 @@ async function performTokenRefreshWithRetry(refreshToken) {
   const maxRetries = SETTINGS.authTokenRefreshRetries;
   let allTransient = true; // track whether every failure was transient (network/5xx)
 
+  // The sign-in project, read once for every attempt: a debug mode switch during the retries never sends this
+  // refresh token to the other project. A failed read sends nothing and keeps the session, like a network failure.
+  let project;
+  try {
+    project = await authProject();
+  } catch (e) {
+    log(`[SupabaseAuth] Could not read the sign-in project, keeping session for later retry: ${e}`, "warn");
+    return;
+  }
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     log(`[SupabaseAuth] Refresh attempt ${attempt}/${maxRetries}`);
-    const refreshed = await refreshAccessToken(refreshToken);
+    const refreshed = await refreshAccessToken(refreshToken, project);
 
     if (refreshed === REFRESH_ANSWERED) return;
 
@@ -242,6 +252,29 @@ async function performTokenRefreshWithRetry(refreshToken) {
   }
 }
 
+/**
+ * The sign-in project and site debug mode names, read once at the start of an operation: production, or in
+ * debug mode the dev project and the dev site serving the same sign-in pages against it. Switching debug mode
+ * signs the account out first (the options page), so a session always refreshes at the project that issued it.
+ * A failed storage read fails the operation; it never picks an environment.
+ * @returns {Promise<{supabaseUrl: string, supabaseAnonKey: string, siteUrl: string}>}
+ */
+export async function authProject() {
+  const debugMode = (await browser.storage.local.get({ debugModeDevProject: false })).debugModeDevProject === true;
+  return debugMode
+    ? { supabaseUrl: SETTINGS.devSupabaseUrl, supabaseAnonKey: SETTINGS.devSupabaseAnonKey, siteUrl: SETTINGS.devSiteUrl }
+    : { supabaseUrl: SETTINGS.supabaseUrl, supabaseAnonKey: SETTINGS.supabaseAnonKey, siteUrl: SETTINGS.siteUrl };
+}
+
+/**
+ * The consent page (age and Terms) on the sign-in project's site: it writes to that project, so in debug mode
+ * it is the dev site's.
+ * @returns {Promise<string>}
+ */
+export async function consentPageUrl() {
+  return `${(await authProject()).siteUrl}${SETTINGS.consentPath}?client=thunderbird`;
+}
+
 // Sentinel returned by refreshAccessToken when the failure is a network/transient
 // error (as opposed to a definitive auth rejection like 400/401/403).
 const REFRESH_NETWORK_ERROR = Symbol("REFRESH_NETWORK_ERROR");
@@ -254,12 +287,13 @@ const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
  * against the one it started from.
  *
  * @param {string} refreshToken
+ * @param {{supabaseUrl: string, supabaseAnonKey: string}} project - the sign-in project the refresh started at
  * @returns {Promise<null|Symbol>}
  *   - REFRESH_ANSWERED when the server answered with a new session (stored, or not: the stored session says)
  *   - null on definitive auth failure (4xx — token revoked/invalid)
  *   - REFRESH_NETWORK_ERROR on transient failure (network error, 5xx)
  */
-async function refreshAccessToken(refreshToken) {
+async function refreshAccessToken(refreshToken, project) {
   // Deadline for the whole HTTP attempt — connect, headers AND body read. It is
   // deliberately NOT cleared at response headers: a body that never arrives is
   // the same wedge as a connection that never opens (issue #55). Expiry aborts
@@ -271,11 +305,11 @@ async function refreshAccessToken(refreshToken) {
   }, SETTINGS.authTokenRefreshTimeoutMs);
   try {
     log("[SupabaseAuth] Refreshing access token...");
-    const response = await ownServerFetch(`${SETTINGS.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+    const response = await ownServerFetch(`${project.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "apikey": SETTINGS.supabaseAnonKey,
+        "apikey": project.supabaseAnonKey,
       },
       body: JSON.stringify({
         refresh_token: refreshToken,
@@ -433,7 +467,7 @@ export async function ensureConsentSatisfied() {
     if (consentPath !== "/consent.html") {
       log(`[SupabaseAuth] Consent path differs from expected (/consent.html): ${consentPath}`, "warn");
     }
-    const consentUrl = `${SETTINGS.consentPageUrl}?client=thunderbird`;
+    const consentUrl = await consentPageUrl();
     log(`[SupabaseAuth] Opening consent popup: ${consentUrl}`);
 
     const consentWin = await browser.windows.create({
@@ -550,7 +584,10 @@ export async function ensureSignedIn() {
 
     // Open the signin page which shows all available providers
     // The signin page will handle provider selection and redirect to OAuth
-    const signinUrl = "https://tabmail.ai/signin.html?client=thunderbird";
+    const project = await authProject();
+    const signinUrl = `${project.siteUrl}/signin.html?client=thunderbird`;
+    // The session arrives only on this site's own done page, compared by exact origin and path.
+    const donePrefix = `${project.siteUrl}/auth/tb-done#s=`;
     log(`[SupabaseAuth] Opening signin page: ${signinUrl}`);
 
     // 1) Open a popup window for the signin page with initial dimensions from config
@@ -635,7 +672,7 @@ export async function ensureSignedIn() {
           // Check if we've reached the TB done page (session in URL hash)
           // URL format: /auth/tb-done#s=<base64-encoded-session>
           // This approach requires NO host permissions or script injection!
-          if (tab.url && tab.url.includes('tabmail.ai/auth/tb-done#s=')) {
+          if (tab.url && tab.url.startsWith(donePrefix)) {
             log(`[SupabaseAuth] Detected TB done page with session in URL`);
             
             try {

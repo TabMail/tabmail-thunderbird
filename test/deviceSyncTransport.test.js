@@ -58,6 +58,8 @@ describe('parent Device Sync transport', () => {
     'wss://sync.tabmail.ai/other?pass=synthetic',
     'wss://user@sync.tabmail.ai/ws?pass=synthetic',
     'wss://example.invalid/ws?pass=synthetic',
+    // The old dev host: debug mode's relay is on the dev domain now.
+    'wss://sync-dev.tabmail.ai/ws?pass=synthetic',
     // The address carries a one-time pass and nothing else: never a sign-in token.
     'wss://sync.tabmail.ai/ws',
     'wss://sync.tabmail.ai/ws?pass=',
@@ -70,6 +72,12 @@ describe('parent Device Sync transport', () => {
     expect(() => api.connect(url)).toThrow('Invalid Device Sync endpoint');
     expect(createHost).not.toHaveBeenCalled();
     expect(sockets).toEqual([]);
+  });
+
+  it.each(['wss://sync.tabmail.ai/ws?pass=synthetic', 'wss://sync.tabmail.dev/ws?pass=synthetic'])('opens the production and the dev relay: %s', url => {
+    api.connect(url);
+    expect(createHost).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(1);
   });
 
   it('keeps one socket and handles heartbeat without waking the consumer', () => {

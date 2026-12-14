@@ -76,7 +76,6 @@ updateChatHotkeyDisplay();
 // Server health check state
 let serverHealthy = true;
 
-const CONSENT_URL = `${SETTINGS.consentPageUrl}?client=thunderbird`;
 
 // Mirror popup warning conditions onto the toolbar action icon so the toolbar
 // shows a red dot whenever the popup would show an issue (even after it closes).
@@ -98,8 +97,10 @@ function showConsentWarning(show) {
       btn.onclick = async (e) => {
         e.preventDefault();
         try {
-          console.log(`[Popup] Opening consent page in default browser: ${CONSENT_URL}`);
-          await browser.windows.openDefaultBrowser(CONSENT_URL);
+          const { consentPageUrl } = await import("../agent/modules/supabaseAuth.js");
+          const url = await consentPageUrl();
+          console.log(`[Popup] Opening consent page in default browser: ${url}`);
+          await browser.windows.openDefaultBrowser(url);
         } catch (err) {
           console.warn(`[Popup] Failed to open consent page in default browser: ${err}`);
         }
@@ -218,12 +219,11 @@ async function updateDebugModeIndicator() {
     // Get base domain for display (no endpoint type)
     const currentBackendUrl = await getBackendUrl();
     
-    console.log(`[Popup] Checking debug mode - currentBackendUrl: ${currentBackendUrl}, devBase: ${SETTINGS.backendBaseDev}, prodBase: ${SETTINGS.backendBaseProd}`);
+    console.log(`[Popup] Checking debug mode - currentBackendUrl: ${currentBackendUrl}, devDomain: ${SETTINGS.devBackendDomain}`);
     
     if (debugIndicator) {
-      // Show indicator if we're using the dev backend
-      // Path-based routing: dev.tabmail.ai instead of -dev subdomain
-      const isDebugMode = currentBackendUrl.includes(`${SETTINGS.backendBaseDev}.${SETTINGS.backendDomain}`);
+      // Show indicator if we're using the dev backend (api on the dev domain)
+      const isDebugMode = currentBackendUrl === `https://${SETTINGS.backendBase}.${SETTINGS.devBackendDomain}`;
       console.log(`[Popup] Debug mode indicator should be: ${isDebugMode ? 'visible' : 'hidden'}`);
       debugIndicator.style.display = isDebugMode ? "block" : "none";
     }

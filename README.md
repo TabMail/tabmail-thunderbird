@@ -42,7 +42,7 @@ Thunderbird (local mail + calendars)
         │
         │ Supabase auth (OAuth popup → `tabmail.ai/auth/tb-callback`)
         ▼
-Cloudflare Worker backend (`api.tabmail.ai` / `dev.tabmail.ai`)
+Cloudflare Worker backend (`api.tabmail.ai` / `api.tabmail.dev` in debug mode)
   ├─ Bearer token auth + consent gate
   ├─ Entitlements from KV + quota/throttle via usage worker
   └─ LLM completions + server tools
@@ -134,7 +134,7 @@ See `fts/README.md` for architecture and operational notes.
 
 The add-on calls the TabMail backend at:
 - Production: `https://api.tabmail.ai`
-- Development: `https://dev.tabmail.ai`
+- Development (debug mode): `https://api.tabmail.dev`, signing in at the dev project
 
 Authentication is via Supabase access tokens; the add-on uses the hosted TB callback page:
 - `https://tabmail.ai/auth/tb-callback`

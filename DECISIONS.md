@@ -187,6 +187,10 @@
 
 ---
 
+## ADR-035: Debug Mode Signs In at the Dev Project
+
+- **[Full ADR](Companion/Decisions/Active/adr-035-debug-mode-signs-in-at-the-dev-project.md)** — 2026-12-14: debug mode = `tabmail.dev` servers + the dev sign-in project (`authProject()`, `consentPageUrl()`); switching signs out first and is refused when the session cannot be cleared; a refresh reads the project once before its retries; stored as `debugModeDevProject` (not `debugMode`), so every install starts with debug mode off once.
+
 ## Template for New Decisions
 
 ```markdown

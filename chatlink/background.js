@@ -11,7 +11,7 @@
  * Background context avoids CSP restrictions that affect extension pages.
  *
  * Flow:
- * 1. Connect to ChatLink worker via WebSocket (dev: wss://chatlink-dev.tabmail.ai/ws, prod: wss://chatlink.tabmail.ai/ws)
+ * 1. Connect to ChatLink worker via WebSocket (wss://chatlink.tabmail.ai/ws; production only, debug mode too)
  * 2. Authenticate with Supabase JWT token
  * 3. Receive broadcast messages from ChatLink worker
  * 4. Forward to chat window (if open) or open chat window

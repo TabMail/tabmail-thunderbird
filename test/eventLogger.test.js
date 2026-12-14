@@ -72,7 +72,7 @@ beforeEach(() => {
 
 describe('initEventLogger', () => {
   it('initializes without error', async () => {
-    storageData.debugMode = true;
+    storageData.debugModeDevProject = true;
     await mod.initEventLogger();
     expect(browser.storage.local.get).toHaveBeenCalled();
     expect(browser.storage.onChanged.addListener).toHaveBeenCalled();
