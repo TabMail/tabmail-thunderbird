@@ -1071,6 +1071,27 @@ describe("a chain's scope", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // A job's chain reads its answer with the caller's reader: a JSON answer is restored after the reader's parse, so a
+  // password holding a quote and a backslash stays valid JSON (the text reader, the control, breaks it).
+  it.each([
+    ["the structured", STRUCTURED_JSON_READER, (tag) => `{"body": "use ${tag}"}`],
+    ["the fenced", FENCED_JSON_READER, (tag) => "```json\n" + `{"action": "reply", "why": "use ${tag}"}` + "\n```"],
+  ])("reads a job's answer through sendChat's scope with %s reader", async (_name, reader, answer) => {
+    const password = 'Qv8"Tn3\\w2';
+    const results = [];
+    for (const privacyReader of [reader, null]) {
+      const fetchMock = stubFetch(async () => json(200, {
+        assistant: answer(JSON.stringify(bodies(fetchMock)[0].messages).match(/\[PASSWORD_[a-z0-9]+\]/)[0]),
+      }));
+      results.push(await sendChat([user(`Password: ${password}`)], { privacyScope: (e) => PrivacyLoopScope.job(e), privacyReader, ignoreSemaphore: true }));
+      expect(JSON.stringify(bodies(fetchMock))).not.toContain("Qv8");
+    }
+    const realValue = answer(JSON.stringify(password).slice(1, -1));
+    expect(reader.read(results[0].assistant)).toEqual(reader.read(realValue));
+    expect(reader.read(realValue)).not.toBeNull();
+    expect(reader.read(results[1].assistant)).toBeNull();
+  });
+
   it("gives a request a tool makes through sendChat the calling round's placeholders", async () => {
     const outer = loopOn(PrivacyLoopScope.job(engine));
     const outerCode = codeOf(outer.prepare({ messages: [user(CODE_TEXT)] }).messages);

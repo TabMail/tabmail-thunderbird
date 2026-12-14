@@ -55,7 +55,7 @@ vi.mock('../chat/modules/persistentChatStore.js', () => ({ loadIdMap: vi.fn(), s
 
 const { SETTINGS } = await import('../agent/modules/config.js');
 const { STRUCTURED_JSON_READER } = await import('../agent/modules/llm.js');
-const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacyToolLoop, _resetPrivacyRefusedJobs } = await import('../agent/modules/privacyLoop.js');
+const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacyToolLoop, _resetPrivacyRefusedJobs, privacyRefusedJobs } = await import('../agent/modules/privacyLoop.js');
 const { TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
 const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { runComposeEdit } = await import('../compose/modules/edit.js');
@@ -101,6 +101,20 @@ describe('a reply precompute', () => {
     await cacheReply('synthetic:failed', header, {});
     expect(h.send).toHaveBeenCalledTimes(4);
     expect(Object.keys(h.store)).toEqual([]);
+  });
+
+  it("is held by its own stop only: a message's stopped summary and action vote do not hold its reply, nor the reply theirs", async () => {
+    privacyRefusedJobs.add('summary', 'synthetic:shared');
+    privacyRefusedJobs.add('action', 'synthetic:shared');
+    h.send.mockResolvedValue({ err: 'The privacy filter stopped this request (frozenPrefix).', [PRIVACY_REFUSED]: true });
+    await cacheReply('synthetic:shared', header, {});
+    await cacheReply('synthetic:shared', header, {});
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(privacyRefusedJobs.has('reply', 'synthetic:shared')).toBe(true);
+    expect(privacyRefusedJobs.has('summary', 'synthetic:other')).toBe(false);
+    await cacheReply('synthetic:other', header, {});
+    expect(privacyRefusedJobs.has('summary', 'synthetic:other')).toBe(false);
+    expect(privacyRefusedJobs.has('action', 'synthetic:other')).toBe(false);
   });
 });
 
