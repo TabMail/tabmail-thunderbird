@@ -1,0 +1,870 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// privacyFilterConfig.test.js - the privacy filter's config keeps the placeholder format's fixed points, and a config
+// that breaks one is refused rather than replaced by built-in values. The edits are iOS PrivacyFilterConfigTests's, one
+// for one, against the same config bytes.
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { decodeConfig, unheldEndLookAhead } from "../agent/modules/privacyFilter/config.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json");
+const configText = () => fs.readFileSync(CONFIG_PATH, "utf8");
+
+// [problem, original text, edited text]: each edit breaks exactly the field its problem names.
+const BROKEN = [
+  [
+    "tag length",
+    "\"length\": 5",
+    "\"length\": 4"
+  ],
+  [
+    "tag alphabet",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyzABC0123456789\""
+  ],
+  [
+    "tag alphabet",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz012345678\""
+  ],
+  [
+    "tag alphabet",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"alphabet\": \"aabcdefghijklmnopqrstuvwxyz0123456789\""
+  ],
+  [
+    "tag first alphabet",
+    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz\"",
+    "\"firstAlphabet\": \"aabcdefghijklmnopqrstuvwxyz\""
+  ],
+  [
+    "tag digits",
+    "\"digits\": \"0123456789\",\n    \"minimumDigits\"",
+    "\"digits\": \"00123456789\",\n    \"minimumDigits\""
+  ],
+  [
+    "tag minimum digits",
+    "\"minimumDigits\": 1",
+    "\"minimumDigits\": 5"
+  ],
+  [
+    "tag first alphabet",
+    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz\"",
+    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz0\""
+  ],
+  [
+    "tag digits",
+    "\"digits\": \"0123456789\",\n    \"minimumDigits\"",
+    "\"digits\": \"012345678\",\n    \"minimumDigits\""
+  ],
+  [
+    "tag minimum digits",
+    "\"minimumDigits\": 1",
+    "\"minimumDigits\": 0"
+  ],
+  [
+    "tag minimum digits",
+    "\"minimumDigits\": 1",
+    "\"minimumDigits\": 2"
+  ],
+  [
+    "tag first alphabet",
+    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz\"",
+    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxy0\""
+  ],
+  [
+    "tag alphabet",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz012345678A\""
+  ],
+  [
+    "tag digits",
+    "\"digits\": \"0123456789\",\n    \"minimumDigits\"",
+    "\"digits\": \"012345678a\",\n    \"minimumDigits\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789_\""
+  ],
+  [
+    "tag maximum draws",
+    "\"maximumDraws\": 64",
+    "\"maximumDraws\": 0"
+  ],
+  [
+    "context bound",
+    "\"maximumEntries\": 4096",
+    "\"maximumEntries\": 0"
+  ],
+  [
+    "context bound",
+    "\"maximumBytes\": 393216",
+    "\"maximumBytes\": 0"
+  ],
+  [
+    "tool source bounds",
+    "\"excerptSourceMaximumUnits\": 30000",
+    "\"excerptSourceMaximumUnits\": 0"
+  ],
+  [
+    "tool source bounds",
+    "\"webReadMaximumBytes\": 400000",
+    "\"webReadMaximumBytes\": 0"
+  ],
+  [
+    "tool source bounds",
+    "\"webReadMaximumUnits\": 100000",
+    "\"webReadMaximumUnits\": 0"
+  ],
+  [
+    "kind spelling",
+    "\"CODE\", \"LINK\"",
+    "\"Code\", \"LINK\""
+  ],
+  [
+    "kind spelling",
+    "\"CODE\", \"LINK\"",
+    "\"CODE\", \"\", \"LINK\""
+  ],
+  [
+    "kind spelling",
+    "\"CODE\", \"LINK\"",
+    "\"COD\\u0301E\", \"LINK\""
+  ],
+  [
+    "kinds",
+    "\"CODE\", \"LINK\"",
+    "\"CODE\", \"CODE\", \"LINK\""
+  ],
+  [
+    "site kind",
+    "\"siteKind\": \"LINK\"",
+    "\"siteKind\": \"URL\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-.\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-]\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-_\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"\""
+  ],
+  [
+    "site characters",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789--\""
+  ],
+  [
+    "site label length",
+    "\"maximumLabelLength\": 63",
+    "\"maximumLabelLength\": 64"
+  ],
+  [
+    "site label length",
+    "\"maximumLabelLength\": 63",
+    "\"maximumLabelLength\": 0"
+  ],
+  [
+    "deletion ranges",
+    "[127, 127]",
+    "[127]"
+  ],
+  [
+    "deletion ranges",
+    "[127, 127]",
+    "[127, 55296]"
+  ],
+  [
+    "deletion ranges",
+    "[127, 127]",
+    "[127, 126]"
+  ],
+  [
+    "detection ranges",
+    "\"candidateEndRanges\": [[0, 31]",
+    "\"candidateEndRanges\": [[31, 0]"
+  ],
+  [
+    "detection ranges",
+    "[917504, 921599]",
+    "[917504, 1114112]"
+  ],
+  [
+    "detection ranges",
+    "[65533, 65533]",
+    "[55296, 55296]"
+  ],
+  [
+    "detection ranges",
+    "[65533, 65533]",
+    "[55295, 57344]"
+  ],
+  [
+    "detection ranges",
+    "\"whitespaceRanges\": [[9, 13]",
+    "\"whitespaceRanges\": [[9]"
+  ],
+  [
+    "link schemes",
+    "\"schemes\": [\"http\", \"https\"]",
+    "\"schemes\": []"
+  ],
+  [
+    "link schemes",
+    "\"mailtoScheme\": \"mailto\"",
+    "\"mailtoScheme\": \"\""
+  ],
+  [
+    "link bracket pairs",
+    "\"bracketPairs\": [\"()\", \"[]\"",
+    "\"bracketPairs\": [\"(\", \"[]\""
+  ],
+  [
+    "link names case",
+    "\"token\", \"code\", \"otp\"",
+    "\"Token\", \"code\", \"otp\""
+  ],
+  [
+    "link names case",
+    "\"login\", \"signin\"",
+    "\"Login\", \"signin\""
+  ],
+  [
+    "link identifier minimum",
+    "\"mixedIdentifierMinimum\": 20",
+    "\"mixedIdentifierMinimum\": 0"
+  ],
+  [
+    "link identifier minimum",
+    "\"hexIdentifierMinimum\": 8",
+    "\"hexIdentifierMinimum\": 0"
+  ],
+  [
+    "undecodable",
+    "\"mailtoScheme\": \"mailto\",",
+    ""
+  ],
+  [
+    "link schemes",
+    "\"schemes\": [\"http\", \"https\"]",
+    "\"schemes\": [\"http\", \"HTTPS\"]"
+  ],
+  [
+    "link schemes",
+    "\"mailtoScheme\": \"mailto\"",
+    "\"mailtoScheme\": \"Mailto\""
+  ],
+  [
+    "link bracket pairs",
+    "\"bracketPairs\": [\"()\", \"[]\"",
+    "\"bracketPairs\": [\"()\", \"[\\uD83D\\uDE00\""
+  ],
+  [
+    "link identifier characters",
+    "\"hexCharacters\": \"0123456789abcdefABCDEF\"",
+    "\"hexCharacters\": \"\""
+  ],
+  [
+    "link identifier characters",
+    "\"identifierPieceSeparators\": \"-_\"",
+    "\"identifierPieceSeparators\": \"-_.\""
+  ],
+  [
+    "detection ranges",
+    "\"readThroughRanges\": [[173, 173]",
+    "\"readThroughRanges\": [[10, 10], [173, 173]"
+  ],
+  [
+    "link characters",
+    "\"trailingPunctuation\": \".,;:!?'",
+    "\"trailingPunctuation\": \".,;:!?'\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"mailtoAddressSeparator\": \",\"",
+    "\"mailtoAddressSeparator\": \",;\""
+  ],
+  [
+    "link characters",
+    "\"emailDomainCharacters\": ",
+    "\"emailDomainCharacters\": \"\", \"unused\": "
+  ],
+  [
+    "link identifier characters",
+    "\"identifierCharacters\": ",
+    "\"identifierCharacters\": \"\", \"unused\": "
+  ],
+  [
+    "link names",
+    "\"parameterNames\": [",
+    "\"parameterNames\": [\"\","
+  ],
+  [
+    "link names",
+    "\"authWords\": [",
+    "\"authWords\": [\"sign-\","
+  ],
+  [
+    "link entities",
+    "\"ampersandEntities\": [\"&amp;\"",
+    "\"ampersandEntities\": [\"amp;\""
+  ],
+  [
+    "detection ranges",
+    "\"whitespaceRanges\": [[9, 13]",
+    "\"whitespaceRanges\": [[9, 13], [917504, 917504]"
+  ],
+  [
+    "link schemes",
+    "\"schemes\": [\"http\", \"https\"]",
+    "\"schemes\": [\"http\", \"\"]"
+  ],
+  [
+    "link schemes",
+    "\"schemes\": [\"http\", \"https\"]",
+    "\"schemes\": [\"http\", \"https:\"]"
+  ],
+  [
+    "link bracket pairs",
+    "\"bracketPairs\": [\"()\", \"[]\"",
+    "\"bracketPairs\": [], \"unused\": [\"()\", \"[]\""
+  ],
+  [
+    "link characters",
+    "\"trailingPunctuation\": \".,;:",
+    "\"trailingPunctuation\": \"\", \"unused\": \".,;:"
+  ],
+  [
+    "link characters",
+    "\"endCharacters\": ",
+    "\"endCharacters\": \"\", \"unused\": "
+  ],
+  [
+    "link characters",
+    "\"wordSeparators\": \"-_.[]\"",
+    "\"wordSeparators\": \"\""
+  ],
+  [
+    "link characters",
+    "\"identifierPieceSeparators\": \"-_\"",
+    "\"identifierPieceSeparators\": \"\""
+  ],
+  [
+    "link characters",
+    "\"labelWordJoiners\": \"'’-\"",
+    "\"labelWordJoiners\": \"'\\uD83D\\uDE00\""
+  ],
+  [
+    "link names",
+    "\"parameterNames\": [",
+    "\"parameterNames\": [], \"unused\": ["
+  ],
+  [
+    "link names",
+    "\"authWords\": [",
+    "\"authWords\": [], \"unused\": ["
+  ],
+  [
+    "link entities",
+    "\"ampersandEntities\": [\"&amp;\"",
+    "\"ampersandEntities\": [], \"unused\": [\"&amp;\""
+  ],
+  [
+    "link entities",
+    "\"ampersandEntities\": [\"&amp;\"",
+    "\"ampersandEntities\": [\"&\", \"&amp;\""
+  ],
+  [
+    "link characters",
+    "\"emailLocalCharacters\": ",
+    "\"emailLocalCharacters\": \"\", \"unused\": "
+  ],
+  [
+    "link schemes",
+    "\"schemes\": [\"http\", \"https\"]",
+    "\"schemes\": [\"http\", \"ht/tps\"]"
+  ],
+  [
+    "detection ranges",
+    "\"readThroughRanges\": [[173, 173]",
+    "\"readThroughRanges\": [[32, 32], [173, 173]"
+  ],
+  [
+    "detection ranges",
+    "\"readThroughRanges\": [",
+    "\"readThroughRanges\": [], \"unused\": ["
+  ],
+  [
+    "detection ranges",
+    "\"candidateEndRanges\": [",
+    "\"candidateEndRanges\": [], \"unused\": ["
+  ],
+  [
+    "detection ranges",
+    "\"whitespaceRanges\": [",
+    "\"whitespaceRanges\": [], \"unused\": ["
+  ],
+  [
+    "detection ranges",
+    "\"whitespaceRanges\": [[9, 13]",
+    "\"whitespaceRanges\": [[9, 13], [65536, 65536]"
+  ],
+  [
+    "link characters",
+    "\"emailDomainCharacters\": \"",
+    "\"emailDomainCharacters\": \"@"
+  ],
+  [
+    "link characters",
+    "\"emailLocalCharacters\": \"",
+    "\"emailLocalCharacters\": \"@"
+  ],
+  [
+    "link bracket pairs",
+    "\"bracketPairs\": [\"()\", \"[]\"",
+    "\"bracketPairs\": [\"\\uD83D\\uDE00\", \"[]\""
+  ],
+  [
+    "link characters",
+    "\"endCharacters\": \"",
+    "\"endCharacters\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"wordSeparators\": \"",
+    "\"wordSeparators\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"identifierCharacters\": \"",
+    "\"identifierCharacters\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"identifierPieceSeparators\": \"",
+    "\"identifierPieceSeparators\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"hexCharacters\": \"",
+    "\"hexCharacters\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"emailLocalCharacters\": \"",
+    "\"emailLocalCharacters\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "link characters",
+    "\"emailDomainCharacters\": \"",
+    "\"emailDomainCharacters\": \"\\uD83D\\uDE00"
+  ],
+  [
+    "detection ranges",
+    "\"candidateEndRanges\": [[0, 31], [127, 159]]",
+    "\"candidateEndRanges\": [[0, 31], [127, 159], [65536, 65536]]"
+  ],
+  [
+    "detection ranges",
+    "\"readThroughRanges\": [[173, 173]",
+    "\"readThroughRanges\": [[1, 1], [173, 173]"
+  ],
+  [
+    "overlap order",
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\", \"ADDRESS\"]",
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\"]"
+  ],
+  [
+    "overlap order",
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\", \"ADDRESS\"]",
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\", \"LINK\"]"
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CODE\"",
+    "\"kind\": \"OTP\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"PASSWORD\"",
+    "\"kind\": \"LINK\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"PASSWORD\"",
+    "\"kind\": \"CODE\""
+  ],
+  [
+    "code and password characters",
+    "\"lineBreaks\": \"\\n\\u000b\\u000c\\r\\u0085\\u2028\\u2029\"",
+    "\"lineBreaks\": \"\""
+  ],
+  [
+    "code and password characters",
+    "\"splitCharacters\": \" -\\u00a0\\u202f\\u2009\"",
+    "\"splitCharacters\": \" -\\u00a0\\u202f\\u2009\\uD83D\\uDE00\""
+  ],
+  [
+    "code and password characters",
+    "\"splitCharacters\": \" -\\u00a0\\u202f\\u2009\"",
+    "\"splitCharacters\": \" -\\u00a0\\u202f\\u2009_\""
+  ],
+  [
+    "code and password characters",
+    "\"upperCaseLetters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"",
+    "\"upperCaseLetters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\\u00C4\""
+  ],
+  [
+    "code and password characters",
+    "\"currencySymbols\": \"$",
+    "\"currencySymbols\": \"\", \"x\": \"$"
+  ],
+  [
+    "code cues",
+    "\"cues\": [\"code\", ",
+    "\"cues\": [\"\", \"code\", "
+  ],
+  [
+    "password labels",
+    "\"labels\": [\"password\", ",
+    "\"labels\": [\"\", \"password\", "
+  ],
+  [
+    "password labels",
+    "\"separatorOnlyLabels\": [\"pass\", \"PW\"]",
+    "\"separatorOnlyLabels\": [\"passe\", \"PW\"]"
+  ],
+  [
+    "password labels",
+    "\"separatorWords\": [\"is\", \"was\",",
+    "\"separatorWords\": [\"is\", \"\","
+  ],
+  [
+    "code structures",
+    "\"structurePrefixes\": [\"unique_id\", \"contact_id\", \"event_id\", \"calendar_id\", \"addressbook_id\", \"tabmail://\"]",
+    "\"structurePrefixes\": []"
+  ],
+  [
+    "password pairs",
+    "\"quotePairs\": [\"\\\"\\\"\", ",
+    "\"quotePairs\": [\"\\\"\\\"\\\"\", "
+  ],
+  [
+    "password pairs",
+    "\"bracketPairs\": [\"()\", \"（）\", \"【】\", \"[]\"]",
+    "\"bracketPairs\": [\"()\", \"\\uD83D\\uDE00\", \"【】\", \"[]\"]"
+  ],
+  [
+    "code lengths",
+    "\"cueWindow\": 100",
+    "\"cueWindow\": 0"
+  ],
+  [
+    "code lengths",
+    "\"digitsMinimum\": 4",
+    "\"digitsMinimum\": 0"
+  ],
+  [
+    "code lengths",
+    "\"digitsMaximum\": 8",
+    "\"digitsMaximum\": 3"
+  ],
+  [
+    "code lengths",
+    "\"mixedMaximum\": 8",
+    "\"mixedMaximum\": 5"
+  ],
+  [
+    "code years",
+    "\"years\": [1900, 2099]",
+    "\"years\": [2099, 1900]"
+  ],
+  [
+    "password lengths",
+    "\"minimumLength\": 6",
+    "\"minimumLength\": 1"
+  ],
+  [
+    "password lengths",
+    "\"digitWithin\": 201",
+    "\"digitWithin\": 0"
+  ],
+  [
+    "password lengths",
+    "\"lettersOnlyMinimum\": 12",
+    "\"lettersOnlyMinimum\": 5"
+  ],
+  [
+    "password lengths",
+    "\"maximumLength\": 512",
+    "\"maximumLength\": 11"
+  ],
+  [
+    "code cues",
+    "\"nonCues\": [\"postal code\", ",
+    "\"nonCues\": [\"\", \"postal code\", "
+  ],
+  [
+    "code lengths",
+    "\"hyphenDigitsMinimum\": 3",
+    "\"hyphenDigitsMinimum\": 0"
+  ],
+  [
+    "code lengths",
+    "\"hyphenDigitsMinimum\": 3",
+    "\"hyphenDigitsMinimum\": 9"
+  ],
+  [
+    "password lengths",
+    "\"blankLinesBeforeValue\": 1",
+    "\"blankLinesBeforeValue\": -1"
+  ],
+  [
+    "password lengths",
+    "\"blankLinesBeforeValue\": 1",
+    "\"blankLinesBeforeValue\": 513"
+  ],
+  [
+    "password labels",
+    "\"separatorWords\": [\"is\", \"was\", ",
+    "\"separatorWords\": [], \"unused\": [\"is\", \"was\", "
+  ],
+  [
+    "password lengths",
+    "\"digitWithin\": 201,\n      \"lettersOnlyMinimum\": 12,\n      \"maximumLength\": 512",
+    "\"digitWithin\": 10,\n      \"lettersOnlyMinimum\": 12,\n      \"maximumLength\": 11"
+  ],
+  [
+    "code and password characters",
+    "\"lowerCaseLetters\": \"abcdefghijklmnopqrstuvwxyz\"",
+    "\"lowerCaseLetters\": \"\""
+  ],
+  [
+    "password value characters",
+    "\"valueRanges\": [[33, 126]]",
+    "\"valueRanges\": []"
+  ],
+  [
+    "password value characters",
+    "\"valueRanges\": [[33, 126]]",
+    "\"valueRanges\": [[33, 65536]]"
+  ],
+  [
+    "password value characters",
+    "\"valueRanges\": [[33, 126]]",
+    "\"valueRanges\": [[126, 33]]"
+  ],
+  [
+    "code lengths",
+    "\"cueWindow\": 100",
+    "\"cueWindow\": 4294967296"
+  ],
+  [
+    "password lengths",
+    "\"maximumLength\": 512",
+    "\"maximumLength\": 4294967296"
+  ],
+  [
+    "password lengths",
+    "\"digitWithin\": 201",
+    "\"digitWithin\": 513"
+  ],
+  [
+    "code and password characters",
+    "\"upperCaseLetters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"",
+    "\"upperCaseLetters\": \"\""
+  ],
+  [
+    "code cues",
+    "\"cues\": [\"code\", ",
+    "\"cues\": [], \"unused\": [\"code\", "
+  ],
+  [
+    "password labels",
+    "\"labels\": [\"password\", ",
+    "\"labels\": [], \"unused\": [\"password\", "
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"PASSWORD\"",
+    "\"kind\": \"SECRET\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CODE\"",
+    "\"kind\": \"LINK\""
+  ],
+  [
+    "password pairs",
+    "\"bracketPairs\": [\"()\", \"（）\", \"【】\", \"[]\"]",
+    "\"bracketPairs\": [\"()\", \"(\\uD83D\\uDE00\", \"【】\", \"[]\"]"
+  ],
+  [
+    "code and password characters",
+    "\"pieceCharacters\": \"ABC",
+    "\"pieceCharacters\": \"\\uD83D\\uDE00ABC"
+  ],
+  [
+    "code and password characters",
+    "_\",\n      \"digits\": \"0123456789\"",
+    "_\",\n      \"digits\": \"\""
+  ],
+  [
+    "code and password characters",
+    "\"numberSeparators\": \".,:/\"",
+    "\"numberSeparators\": \"\""
+  ],
+  [
+    "code and password characters",
+    "\"separators\": \":：=—–\"",
+    "\"separators\": \"\""
+  ],
+  [
+    "code and password characters",
+    "\"cellBorders\": \"|\"",
+    "\"cellBorders\": \"\""
+  ],
+  [
+    "code and password characters",
+    "\"trailingPunctuation\": \".,;\"",
+    "\"trailingPunctuation\": \"\""
+  ],
+  [
+    "code lengths",
+    "\"mixedMinimum\": 6",
+    "\"mixedMinimum\": 0"
+  ],
+  [
+    "code years",
+    "\"years\": [1900, 2099]",
+    "\"years\": [1900]"
+  ],
+  [
+    "password pairs",
+    "\"quotePairs\": [\"\\\"\\\"\", ",
+    "\"quotePairs\": [], \"x\": ["
+  ],
+  [
+    "password pairs",
+    "\"bracketPairs\": [\"()\", \"（）\", \"【】\", \"[]\"]",
+    "\"bracketPairs\": []"
+  ],
+  [
+    "code structures",
+    "\"structurePrefixes\": [\"unique_id\", \"contact_id\", \"event_id\", \"calendar_id\", \"addressbook_id\", \"tabmail://\"]",
+    "\"structurePrefixes\": [\"unique_id\", \"\"]"
+  ],
+  [
+    "tool call arguments",
+    "\"deviceURLArguments\": {\"web_read\": [\"url\"], \"web_open\": [\"url\"]}",
+    "\"deviceURLArguments\": {}"
+  ],
+  [
+    "tool call arguments",
+    "\"deviceURLArguments\": {\"web_read\": [\"url\"], \"web_open\": [\"url\"]}",
+    "\"deviceURLArguments\": {\"web_read\": [], \"web_open\": [\"url\"]}"
+  ],
+  [
+    "tool call arguments",
+    "\"deviceURLArguments\": {\"web_read\": [\"url\"], \"web_open\": [\"url\"]}",
+    "\"deviceURLArguments\": {\"web_read\": [\"\"], \"web_open\": [\"url\"]}"
+  ],
+  [
+    "tool call arguments",
+    "\"nameArguments\": {\"template_read\"",
+    "\"nameArguments\": {\"\": [\"x\"], \"template_read\""
+  ],
+  [
+    "tool call arguments",
+    "\"modelFormArguments\": {\"template_search\": [\"query\", \"category\", \"sort\"]}",
+    "\"modelFormArguments\": {\"template_search\": []}"
+  ],
+  [
+    "tool call results",
+    "\"privateLink\": \"This link is private to the user and cannot be opened.\"",
+    "\"privateLink\": \" \""
+  ],
+  [
+    "tool call results",
+    "\"unavailable\": \"A value this call needs was not available, so it was not run.\"",
+    "\"unavailable\": \"\""
+  ],
+  [
+    "tool call results",
+    "\"undecodable\": \"The arguments of this call could not be read, so it was not run.\"",
+    "\"undecodable\": \"\\n\""
+  ],
+  [
+    "tool call results",
+    "\"privateName\": \"This value is private to the user and cannot be used here.\"",
+    "\"privateName\": \"\""
+  ]
+];
+
+describe("privacy filter config", () => {
+  it("loads the bundled config", () => {
+    const result = decodeConfig(configText());
+    expect(result.ok).toBe(true);
+    expect(result.config.kinds).toEqual(["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD"]);
+    expect(result.config.siteKind).toBe("LINK");
+    expect(Object.isFrozen(result.config.detection.link)).toBe(true);
+    expect(unheldEndLookAhead(result.config)).toBe(Math.max(result.config.detection.code.cueWindow, result.config.detection.password.maximumLength));
+  });
+
+  it("keeps a tag space of at least 26 x (36^4 - 26^4)", () => {
+    const { tag } = decodeConfig(configText()).config;
+    const all = tag.alphabet.length, letters = all - tag.digits.length, rest = tag.length - 1;
+    expect(tag.minimumDigits).toBe(1);
+    expect(tag.firstAlphabet.length * (all ** rest - letters ** rest)).toBeGreaterThanOrEqual(26 * (36 ** 4 - 26 ** 4));
+  });
+
+  it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {
+    const text = configText();
+    // Exactly once, so the edit breaks only the field the row names.
+    expect(text.split(original).length).toBe(2);
+    const result = decodeConfig(text.replace(original, () => broken));
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe("invalidConfig");
+    expect(result.error.detail).toBe(problem);
+  });
+
+  it("loads a longer tag, which only grows the space", () => {
+    const text = configText();
+    expect(text).toContain('"length": 5');
+    const result = decodeConfig(text.replace('"length": 5', '"length": 6'));
+    expect(result.ok).toBe(true);
+    expect(result.config.tag.length).toBe(6);
+  });
+
+  it("refuses text that is not the config's shape", () => {
+    for (const text of ["{}", "not json", "[]", configText().replace('"version": 1', '"version": "1"'), configText().replace('"version": 1', '"version": 1.5')]) {
+      const result = decodeConfig(text);
+      expect(result.ok).toBe(false);
+      expect(result.error.detail).toBe("undecodable");
+    }
+  });
+});
