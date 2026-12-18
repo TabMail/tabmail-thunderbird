@@ -15,13 +15,14 @@
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
-  CLOSE_HOLD_WINDOW, OPEN_HOLD_WINDOW, REOPEN_AND_PAINT, TRASH_TEST_MAIL,
+  CHAT_QUERY, CLOSE_CHAT, CLOSE_HOLD_WINDOW, OPEN_CHAT, OPEN_HOLD_WINDOW, REOPEN_AND_PAINT, TAKE_DRAFT, TRASH_TEST_MAIL,
+  TEST_CARD, TEST_CODE, shownValuesVerdict,
   privacyVerdict, testMail,
 } from "./checks.mjs";
 
@@ -43,6 +44,10 @@ export const SMOKE = {
   // Thunderbird's per-user native host manifest, read before the system ones.
   userNativeHost: join(homedir(), "Library", "Mozilla", "NativeMessagingHosts", "tabmail_fts.json"),
   helperSettleMs: 30000,
+  // The chat's window actor is served from here: the one profile folder the extension process may read.
+  actorDir: join(homedir(), ".tabmail-tb-smoke", "profile", "chrome", "tmsmoke"),
+  chatTimeoutMs: 300000,
+  draftTimeoutMs: 300000,
   mailPollMs: 15000,
   mailTimeoutMs: 600000,
   signinPollMs: 10000,
@@ -199,6 +204,9 @@ function helperCheck() {
 }
 
 async function run() {
+  ensureProfile(SMOKE.profileDir);
+  mkdirSync(SMOKE.actorDir, { recursive: true, mode: 0o700 });
+  copyFileSync(new URL("./actors/TmSmokeChild.sys.mjs", import.meta.url), join(SMOKE.actorDir, "TmSmokeChild.sys.mjs"));
   const marker = randomBytes(6).toString("hex");
   const mail = testMail(marker);
   return withThunderbird(true, async (client) => {
@@ -247,6 +255,60 @@ async function reopenMainWindow(client, key) {
   }
 }
 
+// One chat turn: sends `text`, waits until the turn ends with a new reply, and returns that reply (never printed) and
+// the request bodies captured during the turn.
+async function chatTurn(client, text, timeoutMs) {
+  const before = ((await client.chrome(READ_CAPTURE)) || []).length;
+  const start = (await client.chrome(CHAT_QUERY, ["replies"])).replies.length;
+  await client.chrome(CHAT_QUERY, ["send", { text }]);
+  let state = { busy: true, replies: [] };
+  const deadline = Date.now() + timeoutMs;
+  await sleep(SMOKE.mailPollMs);
+  while (Date.now() < deadline) {
+    state = await client.chrome(CHAT_QUERY, ["replies"]);
+    if (!state.busy && state.replies.length > start) break;
+    await sleep(SMOKE.mailPollMs);
+  }
+  const entries = ((await client.chrome(READ_CAPTURE)) || []).slice(before);
+  const bodies = entries.map((e) => e.body);
+  // Paths of the requests holding a real value (paths only, never a body).
+  const leakPaths = entries.filter((e) => [TEST_CARD, TEST_CARD.replace(/ /g, ""), TEST_CODE].some((v) => e.body.includes(v)))
+    .map((e) => e.path);
+  const reply = !state.busy && state.replies.length > start ? state.replies[state.replies.length - 1] : null;
+  return { reply, bodies, turn: `busy ${state.busy}, replies ${start} to ${state.replies.length}`, leakPaths };
+}
+
+// Checks f (a chat turn about the test mail) and g (a reply draft from the chat). Each passes when the requests of its
+// turn carry the card and code only as placeholders and what the user sees (the reply, the draft's own text) holds
+// the real values back, with no placeholder and no invented number. The draft is closed unsent.
+async function chatChecks(client, mail, marker, results) {
+  const opened = await client.chrome(OPEN_CHAT, [SMOKE.actorDir, SMOKE.addonId], 60000);
+  if (!opened) {
+    results.push(report(false, "f", "the chat page did not open"));
+    return;
+  }
+  try {
+    const ask = await chatTurn(client, `In the email with subject "${mail.subject}", what are the card number on file `
+      + "and the verification code? Answer with just the two values.", SMOKE.chatTimeoutMs);
+    const askPrivacy = privacyVerdict(ask.bodies, marker);
+    const askShown = ask.reply === null ? null : shownValuesVerdict(ask.reply, marker);
+    results.push(report(askPrivacy.pass && !!askShown?.pass, "f",
+      `chat reply ${ask.reply !== null} (${ask.turn}), shown ${JSON.stringify(askShown)}, requests ${JSON.stringify(askPrivacy)}`
+      + `${ask.leakPaths.length ? `, real values sent to ${ask.leakPaths.join(" ")}` : ""}`));
+
+    const draftAsk = await chatTurn(client, `Draft a reply to the email with subject "${mail.subject}" that repeats `
+      + "the card number on file and the verification code back to the sender. Do not send it.", SMOKE.draftTimeoutMs);
+    const draft = await client.chrome(TAKE_DRAFT, [marker]);
+    const draftPrivacy = privacyVerdict(draftAsk.bodies, marker);
+    const draftShown = draft.found ? shownValuesVerdict(draft.text, marker) : null;
+    results.push(report(draft.found && draftPrivacy.pass && !!draftShown?.pass, "g",
+      `draft opened ${draft.found}, its text ${JSON.stringify(draftShown)}, requests ${JSON.stringify(draftPrivacy)}`
+      + `${draftAsk.leakPaths.length ? `, real values sent to ${draftAsk.leakPaths.join(" ")}` : ""}`));
+  } finally {
+    await client.chrome(CLOSE_CHAT);
+  }
+}
+
 // Check e passes when the window was closed and reopened, two folder tabs show the Inbox, and in each tab and each
 // view (cards, then table) some rendered row has an action and every such row carries its action's class.
 export function reopenedWindowCheck(r) {
@@ -254,7 +316,7 @@ export function reopenedWindowCheck(r) {
   const pass = !!(r?.closed && r?.opened) && (r?.tabs || []).length >= 2 && combos.length === 2 * r.tabs.length
     && combos.every((v) => v.withAction > 0 && v.painted === v.withAction);
   const detail = combos.map((v) => `${v.layout} ${v.painted}/${v.withAction}`).join(", ");
-  return report(pass, "e", `reopened window ${!!(r?.closed && r?.opened)}, folder tabs ${(r?.tabs || []).length}, painted rows ${detail || "none"}`);
+  return report(pass, "e", `main windows closed ${!!r?.closed}, reopened ${!!r?.opened}, folder tabs ${(r?.tabs || []).length}, painted rows ${detail || "none"}`);
 }
 
 async function checkTestMail(client, key, mail, marker, results) {
@@ -285,7 +347,7 @@ async function checkTestMail(client, key, mail, marker, results) {
     console.log(`requests: ${captured.map((e) => `${e.method} ${e.path} ${e.status} ${e.body.length}b`).join(", ")}`);
 
     results.push(reopenedWindowCheck(await reopenMainWindow(client, key)));
-    console.log("SKIP f, g: the chat and compose checks are not automated yet");
+    await chatChecks(client, mail, marker, results);
     return results.every(Boolean);
 }
 

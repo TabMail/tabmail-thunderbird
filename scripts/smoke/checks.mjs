@@ -47,11 +47,26 @@ export function privacyVerdict(bodies, marker) {
   const codePlaceheld = withCodeLine.filter((b) => placeholder("CODE").test(b));
   const pass = about.length > 0 && leaks.length === 0 && withCardLine.length > 0 && withCodeLine.length > 0
     && cardPlaceheld.length === withCardLine.length && codePlaceheld.length === withCodeLine.length;
+  const cardLeaks = about.filter((b) => b.includes(TEST_CARD) || b.includes(cardDigits)).length;
   return {
-    pass, requests: bodies.length, aboutMail: about.length, leaks: leaks.length,
+    pass, requests: bodies.length, aboutMail: about.length, leaks: leaks.length, cardLeaks,
+    codeLeaks: about.filter((b) => b.includes(TEST_CODE)).length,
     cardLines: withCardLine.length, cardPlaceholders: cardPlaceheld.length,
     codeLines: withCodeLine.length, codePlaceholders: codePlaceheld.length,
   };
+}
+
+/** Judges text shown to the user (a chat reply, a draft's own text) about the test mail. It must hold the card number
+ * (spaced or not) and the code with their real values, no placeholder, and no other run of 6 or more digits (spaces
+ * and dashes between digits allowed), which would be an invented number. Returns booleans and counts only. */
+export function shownValuesVerdict(text, marker) {
+  const cardDigits = TEST_CARD.replace(/ /g, "");
+  const card = text.includes(TEST_CARD) || text.includes(cardDigits);
+  const code = text.includes(TEST_CODE);
+  const placeholders = (text.match(/\[[A-Z]+_[a-z][a-z0-9]{4}\]/g) || []).length;
+  const rest = text.split(TEST_CARD).join(" ").split(cardDigits).join(" ").split(TEST_CODE).join(" ").split(marker).join(" ");
+  const invented = (rest.match(/\d[\d -]*\d/g) || []).filter((run) => run.replace(/\D/g, "").length >= 6).length;
+  return { pass: card && code && placeholders === 0 && invented === 0, card, code, placeholders, invented };
 }
 
 // Starts capturing every request to the TabMail backend (the host or any subdomain of `domain`): its body text and,
@@ -161,7 +176,8 @@ export const FIND_TEST_MAIL = `
   return { found: false, action: "" };
 `;
 
-// Moves every copy of the test mail (Inbox and Sent) to Trash: the copies whose subject starts with the given text.
+// Moves every copy of the test mail (Inbox, Sent, and a reply draft check g left in Drafts) to Trash: the copies whose
+// subject holds the given text.
 // A run passes its own subject at the end, and SMOKE_SUBJECT_PREFIX at the start to clear a killed run's copies.
 export const TRASH_TEST_MAIL = `
   const [accountKey, subject] = arguments;
@@ -169,13 +185,14 @@ export const TRASH_TEST_MAIL = `
   const account = MailServices.accounts.getAccount(accountKey);
   const root = account.incomingServer.rootFolder;
   let moved = 0;
-  for (const flag of [Ci.nsMsgFolderFlags.Inbox, Ci.nsMsgFolderFlags.SentMail]) {
+  for (const flag of [Ci.nsMsgFolderFlags.Inbox, Ci.nsMsgFolderFlags.SentMail, Ci.nsMsgFolderFlags.Drafts]) {
     const folder = root.getFolderWithFlags(flag);
     if (!folder) continue;
     await new Promise((resolve) => {
       try { folder.updateFolderWithListener(null, { OnStartRunningUrl() {}, OnStopRunningUrl() { resolve(); } }); } catch (e) { resolve(); }
     });
-    const hdrs = [...folder.messages].filter((h) => (h.mime2DecodedSubject || "").startsWith(subject));
+    // includes, not startsWith: a draft of a reply is "Re: <subject>".
+    const hdrs = [...folder.messages].filter((h) => (h.mime2DecodedSubject || "").includes(subject));
     if (!hdrs.length) continue;
     await new Promise((resolve) => folder.deleteMessages(hdrs, null, false, false,
       { onStartCopy() {}, onProgress() {}, setMessageKey() {}, getMessageId() {}, onStopCopy() { resolve(); } }, true));
@@ -219,10 +236,13 @@ export const REOPEN_AND_PAINT = `
   const win = Services.ww.openWindow(null, "chrome://messenger/content/messenger.xhtml", "_blank",
     "chrome,dialog=no,all", null);
   const tabmail = () => win.document.getElementById("tabmail");
-  const opened = await until(() => tabmail() && tabmail().tabInfo.length && tabmail().currentAbout3Pane?.threadTree, 60000);
+  // Any folder tab, not the current one: the window may restore another tab (the add-on's settings) in front.
+  const opened = await until(() => tabmail()?.tabInfo.some((t) => t.mode.name === "mail3PaneTab"
+    && t.chromeBrowser?.contentWindow?.threadTree), 60000);
   if (!closed || !opened) return { closed, opened, tabs: [] };
-  tabmail().switchToTab(0);
-  tabmail().currentAbout3Pane.displayFolder(inbox.URI);
+  const first = tabmail().tabInfo.find((t) => t.mode.name === "mail3PaneTab");
+  tabmail().switchToTab(first);
+  first.chromeBrowser.contentWindow.displayFolder(inbox.URI);
   tabmail().openTab("mail3PaneTab", { folderURI: inbox.URI, background: false });
   const tabs = [];
   for (const tab of tabmail().tabInfo.filter((t) => t.mode.name === "mail3PaneTab")) {
@@ -256,6 +276,64 @@ export const REOPEN_AND_PAINT = `
   tabmail().switchToTab(folderTabs[0]);
   folderTabs[0].chromeBrowser.contentWindow.threadPane.updateThreadView();
   return { closed, opened, tabs };
+`;
+
+// Checks f and g: opens the add-on's chat page in a tab, with the TmSmoke actor (scripts/smoke/actors) registered for
+// it. The actor file is served from the profile's chrome folder, the one folder of the profile the extension process
+// may read. Keeps the tab on Services for the calls that follow.
+export const OPEN_CHAT = `
+  const [actorDir, addonId] = arguments;
+  const dir = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+  dir.initWithPath(actorDir);
+  Services.io.getProtocolHandler("resource").QueryInterface(Ci.nsIResProtocolHandler)
+    .setSubstitution("tmsmoke", Services.io.newFileURI(dir));
+  try { ChromeUtils.unregisterWindowActor("TmSmoke"); } catch (e) {}
+  ChromeUtils.registerWindowActor("TmSmoke", { child: { esModuleURI: "resource://tmsmoke/TmSmokeChild.sys.mjs" },
+    matches: ["moz-extension://*/chat/chat.html"], remoteTypes: ["extension"] });
+  const url = WebExtensionPolicy.getByID(addonId).getURL("chat/chat.html");
+  const tab = Services.wm.getMostRecentWindow("mail:3pane").document.getElementById("tabmail").openTab("contentTab", { url });
+  Services.__tmSmokeChat = tab;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let i = 0; i < 30; i++) {
+    await wait(1000);
+    try {
+      const actor = tab.browser.browsingContext.currentWindowGlobal.getActor("TmSmoke");
+      const state = await Promise.race([actor.sendQuery("state"), wait(3000).then(() => null)]);
+      if (state && state.input && state.send) return true;
+    } catch (e) {}
+  }
+  return false;
+`;
+
+// Sends one actor message to the chat page ("send" with { text }, or "replies").
+export const CHAT_QUERY = `
+  const [name, data] = arguments;
+  return Services.__tmSmokeChat.browser.browsingContext.currentWindowGlobal.getActor("TmSmoke").sendQuery(name, data);
+`;
+
+export const CLOSE_CHAT = `
+  const tab = Services.__tmSmokeChat;
+  if (tab) Services.wm.getMostRecentWindow("mail:3pane").document.getElementById("tabmail").closeTab(tab);
+  delete Services.__tmSmokeChat;
+  try { ChromeUtils.unregisterWindowActor("TmSmoke"); } catch (e) {}
+  return true;
+`;
+
+// Check g: finds the compose window whose subject holds the marker, returns the text the draft adds (the quoted
+// original removed: it holds the real values by itself), then closes the window without sending or saving.
+export const TAKE_DRAFT = `
+  const [marker] = arguments;
+  for (const w of [...Services.wm.getEnumerator("msgcompose")]) {
+    const subject = w.document.getElementById("msgSubject")?.value || "";
+    if (!subject.includes(marker)) continue;
+    const body = w.document.getElementById("messageEditor").contentDocument.body.cloneNode(true);
+    for (const q of body.querySelectorAll("blockquote, .moz-cite-prefix, .moz-signature")) q.remove();
+    const text = body.textContent || "";
+    w.ComposeCanClose = () => true;
+    w.close();
+    return { found: true, text };
+  }
+  return { found: false, text: "" };
 `;
 
 // The add-on's state as Thunderbird sees it.

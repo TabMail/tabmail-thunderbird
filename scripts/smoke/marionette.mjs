@@ -116,6 +116,11 @@ export class Marionette {
 
   /** Runs `script` (a function body; `arguments` holds args, its return value is the result) in chrome context. */
   async chrome(script, args = [], timeoutMs = 60000) {
+    // The script limit is a session timeout (WebDriver:SetTimeouts); ExecuteAsyncScript has no per-call limit.
+    if (this.scriptTimeoutMs !== timeoutMs) {
+      await this.send("WebDriver:SetTimeouts", { script: timeoutMs });
+      this.scriptTimeoutMs = timeoutMs;
+    }
     const result = await this.send("WebDriver:ExecuteAsyncScript", {
       // The arrow function sees the outer `arguments` (args, then Marionette's callback last), so a script reads its
       // args as \`const [x, y] = arguments;\`; it takes no parameters of its own, so no name can collide.
@@ -123,7 +128,6 @@ export class Marionette {
         (async () => { ${script} })()
           .then((v) => done({ ok: true, value: v }), (e) => done({ ok: false, error: String(e && e.stack || e) }));`,
       args,
-      scriptTimeout: timeoutMs,
     });
     const out = result && Object.prototype.hasOwnProperty.call(result, "value") ? result.value : result;
     if (!out || !out.ok) throw new Error(`chrome script failed: ${out ? out.error : "no result"}`);
