@@ -669,6 +669,66 @@ const BROKEN = [
     "\"blankLinesBeforeValue\": -1"
   ],
   [
+    "detection kinds",
+    "\"kind\": \"CARD\"",
+    "\"kind\": \"CODE\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CARD\"",
+    "\"kind\": \"BANK\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CARD\"",
+    "\"kind\": \"LINK\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CARD\"",
+    "\"kind\": \"TEXT\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"CARD\"",
+    "\"kind\": \"PASSWORD\""
+  ],
+  [
+    "card characters",
+    "\"separators\": \" \\t\\u00a0\\u202f\\u2009-\\u2010\\u2011\\u2012\\u2013\\u2014.|\"",
+    "\"separators\": \"\""
+  ],
+  [
+    "card characters",
+    "\"separators\": \" \\t",
+    "\"separators\": \"\ud83d\ude00 \\t"
+  ],
+  [
+    "card characters",
+    "\"digits\": \"0123456789\",\n      \"upperCaseLetters\"",
+    "\"digits\": \"0123456789\u0660\",\n      \"upperCaseLetters\""
+  ],
+  [
+    "card lengths",
+    "\"gapMaximum\": 3",
+    "\"gapMaximum\": 0"
+  ],
+  [
+    "card lengths",
+    "\"groupDigitsMinimum\": 3",
+    "\"groupDigitsMinimum\": 0"
+  ],
+  [
+    "card lengths",
+    "\"groupDigitsMinimum\": 3",
+    "\"groupDigitsMinimum\": 14"
+  ],
+  [
+    "card lengths",
+    "\"digitsMaximum\": 19",
+    "\"digitsMaximum\": 12"
+  ],
+  [
     "password lengths",
     "\"blankLinesBeforeValue\": 1",
     "\"blankLinesBeforeValue\": 513"
@@ -869,7 +929,7 @@ describe("privacy filter config", () => {
   });
 
   it("holds every iOS broken-config row", () => {
-    expect(BROKEN.length).toBe(166);
+    expect(BROKEN.length).toBe(178);
   });
 
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {

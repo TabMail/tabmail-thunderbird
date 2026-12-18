@@ -5,6 +5,7 @@
 // detector.js - every value a sent text carries that is hidden from the AI.
 // Follows iOS Shared/AI/PrivacyFilter/PrivacyDetector.swift.
 
+import { PrivacyCardDetector } from "./cardDetector.js";
 import { PrivacyCodeDetector } from "./codeDetector.js";
 import { PrivacyCues, scalarText } from "./cues.js";
 import { makeDetection } from "./detection.js";
@@ -17,7 +18,7 @@ const SPACE = " ";
 const CLOSE_BRACKET = "]";
 
 /** Finds the values a sent text carries that are hidden from the AI: links that carry personal data (with the label
- * words hidden with them), one-time codes, and passwords and other credentials. Links come first and own their text:
+ * words hidden with them), one-time codes, passwords and other credentials, and full card numbers. Links come first and own their text:
  * nothing inside a link, hidden or kept, is another kind's. Among the other kinds the longest span wins, and on equal
  * spans the config's kind order. No detection starts inside text shaped like a placeholder. */
 export class PrivacyDetector {
@@ -30,6 +31,7 @@ export class PrivacyDetector {
     this.links = new PrivacyLinkDetector(config);
     this.codes = new PrivacyCodeDetector(config);
     this.passwords = new PrivacyPasswordDetector(config);
+    this.cards = new PrivacyCardDetector(config);
     this.codeCues = new PrivacyCues(config.detection.code.cues);
     this.nonCues = new PrivacyCues(config.detection.code.nonCues);
   }
@@ -75,6 +77,9 @@ export class PrivacyDetector {
       })),
       ...this.passwords.find(units, text, cues, blocked).map((password) => ({
         kind: this.config.detection.password.kind, span: password.span, evidence: password.evidence, site: null, spreads: true,
+      })),
+      ...this.cards.find(units, blocked).map((span) => ({
+        kind: this.config.detection.card.kind, span, evidence: span, site: null, spreads: true,
       })),
     ];
 

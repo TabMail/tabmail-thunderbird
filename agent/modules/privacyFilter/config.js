@@ -122,6 +122,14 @@ const SHAPE = {
       lettersOnlyMinimum: INT,
       maximumLength: INT,
     },
+    card: {
+      kind: STRING,
+      separators: STRING,
+      gapMaximum: INT,
+      groupDigitsMinimum: INT,
+      digitsMinimum: INT,
+      digitsMaximum: INT,
+    },
   },
 };
 
@@ -178,7 +186,8 @@ export function inRanges(ranges, value) {
 }
 
 /** How far back from an unheld end a cut keeps its edge: the larger of the code cue window and the longest password,
- * so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. */
+ * so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. A card number (at
+ * most `card.digitsMaximum` digits and its gaps) is far shorter than either. */
 export function unheldEndLookAhead(config) {
   return Math.max(config.detection.code.cueWindow, config.detection.password.maximumLength);
 }
@@ -288,12 +297,17 @@ export function configProblem(config) {
 /** The first problem with the code, password and overlap fields, or null. */
 function codeAndPasswordProblem(config) {
   const { kinds, siteKind, literalKind, detection } = config;
-  const { code, password } = detection;
+  const { code, password, card } = detection;
   // Every detected kind once, so every pair of them has a winner; the literal kind is never detected.
   const others = new Set(kinds.filter((kind) => kind !== siteKind && kind !== literalKind));
   if (detection.overlapOrder.length !== kinds.length - 2 || !sameSet(new Set(detection.overlapOrder), others)) return "overlap order";
   if (!kinds.includes(code.kind) || !kinds.includes(password.kind) || code.kind === siteKind || password.kind === siteKind || code.kind === password.kind
     || code.kind === literalKind || password.kind === literalKind) return "detection kinds";
+  if (!kinds.includes(card.kind) || [siteKind, literalKind, code.kind, password.kind].includes(card.kind)) return "detection kinds";
+  // The Luhn check reads each digit as its distance from `0`, so the digits must be ASCII's.
+  if (card.separators === "" || beyondBMP(card.separators) || !isSubset(setOf(code.digits), setOf("0123456789"))) return "card characters";
+  if (card.gapMaximum < 1 || card.groupDigitsMinimum < 1 || card.digitsMinimum < card.groupDigitsMinimum
+    || card.digitsMaximum < card.digitsMinimum) return "card lengths";
   // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
   const unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
     code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation];
