@@ -21,6 +21,7 @@ const { PrivacyEngine, TEXT_READER } = await import('../agent/modules/privacyFil
 const loopModule = await import('../agent/modules/privacyLoop.js');
 const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop, privacyRefusal } = loopModule;
 const { config } = await import('./helpers/privacyFilter.js');
+const { ROUND_TRIP_KINDS, PLACEHOLDER } = await import('./helpers/privacyRoundTripKinds.js');
 
 const resolve = path => new URL(`../${path}`, import.meta.url);
 const CODE = /\[CODE_[a-z0-9]+\]/;
@@ -35,6 +36,9 @@ let systemBubbles;
 let sessionContexts;
 let configUnreadable;
 let agentBubbles;
+const streamText = vi.fn(async () => {});
+const saveThinking = vi.fn(async () => {});
+const appendTurn = vi.fn(async () => ({ evictedTurns: [] }));
 
 /** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. */
 const sendChat = vi.fn(async (messages, options) => {
@@ -74,10 +78,10 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   },
   appendSystemBubble,
   agentConverse: vi.fn(),
-  streamText: async () => {},
-  saveThinking: async () => {},
+  streamText,
+  saveThinking,
   updateConversationTokenUsage: () => {},
-  appendTurn: async () => ({ evictedTurns: [] }),
+  appendTurn,
   generateTurnId: () => `t${Date.now()}`,
   indexTurnToFTS: async () => {},
 }, {
@@ -121,6 +125,9 @@ beforeEach(() => {
   configUnreadable = false;
   agentBubbles = [];
   sendChat.mockClear();
+  streamText.mockClear();
+  saveThinking.mockClear();
+  appendTurn.mockClear();
 });
 
 describe("a chat turn's privacy chain", () => {
@@ -198,6 +205,24 @@ describe("a chat turn's privacy chain", () => {
     // The turn's "Thinking..." bubble goes; the stop message stands alone.
     expect(agentBubbles).toHaveLength(1);
     expect(agentBubbles[0].remove).toHaveBeenCalled();
+  });
+
+  // The send restores the answer on the turn's own loop, as sendChat does; the turn shows, keeps and stores what it gets.
+  it.each(ROUND_TRIP_KINDS)('shows, keeps and stores a $kind value the answer writes back with the exact original', async ({ text, original }) => {
+    const { getAgentResponse } = converse();
+    ctx.agentConverseMessages = [{ role: 'system', content: 'system_prompt_agent' }, user(text)];
+    ctx.chatMeta = {};
+    replies.push((call) => {
+      const p = JSON.stringify(call.sent).match(PLACEHOLDER)[0];
+      return call.options.privacyLoop.restored({ assistant: `Yes, ${p}.`, thinking: `Checked ${p}.` });
+    });
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(JSON.stringify(sends[0].sent)).not.toContain(JSON.stringify(original).slice(1, -1));
+    expect(streamText.mock.calls.at(-1)[1]).toBe(`Yes, ${original}.`);
+    expect(ctx.agentConverseMessages.at(-1)).toMatchObject({ role: 'assistant', content: `Yes, ${original}.`, thinking: `Checked ${original}.` });
+    const stored = appendTurn.mock.calls.map(([turn]) => turn).find((turn) => turn.role === 'assistant');
+    expect(stored?.content).toBe(`Yes, ${original}.`);
+    expect(saveThinking.mock.calls.at(-1)?.[1]).toBe(`Checked ${original}.`);
   });
 
   it('keeps Retry for any other error', async () => {
