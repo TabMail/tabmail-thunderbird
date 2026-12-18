@@ -75,7 +75,7 @@ function bubble() {
 
 const container = { querySelectorAll: () => [] };
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['agentConverse', 'getAgentResponse'], {
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['agentConverse', 'getAgentResponse', 'resumeInterruptedTurn'], {
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window: {},
   setTimeout,
@@ -209,6 +209,40 @@ describe("a stored chat answer sent to a later filter context", () => {
     expect(tries[1].sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
     expect(tries[1].options.privacyLoop.context).toBe(ctx.privacySession.context);
     expect(ctx.privacySession.context).not.toBe(used);
+    expect(stored.at(-1)).toMatchObject({ role: 'assistant', content: 'Done.' });
+  });
+
+  /** A first turn whose answer is the read code, then, through agentConverse, a question with a new code that takes the
+   * session's context past its bound; `reply` answers the try after the renewal. Returns that turn's tries. */
+  async function boundTurnByAgentConverse(reply) {
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    replies.push(answerWithCode);
+    await turn(QUESTION, MAIL);
+    const before = sends.length;
+    replies.push(reply);
+    await converse().agentConverse(`And ${codeText('771234')}`);
+    return sends.slice(before);
+  }
+
+  it('sends the history built again by agentConverse with the user\'s message once, the answer masked', async () => {
+    const tries = await boundTurnByAgentConverse({ assistant: 'Done.' });
+    expect(tries).toHaveLength(2);
+    expect(tries[1].body).not.toContain(VALUE);
+    expect(tries[1].sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
+    // The user's stored turn is in the history built again; it is not added a second time.
+    expect(tries[1].messages.filter(m => m.role === 'user' && m.user_message?.startsWith('And '))).toHaveLength(1);
+  });
+
+  it('resumes a turn sent again after the renewal on the history it sent', async () => {
+    const tries = await boundTurnByAgentConverse({ connection_lost: true, resume_conversation_state: { harmony_messages: [] } });
+    expect(tries).toHaveLength(2);
+    expect(ctx.resumeState).not.toBeNull();
+    replies.push({ assistant: 'Done.' });
+    await converse().resumeInterruptedTurn();
+    const resumed = sends.at(-1);
+    expect(resumed.sent).toBeDefined();
+    expect(resumed.body).not.toContain(VALUE);
+    expect(resumed.sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
     expect(stored.at(-1)).toMatchObject({ role: 'assistant', content: 'Done.' });
   });
 

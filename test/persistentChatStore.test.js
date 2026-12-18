@@ -664,7 +664,8 @@ describe('persistentChatStore', () => {
       const turns = [
         { _id: 'a2', role: 'assistant', content: 'hi' },
       ];
-      const msgs = await turnsToLLMMessages(turns);
+      // Its own session's answer: thinking would be sent if there were any.
+      const msgs = await turnsToLLMMessages(turns, new Set(['a2']));
       expect(msgs[0].thinking).toBeUndefined();
       expect(msgs[0]).toEqual({ role: 'assistant', content: 'hi' });
     });
