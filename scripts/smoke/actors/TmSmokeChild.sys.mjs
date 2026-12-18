@@ -25,7 +25,9 @@ export class TmSmokeChild extends JSWindowActorChild {
       const busy = !!send && (send.classList.contains("stop-mode") || send.disabled);
       const replies = [...doc.querySelectorAll(".agent-message:not(.tool):not(.loading)")]
         .map((b) => (b.querySelector(".bubble-content") || b).textContent || "");
-      return { busy, replies };
+      // The add-on's own notices (a privacy stop, a lost connection, an error) are system bubbles: app text, not mail.
+      const notices = [...doc.querySelectorAll(".system-message")].map((b) => (b.textContent || "").trim().slice(0, 120));
+      return { busy, replies, notices };
     }
     return null;
   }

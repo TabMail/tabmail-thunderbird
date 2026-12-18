@@ -11,6 +11,9 @@
 //
 // The smoke profile is its own folder (SMOKE.profileDir), started only with `-profile <dir> -no-remote`, so it never
 // touches another profile or profiles.ini. Output is pass/fail lines and counts only, never mail or account text.
+//
+// Known limits: the test mail is sent from the account to itself, which the add-on treats as internal (a summary, then
+// the action "none"), so action generation is not covered. Check e runs in a headless window, not on a real screen.
 
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -259,7 +262,9 @@ async function reopenMainWindow(client, key) {
 // the request bodies captured during the turn.
 async function chatTurn(client, text, timeoutMs) {
   const before = ((await client.chrome(READ_CAPTURE)) || []).length;
-  const start = (await client.chrome(CHAT_QUERY, ["replies"])).replies.length;
+  const first = await client.chrome(CHAT_QUERY, ["replies"]);
+  const start = first.replies.length;
+  const noticesBefore = (first.notices || []).length;
   await client.chrome(CHAT_QUERY, ["send", { text }]);
   let state = { busy: true, replies: [] };
   const deadline = Date.now() + timeoutMs;
@@ -275,7 +280,10 @@ async function chatTurn(client, text, timeoutMs) {
   const leakPaths = entries.filter((e) => [TEST_CARD, TEST_CARD.replace(/ /g, ""), TEST_CODE].some((v) => e.body.includes(v)))
     .map((e) => e.path);
   const reply = !state.busy && state.replies.length > start ? state.replies[state.replies.length - 1] : null;
-  return { reply, bodies, turn: `busy ${state.busy}, replies ${start} to ${state.replies.length}`, leakPaths };
+  const notices = (state.notices || []).slice(noticesBefore);
+  const turn = `busy ${state.busy}, replies ${start} to ${state.replies.length}`
+    + `${notices.length ? `, notices: ${notices.map((n) => JSON.stringify(n)).join(" ")}` : ""}`;
+  return { reply, bodies, turn, leakPaths };
 }
 
 // Checks f (a chat turn about the test mail) and g (a reply draft from the chat). Each passes when the requests of its
