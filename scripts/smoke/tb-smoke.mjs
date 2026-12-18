@@ -6,7 +6,7 @@
 // Release smoke of the add-on on a real Thunderbird, driven over Marionette (no window, no keyboard or mouse).
 //
 //   node scripts/smoke/tb-smoke.mjs install --xpi <file> --sha256 <hex>   check a: install and enable the XPI
-//   node scripts/smoke/tb-smoke.mjs signin     Thunderbird in a window for the owner's one sign-in (Gmail, then TabMail)
+//   node scripts/smoke/tb-smoke.mjs signin     Thunderbird in a window for the one manual sign-in (Gmail, then TabMail)
 //   node scripts/smoke/tb-smoke.mjs run        checks b to i on the signed-in profile, headless
 //
 // The smoke profile is its own folder (SMOKE.profileDir), started only with `-profile <dir> -no-remote`, so it never
@@ -155,10 +155,10 @@ async function checkInstall(xpi, expected) {
   return pass;
 }
 
-// The owner's one step: Thunderbird opens in a window on this profile; the owner adds the Workspace test account
+// The one manual step: Thunderbird opens in a window on this profile; a person adds the test account
 // (Thunderbird's Google sign-in) and signs in to TabMail in the add-on's sign-in window, then quits Thunderbird.
 async function signin() {
-  console.log("Thunderbird opens in a window on the smoke profile. In it: add the tabmail.ai Workspace test account");
+  console.log("Thunderbird opens in a window on the smoke profile. In it: add the Google test account");
   console.log("(Google sign-in), then sign in to TabMail in the add-on's window with the same account, then quit (Cmd-Q).");
   return withThunderbird(false, async (client, exited) => {
     const deadline = Date.now() + SMOKE.signinTimeoutMs;

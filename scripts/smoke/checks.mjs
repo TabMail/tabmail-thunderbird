@@ -119,7 +119,7 @@ export const READ_CAPTURE = `
   return c.entries.map((e) => ({ host: e.host, path: e.path, method: e.method, body: e.body, status: e.status }));
 `;
 
-// The Gmail account the owner signed in: an IMAP server at Google with OAuth2, and its default identity.
+// The Gmail account signed in to the smoke profile: an IMAP server at Google with OAuth2, and its default identity.
 export const ACCOUNT_STATE = `
   const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
   const out = [];
