@@ -451,7 +451,9 @@ describe("through sendChat", () => {
   const summaryOf = async (body, answerFor) => {
     const fetchMock = stubFetch(async () => json(200, { assistant: answerFor(JSON.stringify(bodies(fetchMock)[0])) }));
     const resp = await sendChat([{ role: "system", content: "system_prompt_summary", body }], { privacyReader: STRUCTURED_JSON_READER });
-    expect(JSON.stringify(bodies(fetchMock))).not.toContain(body.slice(-6));
+    // The request is JSON, so a value holding a quote or a backslash is on the wire escaped: check both spellings.
+    const sent = JSON.stringify(bodies(fetchMock));
+    for (const form of [body.slice(-6), JSON.stringify(body.slice(-6)).slice(1, -1)]) expect(sent).not.toContain(form);
     return processSummaryJson(resp.assistant);
   };
   const realValueSummary = (text) => processSummaryJson(normalizeUnicode(text.trim()));

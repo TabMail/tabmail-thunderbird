@@ -306,7 +306,7 @@ describe('template_search tool', () => {
   // A flagged chain's call carries both forms: the restored words match the user's own templates, and the marketplace
   // gets the model's own words, where a placeholder matches nothing.
   it('matches local templates with the restored arguments and sends the marketplace the forwarded ones', async () => {
-    seedTemplate({ id: 'local-4', name: 'Call 4825551234 back' });
+    seedTemplate({ id: 'local-4', name: 'Code 482193 reply' });
     storageData['supabaseSession'] = { access_token: 'valid-token', refresh_token: 'rt', expires_at: Math.floor(Date.now() / 1000) + 3600 };
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -314,13 +314,13 @@ describe('template_search tool', () => {
       json: async () => ({ templates: [], pagination: { total: 0, has_more: false } }),
     });
     const result = await templateSearch.run(
-      { query: '4825551234', category: 'calls 4825551234', sort: 'by 4825551234' },
-      { forwardedArguments: { query: '  [PHONE_ab12c] ', category: 'calls [PHONE_ab12c]', sort: 'by [PHONE_ab12c]' } },
+      { query: '482193', category: 'codes 482193', sort: 'by 482193' },
+      { forwardedArguments: { query: '  [CODE_ab12c] ', category: 'codes [CODE_ab12c]', sort: 'by [CODE_ab12c]' } },
     );
     expect(result.templates.map((t) => t.template_id)).toEqual(['local-4']);
     const params = new URL(globalThis.fetch.mock.calls[0][0]).searchParams;
-    expect([params.get('search'), params.get('category'), params.get('sort')]).toEqual(['[PHONE_ab12c]', 'calls [PHONE_ab12c]', 'by [PHONE_ab12c]']);
-    expect(globalThis.fetch.mock.calls[0][0]).not.toContain('4825551234');
+    expect([params.get('search'), params.get('category'), params.get('sort')]).toEqual(['[CODE_ab12c]', 'codes [CODE_ab12c]', 'by [CODE_ab12c]']);
+    expect(globalThis.fetch.mock.calls[0][0]).not.toContain('482193');
   });
 
   it('shows all local templates when query is empty', async () => {

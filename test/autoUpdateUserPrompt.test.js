@@ -199,7 +199,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     await autoUpdateUserPromptOnTag(200, 'reply', { source: 'test' });
 
     expect(llm.sendChat).toHaveBeenCalledTimes(1);
-    // The patch's strings are restored after processJSONResponse's own parse.
+    // The patch is read with the fenced JSON reader (the restore after its parse is pinned in privacyRoundTrip.test.js).
     expect(llm.sendChat.mock.calls[0][1]).toEqual({ privacyReader: llm.FENCED_JSON_READER });
     const callArgs = llm.sendChat.mock.calls[0][0];
     expect(Array.isArray(callArgs)).toBe(true);
