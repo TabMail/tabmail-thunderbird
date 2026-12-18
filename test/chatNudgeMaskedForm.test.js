@@ -7,6 +7,9 @@
 // greeting with the reminders replaced by a note. The nudge runs as written in init.js, the history as built by
 // persistentChatStore.js; what a request would send is what its real loop prepares.
 
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { parse } from 'acorn';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 globalThis.browser = {
@@ -23,18 +26,36 @@ const resolve = path => new URL(`../${path}`, import.meta.url);
 const VALUE = '482193';
 // A reminder a summary job wrote: the code it restored, with no cue of its own.
 const REMINDER = `- Use ${VALUE} to finish signing in at example.com`;
+const PROACTIVE = `Hey Reader, you have a reminder coming up soon:\n\n**Today**: ${REMINDER.slice(2)}`;
+const SYSTEM = { role: 'system', content: 'system_prompt_agent' };
+const COUNTS = { total: 3, countArchive: 1, countDelete: 1, countReply: 1 };
 const engine = new PrivacyEngine(config);
 
 let ctx;
 let stored;
 let reminders;
+let remindersFail;
+let settings;
+let pendingProactive;
 
 const row = () => ({ remove: vi.fn() });
 const init = () => experimentFunctions(resolve('chat/modules/init.js'),
-  ['_insertNudge', '_welcomeBackNudge', 'checkAndInsertWelcomeBack', '_insertSessionBreak', 'consumePendingNudge', 'insertProactiveNudge'], {
+  ['_insertNudge', '_shownInThisSession', '_welcomeBackNudge', 'checkAndInsertWelcomeBack', '_insertSessionBreak', 'consumePendingNudge',
+    'insertProactiveNudge', '_initFirstTimeUser', '_initReturningUser'], {
     _nudgeInProgress: false, _currentNudgeDOMRow: null, _pendingNudgeTurn: null, IDLE_THRESHOLD_MS: 1000,
-    SETTINGS: { reminderGeneration: { showInChat: true } },
-    getRandomReminders: async () => ({ reminders }),
+    LAZY_RENDER_VIEWPORT_TURNS: 10,
+    SETTINGS: settings,
+    getRandomReminders: async () => { if (remindersFail) throw new Error('reminders unavailable'); return { reminders }; },
+    __import: async path => {
+      if (path.endsWith('proactiveCheckin.js')) return { consumePendingProactiveMessage: async () => pendingProactive?.() ?? null };
+      if (path.endsWith('markdown.js')) return { renderMarkdown: async text => text };
+      throw new Error(`unexpected import ${path}`);
+    },
+    browser: globalThis.browser,
+    document: { getElementById: () => null, createElement: () => ({ style: {} }) },
+    collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {}, indexTurnToFTS: async () => {},
+    enforceBudget: () => [], cleanupEvictedIds: () => {}, _removeStoredTurns: async () => {}, _renderTurnSync: () => {},
+    turnsToLLMMessages: async turns => turns, mergeIdMapFromHeadless: (_, text) => text,
     formatRemindersForDisplay: list => list.join('\n'),
     getUserName: async () => 'Reader',
     generateTurnId: () => `n${stored.length}${Math.random()}`,
@@ -72,10 +93,53 @@ function storePendingNudge(nudges) {
   return turn;
 }
 
+/** The check-in job's own functions, its pending storage and what it sends to an open chat. */
+function proactiveJob() {
+  const store = {};
+  const sent = [];
+  const job = experimentFunctions(resolve('agent/modules/proactiveCheckin.js'), ['_storePendingMessage', '_deliverMessage', 'consumePendingProactiveMessage'], {
+    STORAGE: { PENDING_MSG: 'pending' },
+    log: () => {},
+    browser: {
+      storage: { local: { set: async items => { Object.assign(store, structuredClone(items)); }, get: async key => ({ [key]: store[key] }), remove: async key => { delete store[key]; } } },
+      runtime: { sendMessage: async message => { sent.push(message); } },
+    },
+    isChatWindowOpen: async () => true,
+    _openChatWindow: async () => {},
+  }, { './privacyLoop.js': { maskedNudge } });
+  return { ...job, sent };
+}
+
+/** chat.js's listener for a check-in sent to the open chat, as written. */
+function openChatListener(globals) {
+  const source = readFileSync(resolve('chat/chat.js'), 'utf8');
+  let found;
+  (function visit(node) {
+    if (!node || typeof node !== 'object' || found) return;
+    if (node.type === 'VariableDeclarator' && node.id?.name === 'onProactiveCheckinMessage') { found = node.init; return; }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value && typeof value === 'object') visit(value);
+    }
+  })(parse(source, { ecmaVersion: 'latest', sourceType: 'module' }));
+  return runInNewContext(`(${source.slice(found.start, found.end)})`, { log: () => {}, ...globals });
+}
+
+/** The stored nudge sent after a session break: the request must not carry the reminder's value. */
+async function afterBreak(nudges, turn) {
+  await nudges._insertSessionBreak(ctx.chatMeta);
+  const later = await nextRequest();
+  expect(later.body).not.toContain(VALUE);
+  expect(later.history).toContainEqual({ role: 'assistant', content: turn._masked });
+}
+
 beforeEach(() => {
   ctx = { agentConverseMessages: [{ role: 'system', content: 'system_prompt_agent' }], persistedTurns: [], chatMeta: { lastActivityTs: 1 }, privacySession: null };
   stored = ctx.persistedTurns;
   reminders = [REMINDER];
+  remindersFail = false;
+  settings = { reminderGeneration: { showInChat: true } };
+  pendingProactive = null;
 });
 
 describe('a nudge in chat history', () => {
@@ -111,6 +175,104 @@ describe('a nudge in chat history', () => {
 
   it('keeps a welcome-back with no reminders as it is, with no masked form', async () => {
     reminders = [];
+    const nudges = init();
+    await nudges.checkAndInsertWelcomeBack();
+    const turn = storePendingNudge(nudges);
+    expect(turn.content).toBe('Welcome back Reader!\n\nWhat would you like to do?');
+    expect(turn).not.toHaveProperty('_masked');
+  });
+});
+
+describe('the first nudge of an empty chat', () => {
+  it('stores the greeting that lists reminders with its masked form, sent as shown to its own session only', async () => {
+    const nudges = init();
+    await nudges._initFirstTimeUser(ctx.chatMeta, SYSTEM, 'Reader', COUNTS);
+    const turn = stored[0];
+    expect(turn._type).toBe('greeting');
+    expect(turn.content).toContain(REMINDER);
+    expect(turn._masked).toBe(maskedNudge(turn.content));
+    expect((await nextRequest()).history).toContainEqual({ role: 'assistant', content: turn.content });
+    await afterBreak(nudges, turn);
+  });
+
+  it('stores a pending check-in shown as the first nudge with the masked form the check-in job stored', async () => {
+    const job = proactiveJob();
+    await job._storePendingMessage(PROACTIVE);
+    pendingProactive = job.consumePendingProactiveMessage;
+    const nudges = init();
+    await nudges._initFirstTimeUser(ctx.chatMeta, SYSTEM, 'Reader', COUNTS);
+    const turn = stored[0];
+    expect(turn).toMatchObject({ _type: 'proactive', content: PROACTIVE, _masked: maskedNudge(PROACTIVE) });
+    await afterBreak(nudges, turn);
+  });
+
+  it('keeps a greeting with no reminders as it is, with no masked form', async () => {
+    reminders = [];
+    const nudges = init();
+    await nudges._initFirstTimeUser(ctx.chatMeta, SYSTEM, 'Reader', COUNTS);
+    expect(stored[0].content).not.toContain('- ');
+    expect(stored[0]).not.toHaveProperty('_masked');
+  });
+});
+
+describe('a nudge on a chat with history', () => {
+  it('stores a pending check-in with the masked form the check-in job stored', async () => {
+    const job = proactiveJob();
+    await job._storePendingMessage(PROACTIVE);
+    pendingProactive = job.consumePendingProactiveMessage;
+    const nudges = init();
+    await nudges._initReturningUser(stored, ctx.chatMeta, SYSTEM, 'Reader');
+    const turn = storePendingNudge(nudges);
+    expect(turn).toMatchObject({ _type: 'proactive', content: PROACTIVE, _masked: maskedNudge(PROACTIVE) });
+    await afterBreak(nudges, turn);
+  });
+
+  it('stores the welcome-back it shows with its masked form', async () => {
+    const nudges = init();
+    await nudges._initReturningUser(stored, ctx.chatMeta, SYSTEM, 'Reader');
+    const turn = storePendingNudge(nudges);
+    expect(turn).toMatchObject({ _type: 'welcome_back', _masked: maskedNudge(turn.content) });
+    expect(turn.content).toContain(REMINDER);
+    await afterBreak(nudges, turn);
+  });
+
+  it('stores a check-in sent to the open chat with the masked form the check-in job sent', async () => {
+    const job = proactiveJob();
+    await job._deliverMessage(PROACTIVE);
+    expect(job.sent).toEqual([expect.objectContaining({ command: 'proactive-checkin-message', message: PROACTIVE, masked: maskedNudge(PROACTIVE) })]);
+    const nudges = init();
+    let delivered;
+    const listener = openChatListener({ insertProactiveNudge: (...args) => (delivered = nudges.insertProactiveNudge(...args)), insertTaskResultBubble: async () => {}, mergeIdMapFromHeadless: (_, text) => text });
+    listener(job.sent[0]);
+    await vi.waitFor(() => expect(delivered).toBeDefined());
+    await delivered;
+    const turn = storePendingNudge(nudges);
+    expect(turn).toMatchObject({ content: PROACTIVE, _masked: maskedNudge(PROACTIVE) });
+    await afterBreak(nudges, turn);
+  });
+
+  it('records the nudge on the session\'s context already in use, which keeps sending its own answers as they were', async () => {
+    ctx.privacySession = new PrivacySessionContext(engine);
+    const session = ctx.privacySession;
+    session.turnIds.add('a1');
+    stored.push({ _id: 'u1', role: 'user', content: 'What is the code?' }, { _id: 'a1', role: 'assistant', content: `It is ${VALUE}.`, _masked: 'It is [CODE].' });
+    const nudges = init();
+    await nudges.insertProactiveNudge(PROACTIVE, maskedNudge(PROACTIVE));
+    const turn = storePendingNudge(nudges);
+    expect(ctx.privacySession).toBe(session);
+    expect([...session.turnIds]).toEqual(['a1', turn._id]);
+    const own = await nextRequest();
+    expect(own.history).toContainEqual({ role: 'assistant', content: `It is ${VALUE}.` });
+    expect(own.history).toContainEqual({ role: 'assistant', content: PROACTIVE });
+  });
+});
+
+describe('a welcome-back with no reminders to list', () => {
+  it.each([
+    ['reminders are not shown in chat', () => { settings.reminderGeneration.showInChat = false; }],
+    ['the reminders cannot be read', () => { remindersFail = true; }],
+  ])('has no masked form when %s', async (_, arrange) => {
+    arrange();
     const nudges = init();
     await nudges.checkAndInsertWelcomeBack();
     const turn = storePendingNudge(nudges);

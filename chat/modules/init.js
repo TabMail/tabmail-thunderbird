@@ -332,6 +332,7 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
 
   // Check for pending proactive check-in message
   let proactiveMessage = null;
+  let proactiveMasked;
   try {
     const { consumePendingProactiveMessage } = await import("../../agent/modules/proactiveCheckin.js");
     const proactiveData = await consumePendingProactiveMessage();
@@ -347,6 +348,7 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
         }
       }
       proactiveMessage = proactiveData.message;
+      proactiveMasked = proactiveData.masked;
       log(`[TMDBG Init] Pending proactive message found (${proactiveMessage.length} chars)`);
     }
   } catch (e) {
@@ -354,14 +356,17 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
   }
 
   let displayText = "";
+  let maskedText;
   let isProactiveBubble = false;
 
   if (proactiveMessage) {
     displayText = proactiveMessage;
+    maskedText = proactiveMasked;
     isProactiveBubble = true;
     ctx.greetedUser = true;
   } else if (!ctx.greetedUser) {
     const { total, countArchive, countDelete, countReply } = inboxCounts;
+    let listsReminders = false;
     const greetingParts = [
       `Hello ${userName},\n\n`,
       `You currently have a total of ${total} emails, with ${countArchive} marked for archiving, `,
@@ -380,6 +385,7 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
         if (reminderData?.reminders?.length > 0) {
           const formattedReminders = formatRemindersForDisplay(reminderData.reminders);
           greetingParts.push(formattedReminders);
+          listsReminders = true;
           log(`[TMDBG Init] Showing ${reminderData.reminders.length} reminders`);
         }
       } catch (e) {
@@ -389,6 +395,7 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
 
     greetingParts.push("What would you like to do next?");
     displayText = greetingParts.join("");
+    if (listsReminders) maskedText = maskedNudge(displayText);
     ctx.greetedUser = true;
   } else {
     displayText = "What would you like to do next?";
@@ -420,6 +427,7 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
     _type: isProactiveBubble ? "proactive" : "greeting",
     _chars: displayText.length,
   };
+  await _shownInThisSession(greetingTurn, maskedText);
 
   // Generate rendered HTML snapshot for persistence
   try {
@@ -628,6 +636,18 @@ function _applySessionGreyOut() {
 let _nudgeInProgress = false;
 let _currentNudgeDOMRow = null; // Track current nudge's DOM element for replacement
 let _pendingNudgeTurn = null; // Nudge turn waiting to be persisted on next user message
+/** A nudge that lists reminders keeps its masked form for later filter contexts; the session it is shown in sends it
+ * as shown: its context, made now when the session has none yet. */
+async function _shownInThisSession(turn, masked) {
+  if (typeof masked === "string") turn._masked = masked;
+  try {
+    ctx.privacySession ??= await bundledSessionContext();
+    ctx.privacySession.turnIds.add(turn._id);
+  } catch (e) {
+    log(`[TMDBG Init] Privacy filter unavailable for the nudge: ${e?.code ?? e}`, "debug");
+  }
+}
+
 // `masked` is the nudge as a later filter context gets it: its frame, without the reminders it lists (they hold text
 // other AI jobs restored, which that context cannot check). The session it is shown in gets `text`.
 async function _insertNudge(meta, text, type, masked) {
@@ -661,14 +681,7 @@ async function _insertNudge(meta, text, type, masked) {
       _type: type,
       _chars: text.length,
     };
-    if (typeof masked === "string") _pendingNudgeTurn._masked = masked;
-    // The session it is shown in sends it as shown: its context, made now when the session has none yet.
-    try {
-      ctx.privacySession ??= await bundledSessionContext();
-      ctx.privacySession.turnIds.add(_pendingNudgeTurn._id);
-    } catch (e) {
-      log(`[TMDBG Init] Privacy filter unavailable for the nudge: ${e?.code ?? e}`, "debug");
-    }
+    await _shownInThisSession(_pendingNudgeTurn, masked);
 
     // Generate rendered HTML snapshot for persistence (streamText is fire-and-forget,
     // so we generate _rendered via renderMarkdown directly)
