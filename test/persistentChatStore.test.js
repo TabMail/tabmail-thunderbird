@@ -617,6 +617,18 @@ describe('persistentChatStore', () => {
       expect(extractPlainTextFromHtml).toHaveBeenCalledWith('<b>rendered</b>');
     });
 
+    it('indexes only the user message when the answer beside it was stored before masked forms, not its snapshot', async () => {
+      const { indexChatTurn } = await import('../fts/memoryIndexer.js');
+      const { extractPlainTextFromHtml } = await import('../chat/modules/helpers.js');
+      indexChatTurn.mockClear();
+      extractPlainTextFromHtml.mockClear();
+      const userTurn = { role: 'user', content: 'chat_converse', user_message: 'Thanks', _masked: null };
+      const assistantTurn = { _id: 'a9', _ts: 900, role: 'assistant', content: 'Your code is 482193.', _rendered: '<p>Your code is 482193.</p>' };
+      await indexTurnToFTS(userTurn, assistantTurn);
+      expect(extractPlainTextFromHtml).not.toHaveBeenCalled();
+      expect(indexChatTurn).toHaveBeenCalledWith('Thanks', '', 'a9', 900);
+    });
+
     it('should not throw on indexing failure', async () => {
       const { indexChatTurn } = await import('../fts/memoryIndexer.js');
       indexChatTurn.mockRejectedValueOnce(new Error('fts fail'));

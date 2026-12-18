@@ -462,7 +462,8 @@ export async function agentConverse(userText) {
 // carries the turn's conversation_state); otherwise a new chain on the chat session's context.
 /** The turn's user message as a later filter context is sent it: what the turn's first request sent, each value its bare
  * kind. A value the session's context hid only because another text cued it is one a later context cannot see; that
- * session keeps sending the message as typed. Once per turn, on the request that first filtered the message. */
+ * session keeps sending the message as typed. From the request that first filtered the message; a resume or retry of a
+ * message marked `null` works it out again, with the same result. */
 function keepUserTurnMasked(loop, messages) {
   const turn = ctx._lastPersistedUserTurn;
   if (!loop?.started || !turn || typeof turn._masked === "string") return;
