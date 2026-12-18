@@ -16,13 +16,14 @@ import { filterParts, filterToolParts, partForToolOutput } from "./parts.js";
 export class PrivacyFilterChain {
   /** Filters the first round: the request's parts and its scan-only texts, in one call. `outer` is what an enclosing
    * chain has sent, for a request made inside one of its tools: a value cued only in this chain's scan-only texts that
-   * stands bare in one of them stays in the shared context, so the outer chain's check fails its round. */
-  constructor(filter, context, parts, { scanOnly = [], outer = [] } = {}) {
+   * stands bare in one of them stays in the shared context, so the outer chain's check fails its round. `seeded` are the
+   * values stored beside a text the parts hold (`PrivacyRequestFilter.seeding`). */
+  constructor(filter, context, parts, { scanOnly = [], seeded = [], outer = [] } = {}) {
     this.filter = filter;
     this.context = context;
     this.outer = outer;
     /** The first round's parts, filtered (`filterParts`'s result). */
-    this.first = filterParts(filter, parts, context, { scanOnly, sentBefore: outer });
+    this.first = filterParts(filter, parts, context, { scanOnly, seeded, sentBefore: outer });
     /** Every text the chain has sent: the first round's texts and string values, then each later round's filtered tool
      * outputs as read (a JSON output's string values). Replaced, never changed in place. */
     this.sent = this.first.filtered.texts;
@@ -33,14 +34,17 @@ export class PrivacyFilterChain {
    * value bare. A value cued only in the round's scan-only texts stays in the context when an earlier text holds it bare,
    * so the round fails and a retry hides it. The outputs join the chain's texts only when the round passes. Returns `{
    * outputs, filtered }`. */
-  round(toolOutputs, { scanOnly = [] } = {}) {
-    return this.roundParts(toolOutputs.map(partForToolOutput), { scanOnly });
+  round(toolOutputs, { scanOnly = [], seeded = [] } = {}) {
+    return this.roundParts(toolOutputs.map(partForToolOutput), { scanOnly, seeded });
   }
 
   /** `round` for outputs given as parts: a tool round's outputs split at its recorder's handles, so its cuts and
-   * excerpts are resolved in the round's one call. */
-  roundParts(toolParts, { scanOnly = [] } = {}) {
-    const result = filterToolParts(this.filter, toolParts, this.context, { scanOnly, sentBefore: [...this.outer, ...this.sent] });
+   * excerpts are resolved in the round's one call. `seeded` are the values stored beside a text the outputs hold (a
+   * summary a tool read): one the chain already sent bare is dropped, so a seed never fails the round. */
+  roundParts(toolParts, { scanOnly = [], seeded = [] } = {}) {
+    const result = filterToolParts(this.filter, toolParts, this.context, {
+      scanOnly, seeded, sentBefore: [...this.outer, ...this.sent],
+    });
     const texts = [...this.sent, ...result.filtered.texts];
     if (this.filter.holdsKnownValue(texts, this.context)) throw new PrivacyFilterError("frozenPrefix");
     this.sent = texts;

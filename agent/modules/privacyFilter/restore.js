@@ -11,6 +11,8 @@
 import { PrivacyAnswerCheck } from "./answerCheck.js";
 import { PrivacyFilterError } from "./config.js";
 import { isJSONObject } from "./jsonValues.js";
+import { hiddenList } from "./hiddenValue.js";
+import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
 import { fillableSpellings, placeholderKey } from "./placeholder.js";
 
 // Swift's `CharacterSet.whitespacesAndNewlines`: space separators, tab, U+000A to U+000D, U+0085, U+2028 and U+2029.
@@ -41,6 +43,26 @@ export class PrivacyCarried {
 export class PrivacyRestore {
   constructor(config) {
     this.check = new PrivacyAnswerCheck(config);
+    /** The kind of a placeholder-shaped literal: not a value, never listed by `hiddenValues`. */
+    this.literalKind = config.literalKind;
+  }
+
+  /** The values the chain hid (`carried`) whose original stands whole in `stored`, the texts a caller stores from the
+   * restored answer after its own reshaping, as the second pass's occurrence search finds a value: the list stored beside
+   * them, so a later request that sends them hides the values again. A literal is not a value and is left out; a value
+   * that stood only in what the request sent (the email a summary was written from) is not in `stored` and is left out
+   * too. Empty when the chain carried nothing. */
+  hiddenValues(stored, carried) {
+    const candidates = carried.placeholders.filter((placeholder) => placeholder.kind !== this.literalKind)
+      .filter((placeholder) => carried.originals.has(placeholderKey(placeholder)))
+      .map((placeholder) => ({ kind: placeholder.kind, value: carried.originals.get(placeholderKey(placeholder)) }));
+    if (candidates.length === 0) return [];
+    const index = new PrivacyOccurrenceIndex(candidates.map((candidate) => candidate.value));
+    const found = new Set();
+    for (const text of stored) {
+      for (const occurrence of index.wholeOccurrences(text)) found.add(occurrence.value);
+    }
+    return hiddenList([...found].map((position) => candidates[position]));
   }
 
   /** A text answer: the end trim of a cut answer, the check on the trimmed model form and on the caller's `projection`
