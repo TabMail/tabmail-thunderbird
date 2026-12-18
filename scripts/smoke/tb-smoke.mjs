@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// Release smoke of the add-on on a real Thunderbird, driven over Marionette (no window, no keyboard or mouse).
+//
+//   node scripts/smoke/tb-smoke.mjs install --xpi <file> --sha256 <hex>   check a: install and enable the XPI
+//   node scripts/smoke/tb-smoke.mjs signin     Thunderbird in a window for the owner's one sign-in (Gmail, then TabMail)
+//   node scripts/smoke/tb-smoke.mjs run        checks b to i on the signed-in profile, headless
+//
+// The smoke profile is its own folder (SMOKE.profileDir), started only with `-profile <dir> -no-remote`, so it never
+// touches another profile or profiles.ini. Output is pass/fail lines and counts only, never mail or account text.
+
+import { spawn, execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { Marionette } from "./marionette.mjs";
+import {
+  ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, START_CAPTURE, TRASH_TEST_MAIL,
+  privacyVerdict, testMail,
+} from "./checks.mjs";
+
+export const SMOKE = {
+  // The smoke's own copy of a Release build (`ditto` of the signed app, its quarantine flag cleared after checking
+  // Mozilla's signature and notarization): the app in /Applications is Homebrew's, updates itself, and a first launch
+  // of a quarantined app waits for a prompt on screen before it loads.
+  app: join(homedir(), ".tabmail-tb-smoke", "Thunderbird.app", "Contents", "MacOS", "thunderbird"),
+  profileDir: join(homedir(), ".tabmail-tb-smoke", "profile"),
+  marionettePort: 2830,
+  connectTimeoutMs: 60000,
+  connectRetryMs: 500,
+  addonId: "thunderbird@tabmail.ai",
+  backendDomain: "tabmail.ai", // agent/modules/config.js SETTINGS.backendDomain (production)
+  // The helper as the release .pkg installs it, and the two places that .pkg registers its native host.
+  helperPath: "/Applications/TabMail.app/Contents/Resources/fts_helper",
+  nativeHosts: ["/Library/Mozilla/NativeMessagingHosts/tabmail_fts.json",
+    "/Library/Application Support/Mozilla/NativeMessagingHosts/tabmail_fts.json"],
+  helperSettleMs: 30000,
+  mailPollMs: 15000,
+  mailTimeoutMs: 600000,
+  signinPollMs: 10000,
+  signinTimeoutMs: 1800000,
+};
+
+// The smoke profile's fixed prefs: the Marionette port, app updates and the add-on's own update check off (the
+// version under test stays the one installed), and the first-run prompts and telemetry off.
+export const PROFILE_PREFS = {
+  "marionette.port": SMOKE.marionettePort,
+  "app.update.disabledForTesting": true,
+  "app.update.auto": false,
+  "extensions.update.enabled": false,
+  "extensions.update.autoUpdateDefault": false,
+  "toolkit.telemetry.enabled": false,
+  "datareporting.policy.dataSubmissionEnabled": false,
+  "datareporting.healthreport.uploadEnabled": false,
+  "mail.shell.checkDefaultClient": false,
+  "mail.provider.suppress_dialog_on_startup": true,
+  "mailnews.start_page.enabled": false,
+  "mail.rights.override": true,
+};
+
+export function userJs(prefs) {
+  return Object.entries(prefs)
+    .map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`)
+    .join("\n") + "\n";
+}
+
+export function ensureProfile(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(join(dir, ".."), 0o700);
+  chmodSync(dir, 0o700);
+  writeFileSync(join(dir, "user.js"), userJs(PROFILE_PREFS), { mode: 0o600 });
+}
+
+export function launch({ headless }) {
+  const args = ["--marionette", "--no-remote", "-profile", SMOKE.profileDir];
+  if (headless) args.unshift("--headless");
+  const env = { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" };
+  if (headless) env.MOZ_HEADLESS = "1";
+  return spawn(SMOKE.app, args, { env, stdio: "ignore", detached: false });
+}
+
+export function sha256File(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+async function withThunderbird(headless, body) {
+  ensureProfile(SMOKE.profileDir);
+  const child = launch({ headless });
+  const exited = new Promise((resolve) => child.once("exit", resolve).once("error", resolve));
+  let client;
+  try {
+    client = await Marionette.connect(SMOKE.marionettePort, SMOKE.connectTimeoutMs, SMOKE.connectRetryMs);
+    await client.startChromeSession();
+    return await body(client, exited);
+  } finally {
+    if (client) await client.quit();
+    else child.kill("SIGTERM");
+    await exited;
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const report = (pass, id, text) => { console.log(`${pass ? "ok  " : "FAIL"} ${id}: ${text}`); return pass; };
+
+// Check a: install the XPI through the AddonManager as a file install, the way a user's "Install Add-on From File"
+// does, and report what Thunderbird made of it. Nothing here relaxes compatibility checking.
+export const INSTALL_SCRIPT = `
+  const [path, id] = arguments;
+  const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+  const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+  file.initWithPath(path);
+  const install = await AddonManager.getInstallForFile(file);
+  const before = { state: install.state, error: install.error };
+  let thrown = null;
+  if (install.state === AddonManager.STATE_DOWNLOADED) {
+    try { await install.install(); } catch (e) { thrown = String(e); }
+  }
+  const addon = await AddonManager.getAddonByID(id);
+  return {
+    appVersion: Services.appinfo.version,
+    before, after: { state: install.state, error: install.error }, thrown,
+    addon: addon && { version: addon.version, isActive: addon.isActive, appDisabled: addon.appDisabled,
+                      userDisabled: addon.userDisabled, isCompatible: addon.isCompatible },
+  };
+`;
+
+async function checkInstall(xpi, expected) {
+  const actual = sha256File(xpi);
+  if (actual !== expected) {
+    console.log(`FAIL a: XPI sha256 ${actual} is not the expected ${expected}`);
+    return false;
+  }
+  console.log(`ok   a: XPI sha256 matches ${expected.slice(0, 12)}…`);
+  const r = await withThunderbird(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi, SMOKE.addonId], 120000));
+  console.log(`info a: Thunderbird ${r.appVersion}; install state ${r.before.state}->${r.after.state}, error ${r.after.error}${r.thrown ? `, threw ${r.thrown}` : ""}`);
+  console.log(`info a: add-on ${JSON.stringify(r.addon)}`);
+  const pass = !!(r.addon && r.addon.isActive && !r.addon.appDisabled && r.addon.isCompatible);
+  console.log(`${pass ? "ok  " : "FAIL"} a: the add-on is installed and active`);
+  return pass;
+}
+
+// The owner's one step: Thunderbird opens in a window on this profile; the owner adds the Workspace test account
+// (Thunderbird's Google sign-in) and signs in to TabMail in the add-on's sign-in window, then quits Thunderbird.
+async function signin() {
+  console.log("Thunderbird opens in a window on the smoke profile. In it: add the tabmail.ai Workspace test account");
+  console.log("(Google sign-in), then sign in to TabMail in the add-on's window with the same account, then quit (Cmd-Q).");
+  return withThunderbird(false, async (client, exited) => {
+    const deadline = Date.now() + SMOKE.signinTimeoutMs;
+    let accounts = [];
+    let done = false;
+    exited.then(() => { done = true; });
+    while (!done && Date.now() < deadline) {
+      try { accounts = await client.chrome(ACCOUNT_STATE); } catch { break; }
+      await sleep(SMOKE.signinPollMs);
+    }
+    const google = accounts.filter((a) => a.google && a.oauth);
+    return report(google.length === 1, "signin", `${google.length} Google account(s) with OAuth in the profile`);
+  });
+}
+
+function helperCheck() {
+  const host = SMOKE.nativeHosts.filter((p) => existsSync(p)).length;
+  let pids = [];
+  try {
+    pids = execFileSync("pgrep", ["-f", SMOKE.helperPath], { encoding: "utf8" }).split("\n").filter(Boolean);
+  } catch {
+    pids = [];
+  }
+  let underProfile = 0;
+  for (const pid of pids) {
+    try {
+      const names = execFileSync("lsof", ["-p", pid, "-Fn"], { encoding: "utf8" }).split("\n");
+      if (names.some((n) => n.startsWith("n" + SMOKE.profileDir + "/"))) underProfile++;
+    } catch {
+      // The process ended.
+    }
+  }
+  return report(host > 0 && pids.length === 1 && underProfile === 1, "b",
+    `native host registered ${host > 0}, helper processes ${pids.length}, using the smoke profile ${underProfile}`);
+}
+
+async function run() {
+  const marker = randomBytes(6).toString("hex");
+  const mail = testMail(marker);
+  return withThunderbird(true, async (client) => {
+    const results = [];
+    await client.chrome(START_CAPTURE, [SMOKE.backendDomain]);
+    const addon = await client.chrome(ADDON_STATE, [SMOKE.addonId]);
+    results.push(report(!!(addon && addon.isActive), "c", `add-on ${addon ? addon.version : "missing"} active ${!!(addon && addon.isActive)}`));
+    const accounts = (await client.chrome(ACCOUNT_STATE)).filter((a) => a.google && a.oauth);
+    results.push(report(accounts.length === 1, "c", `${accounts.length} Google account(s) with OAuth`));
+    if (accounts.length !== 1) return false;
+    const key = accounts[0].key;
+    await sleep(SMOKE.helperSettleMs);
+    results.push(helperCheck());
+
+    await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], 120000);
+    let found = { found: false, tmTags: [] };
+    const deadline = Date.now() + SMOKE.mailTimeoutMs;
+    while (Date.now() < deadline) {
+      found = await client.chrome(FIND_TEST_MAIL, [key, mail.subject], 120000);
+      if (found.found && found.tmTags.length) break;
+      await sleep(SMOKE.mailPollMs);
+    }
+    results.push(report(found.found && found.tmTags.length === 1, "d",
+      `test mail arrived ${found.found}, TabMail action tags ${found.tmTags.join(",") || "none"}`));
+
+    const captured = await client.chrome(READ_CAPTURE);
+    const statuses = captured.map((e) => e.status);
+    const unauthorized = statuses.filter((s) => s === 401 || s === 403).length;
+    const ok = statuses.filter((s) => s >= 200 && s < 300).length;
+    results.push(report(ok > 0 && unauthorized === 0, "c", `backend answers: ${ok} ok, ${unauthorized} refused (signed in)`));
+    const verdict = privacyVerdict(captured.map((e) => e.body), marker);
+    results.push(report(verdict.pass, "h", `privacy ${JSON.stringify(verdict)}`));
+
+    console.log("SKIP e, f, g: the reopened-window colours, chat and compose checks are not automated yet");
+    const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], 120000);
+    results.push(report(moved > 0, "i", `${moved} copies of the test mail moved to Trash`));
+    return results.every(Boolean);
+  });
+}
+
+function arg(name) {
+  const i = process.argv.indexOf(name);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+
+async function main() {
+  const command = process.argv[2];
+  if (command === "install") {
+    const xpi = arg("--xpi");
+    const sha = arg("--sha256");
+    if (!xpi || !sha || !existsSync(xpi)) throw new Error("install needs --xpi <existing file> --sha256 <hex>");
+    process.exitCode = (await checkInstall(xpi, sha)) ? 0 : 1;
+    return;
+  }
+  if (command === "signin") {
+    process.exitCode = (await signin()) ? 0 : 1;
+    return;
+  }
+  if (command === "run") {
+    process.exitCode = (await run()) ? 0 : 1;
+    return;
+  }
+  throw new Error("usage: tb-smoke.mjs install --xpi <file> --sha256 <hex> | signin | run");
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => {
+    console.log(`FAIL ${e.message}`);
+    process.exitCode = 2;
+  });
+}

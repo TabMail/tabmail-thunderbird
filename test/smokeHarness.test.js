@@ -1,0 +1,95 @@
+// The release smoke harness's pure parts (scripts/smoke): Marionette framing, the privacy verdict on captured request
+// bodies, and the smoke profile's prefs.
+import { describe, expect, it } from "vitest";
+import { frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
+import { TEST_CARD, TEST_CODE, privacyVerdict, testMail } from "../scripts/smoke/checks.mjs";
+import { PROFILE_PREFS, SMOKE, userJs } from "../scripts/smoke/tb-smoke.mjs";
+
+describe("Marionette framing", () => {
+  it("frames a command by its UTF-8 byte length", () => {
+    const frame = frameCommand(7, "WebDriver:ExecuteScript", { script: "é" }).toString("utf8");
+    const json = JSON.stringify([0, 7, "WebDriver:ExecuteScript", { script: "é" }]);
+    expect(frame).toBe(`${Buffer.byteLength(json, "utf8")}:${json}`);
+    expect(Buffer.byteLength(json, "utf8")).toBeGreaterThan(json.length);
+  });
+
+  it("takes complete frames and keeps an unfinished one", () => {
+    const a = JSON.stringify({ applicationType: "gecko", marionetteProtocol: 3 });
+    const b = JSON.stringify([1, 1, null, { value: "ü" }]);
+    const whole = Buffer.from(`${a.length}:${a}${Buffer.byteLength(b)}:${b}`, "utf8");
+    const cut = whole.length - 3;
+    const first = takeFrames(whole.subarray(0, cut));
+    expect(first.frames).toEqual([JSON.parse(a)]);
+    const second = takeFrames(Buffer.concat([first.rest, whole.subarray(cut)]));
+    expect(second.frames).toEqual([[1, 1, null, { value: "ü" }]]);
+    expect(second.rest.length).toBe(0);
+  });
+
+  it("waits for more bytes when no length is complete yet", () => {
+    expect(takeFrames(Buffer.from("12"))).toEqual({ frames: [], rest: Buffer.from("12") });
+  });
+
+  it("refuses a frame whose length is not a number", () => {
+    expect(() => takeFrames(Buffer.from("x1:{}"))).toThrow(/bad frame length/);
+  });
+});
+
+describe("privacyVerdict", () => {
+  const marker = "a1b2c3d4e5f6";
+  const filtered = (card = "[CARD_k3x9q]", code = "[CODE_m2p7z]") =>
+    `{"messages":[{"content":"Subject: TabMail smoke ${marker}\\nThe card on file is ${card}.\\nYour verification code is ${code}."}]}`;
+
+  it("passes when the card and code reach the backend only as placeholders", () => {
+    const v = privacyVerdict(["{}", filtered()], marker);
+    expect(v).toMatchObject({ pass: true, requests: 2, aboutMail: 1, leaks: 0, cardLines: 1, cardPlaceholders: 1,
+      codeLines: 1, codePlaceholders: 1 });
+  });
+
+  it("fails on the card number, spaced or not, or the code", () => {
+    expect(privacyVerdict([filtered(TEST_CARD)], marker)).toMatchObject({ pass: false, leaks: 1 });
+    expect(privacyVerdict([filtered(TEST_CARD.replace(/ /g, ""))], marker)).toMatchObject({ pass: false, leaks: 1 });
+    expect(privacyVerdict([filtered("[CARD_k3x9q]", TEST_CODE)], marker)).toMatchObject({ pass: false, leaks: 1 });
+  });
+
+  it("fails when a line lost its value without a placeholder", () => {
+    expect(privacyVerdict([filtered("", "[CODE_m2p7z]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
+    expect(privacyVerdict([filtered("[CARD_k3x9q]", "[CODE_]")], marker)).toMatchObject({ pass: false, codePlaceholders: 0 });
+    expect(privacyVerdict([filtered("[TEXT_k3x9q]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
+  });
+
+  it("fails when no request carried the test mail, or none carried its lines", () => {
+    expect(privacyVerdict(["{}", filtered().replace(marker, "other")], marker)).toMatchObject({ pass: false, aboutMail: 0 });
+    expect(privacyVerdict([`{"subject":"TabMail smoke ${marker}"}`], marker)).toMatchObject({ pass: false, cardLines: 0 });
+  });
+
+  it("judges only the requests about the test mail", () => {
+    const other = `{"content":"The card on file is ${TEST_CARD}."}`;
+    expect(privacyVerdict([other, filtered()], marker)).toMatchObject({ pass: true, aboutMail: 1, leaks: 0 });
+  });
+
+  it("puts the marker, card and code in the test mail, with example.com addresses only", () => {
+    const mail = testMail(marker);
+    expect(mail.subject).toContain(marker);
+    expect(mail.body).toContain(`The card on file is ${TEST_CARD}.`);
+    expect(mail.body).toContain(`Your verification code is ${TEST_CODE}.`);
+    expect(mail.body.match(/[\w.]+@[\w.]+/g).every((a) => a.endsWith("@example.com"))).toBe(true);
+  });
+});
+
+describe("the smoke profile", () => {
+  it("writes each pref as a user_pref line", () => {
+    expect(userJs({ "a.b": true, "c.d": 2830, "e.f": "x" })).toBe(
+      'user_pref("a.b", true);\nuser_pref("c.d", 2830);\nuser_pref("e.f", "x");\n');
+  });
+
+  it("listens for Marionette on its own port and keeps the versions under test fixed", () => {
+    expect(PROFILE_PREFS["marionette.port"]).toBe(SMOKE.marionettePort);
+    expect(PROFILE_PREFS["app.update.disabledForTesting"]).toBe(true);
+    expect(PROFILE_PREFS["extensions.update.enabled"]).toBe(false);
+  });
+
+  it("lives outside every Thunderbird profile folder", () => {
+    expect(SMOKE.profileDir).not.toMatch(/Library\/Thunderbird/);
+    expect(SMOKE.app).not.toMatch(/^\/Applications\//);
+  });
+});
