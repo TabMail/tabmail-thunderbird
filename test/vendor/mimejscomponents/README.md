@@ -23,7 +23,8 @@ list, so nothing here ships in the XPI. The helper runs each file as it is, with
 - **License:** MPL 2.0 (the file header).
 - **Modified:** no (both hashes checked by `test/vendoredJsmime.test.js`).
 
-The add-on supports Thunderbird 140.0 to 160.* (`manifest.json`). `makeFromDisplayAddress` changed
+The add-on supports Thunderbird 140.0 to 164.* (`manifest.json`); the file in Thunderbird 162.0.1, 163.0 (beta)
+and 164.0a1 (nightly) is byte-identical to `MimeJSComponents-161.sys.mjs` (checked 2026-12-18). `makeFromDisplayAddress` changed
 after 145: from Thunderbird 160 it reads text with a colon and a later semicolon as a group list when
 every entry has an `@`, and it finds the address of a quoted name holding angle brackets differently.
 Tests that depend on it run with both files.
