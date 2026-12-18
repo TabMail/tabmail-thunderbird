@@ -7,6 +7,7 @@
 
 import { PrivacyCardDetector } from "./cardDetector.js";
 import { PrivacyCodeDetector } from "./codeDetector.js";
+import { PrivacyCredentialDetector } from "./credentialDetector.js";
 import { PrivacyCues, scalarText } from "./cues.js";
 import { makeDetection } from "./detection.js";
 import { PrivacyLinkDetector } from "./linkDetector.js";
@@ -18,7 +19,8 @@ const SPACE = " ";
 const CLOSE_BRACKET = "]";
 
 /** Finds the values a sent text carries that are hidden from the AI: links that carry personal data (with the label
- * words hidden with them), one-time codes, passwords and other credentials, and full card numbers. Links come first and own their text:
+ * words hidden with them), one-time codes, recovery codes, passwords and other credentials (after a label or by their
+ * shape), and full card numbers. Links come first and own their text:
  * nothing inside a link, hidden or kept, is another kind's. Among the other kinds the longest span wins, and on equal
  * spans the config's kind order. No detection starts inside text shaped like a placeholder. */
 export class PrivacyDetector {
@@ -32,6 +34,7 @@ export class PrivacyDetector {
     this.codes = new PrivacyCodeDetector(config);
     this.passwords = new PrivacyPasswordDetector(config);
     this.cards = new PrivacyCardDetector(config);
+    this.credentials = new PrivacyCredentialDetector(config);
     this.codeCues = new PrivacyCues(config.detection.code.cues);
     this.nonCues = new PrivacyCues(config.detection.code.nonCues);
   }
@@ -80,6 +83,12 @@ export class PrivacyDetector {
       })),
       ...this.cards.find(units, blocked).map((span) => ({
         kind: this.config.detection.card.kind, span, evidence: span, site: null, spreads: true,
+      })),
+      ...this.credentials.credentials(units, blocked).map((credential) => ({
+        kind: this.config.detection.credential.kind, span: credential.span, evidence: credential.evidence, site: null, spreads: true,
+      })),
+      ...this.credentials.recoveryCodes(units, text, blocked).map((code) => ({
+        kind: this.config.detection.recovery.kind, span: code.span, evidence: code.evidence, site: null, spreads: true,
       })),
     ];
 

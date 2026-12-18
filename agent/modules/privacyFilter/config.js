@@ -33,6 +33,7 @@ export const CONFIG_RESOURCE = "privacy-filter-config.json";
 const INT = "int";
 const UINT32 = "uint32";
 const STRING = "string";
+const BOOL = "bool";
 const STRINGS = { array: STRING };
 const RANGES = { array: { array: UINT32 } };
 const STRING_LISTS = { dictionary: STRINGS };
@@ -122,6 +123,34 @@ const SHAPE = {
       lettersOnlyMinimum: INT,
       maximumLength: INT,
     },
+    credential: {
+      kind: STRING,
+      wordCharacters: STRING,
+      prefixed: {
+        array: {
+          prefixes: STRINGS,
+          ignoreCase: BOOL,
+          wordEdge: BOOL,
+          spaces: BOOL,
+          keepPrefix: BOOL,
+          body: STRING,
+          minimum: INT,
+          exact: BOOL,
+        },
+      },
+      jsonWebToken: { start: STRING, part: STRING },
+      privateKey: { begin: STRING, end: STRING, label: STRING, close: STRING, words: STRING, wordsMaximum: INT, body: STRING },
+      addressPassword: { start: STRING, schemeCharacters: STRING, userEnd: STRING, passwordEnd: STRING, stops: STRING },
+    },
+    recovery: {
+      kind: STRING,
+      cues: STRINGS,
+      window: INT,
+      characters: STRING,
+      joiner: STRING,
+      minimum: INT,
+      maximum: INT,
+    },
     card: {
       kind: STRING,
       separators: STRING,
@@ -145,6 +174,10 @@ function decodeValue(value, shape) {
   }
   if (shape === STRING) {
     if (typeof value !== "string") throw new Error("string");
+    return value;
+  }
+  if (shape === BOOL) {
+    if (typeof value !== "boolean") throw new Error("bool");
     return value;
   }
   if (shape.array) {
@@ -185,11 +218,11 @@ export function inRanges(ranges, value) {
   return ranges.some((range) => value >= range[0] && value <= range[1]);
 }
 
-/** How far back from an unheld end a cut keeps its edge: the larger of the code cue window and the longest password,
- * so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. A card number (at
+/** How far back from an unheld end a cut keeps its edge: the largest of the code cue window, the longest password and
+ * the recovery window, so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. A card number (at
  * most `card.digitsMaximum` digits and its gaps) is far shorter than either. */
 export function unheldEndLookAhead(config) {
-  return Math.max(config.detection.code.cueWindow, config.detection.password.maximumLength);
+  return Math.max(config.detection.code.cueWindow, config.detection.password.maximumLength, config.detection.recovery.window);
 }
 
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
@@ -332,11 +365,39 @@ function codeAndPasswordProblem(config) {
     || code.mixedMinimum < 1 || code.mixedMaximum < code.mixedMinimum
     || code.hyphenDigitsMinimum < 1 || code.hyphenDigitsMinimum > code.digitsMaximum) return "code lengths";
   if (code.years.length !== 2 || code.years[0] > code.years[1]) return "code years";
+  const credential = credentialProblem(detection);
+  if (credential) return credential;
   // The guard is what keeps an ordinary word from being a password: neither number may turn it off.
   if (password.minimumLength < 2 || password.digitWithin < 1 || password.digitWithin > password.maximumLength
     || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
     || password.maximumLength > INT32_MAX || password.blankLinesBeforeValue < 0
     || password.blankLinesBeforeValue > password.maximumLength) return "password lengths";
+  return null;
+}
+
+/** The first problem with the credential shapes and the recovery codes, or null. They reuse the password and code
+ * kinds; every character set is read one UTF-16 unit at a time, and an empty one would turn its rule off. */
+function credentialProblem(detection) {
+  const { credential, recovery } = detection;
+  if (credential.kind !== detection.password.kind || recovery.kind !== detection.code.kind) return "credential kinds";
+  const isUnitSet = (set) => set !== "" && !beyondBMP(set);
+  const isUnit = (set) => set.length === 1 && isUnitSet(set);
+  const key = credential.privateKey;
+  const address = credential.addressPassword;
+  const token = credential.jsonWebToken;
+  const sets = [credential.wordCharacters, token.part, key.words, key.body, address.schemeCharacters, address.stops, recovery.characters];
+  if (!sets.every(isUnitSet) || ![address.userEnd, address.passwordEnd, recovery.joiner].every(isUnit)
+    || [token.start, key.begin, key.end, key.label, key.close, address.start].some((s) => s === "")) return "credential characters";
+  if (recovery.characters.includes(recovery.joiner) || !isSubset(setOf(detection.code.digits), setOf(recovery.characters))) return "recovery characters";
+  if (key.wordsMaximum < codePoints(key.label).length || key.wordsMaximum > INT32_MAX) return "credential lengths";
+  for (const entry of credential.prefixed) {
+    if (entry.prefixes.length === 0 || entry.prefixes.some((p) => p === "") || !isUnitSet(entry.body)) return "credential prefixes";
+    if (entry.minimum < 1 || entry.minimum > INT32_MAX) return "credential lengths";
+  }
+  if (credential.prefixed.length === 0) return "credential prefixes";
+  if (recovery.cues.length === 0 || recovery.cues.some((c) => c === "")) return "recovery cues";
+  if (recovery.window < 1 || recovery.window > INT32_MAX || recovery.minimum < 1 || recovery.maximum < recovery.minimum
+    || recovery.maximum > INT32_MAX) return "recovery lengths";
   return null;
 }
 
