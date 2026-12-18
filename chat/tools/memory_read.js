@@ -87,7 +87,7 @@ async function readWhole(entries) {
 export async function run(args = {}, options = {}) {
   try {
     // A listed timestamp that passes as a card number reaches the model as a placeholder, and the call gets it back
-    // restored, as its digits in text; read those as the number, as iOS does.
+    // restored, as its digits in text; read those as the number (iOS reads such text too).
     const given = args?.timestamp;
     const timestamp = typeof given === "string" && /^\d+$/.test(given) ? Number(given) : given;
     const toleranceMinutes = Number(args?.tolerance_minutes);

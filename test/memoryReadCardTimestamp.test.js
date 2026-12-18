@@ -25,6 +25,8 @@ const memoryRead = await import('../chat/tools/memory_read.js');
 
 const TOOLS = { memory_search: memorySearch.run, memory_read: memoryRead.run };
 const DAY_MS = 86_400_000;
+// memory_read's default tolerance.
+const TEN_MINUTES_MS = 600_000;
 
 /** Whether the digits pass the Luhn check, as a card number's do. */
 function passesLuhn(digits) {
@@ -83,15 +85,23 @@ describe('memory_read and a listed timestamp hidden as a card number', () => {
 
     const read = await toolRound(loop, { id: 'c2', function: { name: 'memory_read', arguments: JSON.stringify({ timestamp: placeholder }) } });
     expect(read.args).toEqual({ timestamp: String(at) });
+    const listed = browser.runtime.sendMessage.mock.calls.map(([msg]) => msg).filter((msg) => msg.cmd === 'memorySearch');
+    expect(listed.at(-1)).toMatchObject({ from: at - TEN_MINUTES_MS, to: at + TEN_MINUTES_MS });
     expect(read.output).toContain('[USER]: the harbour plan');
   });
 
   it('reads a timestamp given as its digits in text as it reads the number', async () => {
     const at = Date.now() - DAY_MS;
     helperWith([{ memId: 'turn:1', sessionId: 'persistent_chat', role: 'exchange', content: '[USER]: near\n\n[AGENT]: ok', dateMs: at }]);
+    const asked = () => browser.runtime.sendMessage.mock.calls.map(([msg]) => msg);
     const asText = await memoryRead.run({ timestamp: String(at) });
+    const askedForText = asked();
+    browser.runtime.sendMessage.mockClear();
     expect(asText).toContain('[USER]: near');
     expect(asText).toBe(await memoryRead.run({ timestamp: at }));
+    // The same window, around that moment: the listing is bounded by the timestamp read as the number.
+    expect(askedForText).toEqual(asked());
+    expect(askedForText.find((msg) => msg.cmd === 'memorySearch')).toMatchObject({ from: at - TEN_MINUTES_MS, to: at + TEN_MINUTES_MS });
   });
 
   it.each([[{}], [{ timestamp: 0 }], [{ timestamp: '0' }], [{ timestamp: '' }], [{ timestamp: 'soon' }], [{ timestamp: '12.5' }], [{ timestamp: '-5' }], [{ timestamp: Number.NaN }]])(
