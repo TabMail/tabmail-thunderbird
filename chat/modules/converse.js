@@ -329,7 +329,7 @@ export async function agentConverse(userText) {
     // JIT KB filter: rebuild agentConverseMessages from the stored turns,
     // dropping prior-session turns already distilled into KB
     const sysMsg = ctx.agentConverseMessages[0];
-    const filtered = await filterAndConvertTurns();
+    const filtered = await filterAndConvertTurns(ctx.privacySession?.turnIds);
     ctx.agentConverseMessages = [sysMsg, ...filtered];
     const messages = ctx.agentConverseMessages;
 
@@ -1220,6 +1220,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       _type: "normal",
       _chars: assistantText.length,
     };
+    // The answer as later contexts are sent it (each value its bare kind); this session's context gets the real one.
+    if (typeof resp?.assistant_masked === "string") assistantTurn._masked = resp.assistant_masked;
     assistantTurn._refs = collectTurnRefs(assistantTurn);
     registerTurnRefs(assistantTurn);
     if (resp?.thinking) {
@@ -1230,6 +1232,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     try {
       if (ctx.persistedTurns && ctx.chatMeta) {
         const { evictedTurns } = await appendTurn(assistantTurn, ctx.persistedTurns);
+        turnLoop?.scope.session?.turnIds.add(assistantTurn._id);
         if (evictedTurns?.length) {
           cleanupEvictedIds(evictedTurns);
           // Show truncation indicator in DOM

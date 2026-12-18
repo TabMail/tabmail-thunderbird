@@ -110,16 +110,20 @@ export function bundledEngine() {
 
 /** A chat session's filter context: every turn of the session filters with it, so a value keeps one placeholder across
  * the session's turns. A turn that fails the context's bound replaces it, so the next turn starts fresh; the session
- * drops it when it starts over. Memory only: never stored, logged or sent. */
+ * drops it when it starts over. Memory only: never stored, logged or sent.
+ * `turnIds` are the stored answers this context restored: only these go back to it with their real values. Any other
+ * answer goes in its masked form, since a value its own context knew (a bare code) may be one this context cannot see. */
 export class PrivacySessionContext {
   constructor(engine) {
     this.engine = engine;
     this.context = new PrivacyFilterContext(engine.config);
+    this.turnIds = new Set();
   }
 
   /** Replaces the context with a fresh one and returns it. */
   renew() {
     this.context = new PrivacyFilterContext(this.engine.config);
+    this.turnIds = new Set();
     return this.context;
   }
 }
@@ -263,7 +267,8 @@ export class PrivacyToolLoop {
 
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
-   * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). The texts no
+   * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
+   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent. The texts no
    * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
@@ -278,6 +283,7 @@ export class PrivacyToolLoop {
           throw new PrivacyFilterError("correctionChanged");
         }
         out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
+        out.assistant_masked = restore.maskText(data.assistant, this.carried);
       }
     }
     if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);

@@ -649,13 +649,13 @@ describe('persistentChatStore', () => {
       expect(map['turn-4']).toBeNull();
     });
 
-    it('turnsToLLMMessages includes thinking from IDB for assistant turns', async () => {
+    it('turnsToLLMMessages includes thinking from IDB for the session\'s own assistant turns', async () => {
       await saveThinking('a1', 'deep thought');
       const turns = [
         { _id: 'u1', role: 'user', content: 'hello' },
         { _id: 'a1', role: 'assistant', content: 'hi' },
       ];
-      const msgs = await turnsToLLMMessages(turns);
+      const msgs = await turnsToLLMMessages(turns, new Set(['a1']));
       expect(msgs[0].thinking).toBeUndefined(); // user turn
       expect(msgs[1].thinking).toBe('deep thought'); // assistant turn with IDB entry
     });
@@ -676,9 +676,28 @@ describe('persistentChatStore', () => {
         { _id: 'a3', role: 'assistant', content: 'first' },
         { _id: 'a4', role: 'assistant', content: 'second' },
       ];
-      const msgs = await turnsToLLMMessages(turns);
+      const msgs = await turnsToLLMMessages(turns, new Set(['a3', 'a4']));
       expect(msgs[0].thinking).toBe('thought A');
       expect(msgs[1].thinking).toBeUndefined();
+    });
+
+    it('turnsToLLMMessages sends an answer another filter context restored in its masked form, without its thinking', async () => {
+      await saveThinking('a5', 'thought with 482193');
+      await saveThinking('a6', 'own thought');
+      const turns = [
+        { _id: 'a5', role: 'assistant', content: '482193', _masked: '[CODE]' },
+        { _id: 'a6', role: 'assistant', content: '771234', _masked: '[CODE]' },
+        { _id: 'a7', role: 'assistant', content: 'Welcome back' },
+      ];
+      const msgs = await turnsToLLMMessages(turns, new Set(['a6']));
+      expect(msgs).toEqual([
+        { role: 'assistant', content: '[CODE]' },
+        { role: 'assistant', content: '771234', thinking: 'own thought' },
+        // No masked form (a nudge, or an answer stored before masked forms): as stored.
+        { role: 'assistant', content: 'Welcome back' },
+      ]);
+      // With no session (a fresh one), every answer goes masked.
+      expect((await turnsToLLMMessages(turns)).map(m => m.content)).toEqual(['[CODE]', '[CODE]', 'Welcome back']);
     });
 
     it('clearAllThinking removes all thinking entries from IDB', async () => {

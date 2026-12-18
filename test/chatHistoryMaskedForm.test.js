@@ -1,0 +1,241 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// A chat answer shown and stored with its real values goes to any later filter context in its masked form. A value
+// the answer's own context knew only from its cue (a bare code, "Your verification code is ..." in a mail the turn
+// read) is one a fresh context cannot see: after a session break (a page reload, an idle return) and in the KB update,
+// the stored answer would otherwise send it bare. The session that restored the answer still gets it with its real
+// values, so the model keeps referring to them by the session's own placeholder. The turn runs as written in
+// converse.js, the history as built by persistentChatStore.js, the KB update as written in knowledgebase.js; the send
+// is stubbed and what it would send is what the request's real loop prepares.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
+
+globalThis.browser = {
+  storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
+  runtime: { getManifest: () => ({ version: '1.0.0' }), onMessage: { addListener: vi.fn() } },
+};
+
+const { experimentFunctions } = await import('./helpers/experimentFunctions.js');
+const { PrivacyEngine, TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
+const { PrivacyCarried } = await import('../agent/modules/privacyFilter/restore.js');
+const loopModule = await import('../agent/modules/privacyLoop.js');
+const { PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } = loopModule;
+const { config } = await import('./helpers/privacyFilter.js');
+
+const resolve = path => new URL(`../${path}`, import.meta.url);
+const CODE = /\[CODE_[a-z0-9]+\]/;
+const VALUE = '482193';
+// What the turn read: the code with its cue, in a text the stored history does not hold (a mail's tool result).
+const MAIL = `Your verification code is ${VALUE}.`;
+// No cue in the question: the KB update joins it to the answer in one text.
+const QUESTION = 'In the email from example.com, what is the number I need? Answer with just the value.';
+const engine = new PrivacyEngine(config);
+
+let ctx;
+let sends;
+let replies;
+let stored;
+let thinking;
+const appendTurn = vi.fn(async (turn) => { stored.push(turn); return { evictedTurns: [] }; });
+const saveThinking = vi.fn(async (id, text) => { thinking[id] = text; });
+
+/** The send: records each call and what its loop prepares (the request as it would go), and answers the next reply. */
+const sendChat = vi.fn(async (messages, options) => {
+  const call = { messages: structuredClone(messages), options };
+  sends.push(call);
+  call.sent = options.privacyLoop.prepare({ messages }).messages;
+  call.body = JSON.stringify(call.sent);
+  const reply = replies.shift();
+  return typeof reply === 'function' ? reply(call) : reply;
+});
+
+/** A model answer that is just the code the request carried, with no cue beside it (as asked), restored as sendChat
+ * restores it; its thinking names it bare too. */
+const answerWithCode = call => {
+  const code = call.body.match(CODE)[0];
+  return call.options.privacyLoop.restored({ assistant: code, thinking: `Found ${code} in the mail.` });
+};
+const isAnswer = m => m.role === 'assistant' && m.content !== 'Done.' && !m.content.startsWith('User idled');
+
+function bubble() {
+  const classes = new Set();
+  return { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) }, remove: vi.fn(), textContent: '' };
+}
+
+const container = { querySelectorAll: () => [] };
+
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse'], {
+  document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
+  window: {},
+  setTimeout,
+  AbortController,
+  DOMException,
+  PRIVACY_STOPPED_MESSAGE: 'privacy stopped',
+  createNewAgentBubble: async () => bubble(),
+  appendSystemBubble: () => ({ querySelector: () => ({}), remove: vi.fn() }),
+  agentConverse: vi.fn(),
+  streamText: async () => {},
+  saveThinking,
+  updateConversationTokenUsage: () => {},
+  appendTurn,
+  generateTurnId: () => `t${stored.length}`,
+  indexTurnToFTS: async () => {},
+}, {
+  '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
+  '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
+  '../../agent/modules/privacyLoop.js': { ...loopModule, bundledSessionContext: async () => new PrivacySessionContext(engine) },
+  '../../agent/modules/utils.js': { log: () => {}, saveChatLog: () => {}, saveToolCallLog: async () => {} },
+  './chatConfig.js': { CHAT_SETTINGS: { llmEmptyResponseMaxRetries: 2, toolBubbleFadeMs: 0 } },
+  './context.js': { get ctx() { return ctx; } },
+  './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false, PRIVACY_OPT_OUT_ERROR_MESSAGE: 'AI is off.' },
+  './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
+  '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
+  '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
+  './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
+});
+
+const { filterAndConvertTurns } = experimentFunctions(resolve('chat/modules/persistentChatStore.js'), ['turnsToLLMMessages', 'filterAndConvertTurns'], {
+  loadTurns: async () => structuredClone(stored),
+  loadThinkingBatch: async ids => Object.fromEntries(ids.filter(id => id in thinking).map(id => [id, thinking[id]])),
+  browser: globalThis.browser,
+}, { '../../agent/modules/utils.js': { log: () => {} } });
+
+const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), ['_insertSessionBreak'], {
+  generateTurnId: () => `b${stored.length}`, changeTurns: async ({ append }) => { stored.push(...append); }, saveMeta: () => {},
+}, {
+  './context.js': { get ctx() { return ctx; } },
+  '../../agent/modules/utils.js': { log: () => {} },
+})._insertSessionBreak;
+
+const SYSTEM = { role: 'system', content: 'system_prompt_agent' };
+const user = content => ({ role: 'user', content, _id: `u${stored.length}`, _type: 'normal' });
+
+/** One chat turn as converse.js runs it: the user's turn stored, the history rebuilt from the stored turns for the
+ * session (as `agentConverse` does), and the turn sent. `read` is text the turn reads that is not stored (a mail). */
+async function turn(question, read = null) {
+  stored.push(user(question));
+  ctx.persistedTurns = stored;
+  ctx.agentConverseMessages = [SYSTEM, ...await filterAndConvertTurns(ctx.privacySession?.turnIds)];
+  if (read) ctx.agentConverseMessages.push({ role: 'user', content: read });
+  await converse().getAgentResponse(ctx.agentConverseMessages);
+  return sends.at(-1);
+}
+
+beforeEach(() => {
+  ctx = { agentConverseMessages: [SYSTEM], persistedTurns: [], chatMeta: {}, privacySession: null, resumeState: null, canRetry: false };
+  sends = [];
+  replies = [];
+  stored = [];
+  thinking = {};
+  appendTurn.mockClear();
+  saveThinking.mockClear();
+});
+
+describe("a stored chat answer sent to a later filter context", () => {
+  it('goes after a session break with its value as a bare kind, and without its thinking', async () => {
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    const first = await turn(QUESTION, MAIL);
+    expect(first.body).not.toContain(VALUE);
+    // Shown and stored with its real value; its thinking too.
+    const answer = stored.find(t => t.role === 'assistant');
+    expect(answer.content).toBe(VALUE);
+    expect(thinking[answer._id]).toBe(`Found ${VALUE} in the mail.`);
+
+    await sessionBreak()({});
+    const next = await turn('And the one in the new mail?');
+    // The fresh context never saw the code's cue: the answer goes masked, so the code does not go at all.
+    expect(next.body).not.toContain(VALUE);
+    expect(next.sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
+  });
+
+  it('goes back to the session that restored it with its real values, under the session\'s own placeholder', async () => {
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    const first = await turn(QUESTION, MAIL);
+    const code = first.body.match(CODE)[0];
+    const next = await turn('Say it again.');
+    expect(next.sent.find(isAnswer)).toEqual({ role: 'assistant', content: code, thinking: `Found ${code} in the mail.` });
+    expect(next.body).not.toContain(VALUE);
+  });
+
+  it('goes masked once the session\'s context is renewed (its bound), as to any other context', async () => {
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    await turn(QUESTION, MAIL);
+    ctx.privacySession.renew();
+    const next = await turn('Say it again.');
+    expect(next.body).not.toContain(VALUE);
+    expect(next.sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
+  });
+});
+
+describe('the masked form', () => {
+  const restore = engine.restore;
+  const context = new loopModule.PrivacySessionContext(engine).context;
+
+  it('writes each carried placeholder as its bare kind, a site link without its site, after the cut-token trim', () => {
+    const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.session({ engine, context }));
+    const sent = JSON.stringify(loop.prepare({ messages: [{ role: 'user', content: `${MAIL} Reset: https://example.com/reset?token=Zq81kLm29xYv44Pq` }] }).messages);
+    const [code] = sent.match(CODE);
+    const [link] = sent.match(/\[LINK_[a-z0-9]+(?: [^\]]+)?\]/);
+    const carried = new PrivacyCarried(loop.carried.placeholders, context);
+    expect(restore.maskText(`Code ${code}, link ${link}, again ${code} [CODE_`, carried)).toBe('Code [CODE], link [LINK], again [CODE] ');
+    // A placeholder this chain did not carry is not one of its values and is left as written (the check refuses it).
+    expect(restore.maskText('[CODE_zz9]', carried)).toBe('[CODE_zz9]');
+  });
+
+  it('is what a flagged text answer carries beside its restored one; a bare kind repeated later is ordinary text', () => {
+    const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.session({ engine, context: new PrivacySessionContext(engine).context }));
+    const [code] = JSON.stringify(loop.prepare({ messages: [{ role: 'user', content: MAIL }] }).messages).match(CODE);
+    const out = loop.restored({ assistant: `It is ${code}.` });
+    expect(out).toMatchObject({ assistant: `It is ${VALUE}.`, assistant_masked: 'It is [CODE].' });
+    // A fresh session's answer that repeats the bare kind resolves as it is.
+    const fresh = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.session(new PrivacySessionContext(engine)));
+    fresh.prepare({ messages: [{ role: 'assistant', content: out.assistant_masked }, { role: 'user', content: 'Again?' }] });
+    expect(fresh.restored({ assistant: 'It was [CODE].' }).assistant).toBe('It was [CODE].');
+  });
+});
+
+describe('the KB update', () => {
+  it('sends each stored answer in its masked form: its fresh context cannot see a value the chat knew', async () => {
+    const bodies = [];
+    const turns = [
+      { role: 'user', _id: 'u1', content: QUESTION },
+      { role: 'assistant', _id: 'a1', content: VALUE, _masked: '[CODE]' },
+      // An answer stored before masked forms (or a nudge): sent as it is.
+      { role: 'user', _id: 'u2', content: 'Thanks' },
+      { role: 'assistant', _id: 'a2', content: 'You are welcome.' },
+      { role: 'user', _id: 'u3', content: 'Bye' },
+      { role: 'assistant', _id: 'a3', content: 'Bye.' },
+    ];
+    const d = await new BulletDevice('A', new DeviceStore(), new BulletRelay(), {
+      files: ['agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js'],
+      stubs: {
+        'agent/modules/llm.js': {
+          sendChat: async (messages) => {
+            // The real sendChat gives a request with no loop a fresh single one.
+            const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.single(engine));
+            bodies.push(JSON.stringify(loop.prepare({ messages }).messages));
+            return { refined_kb: '- Fact' };
+          },
+          processJSONResponse: JSON.parse,
+        },
+        'agent/modules/chatHistoryQueue.js': { addChatToQueue: async () => '', getUnrememberedSessions: async () => [], markSessionsAsRemembered: async () => {} },
+        'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
+        'chat/modules/persistentChatStore.js': {
+          loadTurns: async () => turns, loadMeta: async () => ({}), getTurnsAfterCursor: (all) => all,
+          advanceCursor() {}, saveMeta() {}, indexTurnToFTS: async () => {},
+        },
+        'agent/modules/utils.js': { log() {}, normalizeUnicode: (text) => text, saveChatLog() {} },
+        'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
+      },
+    }).start();
+    d.realm.context.browser.runtime.sendMessage = async () => {};
+    await d.realm.require('agent/modules/knowledgebase.js').periodicKbUpdate({ skipTimeGuard: true });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toContain(VALUE);
+    expect(bodies[0]).toContain('[AGENT]: [CODE]');
+    expect(bodies[0]).toContain('[AGENT]: You are welcome.');
+  });
+});
