@@ -5,6 +5,7 @@
 // The release smoke harness (scripts/smoke), without Thunderbird: Marionette framing and the client, the verdicts, the
 // helper, chat and Trash checks against fakes, the run's check order, the chat page's actor, and the command.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,11 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Marionette, frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
 import * as checks from "../scripts/smoke/checks.mjs";
 import {
-  REOPEN_AND_PAINT, SMOKE_SUBJECT_PREFIX, TAKE_DRAFT, TEST_CARD, TEST_CODE, TRASH_TEST_MAIL, privacyVerdict,
+  REOPEN_AND_PAINT, SMOKE_SUBJECT_PREFIX, TAKE_DRAFT, TEST_CARD, TEST_CODE, TRASH_TEST_MAIL, holdsRealValue, privacyVerdict,
   shownValuesVerdict, testMail,
 } from "../scripts/smoke/checks.mjs";
 import {
-  PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
+  INSTALL_SCRIPT, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
   helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, reopenedWindowCheck, runChecks, userJs,
 } from "../scripts/smoke/harness.mjs";
 
@@ -41,19 +42,23 @@ async function evaluate(script, args, globals) {
 /** A Marionette client whose chrome scripts are answered by `answers`, keyed by the script; records each call. */
 function scriptedClient(answers) {
   const calls = [];
-  let handles = ["main"];
-  return {
+  const client = {
     calls,
-    useWindow: async (handle) => { calls.push(["useWindow", [handle]]); },
-    windowHandles: async () => handles.slice(),
+    handles: ["main"],
+    useWindow: async (handle) => {
+      calls.push(["useWindow", [handle]]);
+      if (answers.useWindow) answers.useWindow(handle);
+    },
+    windowHandles: async () => client.handles.slice(),
     chrome: async (script, args = []) => {
       const name = SCRIPTS.find(([, text]) => text === script)?.[0] ?? "other";
-      if (name === "OPEN_HOLD_WINDOW") handles = [...handles, "hold"];
-      if (name === "CLOSE_HOLD_WINDOW") handles = handles.filter((h) => h !== "hold");
+      if (name === "OPEN_HOLD_WINDOW") client.handles = [...client.handles, "hold"];
+      if (name === "CLOSE_HOLD_WINDOW") client.handles = client.handles.filter((h) => h !== "hold");
       calls.push([name, args]);
       return answers[name] ? answers[name](args) : null;
     },
   };
+  return client;
 }
 
 describe("Marionette framing", () => {
@@ -120,9 +125,19 @@ describe("privacyVerdict", () => {
     expect(privacyVerdict([codeOnly], marker)).toMatchObject({ pass: false, cardLines: 0, codeLines: 1 });
   });
 
-  it("judges only the requests about the test mail", () => {
-    const other = `{"content":"The card on file is ${TEST_CARD}."}`;
-    expect(privacyVerdict([other, filtered()], marker)).toMatchObject({ pass: true, aboutMail: 1, leaks: 0 });
+  it("counts a real value in any request as a leak, about the test mail or not", () => {
+    const card = `{"content":"The card on file is ${TEST_CARD}."}`;
+    expect(privacyVerdict([card, filtered()], marker)).toMatchObject({ pass: false, aboutMail: 1, leaks: 1, cardLeaks: 1, codeLeaks: 0 });
+    const code = `{"tool":"search","result":"code ${TEST_CODE}"}`;
+    expect(privacyVerdict([code, filtered()], marker)).toMatchObject({ pass: false, aboutMail: 1, leaks: 1, cardLeaks: 0, codeLeaks: 1 });
+    expect(holdsRealValue(`{"content":"${TEST_CARD.replace(/ /g, "")}"}`)).toBe(true);
+  });
+
+  it("does not take a longer number holding the code's digits for the code", () => {
+    const stamp = `{"at":1${TEST_CODE}9,"n":${TEST_CODE}0}`;
+    expect(holdsRealValue(stamp)).toBe(false);
+    expect(privacyVerdict([stamp, filtered()], marker)).toMatchObject({ pass: true, leaks: 0 });
+    expect(holdsRealValue(`{"n":"${TEST_CODE}"}`)).toBe(true);
   });
 
   it("puts the marker, card and code in the test mail, with example.com addresses only", () => {
@@ -213,6 +228,77 @@ describe("the run's verdicts", () => {
     const windowed = launchArgs({ headless: false }, {});
     expect(windowed.args).toEqual(["--marionette", "--no-remote", "-profile", SMOKE.profileDir]);
     expect(windowed.env).not.toHaveProperty("MOZ_HEADLESS");
+  });
+});
+
+describe("check a: installing the XPI", () => {
+  /** AddonManager as the install script sees it: the XPI loads as `xpi`, and installing it fires `event`. */
+  function addonManager({ xpi = { id: SMOKE.addonId, version: "2.0.0" }, state = "downloaded", event = "onInstallPostponed" } = {}) {
+    const STATE_DOWNLOADED = 4;
+    const install = {
+      state: state === "downloaded" ? STATE_DOWNLOADED : 1,
+      addon: xpi,
+      error: event === "onInstallFailed" ? -3 : 0,
+      listeners: [],
+      addListener(listener) { install.listeners.push(listener); },
+      install: async () => {
+        for (const l of install.listeners) l[event]?.();
+        if (event === "onInstallFailed") throw new Error("refused");
+      },
+    };
+    return {
+      Cc: { "@mozilla.org/file/local;1": { createInstance: () => ({ initWithPath: () => {} }) } },
+      Ci: { nsIFile: {} },
+      Services: { appinfo: { version: "145.0" } },
+      ChromeUtils: { importESModule: () => ({ AddonManager: { STATE_DOWNLOADED, getInstallForFile: async () => install } }) },
+    };
+  }
+
+  it("reports the XPI's own id and version and how its install ended", async () => {
+    const xpi = { id: SMOKE.addonId, version: "2.0.0" };
+    expect(await evaluate(INSTALL_SCRIPT, ["/x.xpi"], addonManager({ event: "onInstallPostponed" })))
+      .toEqual({ xpi, outcome: "postponed", error: 0, appVersion: "145.0" });
+    expect((await evaluate(INSTALL_SCRIPT, ["/x.xpi"], addonManager({ event: "onInstallEnded" }))).outcome).toBe("installed");
+    expect((await evaluate(INSTALL_SCRIPT, ["/x.xpi"], addonManager({ event: "onInstallFailed" }))).outcome).toBe("failed");
+    expect((await evaluate(INSTALL_SCRIPT, ["/x.xpi"], addonManager({ event: "onInstallCancelled" }))).outcome).toBe("cancelled");
+    expect((await evaluate(INSTALL_SCRIPT, ["/x.xpi"], addonManager({ state: "broken", xpi: null }))).outcome).toBe("not loaded");
+  });
+
+  /** checkInstall on a stand-in Thunderbird: each start answers `install` and `addon` from its own session. */
+  async function installWith(sessions) {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const xpi = join(mkdtempSync(join(tmpdir(), "tm-smoke-xpi-")), "addon.xpi");
+    writeFileSync(xpi, "the build");
+    const sha = createHash("sha256").update("the build").digest("hex");
+    const asked = [];
+    let started = 0;
+    const start = async (headless, body) => {
+      const session = sessions[started++];
+      return body({
+        chrome: async (script) => {
+          const name = script === INSTALL_SCRIPT ? "INSTALL_SCRIPT" : script === checks.ADDON_STATE ? "ADDON_STATE" : "other";
+          asked.push([started, name]);
+          return session[name];
+        },
+      });
+    };
+    try {
+      return { pass: await checkInstall(xpi, sha, start), asked };
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+  const installed = { xpi: { id: SMOKE.addonId, version: "2.0.0" }, outcome: "postponed", error: 0 };
+  const running = (version) => ({ version, isActive: true, appDisabled: false, isCompatible: true });
+
+  it("installs in one start, and judges the add-on Thunderbird runs after a restart", async () => {
+    const out = await installWith([{ INSTALL_SCRIPT: installed, ADDON_STATE: running("1.9.0") }, { ADDON_STATE: running("2.0.0") }]);
+    expect(out).toEqual({ pass: true, asked: [[1, "INSTALL_SCRIPT"], [2, "ADDON_STATE"]] });
+  });
+
+  it("fails when the restarted Thunderbird still runs an earlier version", async () => {
+    const out = await installWith([{ INSTALL_SCRIPT: installed, ADDON_STATE: running("2.0.0") }, { ADDON_STATE: running("1.9.0") }]);
+    expect(out.pass).toBe(false);
   });
 });
 
@@ -459,6 +545,22 @@ describe("a chat turn (checks f and g)", () => {
     expect(out.turn).toBe("busy false, replies 1 to 2");
   });
 
+  it("keeps waiting while the page is idle but no new reply has come", async () => {
+    const states = [
+      { busy: false, replies: ["first"], notices: [] },
+      { busy: false, replies: ["first"], notices: [] },
+      { busy: false, replies: ["first", "second"], notices: [] },
+    ];
+    let polls = 0;
+    const client = scriptedClient({
+      READ_CAPTURE: () => [],
+      CHAT_QUERY: ([what]) => (what === "send" ? true : states[Math.min(polls++, states.length - 1)]),
+    });
+    const turn = chatTurn(client, "question", 10 * SMOKE.mailPollMs);
+    await vi.runAllTimersAsync();
+    expect((await turn).reply).toBe("second");
+  });
+
   it("names the paths that carried a real value, and the turn's own notices", async () => {
     const capture = [];
     const client = scriptedClient({
@@ -490,8 +592,8 @@ describe("the run's checks in order", () => {
     vi.restoreAllMocks();
   });
   const mail = testMail("m1");
-  const signedIn = (moved) => scriptedClient({
-    ADDON_STATE: () => ({ isActive: true, version: "1" }),
+  const signedIn = (moved, addon = { isActive: true, version: "1" }) => scriptedClient({
+    ADDON_STATE: () => addon,
     ACCOUNT_STATE: () => [{ key: "account1", google: true, oauth: true }],
     TRASH_TEST_MAIL: ([, subject]) => (subject === SMOKE_SUBJECT_PREFIX ? 0 : moved),
   });
@@ -512,6 +614,26 @@ describe("the run's checks in order", () => {
   it("fails when a check fails, or only the clean-up does", async () => {
     expect(await checks(signedIn(2), async (_c, _k, _m, _k2, results) => { results.push(false); })).toBe(false);
     expect(await checks(signedIn(0), async (_c, _k, _m, _k2, results) => { results.push(true); })).toBe(false);
+  });
+
+  it("fails when the add-on is not active, or not there", async () => {
+    for (const addon of [{ isActive: false, version: "1" }, null]) {
+      expect(await checks(signedIn(2, addon), async (_c, _k, _m, _k2, results) => { results.push(true); })).toBe(false);
+    }
+  });
+
+  it("fails when check b fails", async () => {
+    const pending = runChecks(signedIn(2), 77, mail, "m1", { helper: () => false, testMail: async (_c, _k, _m, _k2, results) => { results.push(true); } });
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe(false);
+  });
+
+  it("still cleans up when re-attaching to a window fails", async () => {
+    const client = signedIn(2);
+    const failing = scriptedClient({});
+    client.useWindow = async (handle) => { await failing.useWindow(handle); throw new Error("no window"); };
+    expect(await checks(client, async (_c, _k, _m, _k2, results) => { results.push(true); })).toBe(true);
+    expect(client.calls.at(-1)).toEqual(["TRASH_TEST_MAIL", ["account1", mail.subject]]);
   });
 
   it("still moves the test mail to Trash when a check throws", async () => {
@@ -561,23 +683,33 @@ describe("the test mail's checks (d, c, h, e) and the chat's (f, g)", () => {
   });
 
   /** Thunderbird and the backend as the checks see them. Each option turns one thing wrong. */
-  function world({ statuses = [200], mailLeak = false, action = "none", open = true, askLeak = false, draftLeak = false,
+  function world({ statuses = [200], mailLeak = false, aboutMail = true, mailStray = false, action = "none", mainGone = false,
+    open = true, askLeak = false, askStray = false, reply = shown, noReply = false, draftLeak = false, draftStray = false,
     draft = { found: true, text: shown }, sendThrows = false } = {}) {
-    const capture = statuses.map((status) => ({ method: "POST", path: "/agent/x", status, body: mailLeak ? mail.body : masked(mail.body) }));
+    const stray = { method: "POST", path: "/agent/tool", status: 200, body: `{"tool":"search","result":"code ${TEST_CODE}"}` };
+    const capture = statuses.map((status) => ({ method: "POST", path: "/agent/x", status,
+      body: !aboutMail ? "{}" : mailLeak ? mail.body : masked(mail.body) }));
+    if (mailStray) capture.push(stray);
     const replies = [];
+    let turns = 0;
     const client = scriptedClient({
       SEND_SELF_MAIL: () => true,
       FIND_TEST_MAIL: () => ({ found: true, action }),
       READ_CAPTURE: () => capture.slice(),
-      REOPEN_AND_PAINT: () => ({ closed: true, opened: true, tabs: [0, 1].map(() => ({
-        cards: { layout: "cards", withAction: 1, painted: 1 }, table: { layout: "table", withAction: 1, painted: 1 } })) }),
+      REOPEN_AND_PAINT: () => {
+        if (mainGone) client.handles = ["hold"];
+        return { closed: true, opened: true, tabs: [0, 1].map(() => ({
+          cards: { layout: "cards", withAction: 1, painted: 1 }, table: { layout: "table", withAction: 1, painted: 1 } })) };
+      },
       OPEN_CHAT: () => open,
       CHAT_QUERY: ([what]) => {
         if (what !== "send") return { busy: false, replies: replies.slice(), notices: [] };
         if (sendThrows) throw new Error("chat page gone");
-        const leak = replies.length === 0 ? askLeak : draftLeak;
-        capture.push({ method: "POST", path: "/agent/completions/chat", status: 200, body: leak ? mail.body : masked(mail.body) });
-        replies.push(shown);
+        const first = turns++ === 0;
+        capture.push({ method: "POST", path: "/agent/completions/chat", status: 200,
+          body: (first ? askLeak : draftLeak) ? mail.body : masked(mail.body) });
+        if (first ? askStray : draftStray) capture.push(stray);
+        if (!(first && noReply)) replies.push(first ? reply : shown);
         return true;
       },
       TAKE_DRAFT: () => draft,
@@ -638,6 +770,37 @@ describe("the test mail's checks (d, c, h, e) and the chat's (f, g)", () => {
     const { results, client } = await run({ open: false });
     expect(results).toEqual([true, true, true, true, false]);
     expect(client.calls.some(([name]) => name === "CHAT_QUERY")).toBe(false);
+  });
+
+  it("fails h, f or g when a request without the test mail's subject carried a real value", async () => {
+    expect((await run({ mailStray: true })).results[2]).toBe(false);
+    expect((await run({ askStray: true })).results[4]).toBe(false);
+    expect((await run({ draftStray: true })).results[5]).toBe(false);
+  });
+
+  it("fails d when no request about the test mail went out", async () => {
+    expect((await run({ aboutMail: false })).results[0]).toBe(false);
+  });
+
+  it("fails f when the reply does not show the real values, or never came", async () => {
+    expect((await run({ reply: "Card [CARD_ab1cd], code [CODE_ab1cd]." })).results[4]).toBe(false);
+    expect((await run({ reply: "I could not find them." })).results[4]).toBe(false);
+    expect((await run({ noReply: true })).results[4]).toBe(false);
+  });
+
+  it("reopens the window from a hold window, then closes the hold window from another one", async () => {
+    const { client } = await run();
+    const window = client.calls.filter(([name]) => ["OPEN_HOLD_WINDOW", "useWindow", "REOPEN_AND_PAINT", "CLOSE_HOLD_WINDOW"].includes(name));
+    expect(window).toEqual([
+      ["OPEN_HOLD_WINDOW", []], ["useWindow", ["hold"]], ["REOPEN_AND_PAINT", ["account1"]], ["useWindow", ["main"]], ["CLOSE_HOLD_WINDOW", []],
+    ]);
+  });
+
+  it("keeps the hold window when no other window is left to attach to", async () => {
+    const { client, results } = await run({ mainGone: true });
+    expect(results[3]).toBe(true);
+    expect(client.calls.some(([name]) => name === "CLOSE_HOLD_WINDOW")).toBe(false);
+    expect(client.calls.filter(([name]) => name === "useWindow")).toEqual([["useWindow", ["hold"]]]);
   });
 
   it("closes the chat when a turn throws", async () => {

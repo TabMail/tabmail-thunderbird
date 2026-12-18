@@ -37,20 +37,29 @@ const placeholder = (kind) => new RegExp(`\\[${kind}_[a-z][a-z0-9]{4}\\]`);
 /** Judges the request bodies sent to the TabMail backend. Only bodies that carry the marker are about the test mail.
  * Pass needs at least one such body, none holding the card number (spaced or not) or the code, and every such body
  * that names the mail's card or code line holding its placeholder instead. Returns counts and booleans only. */
+const holdsCard = (body) => body.includes(TEST_CARD) || body.includes(TEST_CARD.replace(/ /g, ""));
+// The code as a number of its own, so a longer number that happens to contain its digits (a timestamp) is not a leak.
+const holdsCode = (body) => new RegExp(`(^|\\D)${TEST_CODE}(\\D|$)`).test(body);
+
+/** Whether a request body holds the test mail's card number or code. */
+export function holdsRealValue(body) {
+  return holdsCard(body) || holdsCode(body);
+}
+
 export function privacyVerdict(bodies, marker) {
-  const cardDigits = TEST_CARD.replace(/ /g, "");
   const about = bodies.filter((b) => b.includes(marker));
-  const leaks = about.filter((b) => b.includes(TEST_CARD) || b.includes(cardDigits) || b.includes(TEST_CODE));
+  // Every request counts for a leak, about the test mail or not: a tool round can carry a value without the subject.
+  const leaks = bodies.filter(holdsRealValue);
   const withCardLine = about.filter((b) => b.includes("The card on file is"));
   const withCodeLine = about.filter((b) => b.includes("verification code is"));
   const cardPlaceheld = withCardLine.filter((b) => placeholder("CARD").test(b));
   const codePlaceheld = withCodeLine.filter((b) => placeholder("CODE").test(b));
   const pass = about.length > 0 && leaks.length === 0 && withCardLine.length > 0 && withCodeLine.length > 0
     && cardPlaceheld.length === withCardLine.length && codePlaceheld.length === withCodeLine.length;
-  const cardLeaks = about.filter((b) => b.includes(TEST_CARD) || b.includes(cardDigits)).length;
+  const cardLeaks = bodies.filter(holdsCard).length;
   return {
     pass, requests: bodies.length, aboutMail: about.length, leaks: leaks.length, cardLeaks,
-    codeLeaks: about.filter((b) => b.includes(TEST_CODE)).length,
+    codeLeaks: bodies.filter(holdsCode).length,
     cardLines: withCardLine.length, cardPlaceholders: cardPlaceheld.length,
     codeLines: withCodeLine.length, codePlaceholders: codePlaceheld.length,
   };

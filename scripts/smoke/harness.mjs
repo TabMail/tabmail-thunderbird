@@ -14,7 +14,7 @@ import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
   CHAT_QUERY, CLOSE_CHAT, CLOSE_HOLD_WINDOW, OPEN_CHAT, OPEN_HOLD_WINDOW, REOPEN_AND_PAINT, TAKE_DRAFT, TRASH_TEST_MAIL,
-  TEST_CARD, TEST_CODE, shownValuesVerdict,
+  holdsRealValue, shownValuesVerdict,
   privacyVerdict, testMail,
 } from "./checks.mjs";
 
@@ -153,17 +153,18 @@ export const INSTALL_SCRIPT = `
   return { xpi, outcome, error: install.error, appVersion: Services.appinfo.version };
 `;
 
-export async function checkInstall(xpi, expected) {
+/** `start` runs a body on a started smoke Thunderbird (withThunderbird; a stand-in in the harness's tests). */
+export async function checkInstall(xpi, expected, start = withThunderbird) {
   const actual = sha256Of(readFileSync(xpi));
   if (actual !== expected) {
     console.log(`FAIL a: XPI sha256 ${actual} is not the expected ${expected}`);
     return false;
   }
   console.log(`ok   a: XPI sha256 matches ${expected.slice(0, 12)}…`);
-  const installed = await withThunderbird(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi], 120000));
+  const installed = await start(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi], 120000));
   console.log(`info a: Thunderbird ${installed.appVersion}; XPI ${installed.xpi.id} ${installed.xpi.version}, install ${installed.outcome}, error ${installed.error}`);
   // A fresh start applies a postponed install, and shows which version Thunderbird actually runs.
-  const addon = await withThunderbird(true, (c) => c.chrome(ADDON_STATE, [SMOKE.addonId]));
+  const addon = await start(true, (c) => c.chrome(ADDON_STATE, [SMOKE.addonId]));
   console.log(`info a: after a restart, add-on ${JSON.stringify(addon)}`);
   const pass = installVerdict(installed, addon);
   console.log(`${pass ? "ok  " : "FAIL"} a: this XPI's version is installed and active`);
@@ -290,8 +291,7 @@ export async function chatTurn(client, text, timeoutMs) {
   const entries = ((await client.chrome(READ_CAPTURE)) || []).slice(before);
   const bodies = entries.map((e) => e.body);
   // Paths of the requests holding a real value (paths only, never a body).
-  const leakPaths = entries.filter((e) => [TEST_CARD, TEST_CARD.replace(/ /g, ""), TEST_CODE].some((v) => e.body.includes(v)))
-    .map((e) => e.path);
+  const leakPaths = entries.filter((e) => holdsRealValue(e.body)).map((e) => e.path);
   const reply = !state.busy && state.replies.length > start ? state.replies[state.replies.length - 1] : null;
   const notices = (state.notices || []).slice(noticesBefore);
   const turn = `busy ${state.busy}, replies ${start} to ${state.replies.length}`
