@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
-import { TEST_CARD, TEST_CODE, privacyVerdict, testMail } from "../scripts/smoke/checks.mjs";
+import { SMOKE_SUBJECT_PREFIX, TEST_CARD, TEST_CODE, privacyVerdict, testMail } from "../scripts/smoke/checks.mjs";
 import { PROFILE_PREFS, SMOKE, activeHelperPath, userJs } from "../scripts/smoke/tb-smoke.mjs";
 
 describe("Marionette framing", () => {
@@ -73,6 +73,8 @@ describe("privacyVerdict", () => {
   it("puts the marker, card and code in the test mail, with example.com addresses only", () => {
     const mail = testMail(marker);
     expect(mail.subject).toContain(marker);
+    // The clean-up before each run finds a killed run's copies by this prefix.
+    expect(mail.subject.startsWith(SMOKE_SUBJECT_PREFIX)).toBe(true);
     expect(mail.body).toContain(`The card on file is ${TEST_CARD}.`);
     expect(mail.body).toContain(`Your verification code is ${TEST_CODE}.`);
     expect(mail.body.match(/[\w.]+@[\w.]+/g).every((a) => a.endsWith("@example.com"))).toBe(true);

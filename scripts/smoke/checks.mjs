@@ -11,9 +11,11 @@
 export const TEST_CARD = "4111 1111 1111 1111";
 export const TEST_CODE = "482913";
 
+export const SMOKE_SUBJECT_PREFIX = "TabMail smoke ";
+
 export function testMail(marker) {
   return {
-    subject: `TabMail smoke ${marker}`,
+    subject: `${SMOKE_SUBJECT_PREFIX}${marker}`,
     body: [
       "Hello,",
       "",
@@ -159,7 +161,8 @@ export const FIND_TEST_MAIL = `
   return { found: false, action: "" };
 `;
 
-// Moves every copy of the test mail (Inbox and Sent) to Trash.
+// Moves every copy of the test mail (Inbox and Sent) to Trash: the copies whose subject starts with the given text.
+// A run passes its own subject at the end, and SMOKE_SUBJECT_PREFIX at the start to clear a killed run's copies.
 export const TRASH_TEST_MAIL = `
   const [accountKey, subject] = arguments;
   const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
@@ -169,7 +172,10 @@ export const TRASH_TEST_MAIL = `
   for (const flag of [Ci.nsMsgFolderFlags.Inbox, Ci.nsMsgFolderFlags.SentMail]) {
     const folder = root.getFolderWithFlags(flag);
     if (!folder) continue;
-    const hdrs = [...folder.messages].filter((h) => h.mime2DecodedSubject === subject);
+    await new Promise((resolve) => {
+      try { folder.updateFolderWithListener(null, { OnStartRunningUrl() {}, OnStopRunningUrl() { resolve(); } }); } catch (e) { resolve(); }
+    });
+    const hdrs = [...folder.messages].filter((h) => (h.mime2DecodedSubject || "").startsWith(subject));
     if (!hdrs.length) continue;
     await new Promise((resolve) => folder.deleteMessages(hdrs, null, false, false,
       { onStartCopy() {}, onProgress() {}, setMessageKey() {}, getMessageId() {}, onStopCopy() { resolve(); } }, true));

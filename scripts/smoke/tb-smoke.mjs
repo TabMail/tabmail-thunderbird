@@ -20,7 +20,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Marionette } from "./marionette.mjs";
 import {
-  ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, START_CAPTURE, TRASH_TEST_MAIL,
+  ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
+  TRASH_TEST_MAIL,
   privacyVerdict, testMail,
 } from "./checks.mjs";
 
@@ -212,6 +213,20 @@ async function run() {
     await sleep(SMOKE.helperSettleMs);
     results.push(helperCheck());
 
+    // A killed run never reached its clean-up: its copies go to Trash before this run sends its own.
+    const leftovers = await client.chrome(TRASH_TEST_MAIL, [key, SMOKE_SUBJECT_PREFIX], 120000);
+    if (leftovers) console.log(`moved ${leftovers} earlier test mail copies to Trash`);
+    try {
+      return await checkTestMail(client, key, mail, marker, results);
+    } finally {
+      // The test mail never stays in the Inbox or Sent, whatever check failed or threw.
+      const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], 120000);
+      results.push(report(moved > 0, "i", `${moved} copies of the test mail moved to Trash`));
+    }
+  });
+}
+
+async function checkTestMail(client, key, mail, marker, results) {
     await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], 120000);
     let found = { found: false, action: "" };
     const deadline = Date.now() + SMOKE.mailTimeoutMs;
@@ -233,10 +248,7 @@ async function run() {
     results.push(report(verdict.pass, "h", `privacy ${JSON.stringify(verdict)}`));
 
     console.log("SKIP e, f, g: the reopened-window colours, chat and compose checks are not automated yet");
-    const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], 120000);
-    results.push(report(moved > 0, "i", `${moved} copies of the test mail moved to Trash`));
     return results.every(Boolean);
-  });
 }
 
 function arg(name) {
