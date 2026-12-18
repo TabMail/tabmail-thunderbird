@@ -39,6 +39,8 @@ export const SMOKE = {
   helperPath: "/Applications/TabMail.app/Contents/Resources/fts_helper",
   nativeHosts: ["/Library/Mozilla/NativeMessagingHosts/tabmail_fts.json",
     "/Library/Application Support/Mozilla/NativeMessagingHosts/tabmail_fts.json"],
+  // Thunderbird's per-user native host manifest, read before the system ones.
+  userNativeHost: join(homedir(), "Library", "Mozilla", "NativeMessagingHosts", "tabmail_fts.json"),
   helperSettleMs: 30000,
   mailPollMs: 15000,
   mailTimeoutMs: 600000,
@@ -163,11 +165,22 @@ async function signin() {
   });
 }
 
+// The helper Thunderbird starts is the one named by the first native host manifest it finds: the per-user one (the
+// helper's own self-update copy, tabmail-native-fts install_paths.rs) before the ones the .pkg installs.
+export function activeHelperPath(manifests = [SMOKE.userNativeHost, ...SMOKE.nativeHosts]) {
+  for (const m of manifests) {
+    if (existsSync(m)) return JSON.parse(readFileSync(m, "utf8")).path;
+  }
+  return null;
+}
+
 function helperCheck() {
   const host = SMOKE.nativeHosts.filter((p) => existsSync(p)).length;
+  const helper = activeHelperPath();
   let pids = [];
   try {
-    pids = execFileSync("pgrep", ["-f", SMOKE.helperPath], { encoding: "utf8" }).split("\n").filter(Boolean);
+    pids = execFileSync("pgrep", ["-f", helper || SMOKE.helperPath], { encoding: "utf8" }).split("\n").filter(Boolean)
+      .filter((pid) => { try { return execFileSync("ps", ["-o", "comm=", "-p", pid], { encoding: "utf8" }).trim() === helper; } catch { return false; } });
   } catch {
     pids = [];
   }
@@ -200,17 +213,18 @@ async function run() {
     results.push(helperCheck());
 
     await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], 120000);
-    let found = { found: false, tmTags: [] };
+    let found = { found: false, action: "" };
     const deadline = Date.now() + SMOKE.mailTimeoutMs;
     while (Date.now() < deadline) {
       found = await client.chrome(FIND_TEST_MAIL, [key, mail.subject], 120000);
-      if (found.found && found.tmTags.length) break;
+      if (found.found && found.action) break;
       await sleep(SMOKE.mailPollMs);
     }
-    results.push(report(found.found && found.tmTags.length === 1, "d",
-      `test mail arrived ${found.found}, TabMail action tags ${found.tmTags.join(",") || "none"}`));
+    results.push(report(found.found && !!found.action, "d",
+      `test mail arrived ${found.found}, TabMail action ${found.action || "none"}`));
 
     const captured = await client.chrome(READ_CAPTURE);
+    if (!captured) return report(false, "c", "the request capture was lost");
     const statuses = captured.map((e) => e.status);
     const unauthorized = statuses.filter((s) => s === 401 || s === 403).length;
     const ok = statuses.filter((s) => s >= 200 && s < 300).length;

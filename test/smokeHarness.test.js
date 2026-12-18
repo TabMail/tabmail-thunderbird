@@ -1,9 +1,12 @@
 // The release smoke harness's pure parts (scripts/smoke): Marionette framing, the privacy verdict on captured request
 // bodies, and the smoke profile's prefs.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
 import { TEST_CARD, TEST_CODE, privacyVerdict, testMail } from "../scripts/smoke/checks.mjs";
-import { PROFILE_PREFS, SMOKE, userJs } from "../scripts/smoke/tb-smoke.mjs";
+import { PROFILE_PREFS, SMOKE, activeHelperPath, userJs } from "../scripts/smoke/tb-smoke.mjs";
 
 describe("Marionette framing", () => {
   it("frames a command by its UTF-8 byte length", () => {
@@ -91,5 +94,31 @@ describe("the smoke profile", () => {
   it("lives outside every Thunderbird profile folder", () => {
     expect(SMOKE.profileDir).not.toMatch(/Library\/Thunderbird/);
     expect(SMOKE.app).not.toMatch(/^\/Applications\//);
+  });
+});
+
+describe("the helper Thunderbird starts", () => {
+  const manifest = (dir, name, path) => {
+    const file = join(dir, name);
+    writeFileSync(file, JSON.stringify({ name: "tabmail_fts", path, type: "stdio" }));
+    return file;
+  };
+
+  it("is the per-user manifest's helper when that manifest exists", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tm-smoke-"));
+    const user = manifest(dir, "user.json", "/user/fts_helper");
+    const system = manifest(dir, "system.json", "/system/fts_helper");
+    expect(activeHelperPath([user, system])).toBe("/user/fts_helper");
+  });
+
+  it("falls back to the system manifest, and is null with none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tm-smoke-"));
+    const system = manifest(dir, "system.json", "/system/fts_helper");
+    expect(activeHelperPath([join(dir, "missing.json"), system])).toBe("/system/fts_helper");
+    expect(activeHelperPath([join(dir, "missing.json")])).toBe(null);
+  });
+
+  it("reads Thunderbird's per-user manifest first", () => {
+    expect(SMOKE.userNativeHost.endsWith("Library/Mozilla/NativeMessagingHosts/tabmail_fts.json")).toBe(true);
   });
 });

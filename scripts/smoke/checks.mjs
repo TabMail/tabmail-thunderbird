@@ -57,7 +57,8 @@ export function privacyVerdict(bodies, marker) {
 // to the smoke process.
 export const START_CAPTURE = `
   const [domain] = arguments;
-  const g = globalThis;
+  // Kept on Services: each Marionette script runs in a fresh global, so a globalThis value is gone by the next call.
+  const g = Services;
   if (g.__tmSmokeCapture) return "already";
   const entries = [];
   const match = (host) => host === domain || host.endsWith("." + domain);
@@ -96,7 +97,7 @@ export const START_CAPTURE = `
 `;
 
 export const READ_CAPTURE = `
-  const c = globalThis.__tmSmokeCapture;
+  const c = Services.__tmSmokeCapture;
   if (!c) return null;
   return c.entries.map((e) => ({ host: e.host, method: e.method, body: e.body, status: e.status }));
 `;
@@ -108,7 +109,8 @@ export const ACCOUNT_STATE = `
   for (const account of MailServices.accounts.accounts) {
     const s = account.incomingServer;
     if (!s || s.type !== "imap") continue;
-    out.push({ key: account.key, google: /(^|\\.)gmail\\.com$|(^|\\.)googlemail\\.com$/.test(s.hostName),
+    // The server's own "hostname" pref: on Thunderbird 162, hostName reads null through Marionette.
+    out.push({ key: account.key, google: /(^|\\.)gmail\\.com$|(^|\\.)googlemail\\.com$/.test(s.getStringValue("hostname")),
       oauth: s.authMethod === Ci.nsMsgAuthMethod.OAuth2, identities: account.identities.length });
   }
   return out;
@@ -148,11 +150,13 @@ export const FIND_TEST_MAIL = `
   });
   for (const hdr of inbox.messages) {
     if (hdr.mime2DecodedSubject === subject) {
-      const keywords = (hdr.getStringProperty("keywords") || "").split(" ").filter(Boolean);
-      return { found: true, tmTags: keywords.filter((k) => /^tm_(reply|archive|delete|none)$/.test(k)) };
+      // The add-on keeps its action in the header's local "tm-action" property (agent/experiments/tmHdr), not in
+      // message keywords (no tag is written to the message since the action cache moved to IndexedDB).
+      const action = hdr.getStringProperty("tm-action") || "";
+      return { found: true, action: /^(reply|archive|delete|none)$/.test(action) ? action : "" };
     }
   }
-  return { found: false, tmTags: [] };
+  return { found: false, action: "" };
 `;
 
 // Moves every copy of the test mail (Inbox and Sent) to Trash.
