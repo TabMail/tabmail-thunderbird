@@ -33,3 +33,19 @@ describe('inbox_read attachment line', () => {
     expect(lines).toEqual([['u1', 'yes'], ['u2', 'no'], ['u3', 'unknown']]);
   });
 });
+
+describe("inbox_read and the listed summaries' hidden values", () => {
+  it("seeds the round with the hidden values of the page's summaries, and lists none as text", async () => {
+    resetPaginationSessions();
+    const CODE = { kind: 'CODE', value: '739104' };
+    buildInboxContext.mockResolvedValue(JSON.stringify([
+      { uniqueId: 'u1', subject: 'Gym', blurb: 'Gym locker 739104 is yours', hidden: [CODE] },
+      { uniqueId: 'u2', subject: 'Plain', blurb: 'Lunch at noon' },
+    ]));
+    const recorder = { seed: vi.fn() };
+    const result = await run({}, { privacyRound: { recorder } });
+    expect(recorder.seed).toHaveBeenCalledWith([CODE]);
+    expect(result.results).toContain('Gym locker 739104 is yours');
+    expect(result.results).not.toContain('hidden');
+  });
+});

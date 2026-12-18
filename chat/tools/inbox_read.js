@@ -80,6 +80,8 @@ export async function run(args = {}, options = {}) {
         replied: itm?.replied || false,
       }))
     );
+    // The listed summaries' hidden values, hidden again where the page repeats them.
+    options.privacyRound?.recorder?.seed(pageItems.flatMap((itm) => itm?.hidden ?? []));
     const footer = `\n----- Page ${safeIndex + 1} of ${totalPages} -----`;
     const result = {
       results: formatted + footer,

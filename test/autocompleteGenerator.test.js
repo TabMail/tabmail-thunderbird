@@ -31,3 +31,14 @@ it('drops a correction the privacy filter stopped, quietly, like any unusable co
  expect(set).not.toHaveBeenCalled();
  expect(log.mock.calls.filter(([, level]) => level === 'error')).toEqual([]);
 });
+
+it("seeds the related summary's hidden values into the correction that sends its blurb and detailed summary", async () => {
+ const CODE = { kind: 'CODE', value: '739104' };
+ await generateCorrection({ userMessage: 'Thanks for the locker.', cursorPosition: 5, isLocal: true, sessionId: 123,
+  summaryBlurb: 'Gym locker 739104 is yours', summaryDetailed: 'Locker 739104 opens at six.', summaryHidden: [CODE] });
+ const [messages, options] = sendChat.mock.calls[0];
+ expect(messages[0]).toMatchObject({ blurb: 'Gym locker 739104 is yours', detailed_summary: 'Locker 739104 opens at six.' });
+ expect(options.privacySeeded).toEqual([CODE]);
+ await generateCorrection({ userMessage: 'Thanks.', cursorPosition: 5, isLocal: true, sessionId: 123 });
+ expect(sendChat.mock.calls[1][1].privacySeeded).toEqual([]);
+});

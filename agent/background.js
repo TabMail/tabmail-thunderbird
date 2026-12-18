@@ -44,6 +44,7 @@ import {
   attachThreadTagWatchers,
 } from "./modules/tagHelper.js";
 import { attachThreadTooltipHandlers } from "./modules/threadTooltip.js";
+import { encodedHiddenList } from "./modules/privacyFilter/hiddenValue.js";
 import { log, signalChatTyping } from "./modules/utils.js";
 
 // Thunderbird only primes persistent events registered during background startup.
@@ -83,6 +84,8 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
                     reminderDate: summary.reminder?.date || null,
                     reminderTime: summary.reminder?.time || null,
                     reminderContent: summary.reminder?.content || null,
+                    // The summary's hidden values, as stored (absent when none); a peer on an older release ignores it.
+                    ...(summary.hidden?.length > 0 && { hidden: encodedHiddenList(summary.hidden) }),
                 };
             }
             if (action) {

@@ -22,8 +22,9 @@ vi.mock('../agent/modules/idbStorage.js', () => ({
 }));
 vi.mock('../agent/modules/inboxContext.js', () => ({ buildInboxContext: async () => '[]' }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => '' }));
+const reminderList = vi.hoisted(() => ({ value: { reminders: [], hidden: [] } }));
 vi.mock('../agent/modules/reminderBuilder.js', () => ({
-  buildReminderList: async () => ({ reminders: [] }), getRandomReminders: async () => ({ reminders: [] }), formatRemindersForDisplay: () => '',
+  buildReminderList: async () => reminderList.value, getRandomReminders: async () => ({ reminders: [] }), formatRemindersForDisplay: () => '',
 }));
 // The session break starts a KB update without waiting for it; under load it
 // can run into the next case and read the stored turns before that window does.
@@ -110,6 +111,18 @@ async function openWindowWhileATaskStoresItsResult() {
   const { ctx } = await import('../chat/modules/context.js');
   return ctx;
 }
+
+it("keeps the hidden values of the summaries its reminders come from, for the session's turns to seed", async () => {
+  const CODE = { kind: 'CODE', value: '739104' };
+  reminderList.value = { reminders: [{ content: 'Bring the card for gym locker 739104', type: 'reminder' }], hidden: [CODE] };
+  try {
+    const ctx = await openWindowWhileATaskStoresItsResult();
+    expect(ctx.reminderSeeds).toEqual([CODE]);
+    expect(ctx.agentConverseMessages[0].user_reminders_json).not.toContain('hidden');
+  } finally {
+    reminderList.value = { reminders: [], hidden: [] };
+  }
+});
 
 it('removes trailing greetings and extra session breaks by id, keeping a turn stored meanwhile', async () => {
   data.chat_turns = [turn('u1'), turn('a1', 'normal', 'assistant'), turn('break-1', 'session_break', 'assistant', 0),

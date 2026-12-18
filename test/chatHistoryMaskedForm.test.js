@@ -39,6 +39,8 @@ const BOUND = 1;
 
 let ctx;
 let sends;
+// What buildReminderList returns: the reminder rows and the hidden values of the summaries they come from.
+let reminderList = { reminders: [], hidden: [] };
 let replies;
 let stored;
 let thinking;
@@ -106,13 +108,13 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   filterAndConvertTurns: (...args) => filterAndConvertTurns(...args),
   consumePendingNudge: () => null,
   getUserKBPrompt: async () => '',
-  buildReminderList: async () => ({ reminders: [] }),
+  buildReminderList: async () => reminderList,
   resetToolPaginationSessions: () => {},
   formatTimestampForAgent: () => 'now',
   awaitUserInput: () => {},
   saveMeta: () => {},
 }, {
-  '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
+  '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader, seeded) => new PrivacyToolLoop(reader, scope, { seeded }) },
   '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
   '../../agent/modules/privacyLoop.js': { ...loopModule, bundledSessionContext: async () => { if (sessionFails) throw Object.assign(new Error('unreadable'), { code: 'configUnreadable' }); return new PrivacySessionContext(engine); } },
   '../../agent/modules/utils.js': { log: () => {}, saveChatLog: () => {}, saveToolCallLog: async () => {} },
@@ -163,6 +165,7 @@ beforeEach(() => {
   shown = [];
   optOut = false;
   sessionFails = false;
+  reminderList = { reminders: [], hidden: [] };
   appendTurn.mockClear();
   changeTurns.mockClear();
   saveThinking.mockClear();
@@ -285,6 +288,22 @@ describe("a stored chat answer sent to a later filter context", () => {
     const next = await turn('Say it again.');
     expect(next.body).not.toContain(VALUE);
     expect(next.sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
+  });
+});
+
+describe("a turn whose reminders come from summaries with hidden values", () => {
+  it("seeds them, so a value a reminder repeats goes with this session's placeholder", async () => {
+    reminderList = {
+      reminders: [{ content: 'Bring the card for gym locker 739104', type: 'reminder' }, { content: 'Call back', type: 'reminder' }],
+      hidden: [{ kind: 'CODE', value: '739104' }],
+    };
+    // The turn writes the reminders into its system message: a copy, so later tests' system message stays as it was.
+    ctx.agentConverseMessages = [{ ...SYSTEM }];
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('Which locker is mine?');
+    expect(sends.at(-1).body).not.toContain('739104');
+    expect(sends.at(-1).body).toMatch(CODE);
+    expect(sends.at(-1).body).toContain('Call back');
   });
 });
 

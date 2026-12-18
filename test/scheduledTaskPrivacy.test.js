@@ -24,7 +24,11 @@ vi.mock('../agent/modules/supabaseAuth.js', () => ({
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn() }));
 vi.mock('../agent/modules/taskScheduler.js', () => ({ getExecutionState: async () => ({}), consumeMissed: async () => {} }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => '' }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }), formatRemindersForSystem: () => '[]' }));
+const reminderList = vi.hoisted(() => ({ value: { reminders: [], hidden: [] } }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({
+  buildReminderList: async () => reminderList.value,
+  formatRemindersForSystem: reminders => JSON.stringify(reminders.map(r => ({ content: r.content, type: r.type }))),
+}));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: () => ({ synthetic: 'ids' }), processLLMResponseLLMtoTB: text => text }));
 
@@ -60,6 +64,7 @@ function stubFetch(...responses) {
 beforeEach(() => {
   vi.clearAllMocks();
   llmTest.resetForbiddenBackoff();
+  reminderList.value = { reminders: [], hidden: [] };
 });
 
 describe('a scheduled task run', () => {
@@ -113,6 +118,20 @@ describe('a scheduled task run', () => {
     expect(bodies().map(body => body[FLAG_KEY])).toEqual([true, true]);
     expect(JSON.stringify(bodies())).not.toMatch(CODE);
     expect(result[PRIVACY_REFUSED]).toBe(true);
+  });
+
+  it("seeds the hidden values of the summaries its reminders come from, and restores them in the answer", async () => {
+    reminderList.value = {
+      reminders: [{ content: 'Bring the card for gym locker 739104', type: 'reminder' }, { content: 'Call back', type: 'reminder' }],
+      hidden: [{ kind: 'CODE', value: '739104' }],
+    };
+    stubFetch(() => json({ assistant: `Your locker is ${JSON.stringify(bodies()[0].messages).match(CODE)?.[0] ?? 'unknown'}.` }));
+    const result = await _executeTask({ instruction: 'Say which locker is mine.', timezone: 'UTC' }, 'synthetic-locker');
+    const sent = JSON.stringify(bodies()[0].messages);
+    expect(sent).not.toContain('739104');
+    expect(sent).toMatch(CODE);
+    expect(sent).toContain('Call back');
+    expect(JSON.stringify(result)).toContain('Your locker is 739104.');
   });
 
   it('starts each run on a fresh context of its own', async () => {

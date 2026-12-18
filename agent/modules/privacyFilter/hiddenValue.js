@@ -11,6 +11,8 @@
 // Two entries are equal only when their kinds and values have the same UTF-16 code units (`===`), never by canonical
 // equivalence: two spellings that only render alike are two values, as they are two originals in a context.
 
+import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
+
 /** Whether `left` sorts before `right`: by kind, then by value, each by UTF-16 code units (JavaScript's string order),
  * as every app sorts a list, so equal lists encode to equal strings. */
 function precedes(left, right) {
@@ -48,4 +50,11 @@ export function decodedHiddenList(text) {
   if (!Array.isArray(array)) return [];
   return hiddenList(array.filter((item) => typeof item === "object" && item !== null && !Array.isArray(item)
     && typeof item.kind === "string" && typeof item.value === "string"));
+}
+
+/** The entries of `values` that stand whole in one of `texts`, each found on its own (the occurrence search gives the
+ * longest value at a place, so a value standing only inside a longer one is still found), in `hiddenList` form: a list
+ * received with texts (a peer's summary) keeps only the values its texts hold, as every writer's list does. */
+export function hiddenStandingIn(values, texts) {
+  return hiddenList(values.filter((entry) => texts.some((text) => new PrivacyOccurrenceIndex([entry.value]).wholeOccurrences(text).length > 0)));
 }

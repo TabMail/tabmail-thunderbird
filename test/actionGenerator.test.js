@@ -759,7 +759,7 @@ describe('getAction privacy stops', () => {
     expect(await getAction(makeHeader())).toBeNull();
     const once = mockSendChat.mock.calls.length;
     expect(once).toBeGreaterThan(0);
-    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything() });
+    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything(), privacySeeded: [] });
     expect(await getAction(makeHeader())).toBeNull();
     expect(await getAction(makeHeader())).toBeNull();
     expect(mockSendChat.mock.calls.length).toBe(once);
@@ -782,5 +782,26 @@ describe('getAction privacy stops', () => {
     const once = mockSendChat.mock.calls.length;
     expect(await getAction(makeHeader())).toBeNull();
     expect(mockSendChat.mock.calls.length).toBe(once);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A summary's hidden values: the vote that sends the summary seeds them
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('getAction seeds the summary it sends', () => {
+  it("passes the summary's hidden values to every vote", async () => {
+    const { _resetPrivacyRefusedJobs } = await import('../agent/modules/privacyLoop.js');
+    _resetPrivacyRefusedJobs();
+    const CODE = { kind: 'CODE', value: '739104' };
+    mockGetSummary.mockResolvedValue({ blurb: 'Gym locker 739104 is yours', todos: '', hidden: [CODE] });
+    mockSendChat.mockResolvedValue({ assistant: '{"action": "reply"}' });
+    mockProcessJSONResponse.mockReturnValue({ action: 'reply' });
+    await getAction(makeHeader(), { forceRecompute: true });
+    expect(mockSendChat).toHaveBeenCalled();
+    for (const call of mockSendChat.mock.calls) {
+      expect(call[0][0].summary).toBe('Gym locker 739104 is yours');
+      expect(call[1].privacySeeded).toEqual([CODE]);
+    }
   });
 });

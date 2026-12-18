@@ -217,7 +217,7 @@ describe('the callers read JSON at protocol 2.0.0', () => {
   const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 
   it('a summary is cached as the labelled reader would have cached it', async () => {
-    h.send.mockResolvedValueOnce({ assistant: summaryAnswer() });
+    h.send.mockResolvedValueOnce({ assistant: summaryAnswer(), hiddenValues: () => [] });
     const result = await generateSummary(header);
     expect(result.blurb).toBe('The team meets on Friday. Bring the draft.');
     expect(h.store['summary:synthetic@example.com']).toEqual({
@@ -228,7 +228,7 @@ describe('the callers read JSON at protocol 2.0.0', () => {
   });
 
   it('an unreadable summary caches nothing', async () => {
-    h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- A\n\nTwo-line summary:\nB' });
+    h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- A\n\nTwo-line summary:\nB', hiddenValues: () => [] });
     expect(await generateSummary(header)).toBeNull();
     expect(Object.keys(h.store)).toEqual([]);
   });
@@ -269,7 +269,7 @@ describe('the callers read labelled text below 2.0.0', () => {
   beforeEach(() => { SETTINGS.protocolVersion = '1.11.6'; });
 
   it('a labelled summary is cached', async () => {
-    h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- Reply\n\nTwo-line summary:\nThe team meets.\n\nReminder due date: none\nReminder content: none' });
+    h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- Reply\n\nTwo-line summary:\nThe team meets.\n\nReminder due date: none\nReminder content: none', hiddenValues: () => [] });
     const result = await generateSummary({ id: 1, headerMessageId: 'old@example.com', subject: 'Plan', author: 'Ann', date: new Date().toISOString() });
     expect(result.blurb).toBe('The team meets.');
     expect(h.store['summary:old@example.com'].blurb).toBe('The team meets.');

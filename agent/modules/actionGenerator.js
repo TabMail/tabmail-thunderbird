@@ -237,7 +237,8 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
         log(`${PFX}Action vote for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
         return null;
       }
-      const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg], { privacyReader: FENCED_JSON_READER }));
+      // The summary's hidden values, hidden again where its blurb and todos repeat them.
+      const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg], { privacyReader: FENCED_JSON_READER, privacySeeded: summaryData?.hidden ?? [] }));
       const responses = await Promise.all(promises);
       const privacyRefused = responses.some((resp) => resp?.[PRIVACY_REFUSED]);
 
