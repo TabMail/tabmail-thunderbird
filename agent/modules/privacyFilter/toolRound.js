@@ -19,6 +19,7 @@
 // A recorder lives for one round and is never stored or logged: it holds the user's text in memory only.
 
 import { PrivacyFilterError } from "./config.js";
+import { hiddenList } from "./hiddenValue.js";
 import { isJSONObject, sortedKeys } from "./jsonValues.js";
 import { partForToolOutput, Pieces } from "./parts.js";
 
@@ -55,7 +56,22 @@ export class PrivacyToolRound {
     // The recorded pieces of calls that returned, by index. Indices are never reused, so a handle a dropped call wrote
     // can never name a later call's piece.
     this.pieces = new Map();
+    // The values each call that returned seeded, by the index it drew, so a dropped call's go with its pieces.
+    this.seeds = new Map();
     this.next = 0;
+  }
+
+  /** Records the values stored beside a text the call returns (a summary's list), which the round seeds
+   * (`PrivacyRequestFilter.seeding`). Writes nothing into the output. */
+  seed(values) {
+    if (values.length === 0) return;
+    this.seeds.set(this.next, values);
+    this.next += 1;
+  }
+
+  /** Every value the round's calls that returned seeded, in `hiddenList` form. */
+  get seeded() {
+    return hiddenList([...this.seeds.values()].flat());
   }
 
   /** Records `text` to be cut as a cut piece is, and returns the handle to write in its place. */
@@ -80,9 +96,10 @@ export class PrivacyToolRound {
     return this.next;
   }
 
-  /** Drops every piece recorded from `count` on: a call that threw or returned an error made them. */
+  /** Drops every piece and seed recorded from `count` on: a call that threw or returned an error made them. */
   dropFrom(count) {
     for (const index of [...this.pieces.keys()]) if (index >= count) this.pieces.delete(index);
+    for (const index of [...this.seeds.keys()]) if (index >= count) this.seeds.delete(index);
   }
 
   /** The round's outputs as the parts of its one filter call, split at this round's handles: an output with no handle is

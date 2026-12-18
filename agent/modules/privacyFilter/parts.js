@@ -81,9 +81,10 @@ export function partStrings(part) {
  *   away is still hidden.
  * A call whose read pieces are all texts reads its texts before the transaction, as `filterTexts` does. Any failure
  * throws and leaves the context as it was. `sentBefore` is what a request chain sent in earlier rounds: a value found only
- * in this call's scan-only texts stays in the context when it stands bare there (`rewrite`). `draw` issues a tag not in
- * the given set. */
-export function filterParts(filter, parts, context, { scanOnly = [], sentBefore = [], draw = filter.defaultDraw } = {}) {
+ * in this call's scan-only texts stays in the context when it stands bare there (`rewrite`). `seeded` are the values
+ * stored beside a text the call sends (`seeding`): a cut never splits one, and the assembled texts hide each. `draw`
+ * issues a tag not in the given set. */
+export function filterParts(filter, parts, context, { scanOnly = [], seeded = [], sentBefore = [], draw = filter.defaultDraw } = {}) {
   // Each assembled text's pieces, in the order the parts hold them, and whether the filter reads it: a `Pieces` value
   // under a structural key is assembled plainly and never read, as no structural value is.
   const groups = parts.flatMap((part) => {
@@ -123,7 +124,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
       throw new Error("a call whose read pieces are all texts resolves nothing against the map");
     });
     const resolved = assembling(parts, assembled);
-    const prepared = filter.prepare(resolved.flatMap(partStrings), callerScanned);
+    const prepared = filter.seeding(filter.prepare(resolved.flatMap(partStrings), callerScanned), seeded, sentBefore);
     const filtered = context.transaction((map) => filter.rewrite(prepared, map, { sentBefore, draw }).filtered);
     return rebuilding(resolved, filtered, cuts, withheld);
   }
@@ -134,8 +135,8 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
     .filter((group) => group.read && group.pieces.some((piece) => pieceKind(piece) === "cut"))
     .map((group) => group.pieces.map(pieceText).join(""));
   const uncutScanned = filter.scanned(uncut);
-  const preparedSources = filter.prepare(sources,
-    [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]);
+  const preparedSources = filter.seeding(filter.prepare(sources,
+    [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]), seeded, sentBefore);
   // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
   const sourceScanned = preparedSources.detections.flat();
   const result = context.transaction((map) => {
@@ -161,7 +162,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
       }
     });
     const texts = assembling(parts, assembled).flatMap(partStrings);
-    const prepared = filter.prepare(texts, [...callerScanned, ...sourceScanned, ...uncutScanned]);
+    const prepared = filter.seeding(filter.prepare(texts, [...callerScanned, ...sourceScanned, ...uncutScanned]), seeded, sentBefore);
     const filtered = filter.rewrite(prepared, map, { sentBefore, draw }).filtered;
     return { assembled, cuts, withheld, filtered };
   });
