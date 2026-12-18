@@ -1163,6 +1163,8 @@ describe("privacy filter config", () => {
       ['"codePointRanges": [[0, 8]', '"codePointRanges": [[0, 4294967296]'],
       // a dictionary given an array
       ['"deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}', '"deviceURLArguments": [["url"]]'],
+      // a boolean field given a string
+      ['"spaces": true', '"spaces": "true"'],
     ];
     const edited = edits.map(([original, replacement]) => {
       expect(text.split(original).length, original).toBe(2);
