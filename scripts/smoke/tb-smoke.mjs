@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
-  TRASH_TEST_MAIL,
+  CLOSE_HOLD_WINDOW, OPEN_HOLD_WINDOW, REOPEN_AND_PAINT, TRASH_TEST_MAIL,
   privacyVerdict, testMail,
 } from "./checks.mjs";
 
@@ -219,24 +219,59 @@ async function run() {
     try {
       return await checkTestMail(client, key, mail, marker, results);
     } finally {
-      // The test mail never stays in the Inbox or Sent, whatever check failed or threw.
+      // The test mail never stays in the Inbox or Sent, whatever check failed or threw, even one that left
+      // Marionette on a closed window.
+      await client.useWindow().catch(() => {});
       const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], 120000);
       results.push(report(moved > 0, "i", `${moved} copies of the test mail moved to Trash`));
     }
   });
 }
 
+// Runs check e from a hold window: Marionette is attached to one chrome window, and closing the main window under it
+// would leave every later command (the clean-up too) with no context.
+async function reopenMainWindow(client, key) {
+  const before = await client.windowHandles();
+  await client.chrome(OPEN_HOLD_WINDOW);
+  const hold = (await client.windowHandles()).find((h) => !before.includes(h));
+  await client.useWindow(hold);
+  try {
+    return await client.chrome(REOPEN_AND_PAINT, [key], 180000);
+  } finally {
+    // The hold window closes only when another window is there to attach to; otherwise it stays as the context.
+    const other = (await client.windowHandles()).find((h) => h !== hold);
+    if (other) {
+      await client.useWindow(other);
+      await client.chrome(CLOSE_HOLD_WINDOW);
+    }
+  }
+}
+
+// Check e passes when the window was closed and reopened, two folder tabs show the Inbox, and in each tab and each
+// view (cards, then table) some rendered row has an action and every such row carries its action's class.
+export function reopenedWindowCheck(r) {
+  const combos = (r?.tabs || []).flatMap((views) => Object.values(views));
+  const pass = !!(r?.closed && r?.opened) && (r?.tabs || []).length >= 2 && combos.length === 2 * r.tabs.length
+    && combos.every((v) => v.withAction > 0 && v.painted === v.withAction);
+  const detail = combos.map((v) => `${v.layout} ${v.painted}/${v.withAction}`).join(", ");
+  return report(pass, "e", `reopened window ${!!(r?.closed && r?.opened)}, folder tabs ${(r?.tabs || []).length}, painted rows ${detail || "none"}`);
+}
+
 async function checkTestMail(client, key, mail, marker, results) {
     await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], 120000);
+    // Done when the add-on has recorded an action AND a request about the test mail has gone out: the add-on writes
+    // its action after that request, but h judges only what the capture holds.
     let found = { found: false, action: "" };
+    let aboutMail = 0;
     const deadline = Date.now() + SMOKE.mailTimeoutMs;
     while (Date.now() < deadline) {
       found = await client.chrome(FIND_TEST_MAIL, [key, mail.subject], 120000);
-      if (found.found && found.action) break;
+      aboutMail = privacyVerdict(((await client.chrome(READ_CAPTURE)) || []).map((e) => e.body), marker).aboutMail;
+      if (found.found && found.action && aboutMail > 0) break;
       await sleep(SMOKE.mailPollMs);
     }
-    results.push(report(found.found && !!found.action, "d",
-      `test mail arrived ${found.found}, TabMail action ${found.action || "none"}`));
+    results.push(report(found.found && !!found.action && aboutMail > 0, "d",
+      `test mail arrived ${found.found}, TabMail action ${found.action || "none"}, requests about it ${aboutMail}`));
 
     const captured = await client.chrome(READ_CAPTURE);
     if (!captured) return report(false, "c", "the request capture was lost");
@@ -246,8 +281,11 @@ async function checkTestMail(client, key, mail, marker, results) {
     results.push(report(ok > 0 && unauthorized === 0, "c", `backend answers: ${ok} ok, ${unauthorized} refused (signed in)`));
     const verdict = privacyVerdict(captured.map((e) => e.body), marker);
     results.push(report(verdict.pass, "h", `privacy ${JSON.stringify(verdict)}`));
+    // Paths, statuses and body sizes only: never a body.
+    console.log(`requests: ${captured.map((e) => `${e.method} ${e.path} ${e.status} ${e.body.length}b`).join(", ")}`);
 
-    console.log("SKIP e, f, g: the reopened-window colours, chat and compose checks are not automated yet");
+    results.push(reopenedWindowCheck(await reopenMainWindow(client, key)));
+    console.log("SKIP f, g: the chat and compose checks are not automated yet");
     return results.every(Boolean);
 }
 

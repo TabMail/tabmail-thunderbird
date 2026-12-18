@@ -130,6 +130,19 @@ export class Marionette {
     return out.value;
   }
 
+  /** The chrome window handles (in chrome context Marionette lists top-level chrome windows). */
+  async windowHandles() {
+    const r = await this.send("WebDriver:GetWindowHandles");
+    return Array.isArray(r) ? r : r.value;
+  }
+
+  /** Attaches to `handle`, or to the first live chrome window: a closed window leaves Marionette with no context. */
+  async useWindow(handle) {
+    const target = handle || (await this.windowHandles())[0];
+    await this.send("WebDriver:SwitchToWindow", { handle: target, focus: false });
+    return target;
+  }
+
   async startChromeSession() {
     await this.send("WebDriver:NewSession", { capabilities: { alwaysMatch: { "moz:accessibilityChecks": false } } });
     await this.send("Marionette:SetContext", { value: "chrome" });

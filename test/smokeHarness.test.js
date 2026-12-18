@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
 import { SMOKE_SUBJECT_PREFIX, TEST_CARD, TEST_CODE, privacyVerdict, testMail } from "../scripts/smoke/checks.mjs";
-import { PROFILE_PREFS, SMOKE, activeHelperPath, userJs } from "../scripts/smoke/tb-smoke.mjs";
+import { PROFILE_PREFS, SMOKE, activeHelperPath, reopenedWindowCheck, userJs } from "../scripts/smoke/tb-smoke.mjs";
 
 describe("Marionette framing", () => {
   it("frames a command by its UTF-8 byte length", () => {
@@ -122,5 +122,37 @@ describe("the helper Thunderbird starts", () => {
 
   it("reads Thunderbird's per-user manifest first", () => {
     expect(SMOKE.userNativeHost.endsWith("Library/Mozilla/NativeMessagingHosts/tabmail_fts.json")).toBe(true);
+  });
+});
+
+describe("check e: colours in a reopened window", () => {
+  const view = (layout, withAction, painted) => ({ layout, rows: withAction, withAction, painted });
+  const tab = (cards = [3, 3], table = [3, 3]) => ({ cards: view("thread-card", ...cards), table: view("thread-row", ...table) });
+  const quiet = (fn) => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
+
+  it("passes when both tabs paint every row with an action, in card and table view", () => {
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab(), tab()] }))).toBe(true);
+  });
+
+  it("checks every tab the reopened window restored, not just two", () => {
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab(), tab(), tab()] }))).toBe(true);
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab(), tab(), tab([3, 1])] }))).toBe(false);
+  });
+
+  it("fails when one row with an action is not painted, in either view", () => {
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab(), tab([3, 2])] }))).toBe(false);
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab([3, 3], [3, 2]), tab()] }))).toBe(false);
+  });
+
+  it("fails when no rendered row has an action, so nothing was checked", () => {
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab([0, 0]), tab()] }))).toBe(false);
+  });
+
+  it("fails without the reopen or the second tab", () => {
+    expect(quiet(() => reopenedWindowCheck({ closed: false, opened: true, tabs: [tab(), tab()] }))).toBe(false);
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: false, tabs: [] }))).toBe(false);
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab()] }))).toBe(false);
+    expect(quiet(() => reopenedWindowCheck({ closed: true, opened: true, tabs: [tab(), { cards: tab().cards }] }))).toBe(false);
+    expect(quiet(() => reopenedWindowCheck(null))).toBe(false);
   });
 });

@@ -85,7 +85,7 @@ export const START_CAPTURE = `
       const channel = subject.QueryInterface(Ci.nsIHttpChannel);
       if (!match(channel.URI.host)) return;
       if (topic === "http-on-modify-request") {
-        entries.push({ channel, host: channel.URI.host, method: channel.requestMethod, body: read(channel), status: null });
+        entries.push({ channel, host: channel.URI.host, path: channel.URI.filePath, method: channel.requestMethod, body: read(channel), status: null });
       } else {
         const e = entries.find((x) => x.channel === channel);
         if (e) { try { e.status = channel.responseStatus; } catch (err) { e.status = -1; } }
@@ -101,7 +101,7 @@ export const START_CAPTURE = `
 export const READ_CAPTURE = `
   const c = Services.__tmSmokeCapture;
   if (!c) return null;
-  return c.entries.map((e) => ({ host: e.host, method: e.method, body: e.body, status: e.status }));
+  return c.entries.map((e) => ({ host: e.host, path: e.path, method: e.method, body: e.body, status: e.status }));
 `;
 
 // The Gmail account the owner signed in: an IMAP server at Google with OAuth2, and its default identity.
@@ -182,6 +182,80 @@ export const TRASH_TEST_MAIL = `
     moved += hdrs.length;
   }
   return moved;
+`;
+
+// A plain chrome window for Marionette to stay attached to while check e closes every main window.
+export const OPEN_HOLD_WINDOW = `
+  const w = Services.ww.openWindow(null, "about:blank", "_blank", "chrome,dialog=no", null);
+  await new Promise((r) => (w.document.readyState === "complete" ? r() : w.addEventListener("load", r, { once: true })));
+  return true;
+`;
+
+export const CLOSE_HOLD_WINDOW = `
+  for (const w of [...Services.wm.getEnumerator(null)]) {
+    if (w.location.href === "about:blank" && w.document.documentElement && !w.document.getElementById("tabmail")) w.close();
+  }
+  return true;
+`;
+
+// Check e: closes every main window, opens a new one (Thunderbird keeps running, as on macOS), shows the Inbox in its
+// first tab and in a second folder tab (plus any tabs the window restored), and in each tab, in card view then table view, counts the rendered rows whose
+// message has an action ("tm-action" header property) and how many of them carry the add-on's tm-action-<action>
+// class. Each tab's view is put back as it was. Returns counts only.
+export const REOPEN_AND_PAINT = `
+  const [accountKey] = arguments;
+  const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (test, ms) => {
+    for (const end = Date.now() + ms; Date.now() < end; await wait(250)) { try { if (test()) return true; } catch (e) {} }
+    return false;
+  };
+  const inbox = MailServices.accounts.getAccount(accountKey).incomingServer.rootFolder
+    .getFolderWithFlags(Ci.nsMsgFolderFlags.Inbox);
+  const listview = Services.prefs.prefHasUserValue("mail.threadpane.listview")
+    ? Services.prefs.getIntPref("mail.threadpane.listview") : null;
+  for (const w of [...Services.wm.getEnumerator("mail:3pane")]) w.close();
+  const closed = await until(() => ![...Services.wm.getEnumerator("mail:3pane")].length, 20000);
+  const win = Services.ww.openWindow(null, "chrome://messenger/content/messenger.xhtml", "_blank",
+    "chrome,dialog=no,all", null);
+  const tabmail = () => win.document.getElementById("tabmail");
+  const opened = await until(() => tabmail() && tabmail().tabInfo.length && tabmail().currentAbout3Pane?.threadTree, 60000);
+  if (!closed || !opened) return { closed, opened, tabs: [] };
+  tabmail().switchToTab(0);
+  tabmail().currentAbout3Pane.displayFolder(inbox.URI);
+  tabmail().openTab("mail3PaneTab", { folderURI: inbox.URI, background: false });
+  const tabs = [];
+  for (const tab of tabmail().tabInfo.filter((t) => t.mode.name === "mail3PaneTab")) {
+    tabmail().switchToTab(tab);
+    const about3 = tab.chromeBrowser.contentWindow;
+    await until(() => about3.gFolder?.URI === inbox.URI && about3.gDBView?.rowCount > 0, 30000);
+    const views = {};
+    for (const view of ["cards", "table"]) {
+      // Thunderbird reads the view from this pref (0 cards, 1 table); updateThreadView() takes no argument.
+      Services.prefs.setIntPref("mail.threadpane.listview", view === "table" ? 1 : 0);
+      about3.threadPane.updateThreadView();
+      await wait(3000);
+      const rows = [...about3.threadTree.querySelectorAll("tr[is]")];
+      let withAction = 0;
+      let painted = 0;
+      for (const row of rows) {
+        const action = about3.gDBView.getMsgHdrAt(row.index)?.getStringProperty("tm-action") || "";
+        if (!/^(reply|archive|delete|none)$/.test(action)) continue;
+        withAction++;
+        if (row.classList.contains("tm-action-" + action)) painted++;
+      }
+      views[view] = { layout: about3.threadTree.getAttribute("rows"), rows: rows.length, withAction, painted };
+    }
+    tabs.push(views);
+  }
+  if (listview === null) Services.prefs.clearUserPref("mail.threadpane.listview");
+  else Services.prefs.setIntPref("mail.threadpane.listview", listview);
+  // Back to one folder tab: the next window restores this window's tabs, so a tab left open would add one per run.
+  const folderTabs = tabmail().tabInfo.filter((t) => t.mode.name === "mail3PaneTab");
+  for (const tab of folderTabs.slice(1)) tabmail().closeTab(tab);
+  tabmail().switchToTab(folderTabs[0]);
+  folderTabs[0].chromeBrowser.contentWindow.threadPane.updateThreadView();
+  return { closed, opened, tabs };
 `;
 
 // The add-on's state as Thunderbird sees it.
