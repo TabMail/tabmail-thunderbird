@@ -766,11 +766,8 @@ export async function insertTaskResultBubble(text, taskTurns) {
 
   log(`[TMDBG Init] Inserting task result bubble`);
 
-  // Add to agentConverseMessages (so the LLM has context if user replies)
-  ctx.agentConverseMessages.push({
-    role: "assistant",
-    content: text,
-  });
+  // Not added to agentConverseMessages: the next send rebuilds the history from the stored turns, where the result goes
+  // in its masked form. A resumed turn's request carries no copy of it (that copy held the real values).
 
   // Render the bubble with task-result styling (NOT set as _currentNudgeDOMRow — not replaceable).
   // Uses statically imported createNewAgentBubble and streamText — dynamic imports fail

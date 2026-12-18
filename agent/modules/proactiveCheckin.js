@@ -835,9 +835,10 @@ async function _executeTask(task, taskHash) {
     if (finalResponse?.assistant) {
       log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.assistant.length} chars)`);
       // Cache durable references before this task-local ID map disappears. The run's own context restored the answer,
-      // so its masked form (each value its bare kind) is what any later context is sent.
+      // so its masked form (each value its bare kind) is what any later context is sent. Kept only when it differs: an
+      // answer with no value in it is sent as it is, and the cache (synced whole) does not hold it twice.
       const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId };
-      if (typeof finalResponse.assistant_masked === "string") {
+      if (typeof finalResponse.assistant_masked === "string" && finalResponse.assistant_masked !== finalResponse.assistant) {
         result.masked = processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
       }
       return result;

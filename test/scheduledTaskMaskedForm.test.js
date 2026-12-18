@@ -27,7 +27,7 @@ vi.mock('../agent/modules/taskScheduler.js', () => ({ getExecutionState: async (
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => '' }));
 vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }), formatRemindersForSystem: () => '[]' }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
-vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: () => ({ synthetic: 'ids' }), processLLMResponseLLMtoTB: text => text }));
+vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: () => ({ synthetic: 'ids' }), processLLMResponseLLMtoTB: vi.fn(text => text) }));
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async text => `<p>${text}</p>` }));
 let stored;
 vi.mock('../chat/modules/persistentChatStore.js', async importOriginal => ({
@@ -51,6 +51,7 @@ const { TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js
 const { turnsToLLMMessages } = await import('../chat/modules/persistentChatStore.js');
 const { setCachedResult, getCachedResult } = await import('../agent/modules/taskExecutionCache.js');
 const { withPromptStore } = await import('../agent/modules/promptStore.js');
+const { processLLMResponseLLMtoTB } = await import('../chat/modules/idTranslator.js');
 const { _executeTask, _deliverTaskResult } = (await import('../agent/modules/proactiveCheckin.js'))._testExports;
 
 const CODE = /\[CODE_[a-z0-9]+\]/;
@@ -74,12 +75,21 @@ async function chatRequestBody() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  processLLMResponseLLMtoTB.mockImplementation(text => text);
   browser.storage.local.get.mockImplementation(async () => ({}));
   llmTest.resetForbiddenBackoff();
   stored = [];
 });
 
 describe('a scheduled task result in the chat history', () => {
+  it('has its references translated for the chat in its masked form as in its shown one', async () => {
+    processLLMResponseLLMtoTB.mockImplementation(text => text.replace('[Email](1)', '[Email](durable-ref)'));
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => json({ assistant: `[Email](1) has ${options.body.match(CODE)[0]}` })));
+    const result = await _executeTask(task, 'synthetic-task');
+    expect(result.content).toBe(`[Email](durable-ref) has ${VALUE}`);
+    expect(result.masked).toBe('[Email](durable-ref) has [CODE]');
+  });
+
   it('is shown with its real value and goes to a later chat request with the value as its bare kind', async () => {
     stubRunAnswer();
     const result = await _executeTask(task, 'synthetic-task');
@@ -106,20 +116,23 @@ describe('a scheduled task result in the chat history', () => {
       saveField: async (_name, value) => { saved.task_execution_cache = value; },
     }));
     browser.storage.local.get.mockImplementation(async () => ({ task_execution_cache: saved.task_execution_cache ?? {} }));
-    await setCachedResult('synthetic-task', '2026-01-05', result.content, result.sessionId, result.masked);
+    const today = new Date().toISOString().slice(0, 10);
+    await setCachedResult('synthetic-task', today, result.content, result.sessionId, result.masked);
 
-    const cached = await getCachedResult('synthetic-task', '2026-01-05');
+    const cached = await getCachedResult('synthetic-task', today);
     expect(cached.content).toBe(VALUE);
     await _deliverTaskResult(task, 'synthetic-task', cached.content, cached.sessionId, cached.masked);
-    const { body } = await chatRequestBody();
+    const { history, body } = await chatRequestBody();
     expect(body).not.toContain(VALUE);
+    expect(history.find(m => m.content.startsWith('**Scheduled Task**')).content).toBe('**Scheduled Task** _(Mondays at 09:00)_\n\n[CODE]');
   });
 
-  it('goes as it is when the answer carried no value (its masked form is the answer itself)', async () => {
+  it('goes as it is when the answer carried no value: no masked copy is kept', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ assistant: 'Nothing new today.' })));
     const result = await _executeTask({ ...task, instruction: 'Check for new newsletters.' }, 'synthetic-task');
-    // A task run is always flagged, so its answer always has a masked form; with no value in it, it is the answer.
-    expect(result).toEqual({ content: 'Nothing new today.', masked: 'Nothing new today.', sessionId: 'task:synthetic-task' });
+    // A task run is always flagged, so its answer always has a masked form; with no value in it, it is the answer, and
+    // the answer is sent as it is.
+    expect(result).toEqual({ content: 'Nothing new today.', sessionId: 'task:synthetic-task' });
     await _deliverTaskResult(task, 'synthetic-task', result.content, result.sessionId, result.masked);
     const { history } = await chatRequestBody();
     expect(history.find(m => m.content.startsWith('**Scheduled Task**')).content).toBe('**Scheduled Task** _(Mondays at 09:00)_\n\nNothing new today.');
