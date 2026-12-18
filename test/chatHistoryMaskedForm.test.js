@@ -235,8 +235,8 @@ describe("a stored chat answer sent to a later filter context", () => {
 
   /** A first turn whose answer is the read code, then, through agentConverse, a question with a new code that takes the
    * session's context past its bound; `reply` answers the try after the renewal. Returns that turn's tries. */
-  async function boundTurnByAgentConverse(reply) {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+  async function boundTurnByAgentConverse(reply, bound = BOUND) {
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(bound, 393216)));
     replies.push(answerWithCode);
     await turn(QUESTION, MAIL);
     const before = sends.length;
@@ -244,6 +244,25 @@ describe("a stored chat answer sent to a later filter context", () => {
     await converse().agentConverse(`And ${codeText('771234')}`);
     return sends.slice(before);
   }
+
+  it('seeds the reminders\' summary values into the history sent again after the renewal', async () => {
+    reminderList = {
+      reminders: [{ content: 'Bring the card for gym locker 739104', type: 'reminder' }, { content: 'Call back', type: 'reminder' }],
+      hidden: [{ kind: 'CODE', value: '739104' }],
+    };
+    try {
+      // Room for the seed and the new code in the renewed context; the old one, holding the read code too, passes it.
+      const tries = await boundTurnByAgentConverse({ assistant: 'Done.' }, 2);
+      expect(tries).toHaveLength(2);
+      expect(tries[0].sent).toBeUndefined();
+      expect(tries[1].body).not.toContain('739104');
+      expect(tries[1].body).toContain('Call back');
+      expect(tries[1].body).toMatch(CODE);
+    } finally {
+      // The turn wrote the reminders into the shared system message.
+      delete SYSTEM.user_reminders_json;
+    }
+  });
 
   it('sends the history built again by agentConverse with the user\'s message once, the answer masked', async () => {
     const tries = await boundTurnByAgentConverse({ assistant: 'Done.' });
