@@ -113,6 +113,11 @@ describe("privacyVerdict", () => {
     expect(privacyVerdict([filtered("[TEXT_k3x9q]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
   });
 
+  it("fails when any one request's line lost its value without a placeholder, though another kept it", () => {
+    expect(privacyVerdict([filtered(), filtered("", "[CODE_m2p7z]")], marker)).toMatchObject({ pass: false, cardLines: 2, cardPlaceholders: 1 });
+    expect(privacyVerdict([filtered(), filtered("[CARD_k3x9q]", "")], marker)).toMatchObject({ pass: false, codeLines: 2, codePlaceholders: 1 });
+  });
+
   it("fails when no request carried the test mail, or none carried its lines", () => {
     expect(privacyVerdict(["{}", filtered().replace(marker, "other")], marker)).toMatchObject({ pass: false, aboutMail: 0 });
     expect(privacyVerdict([`{"subject":"TabMail smoke ${marker}"}`], marker)).toMatchObject({ pass: false, cardLines: 0 });
@@ -264,6 +269,14 @@ describe("check a: installing the XPI", () => {
     expect((await evaluate(INSTALL_SCRIPT, ["/x.xpi"], addonManager({ state: "broken", xpi: null }))).outcome).toBe("not loaded");
   });
 
+  it("reads the add-on's own state, each field from its own property", async () => {
+    const manager = (addon) => ({ ChromeUtils: { importESModule: () => ({ AddonManager: { getAddonByID: async (id) => (id === SMOKE.addonId ? addon : null) } }) } });
+    const addon = { version: "2.0.0", isActive: true, appDisabled: true, isCompatible: false, userDisabled: true };
+    expect(await evaluate(checks.ADDON_STATE, [SMOKE.addonId], manager(addon)))
+      .toEqual({ version: "2.0.0", isActive: true, appDisabled: true, isCompatible: false });
+    expect(await evaluate(checks.ADDON_STATE, [SMOKE.addonId], manager(null))).toBe(null);
+  });
+
   /** checkInstall on a stand-in Thunderbird: each start answers `install` and `addon` from its own session. */
   async function installWith(sessions) {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -273,6 +286,7 @@ describe("check a: installing the XPI", () => {
     const asked = [];
     let started = 0;
     const start = async (headless, body) => {
+      expect(headless).toBe(true);
       const session = sessions[started++];
       return body({
         chrome: async (script) => {
@@ -559,6 +573,20 @@ describe("a chat turn (checks f and g)", () => {
     const turn = chatTurn(client, "question", 10 * SMOKE.mailPollMs);
     await vi.runAllTimersAsync();
     expect((await turn).reply).toBe("second");
+  });
+
+  it("returns no reply when the turn is still running at its deadline, though a partial reply is shown", async () => {
+    let polls = 0;
+    const client = scriptedClient({
+      READ_CAPTURE: () => [],
+      CHAT_QUERY: ([what]) => (what === "send" ? true : polls++ === 0
+        ? { busy: false, replies: [], notices: [] } : { busy: true, replies: ["partial"], notices: [] }),
+    });
+    const turn = chatTurn(client, "question", 3 * SMOKE.mailPollMs);
+    await vi.runAllTimersAsync();
+    const out = await turn;
+    expect(out.reply).toBe(null);
+    expect(out.turn).toBe("busy true, replies 0 to 1");
   });
 
   it("names the paths that carried a real value, and the turn's own notices", async () => {
