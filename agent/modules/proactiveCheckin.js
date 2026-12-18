@@ -839,9 +839,10 @@ async function _executeTask(task, taskHash) {
       // Cache durable references before this task-local ID map disappears. The run's own context restored the answer,
       // so its masked form (each value its bare kind) is what any later context is sent. Kept only when it differs: an
       // answer with no value in it is sent as it is (`masked: null`), and the cache (synced whole) does not hold it twice.
-      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId, masked: null };
-      if (typeof finalResponse.assistant_masked === "string" && finalResponse.assistant_masked !== finalResponse.assistant) {
-        result.masked = processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
+      // An answer with no masked form keeps neither and is never sent to a chat.
+      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId };
+      if (typeof finalResponse.assistant_masked === "string") {
+        result.masked = finalResponse.assistant_masked === finalResponse.assistant ? null : processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
       }
       return result;
     }

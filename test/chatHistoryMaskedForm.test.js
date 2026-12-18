@@ -318,6 +318,35 @@ describe('a stored user message sent to a later filter context', () => {
     expect(changeTurns).toHaveBeenCalledWith({ update: [expect.objectContaining({ _id: typed._id, _masked: 'Is [CODE] still valid?' })] });
   });
 
+  it('goes masked to the next turn when a tool round of its own turn renewed the session\'s context', async () => {
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    replies.push(answerWithCode);
+    await turn(QUESTION, MAIL);
+    const used = ctx.privacySession.context;
+    // The question goes on the session's context (the code under its placeholder); a tool round of the same turn then
+    // reads a new value, which takes the context past its bound: the context is renewed and the turn stopped.
+    replies.push(call => {
+      const loop = call.options.privacyLoop;
+      try {
+        loop.round([codeText('771234')], loop.recorder());
+      } catch (e) {
+        return loopModule.privacyRefusal(e);
+      }
+      throw new Error('the tool round should pass the bound');
+    });
+    await converse().agentConverse(ASK);
+    const askedOn = sends.at(-1);
+    expect(askedOn.sent.find(asked).user_message).toMatch(CODE);
+    expect(ctx.privacySession.context).not.toBe(used);
+    // The renewed context never saw the mail's cue: the next turn sends the message masked, so the code does not go.
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('And now?');
+    const next = sends.at(-1);
+    expect(next.body).not.toContain(VALUE);
+    expect(next.sent.find(asked).user_message).toBe('Is [CODE] still valid?');
+    expect(stored.find(asked)._masked).toBe('Is [CODE] still valid?');
+  });
+
   it('is marked as sent as typed to every context when its request carried no value', async () => {
     replies.push({ assistant: 'Hello.' });
     await converse().agentConverse('Hello there.');

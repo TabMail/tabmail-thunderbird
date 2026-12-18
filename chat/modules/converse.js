@@ -472,7 +472,9 @@ function keepUserTurnMasked(loop, messages) {
   // `null`: it carried no value, so every context is sent it as typed. A turn with neither (its request was never
   // filtered) is never sent to another context.
   turn._masked = masked === turn.user_message ? null : masked;
-  loop.scope.session?.turnIds.add(turn._id);
+  // Its own only while the context that filtered it is still the session's: one renewed during the turn (a tool round
+  // passed the bound) never saw the cue it was hidden on.
+  if (loop.scope.session?.context === loop.context) loop.scope.session.turnIds.add(turn._id);
   changeTurns({ update: [turn] }).catch(e => log(`[CONVERSE] Failed to store the user turn's masked form: ${e}`, "warn"));
 }
 

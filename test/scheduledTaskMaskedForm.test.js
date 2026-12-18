@@ -127,6 +127,22 @@ describe('a scheduled task result in the chat history', () => {
     expect(history.find(m => m.content.startsWith('**Scheduled Task**')).content).toBe('**Scheduled Task** _(Mondays at 09:00)_\n\n[CODE]');
   });
 
+  it('is never sent to a chat request when an earlier version cached it (no masked form): a note goes in its place', async () => {
+    // The cache entry as an earlier version wrote it: the answer as shown, with no `masked` key.
+    const saved = { task_execution_cache: {} };
+    const today = new Date().toISOString().slice(0, 10);
+    saved.task_execution_cache[`synthetic-task_${today}`] = { content: `Your code is ${VALUE}.`, sessionId: 'task:synthetic-task', ts: new Date().toISOString() };
+    browser.storage.local.get.mockImplementation(async () => ({ task_execution_cache: saved.task_execution_cache }));
+    const cached = await getCachedResult('synthetic-task', today);
+    expect(cached.content).toBe(`Your code is ${VALUE}.`);
+    expect(cached.masked).toBeUndefined();
+    await _deliverTaskResult(task, 'synthetic-task', cached.content, cached.sessionId, cached.masked);
+    expect(stored.find(t => t._type === 'task_result')).not.toHaveProperty('_masked');
+    const { history, body } = await chatRequestBody();
+    expect(body).not.toContain(VALUE);
+    expect(history.find(m => m.role === 'assistant' && m.content !== 'Scheduled task executed in the background').content).toBe('(an earlier message, not available)');
+  });
+
   it('goes as it is when the answer carried no value: no masked copy is kept', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ assistant: 'Nothing new today.' })));
     const result = await _executeTask({ ...task, instruction: 'Check for new newsletters.' }, 'synthetic-task');
