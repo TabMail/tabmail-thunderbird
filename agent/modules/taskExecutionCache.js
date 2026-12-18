@@ -72,7 +72,7 @@ function cacheKey(taskHash, dateStr) {
  * Get a cached task execution result.
  * @param {string} taskHash - Task hash (e.g., "t:12345")
  * @param {string} dateStr - Date string "YYYY-MM-DD"
- * @returns {Promise<{content: string, sessionId: string, timestamp: string}|null>}
+ * @returns {Promise<{content: string, sessionId: string, timestamp: string, masked?: string}|null>}
  */
 export async function getCachedResult(taskHash, dateStr) {
   const cache = await loadCache();
@@ -83,6 +83,7 @@ export async function getCachedResult(taskHash, dateStr) {
     content: entry.content,
     sessionId: entry.sessionId,
     timestamp: entry.ts,
+    masked: entry.masked,
   };
 }
 
@@ -93,8 +94,9 @@ export async function getCachedResult(taskHash, dateStr) {
  * @param {string} dateStr - Date string "YYYY-MM-DD"
  * @param {string} content - Execution result content
  * @param {string} sessionId - Chat session ID
+ * @param {string} [masked] - The result's masked form (each carried value its bare kind), when it has one
  */
-export async function setCachedResult(taskHash, dateStr, content, sessionId) {
+export async function setCachedResult(taskHash, dateStr, content, sessionId, masked) {
   const key = cacheKey(taskHash, dateStr);
   try {
     await changeCache((cache) => {
@@ -103,6 +105,8 @@ export async function setCachedResult(taskHash, dateStr, content, sessionId) {
         sessionId,
         ts: new Date().toISOString(),
       };
+      // The answer as a later filter context is sent it (each value its bare kind), when the run's answer carried any.
+      if (typeof masked === "string") cache[key].masked = masked;
 
       // Evict oldest entries if this taskHash has too many
       evictExcessEntries(cache, taskHash);
