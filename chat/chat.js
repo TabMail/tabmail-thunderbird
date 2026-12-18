@@ -651,7 +651,7 @@ window.addEventListener("DOMContentLoaded", async () => {
             log(`[TMDBG Chat] Injected task result bubble into open chat`);
           } else {
             // Regular proactive nudge — replaces welcome-back if present
-            await insertProactiveNudge(displayMessage);
+            await insertProactiveNudge(displayMessage, message.masked);
             log(`[TMDBG Chat] Injected proactive check-in bubble into open chat`);
           }
         } catch (e) {

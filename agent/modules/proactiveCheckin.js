@@ -13,7 +13,7 @@
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { isChatWindowOpen, openOrFocusChatWindow } from "../../chat/modules/chatWindowUtils.js";
-import { PRIVACY_REFUSED } from "./privacyLoop.js";
+import { maskedNudge, PRIVACY_REFUSED } from "./privacyLoop.js";
 import { hashReminder } from "./reminderStateStore.js";
 import { log } from "./utils.js";
 
@@ -256,6 +256,7 @@ async function _storePendingMessage(message) {
     await browser.storage.local.set({
       [STORAGE.PENDING_MSG]: {
         message,
+        masked: maskedNudge(message),
         timestamp: Date.now(),
         idMapEntries: [], // No LLM call = no isolated idMap needed
       },
@@ -273,6 +274,7 @@ async function _deliverMessage(message) {
       await browser.runtime.sendMessage({
         command: "proactive-checkin-message",
         message,
+        masked: maskedNudge(message),
         idMapEntries: [],
       });
       log(`[ProActReach] Injected message directly into open chat`);
