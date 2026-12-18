@@ -9,6 +9,7 @@ import { formatGregorianDate } from "../../agent/modules/gregorianDate.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { ftsRequest } from "../../fts/ftsRequest.js";
+import { isMaskedMemory } from "../../fts/memoryIndexer.js";
 
 // Default tolerance: 10 minutes (600,000 ms)
 const DEFAULT_TOLERANCE_MS = 600000;
@@ -171,8 +172,10 @@ export async function run(args = {}, options = {}) {
             })
           : "";
 
-        // Content already contains the full conversation
-        return `--- Conversation from ${date} ---\n${item.content || "(empty)"}`;
+        // Content already contains the full conversation. A row indexed before masked forms is not sent: its text may
+        // hold a value only its own filter context could see.
+        const content = isMaskedMemory(item) ? item.content || "(empty)" : CHAT_SETTINGS.withheldTurnText;
+        return `--- Conversation from ${date} ---\n${content}`;
       })
       .join("\n\n");
 

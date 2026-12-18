@@ -639,7 +639,8 @@ let _pendingNudgeTurn = null; // Nudge turn waiting to be persisted on next user
 /** A nudge that lists reminders keeps its masked form for later filter contexts; the session it is shown in sends it
  * as shown: its context, made now when the session has none yet. */
 async function _shownInThisSession(turn, masked) {
-  if (typeof masked === "string") turn._masked = masked;
+  // `null`: it lists no reminders, so every context is sent it as shown.
+  turn._masked = typeof masked === "string" ? masked : null;
   try {
     ctx.privacySession ??= await bundledSessionContext();
     ctx.privacySession.turnIds.add(turn._id);

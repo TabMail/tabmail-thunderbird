@@ -116,8 +116,9 @@ export function bundledEngine() {
 /** A chat session's filter context: every turn of the session filters with it, so a value keeps one placeholder across
  * the session's turns. A turn that fails the context's bound replaces it, so the next turn starts fresh; the session
  * drops it when it starts over. Memory only: never stored, logged or sent.
- * `turnIds` are the stored answers this context restored: only these go back to it with their real values. Any other
- * answer goes in its masked form, since a value its own context knew (a bare code) may be one this context cannot see. */
+ * `turnIds` are the stored turns this context filtered or restored (answers, nudges, user messages): only these go back
+ * to it as they were shown. Any other turn goes in its masked form, since a value its own context knew (a bare code) may
+ * be one this context cannot see. */
 export class PrivacySessionContext {
   constructor(engine) {
     this.engine = engine;
@@ -220,9 +221,9 @@ export class PrivacyToolLoop {
       chain = this.newChain(parts);
     } catch (e) {
       if (e?.code !== "contextBound" || !this.scope.session) throw e;
-      const ownAnswers = this.scope.session.turnIds.size > 0;
+      const ownTurns = this.scope.session.turnIds.size > 0;
       this.context = this.scope.session.renew();
-      if (ownAnswers) throw new PrivacyFilterError(SESSION_RENEWED);
+      if (ownTurns) throw new PrivacyFilterError(SESSION_RENEWED);
       chain = this.newChain(parts);
     }
     const messages = messagesWith(payload.messages, slots, chain.first.parts);
@@ -231,6 +232,16 @@ export class PrivacyToolLoop {
     this.held = payload.messages.map((message, i) => ({ input: JSON.stringify(message), sent: messages[i] }));
     this.record(chain.first.filtered.written);
     return { ...payload, messages };
+  }
+
+  /** A text field of a message this chain held, as the chain sent it with each carried value written as its bare kind:
+   * the form a later context is sent (`maskText`); the text itself when it carried no value. Null when the chain did not
+   * flag the request or did not hold the message (`message` as it was given). */
+  maskedHeld(message, field) {
+    if (!this.flagged || !this.held) return null;
+    const input = JSON.stringify(message);
+    const text = this.held.find((entry) => entry.input === input)?.sent?.[field];
+    return typeof text === "string" ? this.scope.engine.restore.maskText(text, this.carried) : null;
   }
 
   newChain(parts) {

@@ -10,6 +10,7 @@ import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js"
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { ftsRequest } from "../../fts/ftsRequest.js";
+import { isMaskedMemory } from "../../fts/memoryIndexer.js";
 import { createToolSessions } from "../modules/toolSessions.js";
 import { pageSources, recordedExcerpt } from "../modules/searchExcerpts.js";
 
@@ -278,7 +279,9 @@ export async function run(args = {}, options = {}) {
     } else {
       // Each shown text (a match's snippet, or the helper's cut of the turn) goes through the round's privacy recorder
       // with the turn it came from, recorded afresh on every call.
-      const turnSources = await pageSources("memory", slice.map((item) => item.memId), round.config.toolSources.excerptSourceMaximumUnits);
+      // A row indexed before masked forms is listed with its time but not its text: it may hold a value only its own
+      // filter context could see.
+      const turnSources = await pageSources("memory", slice.filter(isMaskedMemory).map((item) => item.memId), round.config.toolSources.excerptSourceMaximumUnits);
       // Format results for LLM consumption
       // Each result shows: timestamp (key for memory_read), date, and snippet
       const formatted = slice
@@ -296,7 +299,7 @@ export async function run(args = {}, options = {}) {
             : "";
           // The snippet of a match, otherwise the helper's cut of the turn (already cut to previewChars, ending with its
           // ellipsis when cut).
-          const text = recordedExcerpt(round, item.snippet || item.content || "", turnSources.get(item.memId));
+          const text = isMaskedMemory(item) ? recordedExcerpt(round, item.snippet || item.content || "", turnSources.get(item.memId)) : CHAT_SETTINGS.withheldTurnText;
           // Return timestamp as the key for memory_read
           return `${globalIdx}. [timestamp: ${timestamp}] ${date}\n${text}`;
         })

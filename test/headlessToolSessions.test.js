@@ -182,7 +182,7 @@ function addEverywhere(label) {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const startMs = todayStart.getTime() + added * 1000;
-  world.memory.push({ memId: `turn:${label}`, sessionId: 'persistent_chat', role: 'exchange', content: `[USER]: the ${label} plan`, dateMs });
+  world.memory.push({ memId: `masked:${label}`, sessionId: 'persistent_chat', role: 'exchange', content: `[USER]: the ${label} plan`, dateMs });
   world.mail.push({ uniqueId: `account1:/INBOX:${label}@example.com`, subject: `${label} plan`, author: 'sender@example.com', dateMs, hasAttachments: false });
   world.inbox.unshift({ uniqueId: `account1:/INBOX:${label}@example.com`, subject: `${label} plan`, from: 'sender@example.com', date: '' });
   world.events.push({ id: `event-${label}`, calendarId: 'cal1', title: `${label} plan`, startMs, endMs: startMs + HOUR_MS / 2 });

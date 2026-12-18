@@ -102,6 +102,16 @@ export async function indexChatSession(sessionId, messages, sessionTimestamp = n
  * @param {string} turnId - Unique turn ID (used as FTS document key)
  * @param {number} dateMs - Timestamp in milliseconds
  */
+/** A chat turn's memory row id. Rows indexed before masked forms existed (`turn:`, `chat:`) hold text as it was shown,
+ * which may carry a value only its own filter context could see; the memory tools send their text only for rows with
+ * this prefix, written from each turn's masked form. */
+export const MASKED_MEMORY_PREFIX = "masked:";
+
+/** Whether a memory row was indexed from masked forms, so its text may go to any request. */
+export function isMaskedMemory(row) {
+  return typeof row?.memId === "string" && row.memId.startsWith(MASKED_MEMORY_PREFIX);
+}
+
 export async function indexChatTurn(userText, assistantText, turnId, dateMs) {
   if ((!userText || !userText.trim()) && (!assistantText || !assistantText.trim())) {
     return { ok: false, reason: "empty" };
@@ -117,7 +127,7 @@ export async function indexChatTurn(userText, assistantText, turnId, dateMs) {
 
   const content = contentParts.join("\n\n");
   const rows = [{
-    memId: `turn:${turnId}`,
+    memId: `${MASKED_MEMORY_PREFIX}${turnId}`,
     role: "session",
     content,
     sessionId: "persistent_chat",

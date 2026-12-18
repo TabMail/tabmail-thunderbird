@@ -390,7 +390,7 @@ async function _periodicKbUpdateImpl(options = {}) {
     const { skipTimeGuard = false } = options;
 
     try {
-        const { loadTurns, loadMeta, getTurnsAfterCursor, advanceCursor, saveMeta, indexTurnToFTS } =
+        const { loadTurns, loadMeta, getTurnsAfterCursor, advanceCursor, saveMeta, indexTurnToFTS, laterText } =
             await import("../../chat/modules/persistentChatStore.js");
 
         const [turns, meta] = await Promise.all([loadTurns(), loadMeta()]);
@@ -497,9 +497,10 @@ async function _periodicKbUpdateImpl(options = {}) {
             // Render through markdown pipeline so [Email](id) becomes stable subject text
             const chatHistoryParts = [];
             for (const pair of chunk) {
-                const userText = pair.user.user_message || pair.user.content || "";
-                // The answer's masked form: the update's fresh context cannot see a value the chat's context knew.
-                const assistantText = pair.assistant._masked ?? pair.assistant.content ?? "";
+                // Each turn as a later context is sent it (`laterText`): the update's fresh context cannot see a value
+                // the chat's context knew. A turn stored before masked forms is left out.
+                const userText = laterText(pair.user) ?? "";
+                const assistantText = laterText(pair.assistant) ?? "";
                 if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
                 if (assistantText) chatHistoryParts.push(`[AGENT]: ${await renderToPlainText(assistantText)}`);
             }

@@ -264,7 +264,7 @@ describe('TB-193: Chat History search and the native-messaging cap', () => {
       { role: 'user', content: 'and the boxes?' },
       { role: 'assistant', content: 'Ordered.' },
     ], at - 2);
-    expect(written.map(r => r.memId)).toEqual(['turn:turn', 'turn:greeting', 'turn:unanswered', 'chat:session']);
+    expect(written.map(r => r.memId)).toEqual(['masked:turn', 'masked:greeting', 'masked:unanswered', 'chat:session']);
     const make = (memId, content, offset) => ({ memId, sessionId: 's', role: 'session', content, dateMs: at - offset });
     const helper = fakeHelper([
       ...written,

@@ -105,8 +105,8 @@ export async function setCachedResult(taskHash, dateStr, content, sessionId, mas
         sessionId,
         ts: new Date().toISOString(),
       };
-      // The answer as a later filter context is sent it (each value its bare kind), when the run's answer carried any.
-      if (typeof masked === "string") cache[key].masked = masked;
+      // The answer as a later filter context is sent it (each value its bare kind), or null when it carried no value.
+      if (typeof masked === "string" || masked === null) cache[key].masked = masked;
 
       // Evict oldest entries if this taskHash has too many
       evictExcessEntries(cache, taskHash);
