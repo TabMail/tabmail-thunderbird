@@ -838,8 +838,8 @@ async function _executeTask(task, taskHash) {
       log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.assistant.length} chars)`);
       // Cache durable references before this task-local ID map disappears. The run's own context restored the answer,
       // so its masked form (each value its bare kind) is what any later context is sent. Kept only when it differs: an
-      // answer with no value in it is sent as it is, and the cache (synced whole) does not hold it twice.
-      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId };
+      // answer with no value in it is sent as it is (`masked: null`), and the cache (synced whole) does not hold it twice.
+      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId, masked: null };
       if (typeof finalResponse.assistant_masked === "string" && finalResponse.assistant_masked !== finalResponse.assistant) {
         result.masked = processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
       }
@@ -907,7 +907,9 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
       _sessionId: sessionId,
     };
     // The task run's context restored the answer: every chat context is a later one, so it is sent the masked form.
+    // `null`: the answer carried no value. A result cached before masked forms has neither and is never sent to a chat.
     if (typeof masked === "string") taskTurn._masked = `**Scheduled Task** _(${scheduleLabel})_\n\n${masked}`;
+    else if (masked === null) taskTurn._masked = null;
 
     try {
       const { renderMarkdown } = await import("../../chat/modules/markdown.js");

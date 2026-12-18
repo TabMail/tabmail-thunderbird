@@ -182,7 +182,7 @@ describe('persistentChatStore', () => {
     it('ignores changes an earlier version left saved, before the migration removes them', async () => {
       // After an update, Chat History or the background can read the turns
       // before the chat window's migration removes the retired saved changes.
-      const committed = [{ _id: 'kept', _ts: 100, role: 'user', content: 'kept' }];
+      const committed = [{ _id: 'kept', _ts: 100, role: 'user', content: 'kept', _masked: null }];
       storageData['chat_turns'] = committed;
       storageData['chat_turns_pending'] = [
         { id: 'old-1', op: { clear: true } },
@@ -379,8 +379,8 @@ describe('persistentChatStore', () => {
   describe('turnsToLLMMessages', () => {
     it('should convert array of turns', async () => {
       const turns = [
-        { _id: '1', role: 'user', content: 'hello' },
-        { _id: '2', role: 'assistant', content: 'hi' },
+        { _id: '1', role: 'user', content: 'hello', _masked: null },
+        { _id: '2', role: 'assistant', content: 'hi', _masked: null },
       ];
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs).toEqual([
@@ -394,7 +394,7 @@ describe('persistentChatStore', () => {
     });
 
     it('turnsToLLMMessages output for assistant turns has no thinking field', async () => {
-      const turns = [{ _id: '1', role: 'assistant', content: 'Hi' }];
+      const turns = [{ _id: '1', role: 'assistant', content: 'Hi', _masked: null }];
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs).toEqual([{ role: 'assistant', content: 'Hi' }]);
       expect(msgs[0].thinking).toBeUndefined();
@@ -405,8 +405,8 @@ describe('persistentChatStore', () => {
   describe('filterAndConvertTurns', () => {
     it('should return all turns when no kb_last_summarized_ts', async () => {
       const turns = [
-        { _id: '1', _ts: 100, role: 'user', content: 'hello' },
-        { _id: '2', _ts: 200, role: 'assistant', content: 'hi' },
+        { _id: '1', _ts: 100, role: 'user', content: 'hello', _masked: null },
+        { _id: '2', _ts: 200, role: 'assistant', content: 'hi', _masked: null },
       ];
       storageData['chat_turns'] = turns;
       const msgs = await filterAndConvertTurns();
@@ -419,7 +419,7 @@ describe('persistentChatStore', () => {
       const turns = [
         { _id: '1', _ts: 100, _type: 'user', role: 'user', content: 'old' },
         { _id: '2', _ts: 200, _type: 'session_break', role: 'system', content: '' },
-        { _id: '3', _ts: 600, _type: 'user', role: 'user', content: 'new' },
+        { _id: '3', _ts: 600, _type: 'user', role: 'user', content: 'new', _masked: null },
       ];
       storageData['chat_turns'] = turns;
       const msgs = await filterAndConvertTurns();
@@ -594,8 +594,8 @@ describe('persistentChatStore', () => {
   describe('indexTurnToFTS', () => {
     it('should call indexChatTurn with rendered text', async () => {
       const { indexChatTurn } = await import('../fts/memoryIndexer.js');
-      const userTurn = { user_message: 'hello', content: 'hello' };
-      const assistantTurn = { _id: 'a1', _ts: 100, content: 'hi there' };
+      const userTurn = { role: 'user', user_message: 'hello', content: 'hello', _masked: null };
+      const assistantTurn = { _id: 'a1', _ts: 100, role: 'assistant', content: 'hi there', _masked: null };
       await indexTurnToFTS(userTurn, assistantTurn);
       expect(indexChatTurn).toHaveBeenCalledWith('hello', 'hi there', 'a1', 100);
     });
@@ -611,8 +611,8 @@ describe('persistentChatStore', () => {
 
     it('should use _rendered snapshot when available', async () => {
       const { extractPlainTextFromHtml } = await import('../chat/modules/helpers.js');
-      const userTurn = { content: 'q' };
-      const assistantTurn = { _id: 'a3', _ts: 300, content: 'raw', _rendered: '<b>rendered</b>' };
+      const userTurn = { role: 'user', content: 'q', _masked: null };
+      const assistantTurn = { _id: 'a3', _ts: 300, role: 'assistant', content: 'raw', _rendered: '<b>rendered</b>', _masked: null };
       await indexTurnToFTS(userTurn, assistantTurn);
       expect(extractPlainTextFromHtml).toHaveBeenCalledWith('<b>rendered</b>');
     });
@@ -620,8 +620,8 @@ describe('persistentChatStore', () => {
     it('should not throw on indexing failure', async () => {
       const { indexChatTurn } = await import('../fts/memoryIndexer.js');
       indexChatTurn.mockRejectedValueOnce(new Error('fts fail'));
-      const userTurn = { content: 'hello' };
-      const assistantTurn = { _id: 'a4', _ts: 400, content: 'hi' };
+      const userTurn = { role: 'user', content: 'hello', _masked: null };
+      const assistantTurn = { _id: 'a4', _ts: 400, role: 'assistant', content: 'hi', _masked: null };
       await expect(indexTurnToFTS(userTurn, assistantTurn)).resolves.toBeUndefined();
     });
   });
@@ -685,22 +685,45 @@ describe('persistentChatStore', () => {
     it('turnsToLLMMessages sends an answer another filter context restored in its masked form, without its thinking', async () => {
       await saveThinking('a5', 'thought with 482193');
       await saveThinking('a6', 'own thought');
-      // An answer stored before masked forms: its thinking goes only to its own session too.
+      // An answer that carried no value: its thinking goes only to its own session too.
       await saveThinking('a7', 'old thought');
       const turns = [
         { _id: 'a5', role: 'assistant', content: '482193', _masked: '[CODE]' },
         { _id: 'a6', role: 'assistant', content: '771234', _masked: '[CODE]' },
-        { _id: 'a7', role: 'assistant', content: 'Welcome back' },
+        { _id: 'a7', role: 'assistant', content: 'Welcome back', _masked: null },
       ];
       const msgs = await turnsToLLMMessages(turns, new Set(['a6']));
       expect(msgs).toEqual([
         { role: 'assistant', content: '[CODE]' },
         { role: 'assistant', content: '771234', thinking: 'own thought' },
-        // No masked form (a nudge, or an answer stored before masked forms): as stored.
+        // It carried no value (`_masked: null`): as stored.
         { role: 'assistant', content: 'Welcome back' },
       ]);
       // With no session (a fresh one), every answer goes masked.
       expect((await turnsToLLMMessages(turns)).map(m => m.content)).toEqual(['[CODE]', '[CODE]', 'Welcome back']);
+    });
+
+    it('turnsToLLMMessages never sends a turn stored before masked forms to another context: a note goes in its place', async () => {
+      await saveThinking('a8', 'thought with 482193');
+      const turns = [
+        { _id: 'u8', role: 'user', content: 'chat_converse', user_message: 'Is 482193 still valid?', time_stamp: 'then' },
+        { _id: 'a8', role: 'assistant', content: 'Yes, 482193.' },
+        { _id: 'b8', role: 'assistant', content: 'break', _type: 'session_break' },
+      ];
+      // To its own session (it filtered and restored them): as stored, the answer with its thinking.
+      expect(await turnsToLLMMessages(turns, new Set(['u8', 'a8']))).toEqual([
+        { role: 'user', content: 'chat_converse', user_message: 'Is 482193 still valid?', time_stamp: 'then' },
+        { role: 'assistant', content: 'Yes, 482193.', thinking: 'thought with 482193' },
+        { role: 'assistant', content: 'break' },
+      ]);
+      // To any other context: neither goes, nor the thinking; a session break holds no stored text and goes as it is.
+      const later = await turnsToLLMMessages(turns);
+      expect(JSON.stringify(later)).not.toContain('482193');
+      expect(later).toEqual([
+        { role: 'user', content: 'chat_converse', user_message: '(an earlier message, not available)', time_stamp: 'then' },
+        { role: 'assistant', content: '(an earlier message, not available)' },
+        { role: 'assistant', content: 'break' },
+      ]);
     });
 
     it('filterAndConvertTurns gives the session its own answers on both KB-marker paths, the rest masked', async () => {

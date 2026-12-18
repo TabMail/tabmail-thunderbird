@@ -42,6 +42,10 @@ let sends;
 let replies;
 let stored;
 let thinking;
+// What the turn shows in a system bubble (an error), whether AI is off, and whether the session's context can be made.
+let shown;
+let optOut;
+let sessionFails;
 const appendTurn = vi.fn(async (turn) => { stored.push(turn); return { evictedTurns: [] }; });
 // The stored turns' writer (the window's copy holds the same turn objects).
 const changeTurns = vi.fn(async () => ({ applied: true }));
@@ -59,7 +63,9 @@ const sendChat = vi.fn(async (messages, options) => {
   }
   call.body = JSON.stringify(call.sent);
   const reply = replies.shift();
-  return typeof reply === 'function' ? reply(call) : reply;
+  if (typeof reply === 'function') return reply(call);
+  // The real sendChat gives every final answer its real values back, with its masked form.
+  return reply?.assistant !== undefined ? options.privacyLoop.restored(reply) : reply;
 });
 
 /** A model answer that is just the code the request carried, with no cue beside it (as asked), restored as sendChat
@@ -85,7 +91,10 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   DOMException,
   PRIVACY_STOPPED_MESSAGE: 'privacy stopped',
   createNewAgentBubble: async () => bubble(),
-  appendSystemBubble: () => ({ querySelector: () => ({}), remove: vi.fn() }),
+  appendSystemBubble: () => {
+    const content = { appendChild: el => shown.push(el.textContent), set textContent(text) { shown.push(text); } };
+    return { querySelector: () => content, remove: vi.fn() };
+  },
   agentConverse: vi.fn(),
   streamText: async () => {},
   saveThinking,
@@ -105,18 +114,19 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
 }, {
   '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
   '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
-  '../../agent/modules/privacyLoop.js': { ...loopModule, bundledSessionContext: async () => new PrivacySessionContext(engine) },
+  '../../agent/modules/privacyLoop.js': { ...loopModule, bundledSessionContext: async () => { if (sessionFails) throw Object.assign(new Error('unreadable'), { code: 'configUnreadable' }); return new PrivacySessionContext(engine); } },
   '../../agent/modules/utils.js': { log: () => {}, saveChatLog: () => {}, saveToolCallLog: async () => {} },
   './chatConfig.js': { CHAT_SETTINGS: { llmEmptyResponseMaxRetries: 2, toolBubbleFadeMs: 0 } },
   './context.js': { get ctx() { return ctx; } },
-  './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false, PRIVACY_OPT_OUT_ERROR_MESSAGE: 'AI is off.' },
+  './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => optOut, PRIVACY_OPT_OUT_ERROR_MESSAGE: 'AI is off.' },
   './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
   '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
   './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {}, processToolResultTBtoLLM: x => x },
 });
 
-const { filterAndConvertTurns } = experimentFunctions(resolve('chat/modules/persistentChatStore.js'), ['turnsToLLMMessages', 'filterAndConvertTurns'], {
+const { filterAndConvertTurns, laterText } = experimentFunctions(resolve('chat/modules/persistentChatStore.js'), ['laterText', 'turnsToLLMMessages', 'filterAndConvertTurns'], {
+  CHAT_SETTINGS: { withheldTurnText: '(an earlier message, not available)' },
   loadTurns: async () => structuredClone(stored),
   loadThinkingBatch: async ids => Object.fromEntries(ids.filter(id => id in thinking).map(id => [id, thinking[id]])),
   browser: globalThis.browser,
@@ -130,7 +140,8 @@ const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), 
 })._insertSessionBreak;
 
 const SYSTEM = { role: 'system', content: 'system_prompt_agent' };
-const user = content => ({ role: 'user', content, _id: `u${stored.length}`, _type: 'normal' });
+// A stored question whose request carried no value (`_masked: null`): every context is sent it as typed.
+const user = content => ({ role: 'user', content, _id: `u${stored.length}`, _type: 'normal', _masked: null });
 
 /** One chat turn as converse.js runs it: the user's turn stored, the history rebuilt from the stored turns for the
  * session (as `agentConverse` does), and the turn sent. `read` is text the turn reads that is not stored (a mail). */
@@ -149,6 +160,9 @@ beforeEach(() => {
   replies = [];
   stored = [];
   thinking = {};
+  shown = [];
+  optOut = false;
+  sessionFails = false;
   appendTurn.mockClear();
   changeTurns.mockClear();
   saveThinking.mockClear();
@@ -304,9 +318,47 @@ describe('a stored user message sent to a later filter context', () => {
     expect(changeTurns).toHaveBeenCalledWith({ update: [expect.objectContaining({ _id: typed._id, _masked: 'Is [CODE] still valid?' })] });
   });
 
-  it('keeps no masked form when its request carried no value', async () => {
+  it('is marked as sent as typed to every context when its request carried no value', async () => {
     replies.push({ assistant: 'Hello.' });
     await converse().agentConverse('Hello there.');
+    const typed = stored.find(t => t.role === 'user');
+    // A later context (no turn of its own) is sent it as typed, and the answer as it was shown.
+    const later = await filterAndConvertTurns(new Set());
+    expect(later.map(m => m.user_message ?? m.content)).toEqual(['Hello there.', 'Hello.']);
+    expect(typed._masked).toBeNull();
+    expect(changeTurns).toHaveBeenCalledWith({ update: [expect.objectContaining({ _id: typed._id, _masked: null })] });
+  });
+});
+
+describe('a turn stored before masked forms (an earlier version)', () => {
+  // An answer the earlier version stored as shown, with the code its session's context restored, and no masked form.
+  const legacy = () => [
+    { role: 'user', content: 'chat_converse', user_message: QUESTION, time_stamp: 'then', _id: 'old-u', _type: 'normal' },
+    { role: 'assistant', content: `It is ${VALUE}.`, _id: 'old-a', _type: 'normal' },
+  ];
+
+  it('is never sent to the first turn after the update: a note that it is not available goes in its place', async () => {
+    stored = legacy();
+    ctx.persistedTurns = stored;
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('Show it again.');
+    const first = sends.at(-1);
+    expect(first.body).not.toContain(VALUE);
+    expect(first.body).not.toContain(QUESTION);
+    expect(first.sent.filter(m => m.role !== 'system').map(m => m.user_message ?? m.content).slice(0, 3))
+      .toEqual(['(an earlier message, not available)', '(an earlier message, not available)', 'Show it again.']);
+  });
+});
+
+describe('a turn the filter never ran on', () => {
+  it.each([
+    ['AI is off', () => { optOut = true; }, 'AI is off. '],
+    ['the filter config cannot be read', () => { sessionFails = true; }, 'privacy stopped'],
+  ])('shows why when %s, sends nothing and keeps no masked form for the message', async (_, arrange, why) => {
+    arrange();
+    await converse().agentConverse('Hello there.');
+    expect(sends).toHaveLength(0);
+    expect(shown[0]).toBe(why);
     expect(stored.find(t => t.role === 'user')).not.toHaveProperty('_masked');
     expect(changeTurns).not.toHaveBeenCalled();
   });
@@ -340,20 +392,21 @@ describe('the masked form', () => {
 });
 
 describe('the KB update', () => {
-  it('sends each stored answer in its masked form: its fresh context cannot see a value the chat knew', async () => {
+  it('sends each stored turn in its masked form, and leaves out a turn stored before masked forms', async () => {
     const bodies = [];
     const turns = [
       // A user message whose value its session hid on another text's cue: sent in its masked form. First, so no cue
       // later in the update's text can hide the value.
       { role: 'user', _id: 'u0', content: 'chat_converse', user_message: `Is ${VALUE} still valid?`, _masked: 'Is [CODE] still valid?' },
-      { role: 'assistant', _id: 'a0', content: 'Yes.' },
-      { role: 'user', _id: 'u1', content: QUESTION },
+      { role: 'assistant', _id: 'a0', content: 'Yes.', _masked: null },
+      { role: 'user', _id: 'u1', content: QUESTION, _masked: null },
       { role: 'assistant', _id: 'a1', content: VALUE, _masked: '[CODE]' },
-      // An answer stored before masked forms (or a nudge): sent as it is.
-      { role: 'user', _id: 'u2', content: 'Thanks' },
-      { role: 'assistant', _id: 'a2', content: 'You are welcome.' },
-      { role: 'user', _id: 'u3', content: 'Bye' },
-      { role: 'assistant', _id: 'a3', content: 'Bye.' },
+      // Stored before masked forms (no `_masked`): it may hold a value only its own context could see, so it is left out.
+      { role: 'user', _id: 'u2', content: 'chat_converse', user_message: 'Thanks', time_stamp: 'then' },
+      { role: 'assistant', _id: 'a2', content: `You are welcome, ${VALUE}.` },
+      // Turns that carried no value (`_masked: null`): sent as they are.
+      { role: 'user', _id: 'u3', content: 'Bye', _masked: null },
+      { role: 'assistant', _id: 'a3', content: 'Bye.', _masked: null },
     ];
     const d = await new BulletDevice('A', new DeviceStore(), new BulletRelay(), {
       files: ['agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js'],
@@ -371,7 +424,7 @@ describe('the KB update', () => {
         'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
         'chat/modules/persistentChatStore.js': {
           loadTurns: async () => turns, loadMeta: async () => ({}), getTurnsAfterCursor: (all) => all,
-          advanceCursor() {}, saveMeta() {}, indexTurnToFTS: async () => {},
+          advanceCursor() {}, saveMeta() {}, indexTurnToFTS: async () => {}, laterText,
         },
         'agent/modules/utils.js': { log() {}, normalizeUnicode: (text) => text, saveChatLog() {} },
         'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
@@ -381,9 +434,11 @@ describe('the KB update', () => {
     await d.realm.require('agent/modules/knowledgebase.js').periodicKbUpdate({ skipTimeGuard: true });
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).not.toContain(VALUE);
+    expect(bodies[0]).not.toContain('Thanks');
+    expect(bodies[0]).not.toContain('You are welcome');
     expect(bodies[0]).toContain('[AGENT]: [CODE]');
-    expect(bodies[0]).toContain('[AGENT]: You are welcome.');
     expect(bodies[0]).toContain('[USER]: Is [CODE] still valid?');
     expect(bodies[0]).toContain('[USER]: Bye');
+    expect(bodies[0]).toContain('[AGENT]: Bye.');
   });
 });

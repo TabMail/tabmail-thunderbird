@@ -76,13 +76,13 @@ beforeEach(() => helper());
 
 describe('a chat answer in memory', () => {
   it('is indexed in its masked form, the value as its bare kind', async () => {
-    await indexTurnToFTS({ role: 'user', content: QUESTION }, await storedAnswer());
+    await indexTurnToFTS({ role: 'user', content: QUESTION, _masked: null }, await storedAnswer());
     expect(rows).toHaveLength(1);
     expect(rows[0].content).toBe(`[USER]: ${QUESTION}\n\n[AGENT]: [CODE]`);
   });
 
   it('goes to a later request through memory_search and memory_read without the value', async () => {
-    await indexTurnToFTS({ role: 'user', content: QUESTION }, await storedAnswer());
+    await indexTurnToFTS({ role: 'user', content: QUESTION, _masked: null }, await storedAnswer());
     const loop = await singleLoop(TEXT_READER);
     loop.prepare({ messages: [{ role: 'user', content: 'What was that number from yesterday?' }] });
 
@@ -96,7 +96,7 @@ describe('a chat answer in memory', () => {
 
   it('indexes the user message in its masked form too: its session hid the bare value on the mail\'s cue', async () => {
     const asked = { role: 'user', content: 'chat_converse', user_message: `Is ${VALUE} still valid?`, _masked: 'Is [CODE] still valid?' };
-    await indexTurnToFTS(asked, { role: 'assistant', _id: 'a3', _ts: AT, content: 'Yes.' });
+    await indexTurnToFTS(asked, { role: 'assistant', _id: 'a3', _ts: AT, content: 'Yes.', _masked: null });
     const loop = await singleLoop(TEXT_READER);
     loop.prepare({ messages: [{ role: 'user', content: 'What did I ask yesterday?' }] });
     const read = await toolRound(loop, { id: 'c3', function: { name: 'memory_read', arguments: JSON.stringify({ timestamp: AT }) } });
@@ -104,8 +104,32 @@ describe('a chat answer in memory', () => {
     expect(rows[0].content).toBe('[USER]: Is [CODE] still valid?\n\n[AGENT]: Yes.');
   });
 
-  it('is indexed as it is shown when it has no masked form (an answer that carried no value, a nudge)', async () => {
-    await indexTurnToFTS({ role: 'user', content: 'Hello' }, { role: 'assistant', _id: 'a2', _ts: AT, content: 'Hi **there**', _rendered: '<p>Hi <b>there</b></p>' });
+  it('is indexed as it is shown when it carried no value (`_masked: null`: an answer with no value, a nudge)', async () => {
+    await indexTurnToFTS({ role: 'user', content: 'Hello', _masked: null }, { role: 'assistant', _id: 'a2', _ts: AT, content: 'Hi **there**', _rendered: '<p>Hi <b>there</b></p>', _masked: null });
     expect(rows[0].content).toBe('[USER]: Hello\n\n[AGENT]: Hi there');
+    expect(rows[0].memId).toBe('masked:a2');
+  });
+
+  it('leaves out a turn stored before masked forms, and never sends a row indexed before them', async () => {
+    // A turn stored by an earlier version (no `_masked`) is not indexed.
+    await indexTurnToFTS({ role: 'user', content: 'chat_converse', user_message: QUESTION }, { role: 'assistant', _id: 'a4', _ts: AT, content: VALUE });
+    expect(rows).toHaveLength(0);
+    // A row an earlier version indexed, its answer as shown, beside one indexed from masked forms.
+    rows.push(
+      { memId: 'turn:a5', role: 'session', content: `[USER]: ${QUESTION}\n\n[AGENT]: ${VALUE}`, sessionId: 'persistent_chat', turnIndex: 0, dateMs: AT },
+      { memId: 'masked:a6', role: 'session', content: '[USER]: Hello\n\n[AGENT]: Hi there', sessionId: 'persistent_chat', turnIndex: 0, dateMs: AT + 1 },
+    );
+    const loop = await singleLoop(TEXT_READER);
+    loop.prepare({ messages: [{ role: 'user', content: 'What was that number from yesterday?' }] });
+    const listing = await toolRound(loop, { id: 'c4', function: { name: 'memory_search', arguments: JSON.stringify({}) } });
+    expect(listing).not.toContain(VALUE);
+    expect(listing).not.toContain(QUESTION);
+    expect(listing).toContain('(an earlier message, not available)');
+    expect(listing).toContain('Hi there');
+    const read = await toolRound(loop, { id: 'c5', function: { name: 'memory_read', arguments: JSON.stringify({ timestamp: AT }) } });
+    expect(read).not.toContain(VALUE);
+    expect(read).not.toContain(QUESTION);
+    expect(read).toContain('(an earlier message, not available)');
+    expect(read).toContain('[AGENT]: Hi there');
   });
 });

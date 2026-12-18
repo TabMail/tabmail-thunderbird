@@ -73,7 +73,7 @@ describe('memory_read and a listed timestamp hidden as a card number', () => {
   it('reads the conversation whose listed timestamp the filter hid, through the call restored', async () => {
     let at = Date.now() - DAY_MS;
     while (!passesLuhn(String(at))) at -= 1;
-    helperWith([{ memId: 'turn:1', sessionId: 'persistent_chat', role: 'exchange', content: '[USER]: the harbour plan\n\n[AGENT]: noted', dateMs: at }]);
+    helperWith([{ memId: 'masked:1', sessionId: 'persistent_chat', role: 'exchange', content: '[USER]: the harbour plan\n\n[AGENT]: noted', dateMs: at }]);
 
     const loop = await singleLoop(TEXT_READER);
     loop.prepare({ messages: [{ role: 'user', content: 'What did we talk about yesterday?' }] });
@@ -92,7 +92,7 @@ describe('memory_read and a listed timestamp hidden as a card number', () => {
 
   it('reads a timestamp given as its digits in text as it reads the number', async () => {
     const at = Date.now() - DAY_MS;
-    helperWith([{ memId: 'turn:1', sessionId: 'persistent_chat', role: 'exchange', content: '[USER]: near\n\n[AGENT]: ok', dateMs: at }]);
+    helperWith([{ memId: 'masked:1', sessionId: 'persistent_chat', role: 'exchange', content: '[USER]: near\n\n[AGENT]: ok', dateMs: at }]);
     const asked = () => browser.runtime.sendMessage.mock.calls.map(([msg]) => msg);
     const asText = await memoryRead.run({ timestamp: String(at) });
     const askedForText = asked();

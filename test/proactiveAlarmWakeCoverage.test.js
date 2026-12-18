@@ -294,15 +294,15 @@ it('a cached task result is delivered with the masked form cached beside it, wit
  const turn=data.chat_turns.find(t=>t._type==='task_result');
  expect(turn.content).toMatch(/\n\nSynthetic cached 482193\.$/);expect(turn._masked).toBe(turn.content.replace('482193','[CODE]'));
 });
-it('a task answer with no value is cached and stored once, with no masked copy',async()=>{
+it('a task answer with no value is cached and stored once, marked as sent as it is (no masked copy)',async()=>{
  data['notifications.proactive_enabled']=false;data['task.enabled']=true;
  const {hash,date}=await setDueTaskText();
  const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic plain answer.',assistant_masked:'Synthetic plain answer.'});
  const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
  await [...listeners][0]({name:'tabmail-task-eval'});
- expect(data.task_execution_cache[`${hash}_${date}`]).not.toHaveProperty('masked');
+ expect(data.task_execution_cache[`${hash}_${date}`].masked).toBeNull();
  await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
- expect(data.chat_turns.find(t=>t._type==='task_result')).not.toHaveProperty('_masked');
+ expect(data.chat_turns.find(t=>t._type==='task_result')._masked).toBeNull();
 });
 it('an empty final task answer delivers and caches nothing and is retried',async()=>{
  data['notifications.proactive_enabled']=false;data['task.enabled']=true;

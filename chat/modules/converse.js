@@ -468,9 +468,10 @@ function keepUserTurnMasked(loop, messages) {
   if (!loop?.started || !turn || typeof turn._masked === "string") return;
   const sent = messages.findLast(m => m.role === "user" && m.user_message === turn.user_message);
   const masked = sent ? loop.maskedHeld(sent, "user_message") : null;
-  // A message its request carried no value in is sent as typed to every context.
-  if (typeof masked !== "string" || masked === turn.user_message) return;
-  turn._masked = masked;
+  if (typeof masked !== "string") return;
+  // `null`: it carried no value, so every context is sent it as typed. A turn with neither (its request was never
+  // filtered) is never sent to another context.
+  turn._masked = masked === turn.user_message ? null : masked;
   loop.scope.session?.turnIds.add(turn._id);
   changeTurns({ update: [turn] }).catch(e => log(`[CONVERSE] Failed to store the user turn's masked form: ${e}`, "warn"));
 }
@@ -852,7 +853,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       // The session's context was renewed and nothing was sent: the history is built again with every answer masked
       // (the renewed context has no answers of its own) and sent once on a new loop; a second bound stops the turn.
       log(`[CONVERSE] Privacy context renewed; sending the history again masked`);
-      const history = await filterAndConvertTurns(ctx.privacySession.turnIds);
+      // The message being sent is the renewed context's own: it filters it now.
+      const history = await filterAndConvertTurns(new Set([...ctx.privacySession.turnIds, ctx._lastPersistedUserTurn?._id]));
       const userStored = ctx.persistedTurns?.includes(ctx._lastPersistedUserTurn);
       ctx.agentConverseMessages = [messages[0], ...history, ...(userStored ? [] : [messages.at(-1)])];
       messages = ctx.agentConverseMessages;
@@ -1247,7 +1249,9 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       _chars: assistantText.length,
     };
     // The answer as later contexts are sent it (each value its bare kind); this session's context gets the real one.
-    if (typeof resp?.assistant_masked === "string") assistantTurn._masked = resp.assistant_masked;
+    // `null`: it carried no value, so every context is sent it as it is. An answer with no masked form has neither and is
+    // never sent to another context.
+    if (typeof resp?.assistant_masked === "string") assistantTurn._masked = resp.assistant_masked === assistantText ? null : resp.assistant_masked;
     assistantTurn._refs = collectTurnRefs(assistantTurn);
     registerTurnRefs(assistantTurn);
     if (resp?.thinking) {

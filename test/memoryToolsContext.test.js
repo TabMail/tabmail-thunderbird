@@ -163,7 +163,7 @@ beforeAll(async () => {
 beforeEach(() => {
   helper.down = false;
   entry = {
-    memId: 'turn:lighthouse',
+    memId: 'masked:lighthouse',
     sessionId: 'persistent_chat',
     role: 'exchange',
     content: '[USER]: when is the lighthouse trip?\n\n[AGENT]: Saturday at nine.',

@@ -132,7 +132,7 @@ describe('a scheduled task result in the chat history', () => {
     const result = await _executeTask({ ...task, instruction: 'Check for new newsletters.' }, 'synthetic-task');
     // A task run is always flagged, so its answer always has a masked form; with no value in it, it is the answer, and
     // the answer is sent as it is.
-    expect(result).toEqual({ content: 'Nothing new today.', sessionId: 'task:synthetic-task' });
+    expect(result).toEqual({ content: 'Nothing new today.', sessionId: 'task:synthetic-task', masked: null });
     await _deliverTaskResult(task, 'synthetic-task', result.content, result.sessionId, result.masked);
     const { history } = await chatRequestBody();
     expect(history.find(m => m.content.startsWith('**Scheduled Task**')).content).toBe('**Scheduled Task** _(Mondays at 09:00)_\n\nNothing new today.');

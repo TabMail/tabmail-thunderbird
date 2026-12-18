@@ -72,7 +72,8 @@ const init = () => experimentFunctions(resolve('chat/modules/init.js'),
     '../../agent/modules/privacyLoop.js': { bundledSessionContext: async () => new PrivacySessionContext(engine), maskedNudge },
   });
 
-const { filterAndConvertTurns } = experimentFunctions(resolve('chat/modules/persistentChatStore.js'), ['turnsToLLMMessages', 'filterAndConvertTurns'], {
+const { filterAndConvertTurns } = experimentFunctions(resolve('chat/modules/persistentChatStore.js'), ['laterText', 'turnsToLLMMessages', 'filterAndConvertTurns'], {
+  CHAT_SETTINGS: { withheldTurnText: '(an earlier message, not available)' },
   loadTurns: async () => structuredClone(stored),
   loadThinkingBatch: async () => ({}),
   browser: globalThis.browser,
@@ -178,13 +179,13 @@ describe('a nudge in chat history', () => {
     expect(later.sent).toContainEqual({ role: 'assistant', content: 'Hey Reader, you have a reminder coming up soon:\n\n(the reminders were shown to the user here)' });
   });
 
-  it('keeps a welcome-back with no reminders as it is, with no masked form', async () => {
+  it('keeps a welcome-back with no reminders as it is, marked as sent as shown to every context', async () => {
     reminders = [];
     const nudges = init();
     await nudges.checkAndInsertWelcomeBack();
     const turn = storePendingNudge(nudges);
     expect(turn.content).toBe('Welcome back Reader!\n\nWhat would you like to do?');
-    expect(turn).not.toHaveProperty('_masked');
+    expect(turn._masked).toBeNull();
   });
 });
 
@@ -211,12 +212,12 @@ describe('the first nudge of an empty chat', () => {
     await afterBreak(nudges, turn);
   });
 
-  it('keeps a greeting with no reminders as it is, with no masked form', async () => {
+  it('keeps a greeting with no reminders as it is, marked as sent as shown to every context', async () => {
     reminders = [];
     const nudges = init();
     await nudges._initFirstTimeUser(ctx.chatMeta, SYSTEM, 'Reader', COUNTS);
     expect(stored[0].content).not.toContain('- ');
-    expect(stored[0]).not.toHaveProperty('_masked');
+    expect(stored[0]._masked).toBeNull();
   });
 });
 
@@ -276,13 +277,13 @@ describe('a welcome-back with no reminders to list', () => {
   it.each([
     ['reminders are not shown in chat', () => { settings.reminderGeneration.showInChat = false; }],
     ['the reminders cannot be read', () => { remindersFail = true; }],
-  ])('has no masked form when %s', async (_, arrange) => {
+  ])('is marked as sent as shown to every context when %s', async (_, arrange) => {
     arrange();
     const nudges = init();
     await nudges.checkAndInsertWelcomeBack();
     const turn = storePendingNudge(nudges);
     expect(turn.content).toBe('Welcome back Reader!\n\nWhat would you like to do?');
-    expect(turn).not.toHaveProperty('_masked');
+    expect(turn._masked).toBeNull();
   });
 });
 
