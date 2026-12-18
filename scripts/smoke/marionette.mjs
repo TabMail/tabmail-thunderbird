@@ -7,6 +7,7 @@
 // opens with one frame of its own ({applicationType, marionetteProtocol}).
 
 import net from "node:net";
+import { SMOKE } from "./config.mjs";
 
 /** Splits a buffer into complete frames. Returns the parsed frames and the bytes of an unfinished one. */
 export function takeFrames(buffer) {
@@ -115,7 +116,7 @@ export class Marionette {
   }
 
   /** Runs `script` (a function body; `arguments` holds args, its return value is the result) in chrome context. */
-  async chrome(script, args = [], timeoutMs = 60000) {
+  async chrome(script, args = [], timeoutMs = SMOKE.scriptTimeoutMs) {
     // The script limit is a session timeout (WebDriver:SetTimeouts); ExecuteAsyncScript has no per-call limit.
     if (this.scriptTimeoutMs !== timeoutMs) {
       await this.send("WebDriver:SetTimeouts", { script: timeoutMs });

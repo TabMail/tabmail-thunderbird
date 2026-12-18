@@ -948,12 +948,12 @@ describe("the chat page's window actor (checks f and g)", () => {
 
   it("reads the replies without tool or loading bubbles, and the notices cut short", async () => {
     const { actor } = await actorOn(page('<button id="send-btn"></button>'));
-    expect(actor.receiveMessage({ name: "replies" })).toEqual({ busy: false, replies: ["one", "two"], notices: ["n".repeat(120)] });
+    expect(actor.receiveMessage({ name: "replies", data: { noticeChars: SMOKE.noticeChars } })).toEqual({ busy: false, replies: ["one", "two"], notices: ["n".repeat(SMOKE.noticeChars)] });
   });
 
   it("is busy while the send button is a stop button or disabled", async () => {
-    expect((await actorOn(page('<button id="send-btn" class="stop-mode"></button>'))).actor.receiveMessage({ name: "replies" }).busy).toBe(true);
-    expect((await actorOn(page('<button id="send-btn" disabled></button>'))).actor.receiveMessage({ name: "replies" }).busy).toBe(true);
+    expect((await actorOn(page('<button id="send-btn" class="stop-mode"></button>'))).actor.receiveMessage({ name: "replies", data: { noticeChars: SMOKE.noticeChars } }).busy).toBe(true);
+    expect((await actorOn(page('<button id="send-btn" disabled></button>'))).actor.receiveMessage({ name: "replies", data: { noticeChars: SMOKE.noticeChars } }).busy).toBe(true);
   });
 
   it("types the text, tells the page, and sends it", async () => {

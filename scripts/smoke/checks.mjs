@@ -6,6 +6,8 @@
 // over Marionette; what they return is states and counts, plus the captured request bodies, which stay in this
 // process's memory and are judged by privacyVerdict, never printed.
 
+import { SMOKE } from "./config.mjs";
+
 // The test mail's sensitive values: a standard test card number (Luhn-valid, issued to no one) and a one-time code
 // next to its cue. Each must leave the machine only as a placeholder.
 export const TEST_CARD = "4111 1111 1111 1111";
@@ -233,7 +235,7 @@ export const REOPEN_AND_PAINT = `
   const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (test, ms) => {
-    for (const end = Date.now() + ms; Date.now() < end; await wait(250)) { try { if (test()) return true; } catch (e) {} }
+    for (const end = Date.now() + ms; Date.now() < end; await wait(${SMOKE.scriptPollMs})) { try { if (test()) return true; } catch (e) {} }
     return false;
   };
   const inbox = MailServices.accounts.getAccount(accountKey).incomingServer.rootFolder
@@ -241,13 +243,13 @@ export const REOPEN_AND_PAINT = `
   const listview = Services.prefs.prefHasUserValue("mail.threadpane.listview")
     ? Services.prefs.getIntPref("mail.threadpane.listview") : null;
   for (const w of [...Services.wm.getEnumerator("mail:3pane")]) w.close();
-  const closed = await until(() => ![...Services.wm.getEnumerator("mail:3pane")].length, 20000);
+  const closed = await until(() => ![...Services.wm.getEnumerator("mail:3pane")].length, ${SMOKE.windowsClosedMs});
   const win = Services.ww.openWindow(null, "chrome://messenger/content/messenger.xhtml", "_blank",
     "chrome,dialog=no,all", null);
   const tabmail = () => win.document.getElementById("tabmail");
   // Any folder tab, not the current one: the window may restore another tab (the add-on's settings) in front.
   const opened = await until(() => tabmail()?.tabInfo.some((t) => t.mode.name === "mail3PaneTab"
-    && t.chromeBrowser?.contentWindow?.threadTree), 60000);
+    && t.chromeBrowser?.contentWindow?.threadTree), ${SMOKE.windowOpenedMs});
   if (!closed || !opened) return { closed, opened, tabs: [] };
   const first = tabmail().tabInfo.find((t) => t.mode.name === "mail3PaneTab");
   tabmail().switchToTab(first);
@@ -257,13 +259,13 @@ export const REOPEN_AND_PAINT = `
   for (const tab of tabmail().tabInfo.filter((t) => t.mode.name === "mail3PaneTab")) {
     tabmail().switchToTab(tab);
     const about3 = tab.chromeBrowser.contentWindow;
-    await until(() => about3.gFolder?.URI === inbox.URI && about3.gDBView?.rowCount > 0, 30000);
+    await until(() => about3.gFolder?.URI === inbox.URI && about3.gDBView?.rowCount > 0, ${SMOKE.inboxRowsMs});
     const views = {};
     for (const view of ["cards", "table"]) {
       // Thunderbird reads the view from this pref (0 cards, 1 table); updateThreadView() takes no argument.
       Services.prefs.setIntPref("mail.threadpane.listview", view === "table" ? 1 : 0);
       about3.threadPane.updateThreadView();
-      await wait(3000);
+      await wait(${SMOKE.viewSettleMs});
       const rows = [...about3.threadTree.querySelectorAll("tr[is]")];
       let withAction = 0;
       let painted = 0;
@@ -303,11 +305,11 @@ export const OPEN_CHAT = `
   const tab = Services.wm.getMostRecentWindow("mail:3pane").document.getElementById("tabmail").openTab("contentTab", { url });
   Services.__tmSmokeChat = tab;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  for (let i = 0; i < 30; i++) {
-    await wait(1000);
+  for (let i = 0; i < ${SMOKE.chatOpenTries}; i++) {
+    await wait(${SMOKE.chatOpenPollMs});
     try {
       const actor = tab.browser.browsingContext.currentWindowGlobal.getActor("TmSmoke");
-      const state = await Promise.race([actor.sendQuery("state"), wait(3000).then(() => null)]);
+      const state = await Promise.race([actor.sendQuery("state"), wait(${SMOKE.chatStateMs}).then(() => null)]);
       if (state && state.input && state.send) return true;
     } catch (e) {}
   }

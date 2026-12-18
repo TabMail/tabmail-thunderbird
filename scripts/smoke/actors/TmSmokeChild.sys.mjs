@@ -21,12 +21,13 @@ export class TmSmokeChild extends JSWindowActorChild {
       return true;
     }
     if (msg.name === "replies") {
+      // msg.data: { noticeChars }, from the harness's settings (this file runs in Thunderbird, where they cannot be read).
       // Finished when the send button is back in send mode (it is a stop button while the turn runs).
       const busy = !!send && (send.classList.contains("stop-mode") || send.disabled);
       const replies = [...doc.querySelectorAll(".agent-message:not(.tool):not(.loading)")]
         .map((b) => (b.querySelector(".bubble-content") || b).textContent || "");
       // The add-on's own notices (a privacy stop, a lost connection, an error) are system bubbles: app text, not mail.
-      const notices = [...doc.querySelectorAll(".system-message")].map((b) => (b.textContent || "").trim().slice(0, 120));
+      const notices = [...doc.querySelectorAll(".system-message")].map((b) => (b.textContent || "").trim().slice(0, msg.data.noticeChars));
       return { busy, replies, notices };
     }
     return null;

@@ -7,9 +7,9 @@
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { sha256Of } from "../release-checks.mjs";
+import { SMOKE } from "./config.mjs";
 import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
@@ -18,29 +18,7 @@ import {
   privacyVerdict, testMail,
 } from "./checks.mjs";
 
-export const SMOKE = {
-  // The smoke's own copy of a Release build (`ditto` of the signed app, its quarantine flag cleared after checking
-  // Mozilla's signature and notarization): the app in /Applications is Homebrew's, updates itself, and a first launch
-  // of a quarantined app waits for a prompt on screen before it loads.
-  app: join(homedir(), ".tabmail-tb-smoke", "Thunderbird.app", "Contents", "MacOS", "thunderbird"),
-  profileDir: join(homedir(), ".tabmail-tb-smoke", "profile"),
-  marionettePort: 2830,
-  connectTimeoutMs: 60000,
-  connectRetryMs: 500,
-  addonId: "thunderbird@tabmail.ai",
-  backendDomain: "tabmail.ai", // agent/modules/config.js SETTINGS.backendDomain (production)
-  // The search helper's file name, wherever its native host manifest puts it (the .pkg's copy or its own update).
-  helperName: "fts_helper",
-  helperSettleMs: 30000,
-  // The chat's window actor is served from here: the one profile folder the extension process may read.
-  actorDir: join(homedir(), ".tabmail-tb-smoke", "profile", "chrome", "tmsmoke"),
-  chatTimeoutMs: 300000,
-  draftTimeoutMs: 300000,
-  mailPollMs: 15000,
-  mailTimeoutMs: 600000,
-  signinPollMs: 10000,
-  signinTimeoutMs: 1800000,
-};
+export { SMOKE };
 
 // The smoke profile's fixed prefs: the Marionette port, app updates and the add-on's own update check off (the
 // version under test stays the one installed), and the first-run prompts and telemetry off.
@@ -161,7 +139,7 @@ export async function checkInstall(xpi, expected, start = withThunderbird) {
     return false;
   }
   console.log(`ok   a: XPI sha256 matches ${expected.slice(0, 12)}…`);
-  const installed = await start(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi], 120000));
+  const installed = await start(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi], SMOKE.longScriptTimeoutMs));
   console.log(`info a: Thunderbird ${installed.appVersion}; XPI ${installed.xpi.id} ${installed.xpi.version}, install ${installed.outcome}, error ${installed.error}`);
   // A fresh start applies a postponed install, and shows which version Thunderbird actually runs.
   const addon = await start(true, (c) => c.chrome(ADDON_STATE, [SMOKE.addonId]));
@@ -238,7 +216,7 @@ export async function runChecks(client, thunderbirdPid, mail, marker, steps = { 
   results.push(steps.helper(thunderbirdPid));
 
   // A killed run never reached its clean-up: its copies go to Trash before this run sends its own.
-  const leftovers = await client.chrome(TRASH_TEST_MAIL, [key, SMOKE_SUBJECT_PREFIX], 120000);
+  const leftovers = await client.chrome(TRASH_TEST_MAIL, [key, SMOKE_SUBJECT_PREFIX], SMOKE.longScriptTimeoutMs);
   if (leftovers) console.log(`moved ${leftovers} earlier test mail copies to Trash`);
   try {
     await steps.testMail(client, key, mail, marker, results);
@@ -246,7 +224,7 @@ export async function runChecks(client, thunderbirdPid, mail, marker, steps = { 
     // The test mail never stays in the Inbox or Sent, whatever check failed or threw, even one that left
     // Marionette on a closed window.
     await client.useWindow().catch(() => {});
-    const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], 120000);
+    const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], SMOKE.longScriptTimeoutMs);
     results.push(report(moved > 0, "i", `${moved} copies of the test mail moved to Trash`));
   }
   // After the clean-up, so a failed check i fails the run too.
@@ -261,7 +239,7 @@ async function reopenMainWindow(client, key) {
   const hold = (await client.windowHandles()).find((h) => !before.includes(h));
   await client.useWindow(hold);
   try {
-    return await client.chrome(REOPEN_AND_PAINT, [key], 180000);
+    return await client.chrome(REOPEN_AND_PAINT, [key], SMOKE.reopenTimeoutMs);
   } finally {
     // The hold window closes only when another window is there to attach to; otherwise it stays as the context.
     const other = (await client.windowHandles()).find((h) => h !== hold);
@@ -276,7 +254,7 @@ async function reopenMainWindow(client, key) {
 // the request bodies captured during the turn.
 export async function chatTurn(client, text, timeoutMs) {
   const before = ((await client.chrome(READ_CAPTURE)) || []).length;
-  const first = await client.chrome(CHAT_QUERY, ["replies"]);
+  const first = await client.chrome(CHAT_QUERY, ["replies", { noticeChars: SMOKE.noticeChars }]);
   const start = first.replies.length;
   const noticesBefore = (first.notices || []).length;
   await client.chrome(CHAT_QUERY, ["send", { text }]);
@@ -284,7 +262,7 @@ export async function chatTurn(client, text, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   await sleep(SMOKE.mailPollMs);
   while (Date.now() < deadline) {
-    state = await client.chrome(CHAT_QUERY, ["replies"]);
+    state = await client.chrome(CHAT_QUERY, ["replies", { noticeChars: SMOKE.noticeChars }]);
     if (!state.busy && state.replies.length > start) break;
     await sleep(SMOKE.mailPollMs);
   }
@@ -303,7 +281,7 @@ export async function chatTurn(client, text, timeoutMs) {
 // turn carry the card and code only as placeholders and what the user sees (the reply, the draft's own text) holds
 // the real values back, with no placeholder and no invented number. The draft is closed unsent.
 async function chatChecks(client, mail, marker, results) {
-  const opened = await client.chrome(OPEN_CHAT, [SMOKE.actorDir, SMOKE.addonId], 60000);
+  const opened = await client.chrome(OPEN_CHAT, [SMOKE.actorDir, SMOKE.addonId], SMOKE.scriptTimeoutMs);
   if (!opened) {
     results.push(report(false, "f", "the chat page did not open"));
     return;
@@ -342,14 +320,14 @@ export function reopenedWindowCheck(r) {
 
 // Adds each check's verdict to `results`; returns nothing (the run reads `results`).
 export async function checkTestMail(client, key, mail, marker, results) {
-    await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], 120000);
+    await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], SMOKE.longScriptTimeoutMs);
     // Done when the add-on has recorded an action AND a request about the test mail has gone out: the add-on writes
     // its action after that request, but h judges only what the capture holds.
     let found = { found: false, action: "" };
     let aboutMail = 0;
     const deadline = Date.now() + SMOKE.mailTimeoutMs;
     while (Date.now() < deadline) {
-      found = await client.chrome(FIND_TEST_MAIL, [key, mail.subject], 120000);
+      found = await client.chrome(FIND_TEST_MAIL, [key, mail.subject], SMOKE.longScriptTimeoutMs);
       aboutMail = privacyVerdict(((await client.chrome(READ_CAPTURE)) || []).map((e) => e.body), marker).aboutMail;
       if (found.found && found.action && aboutMail > 0) break;
       await sleep(SMOKE.mailPollMs);
