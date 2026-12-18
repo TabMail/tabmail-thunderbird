@@ -65,8 +65,8 @@ scanner.
 - The display-name case recorded in the root contract note
   (`Companion/Memory/Current/summary-recipient-status-cc-contract.md`) does not occur on Thunderbird:
   the add-on reads Thunderbird's own parse, in which such a name stays one mailbox's name.
-- The supported range is Thunderbird 140.0 to 160.*. Every address header the tests use parses the
-  same with the JSMime of Thunderbird 140.0esr, 145 and the vendored revision (its README).
+- The supported range is Thunderbird 140.0 to 164.*. Every address header the tests use parses the
+  same with the JSMime of Thunderbird 140.0esr, 145, the vendored revision and 162 to 164 (its README).
 - A message with no To has its Cc as its `recipients` too (Thunderbird stores To, else Cc), so a
   user named only in its Cc is suppressed as a To recipient and gets no Cc hint. That only omits
   the hint, and the strings read before this decision came from the same fields.
