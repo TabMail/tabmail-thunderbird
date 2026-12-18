@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
@@ -87,11 +88,17 @@ export function ensureProfile(dir) {
   writeFileSync(join(dir, "user.js"), userJs(PROFILE_PREFS), { mode: 0o600 });
 }
 
-export function launch({ headless }) {
+// Thunderbird on the smoke profile only (`-profile`, and `--no-remote` so it never hands off to a running one).
+export function launchArgs({ headless }, baseEnv = process.env) {
   const args = ["--marionette", "--no-remote", "-profile", SMOKE.profileDir];
   if (headless) args.unshift("--headless");
-  const env = { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" };
+  const env = { ...baseEnv, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" };
   if (headless) env.MOZ_HEADLESS = "1";
+  return { args, env };
+}
+
+export function launch({ headless }) {
+  const { args, env } = launchArgs({ headless });
   return spawn(SMOKE.app, args, { env, stdio: "ignore", detached: false });
 }
 
@@ -107,7 +114,7 @@ async function withThunderbird(headless, body) {
   try {
     client = await Marionette.connect(SMOKE.marionettePort, SMOKE.connectTimeoutMs, SMOKE.connectRetryMs);
     await client.startChromeSession();
-    return await body(client, exited);
+    return await body(client, exited, child.pid);
   } finally {
     if (client) await client.quit();
     else child.kill("SIGTERM");
@@ -117,6 +124,27 @@ async function withThunderbird(headless, body) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = (pass, id, text) => { console.log(`${pass ? "ok  " : "FAIL"} ${id}: ${text}`); return pass; };
+
+/** Check a's verdict on what the AddonManager reports: installed, enabled and compatible with this Thunderbird. */
+export function installVerdict(addon) {
+  return !!(addon && addon.isActive && !addon.appDisabled && addon.isCompatible);
+}
+
+/** Check b's verdict: the native host is registered, and the smoke Thunderbird runs exactly one helper, which has the
+ * smoke profile's files open. */
+export function helperVerdict({ registered, processes, underProfile }) {
+  return registered && processes === 1 && underProfile === 1;
+}
+
+/** A run passes only when every check it reported passed, and it reported at least one. */
+export function allPassed(results) {
+  return results.length > 0 && results.every(Boolean);
+}
+
+/** Check c's accounts: the profile's Google accounts signed in with OAuth. */
+export function oauthGoogleAccounts(accounts) {
+  return accounts.filter((a) => a.google && a.oauth);
+}
 
 // Check a: install the XPI through the AddonManager as a file install, the way a user's "Install Add-on From File"
 // does, and report what Thunderbird made of it. Nothing here relaxes compatibility checking.
@@ -140,7 +168,7 @@ export const INSTALL_SCRIPT = `
   };
 `;
 
-async function checkInstall(xpi, expected) {
+export async function checkInstall(xpi, expected) {
   const actual = sha256File(xpi);
   if (actual !== expected) {
     console.log(`FAIL a: XPI sha256 ${actual} is not the expected ${expected}`);
@@ -150,7 +178,7 @@ async function checkInstall(xpi, expected) {
   const r = await withThunderbird(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi, SMOKE.addonId], 120000));
   console.log(`info a: Thunderbird ${r.appVersion}; install state ${r.before.state}->${r.after.state}, error ${r.after.error}${r.thrown ? `, threw ${r.thrown}` : ""}`);
   console.log(`info a: add-on ${JSON.stringify(r.addon)}`);
-  const pass = !!(r.addon && r.addon.isActive && !r.addon.appDisabled && r.addon.isCompatible);
+  const pass = installVerdict(r.addon);
   console.log(`${pass ? "ok  " : "FAIL"} a: the add-on is installed and active`);
   return pass;
 }
@@ -169,7 +197,7 @@ async function signin() {
       try { accounts = await client.chrome(ACCOUNT_STATE); } catch { break; }
       await sleep(SMOKE.signinPollMs);
     }
-    const google = accounts.filter((a) => a.google && a.oauth);
+    const google = oauthGoogleAccounts(accounts);
     return report(google.length === 1, "signin", `${google.length} Google account(s) with OAuth in the profile`);
   });
 }
@@ -183,12 +211,14 @@ export function activeHelperPath(manifests = [SMOKE.userNativeHost, ...SMOKE.nat
   return null;
 }
 
-function helperCheck() {
+// Counts only the helpers the smoke Thunderbird (`parentPid`) started: another Thunderbird the user runs starts the
+// same helper binary from the same manifest.
+function helperCheck(parentPid) {
   const host = SMOKE.nativeHosts.filter((p) => existsSync(p)).length;
-  const helper = activeHelperPath();
+  const helper = activeHelperPath() || SMOKE.helperPath;
   let pids = [];
   try {
-    pids = execFileSync("pgrep", ["-f", helper || SMOKE.helperPath], { encoding: "utf8" }).split("\n").filter(Boolean)
+    pids = execFileSync("pgrep", ["-P", String(parentPid)], { encoding: "utf8" }).split("\n").filter(Boolean)
       .filter((pid) => { try { return execFileSync("ps", ["-o", "comm=", "-p", pid], { encoding: "utf8" }).trim() === helper; } catch { return false; } });
   } catch {
     pids = [];
@@ -202,7 +232,7 @@ function helperCheck() {
       // The process ended.
     }
   }
-  return report(host > 0 && pids.length === 1 && underProfile === 1, "b",
+  return report(helperVerdict({ registered: host > 0, processes: pids.length, underProfile }), "b",
     `native host registered ${host > 0}, helper processes ${pids.length}, using the smoke profile ${underProfile}`);
 }
 
@@ -212,23 +242,23 @@ async function run() {
   copyFileSync(new URL("./actors/TmSmokeChild.sys.mjs", import.meta.url), join(SMOKE.actorDir, "TmSmokeChild.sys.mjs"));
   const marker = randomBytes(6).toString("hex");
   const mail = testMail(marker);
-  return withThunderbird(true, async (client) => {
+  return withThunderbird(true, async (client, _exited, thunderbirdPid) => {
     const results = [];
     await client.chrome(START_CAPTURE, [SMOKE.backendDomain]);
     const addon = await client.chrome(ADDON_STATE, [SMOKE.addonId]);
     results.push(report(!!(addon && addon.isActive), "c", `add-on ${addon ? addon.version : "missing"} active ${!!(addon && addon.isActive)}`));
-    const accounts = (await client.chrome(ACCOUNT_STATE)).filter((a) => a.google && a.oauth);
+    const accounts = oauthGoogleAccounts(await client.chrome(ACCOUNT_STATE));
     results.push(report(accounts.length === 1, "c", `${accounts.length} Google account(s) with OAuth`));
     if (accounts.length !== 1) return false;
     const key = accounts[0].key;
     await sleep(SMOKE.helperSettleMs);
-    results.push(helperCheck());
+    results.push(helperCheck(thunderbirdPid));
 
     // A killed run never reached its clean-up: its copies go to Trash before this run sends its own.
     const leftovers = await client.chrome(TRASH_TEST_MAIL, [key, SMOKE_SUBJECT_PREFIX], 120000);
     if (leftovers) console.log(`moved ${leftovers} earlier test mail copies to Trash`);
     try {
-      return await checkTestMail(client, key, mail, marker, results);
+      await checkTestMail(client, key, mail, marker, results);
     } finally {
       // The test mail never stays in the Inbox or Sent, whatever check failed or threw, even one that left
       // Marionette on a closed window.
@@ -236,6 +266,8 @@ async function run() {
       const moved = await client.chrome(TRASH_TEST_MAIL, [key, mail.subject], 120000);
       results.push(report(moved > 0, "i", `${moved} copies of the test mail moved to Trash`));
     }
+    // After the clean-up, so a failed check i fails the run too.
+    return allPassed(results);
   });
 }
 
@@ -327,6 +359,7 @@ export function reopenedWindowCheck(r) {
   return report(pass, "e", `main windows closed ${!!r?.closed}, reopened ${!!r?.opened}, folder tabs ${(r?.tabs || []).length}, painted rows ${detail || "none"}`);
 }
 
+// Adds each check's verdict to `results`; returns nothing (the run reads `results`).
 async function checkTestMail(client, key, mail, marker, results) {
     await client.chrome(SEND_SELF_MAIL, [key, mail.subject, mail.body], 120000);
     // Done when the add-on has recorded an action AND a request about the test mail has gone out: the add-on writes
@@ -344,7 +377,10 @@ async function checkTestMail(client, key, mail, marker, results) {
       `test mail arrived ${found.found}, TabMail action ${found.action || "none"}, requests about it ${aboutMail}`));
 
     const captured = await client.chrome(READ_CAPTURE);
-    if (!captured) return report(false, "c", "the request capture was lost");
+    if (!captured) {
+      results.push(report(false, "c", "the request capture was lost"));
+      return;
+    }
     const statuses = captured.map((e) => e.status);
     const unauthorized = statuses.filter((s) => s === 401 || s === 403).length;
     const ok = statuses.filter((s) => s >= 200 && s < 300).length;
@@ -356,7 +392,6 @@ async function checkTestMail(client, key, mail, marker, results) {
 
     results.push(reopenedWindowCheck(await reopenMainWindow(client, key)));
     await chatChecks(client, mail, marker, results);
-    return results.every(Boolean);
 }
 
 function arg(name) {
@@ -384,7 +419,7 @@ async function main() {
   throw new Error("usage: tb-smoke.mjs install --xpi <file> --sha256 <hex> | signin | run");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e) => {
     console.log(`FAIL ${e.message}`);
     process.exitCode = 2;

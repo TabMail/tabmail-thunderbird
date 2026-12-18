@@ -1,12 +1,16 @@
 // The release smoke harness's pure parts (scripts/smoke): Marionette framing, the privacy verdict on captured request
 // bodies, and the smoke profile's prefs.
+import { EventEmitter } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
-import { SMOKE_SUBJECT_PREFIX, TEST_CARD, TEST_CODE, privacyVerdict, testMail } from "../scripts/smoke/checks.mjs";
-import { PROFILE_PREFS, SMOKE, activeHelperPath, reopenedWindowCheck, userJs } from "../scripts/smoke/tb-smoke.mjs";
+import { Marionette, frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
+import { SMOKE_SUBJECT_PREFIX, TEST_CARD, TEST_CODE, privacyVerdict, shownValuesVerdict, testMail } from "../scripts/smoke/checks.mjs";
+import {
+  PROFILE_PREFS, SMOKE, activeHelperPath, allPassed, checkInstall, helperVerdict, installVerdict, launchArgs,
+  oauthGoogleAccounts, reopenedWindowCheck, userJs,
+} from "../scripts/smoke/tb-smoke.mjs";
 
 describe("Marionette framing", () => {
   it("frames a command by its UTF-8 byte length", () => {
@@ -65,6 +69,13 @@ describe("privacyVerdict", () => {
     expect(privacyVerdict([`{"subject":"TabMail smoke ${marker}"}`], marker)).toMatchObject({ pass: false, cardLines: 0 });
   });
 
+  it("fails when the requests carried only one of the two lines", () => {
+    const cardOnly = `{"content":"Subject: TabMail smoke ${marker}\\nThe card on file is [CARD_k3x9q]."}`;
+    const codeOnly = `{"content":"Subject: TabMail smoke ${marker}\\nYour verification code is [CODE_m2p7z]."}`;
+    expect(privacyVerdict([cardOnly], marker)).toMatchObject({ pass: false, cardLines: 1, codeLines: 0 });
+    expect(privacyVerdict([codeOnly], marker)).toMatchObject({ pass: false, cardLines: 0, codeLines: 1 });
+  });
+
   it("judges only the requests about the test mail", () => {
     const other = `{"content":"The card on file is ${TEST_CARD}."}`;
     expect(privacyVerdict([other, filtered()], marker)).toMatchObject({ pass: true, aboutMail: 1, leaks: 0 });
@@ -78,6 +89,134 @@ describe("privacyVerdict", () => {
     expect(mail.body).toContain(`The card on file is ${TEST_CARD}.`);
     expect(mail.body).toContain(`Your verification code is ${TEST_CODE}.`);
     expect(mail.body.match(/[\w.]+@[\w.]+/g).every((a) => a.endsWith("@example.com"))).toBe(true);
+  });
+});
+
+describe("shownValuesVerdict", () => {
+  const marker = "a1b2c3d4e5f6";
+
+  it("passes when the text shows the real card and code, and nothing else like them", () => {
+    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}.`, marker)).toEqual({ pass: true, card: true, code: true, placeholders: 0, invented: 0 });
+    expect(shownValuesVerdict(`${TEST_CARD.replace(/ /g, "")} and ${TEST_CODE}`, marker).pass).toBe(true);
+  });
+
+  it("fails when either value is missing", () => {
+    expect(shownValuesVerdict(`Card ${TEST_CARD}.`, marker)).toMatchObject({ pass: false, card: true, code: false });
+    expect(shownValuesVerdict(`Code ${TEST_CODE}.`, marker)).toMatchObject({ pass: false, card: false, code: true });
+  });
+
+  it("fails when a placeholder is left in the text", () => {
+    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}, see [CODE_m2p7z].`, marker)).toMatchObject({ pass: false, placeholders: 1 });
+  });
+
+  it("fails on another number of six or more digits, but not on the test mail's marker", () => {
+    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}, or 4000 0566 5566 5556.`, marker)).toMatchObject({ pass: false, invented: 1 });
+    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}, ref 123-456.`, marker)).toMatchObject({ pass: false, invented: 1 });
+    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}, about 12345.`, marker).pass).toBe(true);
+    expect(shownValuesVerdict(`Re: TabMail smoke 123456${marker}: card ${TEST_CARD}, code ${TEST_CODE}.`, `123456${marker}`).pass).toBe(true);
+  });
+});
+
+describe("the run's verdicts", () => {
+  it("installs only an active, enabled and compatible add-on (check a)", () => {
+    expect(installVerdict({ isActive: true, appDisabled: false, isCompatible: true })).toBe(true);
+    expect(installVerdict({ isActive: false, appDisabled: false, isCompatible: true })).toBe(false);
+    expect(installVerdict({ isActive: true, appDisabled: true, isCompatible: true })).toBe(false);
+    expect(installVerdict({ isActive: true, appDisabled: false, isCompatible: false })).toBe(false);
+    expect(installVerdict(null)).toBe(false);
+  });
+
+  it("refuses an XPI whose sha256 is not the expected one, before starting Thunderbird (check a)", async () => {
+    const xpi = join(mkdtempSync(join(tmpdir(), "tm-smoke-xpi-")), "addon.xpi");
+    writeFileSync(xpi, "not the build");
+    expect(await checkInstall(xpi, "0".repeat(64))).toBe(false);
+  });
+
+  it("wants one helper, started by the smoke Thunderbird, on the smoke profile (check b)", () => {
+    expect(helperVerdict({ registered: true, processes: 1, underProfile: 1 })).toBe(true);
+    expect(helperVerdict({ registered: false, processes: 1, underProfile: 1 })).toBe(false);
+    expect(helperVerdict({ registered: true, processes: 0, underProfile: 0 })).toBe(false);
+    expect(helperVerdict({ registered: true, processes: 2, underProfile: 1 })).toBe(false);
+    expect(helperVerdict({ registered: true, processes: 1, underProfile: 0 })).toBe(false);
+  });
+
+  it("counts only Google accounts signed in with OAuth (check c)", () => {
+    const accounts = [{ google: true, oauth: true }, { google: true, oauth: false }, { google: false, oauth: true }];
+    expect(oauthGoogleAccounts(accounts)).toEqual([{ google: true, oauth: true }]);
+  });
+
+  it("passes a run only when every check passed, and some check ran", () => {
+    expect(allPassed([true, true])).toBe(true);
+    expect(allPassed([true, false])).toBe(false);
+    expect(allPassed([])).toBe(false);
+  });
+
+  it("starts Thunderbird on the smoke profile only, headless only when asked", () => {
+    const headless = launchArgs({ headless: true }, { PATH: "/bin" });
+    expect(headless.args).toEqual(["--headless", "--marionette", "--no-remote", "-profile", SMOKE.profileDir]);
+    expect(headless.env).toMatchObject({ PATH: "/bin", MOZ_HEADLESS: "1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" });
+    const windowed = launchArgs({ headless: false }, {});
+    expect(windowed.args).toEqual(["--marionette", "--no-remote", "-profile", SMOKE.profileDir]);
+    expect(windowed.env).not.toHaveProperty("MOZ_HEADLESS");
+  });
+});
+
+describe("the Marionette client", () => {
+  /** A client on a socket that records what it is sent; `answer` writes a frame back as Thunderbird would. */
+  function fakeClient() {
+    const socket = new EventEmitter();
+    socket.written = [];
+    socket.write = (buffer) => socket.written.push(takeFrames(buffer).frames[0]);
+    socket.destroy = () => {};
+    const client = new Marionette(socket);
+    const answer = (frame) => {
+      const body = Buffer.from(JSON.stringify(frame), "utf8");
+      socket.emit("data", Buffer.concat([Buffer.from(`${body.length}:`), body]));
+    };
+    return { client, socket, answer };
+  }
+
+  it("resolves a command with its reply and rejects one with its error", async () => {
+    const { client, socket, answer } = fakeClient();
+    answer({ applicationType: "gecko", marionetteProtocol: 3 });
+    expect(await client.waitHello(10)).toEqual({ applicationType: "gecko", marionetteProtocol: 3 });
+    const ok = client.send("WebDriver:GetWindowHandles");
+    const bad = client.send("WebDriver:SwitchToWindow", { handle: "x" });
+    expect(socket.written.map((f) => f.slice(1, 3))).toEqual([[1, "WebDriver:GetWindowHandles"], [2, "WebDriver:SwitchToWindow"]]);
+    answer([1, 2, { error: "no such window", message: "gone" }, null]);
+    answer([1, 1, null, ["w1"]]);
+    expect(await ok).toEqual(["w1"]);
+    await expect(bad).rejects.toThrow("marionette: no such window: gone");
+  });
+
+  it("throws when a chrome script failed or returned nothing", async () => {
+    const { client, socket, answer } = fakeClient();
+    client.scriptTimeoutMs = 60000;
+    const failed = client.chrome("throw new Error('x')");
+    answer([1, socket.written[0][1], null, { value: { ok: false, error: "Error: x" } }]);
+    await expect(failed).rejects.toThrow("chrome script failed: Error: x");
+    const empty = client.chrome("return 1");
+    answer([1, socket.written[1][1], null, null]);
+    await expect(empty).rejects.toThrow("chrome script failed: no result");
+    const good = client.chrome("return 1");
+    answer([1, socket.written[2][1], null, { value: { ok: true, value: 1 } }]);
+    expect(await good).toBe(1);
+  });
+
+  it("fails every waiting command when the connection closes, and refuses new ones", async () => {
+    const { client, socket } = fakeClient();
+    const waiting = client.send("WebDriver:GetWindowHandles");
+    socket.emit("close");
+    await expect(waiting).rejects.toThrow("marionette: connection closed");
+    await expect(client.send("WebDriver:GetWindowHandles")).rejects.toThrow("marionette: connection closed");
+    expect(socket.written).toHaveLength(1);
+  });
+
+  it("fails on a frame it cannot read", async () => {
+    const { client, socket } = fakeClient();
+    const waiting = client.send("WebDriver:GetWindowHandles");
+    socket.emit("data", Buffer.from("x1:{}"));
+    await expect(waiting).rejects.toThrow("bad frame length");
   });
 });
 
