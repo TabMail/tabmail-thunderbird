@@ -9,8 +9,9 @@ import { inRanges } from "./config.js";
 import { PrivacyCues } from "./cues.js";
 
 /** Finds credentials by their shape, with no label (D2 9): keys known by their prefix, JSON web tokens, private key
- * blocks and the password in a connection string; and recovery or backup codes after their cue. Every rule reads
- * precomputed runs, so the whole text costs time in proportion to its length whatever it holds. `units` is a string,
+ * blocks and the password in a connection string; and recovery or backup codes after their cue. A rule looks further
+ * only where its first character is, and every run it measures is reused or not read again, so the whole text costs
+ * time in proportion to its length whatever it holds (a hostile page read to the cap included). `units` is a string,
  * read by UTF-16 unit; ranges are `{ start, end }`. */
 export class PrivacyCredentialDetector {
   constructor(config) {
@@ -23,6 +24,20 @@ export class PrivacyCredentialDetector {
     this.whitespaceRanges = config.detection.whitespaceRanges;
     this.lineBreakUnits = new Set(config.detection.lineBreaks);
     this.prefixes = this.credential.prefixed.flatMap((entry, index) => entry.prefixes.map((units) => ({ units, entry: index })));
+    // The prefixes that can start with each unit (both cases of an ASCII letter for an `ignoreCase` entry).
+    this.prefixesByFirst = new Map();
+    this.prefixes.forEach((prefix, index) => {
+      const first = prefix.units[0];
+      const firsts = new Set([first]);
+      if (this.credential.prefixed[prefix.entry].ignoreCase) {
+        firsts.add(first.toLowerCase());
+        firsts.add(first.toUpperCase());
+      }
+      for (const unit of firsts) {
+        if (!this.prefixesByFirst.has(unit)) this.prefixesByFirst.set(unit, []);
+        this.prefixesByFirst.get(unit).push(index);
+      }
+    });
     // Each entry's body set, and the index of its run table (entries with the same set share one).
     this.bodySets = [];
     this.bodyTable = this.credential.prefixed.map((entry) => {
@@ -91,11 +106,31 @@ export class PrivacyCredentialDetector {
 
   prefixed(units) {
     const count = units.length;
-    // runEnds[t][i]: the first offset at or after i outside body set t.
-    const runEnds = this.bodySets.map(({ set }) => nextOffsets(count, (i) => !set.has(units[i])));
+    // The last run measured in each body set, [start, end): a body starting inside it ends where it ends, and one
+    // starting before it is scanned only up to its start.
+    const memoStart = this.bodySets.map(() => -1);
+    const memoEnd = this.bodySets.map(() => -1);
+    const runEnd = (start, table) => {
+      if (memoStart[table] <= start && start <= memoEnd[table]) return memoEnd[table];
+      const set = this.bodySets[table].set;
+      let end = start;
+      while (end < count && set.has(units[end])) {
+        if (end === memoStart[table]) {
+          end = memoEnd[table];
+          break;
+        }
+        end += 1;
+      }
+      memoStart[table] = start;
+      memoEnd[table] = end;
+      return end;
+    };
     const found = [];
     for (let index = 0; index < count; index++) {
-      for (const prefix of this.prefixes) {
+      const candidates = this.prefixesByFirst.get(units[index]);
+      if (!candidates) continue;
+      for (const candidate of candidates) {
+        const prefix = this.prefixes[candidate];
         if (index + prefix.units.length > count) continue;
         const entry = this.credential.prefixed[prefix.entry];
         if (!matchesAt(units, index, prefix.units, entry.ignoreCase)) continue;
@@ -107,7 +142,7 @@ export class PrivacyCredentialDetector {
           if (bodyStart === afterPrefix) continue;
         }
         if (bodyStart >= count) continue;
-        const run = runEnds[this.bodyTable[prefix.entry]][bodyStart] - bodyStart;
+        const run = runEnd(bodyStart, this.bodyTable[prefix.entry]) - bodyStart;
         if (run < entry.minimum) continue;
         const bodyEnd = bodyStart + (entry.exact ? entry.minimum : run);
         found.push({ span: { start: entry.keepPrefix ? bodyStart : index, end: bodyEnd }, evidence: { start: index, end: bodyEnd } });
@@ -191,18 +226,26 @@ export class PrivacyCredentialDetector {
     const scheme = new Set(address.schemeCharacters);
     const stops = new Set(address.stops);
     const count = units.length;
-    // Where the address's run ends (whitespace or a stop), where the user ends, and the last `@` before an offset.
-    const runEnds = nextOffsets(count, (i) => this.isWhitespace(units, i) || stops.has(units[i]));
-    const userEnds = nextOffsets(count, (i) => this.isWhitespace(units, i) || stops.has(units[i])
-      || units[i] === address.userEnd || units[i] === address.passwordEnd);
-    const lastAt = new Array(count + 1).fill(-1);
-    for (let i = 0; i < count; i++) lastAt[i + 1] = units[i] === address.passwordEnd ? i : lastAt[i];
+    const ends = (i) => this.isWhitespace(units, i) || stops.has(units[i]);
+    // The last address run measured after a user, [start, end), and its last `@`. A user ends before the next `://`,
+    // so each user is scanned once, and a later address's password starts at or after the last run's start.
+    let run = { start: -1, end: -1, lastAt: -1 };
     const found = [];
     for (let index = 1; index < count; index++) {
-      if (!scheme.has(units[index - 1]) || !matchesAt(units, index, address.start, false)) continue;
-      const user = userEnds[index + address.start.length];
+      if (units[index] !== address.start[0] || !scheme.has(units[index - 1]) || !matchesAt(units, index, address.start, false)) continue;
+      let user = index + address.start.length;
+      while (user < count && !ends(user) && units[user] !== address.userEnd && units[user] !== address.passwordEnd) user += 1;
       if (user >= count || units[user] !== address.userEnd) continue;
-      const at = lastAt[runEnds[user + 1]];
+      if (!(run.start <= user + 1 && user + 1 <= run.end)) {
+        let end = user + 1;
+        let lastAt = -1;
+        while (end < count && !ends(end)) {
+          if (units[end] === address.passwordEnd) lastAt = end;
+          end += 1;
+        }
+        run = { start: user + 1, end, lastAt };
+      }
+      const at = run.lastAt;
       if (at <= user + 1) continue;
       let schemeStart = index;
       while (schemeStart > 0 && scheme.has(units[schemeStart - 1])) schemeStart -= 1;
