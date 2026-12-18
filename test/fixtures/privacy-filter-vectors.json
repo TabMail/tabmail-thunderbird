@@ -16255,7 +16255,8 @@
      "original": "https://example.com/page?ref=482193",
      "site": "example.com"
     }
-   ]
+   ],
+   "contextEntries": 2
   },
   {
    "name": "a seeded link is hidden whole, with the site derived from it",
@@ -16554,7 +16555,7 @@
   {
    "name": "a seed inside a longer seed the chain sent bare is dropped too",
    "texts": [
-    "Use 482193-77 now."
+    "Use 482193 now, ref 482193-77."
    ],
    "seeded": [
     {
@@ -16567,7 +16568,7 @@
     }
    ],
    "filtered": [
-    "Use 482193-77 now."
+    "Use 482193 now, ref 482193-77."
    ],
    "written": [],
    "sentBefore": [
@@ -16605,6 +16606,135 @@
     }
    ],
    "contextEntries": 1
+  },
+  {
+   "name": "a code seed of the shortest code's length is hidden",
+   "texts": [
+    "Use 4821 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "4821"
+    }
+   ],
+   "filtered": [
+    "Use {1} now."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "4821",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a password seed of the shortest password's length is hidden",
+   "texts": [
+    "Try ab12cd now."
+   ],
+   "seeded": [
+    {
+     "kind": "PASSWORD",
+     "value": "ab12cd"
+    }
+   ],
+   "filtered": [
+    "Try {1} now."
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "ab12cd",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a card seed shorter than the shortest card is dropped",
+   "texts": [
+    "Card 411111111111 on file."
+   ],
+   "seeded": [
+    {
+     "kind": "CARD",
+     "value": "411111111111"
+    }
+   ],
+   "filtered": [
+    "Card 411111111111 on file."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a card seed of the shortest card's length is hidden",
+   "texts": [
+    "Card 4111111111111 on file."
+   ],
+   "seeded": [
+    {
+     "kind": "CARD",
+     "value": "4111111111111"
+    }
+   ],
+   "filtered": [
+    "Card {1} on file."
+   ],
+   "written": [
+    {
+     "kind": "CARD",
+     "original": "4111111111111",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "the year rule is for codes only: a phone seed holding a year is hidden",
+   "texts": [
+    "Call 555-2026 today."
+   ],
+   "seeded": [
+    {
+     "kind": "PHONE",
+     "value": "555-2026"
+    }
+   ],
+   "filtered": [
+    "Call {1} today."
+   ],
+   "written": [
+    {
+     "kind": "PHONE",
+     "original": "555-2026",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed the chain sent only inside a link, percent-encoded, is dropped",
+   "texts": [
+    "Use 482193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use 482193 now."
+   ],
+   "written": [],
+   "sentBefore": [
+    "See https://example.com/page?ref=%3482193 today"
+   ],
+   "contextEntries": 0
   }
  ],
  "hiddenListEncoding": [
@@ -16672,6 +16802,24 @@
    "name": "an empty list is no list",
    "entries": [],
    "encoded": null
+  },
+  {
+   "name": "kind sorts before value, and one value under two kinds is two entries",
+   "entries": [
+    {
+     "kind": "PASSWORD",
+     "value": "a1234567"
+    },
+    {
+     "kind": "CODE",
+     "value": "z9876543"
+    },
+    {
+     "kind": "PASSWORD",
+     "value": "z9876543"
+    }
+   ],
+   "encoded": "[{\"kind\":\"CODE\",\"value\":\"z9876543\"},{\"kind\":\"PASSWORD\",\"value\":\"a1234567\"},{\"kind\":\"PASSWORD\",\"value\":\"z9876543\"}]"
   }
  ],
  "hiddenListDecoding": [
@@ -16691,11 +16839,11 @@
   },
   {
    "name": "an entry of a kind this build does not know is kept",
-   "stored": "[{\"kind\":\"ZIP\",\"value\":\"V6B 1A1\"}]",
+   "stored": "[{\"kind\":\"ZIP\",\"value\":\"Z9Z 9Z9\"}]",
    "entries": [
     {
      "kind": "ZIP",
-     "value": "V6B 1A1"
+     "value": "Z9Z 9Z9"
     }
    ]
   },
@@ -16723,6 +16871,16 @@
    "name": "no stored text is no list",
    "stored": null,
    "entries": []
+  },
+  {
+   "name": "a null entry is left out",
+   "stored": "[null,{\"kind\":\"CODE\",\"value\":\"739104\"}]",
+   "entries": [
+    {
+     "kind": "CODE",
+     "value": "739104"
+    }
+   ]
   }
  ]
 }
