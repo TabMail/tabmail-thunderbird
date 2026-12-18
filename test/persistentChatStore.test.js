@@ -649,13 +649,13 @@ describe('persistentChatStore', () => {
       expect(map['turn-4']).toBeNull();
     });
 
-    it('turnsToLLMMessages includes thinking from IDB for assistant turns', async () => {
+    it('turnsToLLMMessages includes thinking from IDB for the session\'s own assistant turns', async () => {
       await saveThinking('a1', 'deep thought');
       const turns = [
         { _id: 'u1', role: 'user', content: 'hello' },
         { _id: 'a1', role: 'assistant', content: 'hi' },
       ];
-      const msgs = await turnsToLLMMessages(turns);
+      const msgs = await turnsToLLMMessages(turns, new Set(['a1']));
       expect(msgs[0].thinking).toBeUndefined(); // user turn
       expect(msgs[1].thinking).toBe('deep thought'); // assistant turn with IDB entry
     });
@@ -664,7 +664,8 @@ describe('persistentChatStore', () => {
       const turns = [
         { _id: 'a2', role: 'assistant', content: 'hi' },
       ];
-      const msgs = await turnsToLLMMessages(turns);
+      // Its own session's answer: thinking would be sent if there were any.
+      const msgs = await turnsToLLMMessages(turns, new Set(['a2']));
       expect(msgs[0].thinking).toBeUndefined();
       expect(msgs[0]).toEqual({ role: 'assistant', content: 'hi' });
     });
@@ -676,9 +677,48 @@ describe('persistentChatStore', () => {
         { _id: 'a3', role: 'assistant', content: 'first' },
         { _id: 'a4', role: 'assistant', content: 'second' },
       ];
-      const msgs = await turnsToLLMMessages(turns);
+      const msgs = await turnsToLLMMessages(turns, new Set(['a3', 'a4']));
       expect(msgs[0].thinking).toBe('thought A');
       expect(msgs[1].thinking).toBeUndefined();
+    });
+
+    it('turnsToLLMMessages sends an answer another filter context restored in its masked form, without its thinking', async () => {
+      await saveThinking('a5', 'thought with 482193');
+      await saveThinking('a6', 'own thought');
+      // An answer stored before masked forms: its thinking goes only to its own session too.
+      await saveThinking('a7', 'old thought');
+      const turns = [
+        { _id: 'a5', role: 'assistant', content: '482193', _masked: '[CODE]' },
+        { _id: 'a6', role: 'assistant', content: '771234', _masked: '[CODE]' },
+        { _id: 'a7', role: 'assistant', content: 'Welcome back' },
+      ];
+      const msgs = await turnsToLLMMessages(turns, new Set(['a6']));
+      expect(msgs).toEqual([
+        { role: 'assistant', content: '[CODE]' },
+        { role: 'assistant', content: '771234', thinking: 'own thought' },
+        // No masked form (a nudge, or an answer stored before masked forms): as stored.
+        { role: 'assistant', content: 'Welcome back' },
+      ]);
+      // With no session (a fresh one), every answer goes masked.
+      expect((await turnsToLLMMessages(turns)).map(m => m.content)).toEqual(['[CODE]', '[CODE]', 'Welcome back']);
+    });
+
+    it('filterAndConvertTurns gives the session its own answers on both KB-marker paths, the rest masked', async () => {
+      await saveThinking('a2', 'own thought');
+      const answers = [
+        { _id: 'a1', _ts: 300, role: 'assistant', content: '482193', _masked: '[CODE]' },
+        { _id: 'a2', _ts: 400, role: 'assistant', content: '771234', _masked: '[CODE]' },
+      ];
+      const expected = [{ role: 'assistant', content: '[CODE]' }, { role: 'assistant', content: '771234', thinking: 'own thought' }];
+      // A marker no break predates: nothing is cut.
+      storageData['kb_last_summarized_ts'] = 50;
+      storageData['chat_turns'] = [{ _id: 'b1', _ts: 200, _type: 'session_break', role: 'system', content: '' }, ...answers];
+      const kept = await filterAndConvertTurns(new Set(['a2']));
+      expect(kept.slice(1)).toEqual(expected);
+      // A break before the marker: the turns before it are cut.
+      storageData['kb_last_summarized_ts'] = 250;
+      storageData['chat_turns'] = [{ _id: 'u0', _ts: 100, role: 'user', content: 'old' }, { _id: 'b1', _ts: 200, _type: 'session_break', role: 'system', content: '' }, ...answers];
+      expect(await filterAndConvertTurns(new Set(['a2']))).toEqual(expected);
     });
 
     it('clearAllThinking removes all thinking entries from IDB', async () => {

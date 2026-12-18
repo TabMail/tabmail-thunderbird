@@ -70,8 +70,13 @@ export const PRIVACY_REFUSED = "privacy_refused";
 
 /** The add-on's error result for a privacy stop. */
 export function privacyRefusal(error) {
-  return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, [PRIVACY_REFUSED]: true };
+  return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, code: error?.code, [PRIVACY_REFUSED]: true };
 }
+
+/** The refusal of a first round past the bound of a session context whose own answers the history carries with their
+ * real values: the context is renewed and nothing is sent. The caller builds the history again (every answer masked)
+ * and sends once more. */
+export const SESSION_RENEWED = "sessionRenewed";
 
 /** The queue jobs (a summary, an action vote, a reply precompute) a privacy stop ended, for this process: each is sent at most once per
  * process, not again at every queue pass (as iOS `ActiveAIQueue.privacyRefusedJobs`). Keyed by the job's kind and
@@ -110,16 +115,20 @@ export function bundledEngine() {
 
 /** A chat session's filter context: every turn of the session filters with it, so a value keeps one placeholder across
  * the session's turns. A turn that fails the context's bound replaces it, so the next turn starts fresh; the session
- * drops it when it starts over. Memory only: never stored, logged or sent. */
+ * drops it when it starts over. Memory only: never stored, logged or sent.
+ * `turnIds` are the stored answers this context restored: only these go back to it with their real values. Any other
+ * answer goes in its masked form, since a value its own context knew (a bare code) may be one this context cannot see. */
 export class PrivacySessionContext {
   constructor(engine) {
     this.engine = engine;
     this.context = new PrivacyFilterContext(engine.config);
+    this.turnIds = new Set();
   }
 
   /** Replaces the context with a fresh one and returns it. */
   renew() {
     this.context = new PrivacyFilterContext(this.engine.config);
+    this.turnIds = new Set();
     return this.context;
   }
 }
@@ -191,8 +200,9 @@ export class PrivacyToolLoop {
   /** The payload to send: the first round filtered, or, once started, the held messages after the chain's check. A
    * started chain must be given the messages it held, as given then, followed by any new ones: a record it handed
    * back (`handBack`) is sent unchanged, any other is filtered as new text of this round, and both are held from now
-   * on. A first round past the context's bound is filtered once more on a fresh session context. Never changes
-   * `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
+   * on. A first round past the context's bound is filtered once more on a fresh session context, unless the session
+   * had answers of its own: their real values, which only the old context knew, are in this history, so it throws
+   * `sessionRenewed` instead. Never changes `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
    * nothing is sent. */
   prepare(payload) {
     if (this.started) return { ...payload, messages: this.continued(payload.messages) };
@@ -202,7 +212,9 @@ export class PrivacyToolLoop {
       chain = this.newChain(parts);
     } catch (e) {
       if (e?.code !== "contextBound" || !this.scope.session) throw e;
+      const ownAnswers = this.scope.session.turnIds.size > 0;
       this.context = this.scope.session.renew();
+      if (ownAnswers) throw new PrivacyFilterError(SESSION_RENEWED);
       chain = this.newChain(parts);
     }
     const messages = messagesWith(payload.messages, slots, chain.first.parts);
@@ -263,7 +275,8 @@ export class PrivacyToolLoop {
 
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
-   * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). The texts no
+   * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
+   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent. The texts no
    * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
@@ -278,6 +291,7 @@ export class PrivacyToolLoop {
           throw new PrivacyFilterError("correctionChanged");
         }
         out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
+        out.assistant_masked = restore.maskText(data.assistant, this.carried);
       }
     }
     if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);

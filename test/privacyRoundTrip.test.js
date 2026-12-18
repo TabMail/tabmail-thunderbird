@@ -236,3 +236,15 @@ describe("a card-shaped memory timestamp", () => {
     expect(JSON.parse(read.function.arguments).timestamp).toBe(digits);
   });
 });
+
+describe("a chat answer's masked form", () => {
+  const replies = {
+    "an answer": (p) => json(200, { assistant: `  It is ${p}.  ` }),
+    "a streamed answer": (p) => sse([["final", { assistant: `  It is ${p}.  ` }]]),
+  };
+  it.each(Object.keys(replies))("comes back beside %s, normalized as the answer is, with the value as its bare kind", async (name) => {
+    const fetchMock = stubFetch(async () => replies[name](sentPlaceholder(fetchMock)));
+    const resp = await sendChat([{ role: "user", content: "Your verification code is 482193." }]);
+    expect(resp).toMatchObject({ assistant: "It is 482193.", assistant_masked: "It is [CODE]." });
+  });
+});

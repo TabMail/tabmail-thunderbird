@@ -370,8 +370,10 @@ export function turnToLLMMessage(turn) {
  * Convert all turns to LLM messages.
  * Async: loads thinking tokens from IDB for assistant turns.
  */
-export async function turnsToLLMMessages(turns) {
-  const assistantIds = turns.filter(t => t.role === "assistant" && t._id).map(t => t._id);
+export async function turnsToLLMMessages(turns, ownTurnIds = new Set()) {
+  // An answer another filter context restored goes in its masked form, with no thinking (restored text with no masked
+  // form of its own): a value that context knew may be one this request's context cannot see.
+  const assistantIds = turns.filter(t => t.role === "assistant" && t._id && ownTurnIds.has(t._id)).map(t => t._id);
   const thinkingMap = assistantIds.length > 0 ? await loadThinkingBatch(assistantIds) : {};
 
   return turns.map(turn => {
@@ -384,6 +386,7 @@ export async function turnsToLLMMessages(turns) {
     if (turn.role === "assistant" && turn._id && thinkingMap[turn._id]) {
       msg.thinking = thinkingMap[turn._id];
     }
+    if (typeof turn._masked === "string" && !ownTurnIds.has(turn._id)) msg.content = turn._masked;
     return msg;
   });
 }
@@ -396,14 +399,15 @@ export async function turnsToLLMMessages(turns) {
  * marker, all turns up to and including it are dropped (already distilled
  * into KB).
  *
+ * @param {Set<string>} ownTurnIds - the answers the current session's filter context restored (sent with real values)
  * @returns {Promise<Array>} - LLM-format messages (without system message)
  */
-export async function filterAndConvertTurns() {
+export async function filterAndConvertTurns(ownTurnIds = new Set()) {
   const persistedTurns = await loadTurns();
   const { kb_last_summarized_ts } = await browser.storage.local.get("kb_last_summarized_ts");
 
   if (!kb_last_summarized_ts) {
-    return await turnsToLLMMessages(persistedTurns);
+    return await turnsToLLMMessages(persistedTurns, ownTurnIds);
   }
 
   // Walk backward: find the latest session_break whose _ts <= marker
@@ -416,12 +420,12 @@ export async function filterAndConvertTurns() {
   }
 
   if (cutIdx < 0) {
-    return await turnsToLLMMessages(persistedTurns);
+    return await turnsToLLMMessages(persistedTurns, ownTurnIds);
   }
 
   const kept = persistedTurns.slice(cutIdx + 1);
   log(`[PersistentChat] KB filter: dropped ${cutIdx + 1} summarized turns, keeping ${kept.length}`, 'debug');
-  return await turnsToLLMMessages(kept);
+  return await turnsToLLMMessages(kept, ownTurnIds);
 }
 
 // ---------------------------------------------------------------------------

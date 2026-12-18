@@ -7,7 +7,7 @@
 
 import { sendChat, sendChatLoop } from "../../agent/modules/llm.js";
 import { TEXT_READER } from "../../agent/modules/privacyFilter/exchange.js";
-import { bundledSessionContext, PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusal } from "../../agent/modules/privacyLoop.js";
+import { bundledSessionContext, PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusal, SESSION_RENEWED } from "../../agent/modules/privacyLoop.js";
 import { log, saveChatLog, saveToolCallLog } from "../../agent/modules/utils.js";
 import { appendSystemBubble, createNewAgentBubble } from "../chat.js";
 import { executeToolByName, getToolActivityLabel, isServerSideTool, resetToolPaginationSessions } from "../tools/core.js";
@@ -329,7 +329,7 @@ export async function agentConverse(userText) {
     // JIT KB filter: rebuild agentConverseMessages from the stored turns,
     // dropping prior-session turns already distilled into KB
     const sysMsg = ctx.agentConverseMessages[0];
-    const filtered = await filterAndConvertTurns();
+    const filtered = await filterAndConvertTurns(ctx.privacySession?.turnIds);
     ctx.agentConverseMessages = [sysMsg, ...filtered];
     const messages = ctx.agentConverseMessages;
 
@@ -823,16 +823,26 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         resp = privacyRefusal(e);
       }
     }
-    if (!resp) {
-      resp = await sendChat(messages, {
-        disableTools: false,
-        abortController: chatAbortController,
-        onToolExecution: onToolExecution,
-        // RESUME: non-null only when continuing a turn cut off in transit — the
-        // backend picks up from the preserved tool rounds. null for normal sends.
-        conversation_state: conversationState,
-        privacyLoop: turnLoop,
-      });
+    const send = () => sendChat(messages, {
+      disableTools: false,
+      abortController: chatAbortController,
+      onToolExecution: onToolExecution,
+      // RESUME: non-null only when continuing a turn cut off in transit — the
+      // backend picks up from the preserved tool rounds. null for normal sends.
+      conversation_state: conversationState,
+      privacyLoop: turnLoop,
+    });
+    if (!resp) resp = await send();
+    if (resp?.code === SESSION_RENEWED) {
+      // The session's context was renewed and nothing was sent: the history is built again with every answer masked
+      // (the renewed context has no answers of its own) and sent once on a new loop; a second bound stops the turn.
+      log(`[CONVERSE] Privacy context renewed; sending the history again masked`);
+      const history = await filterAndConvertTurns(ctx.privacySession.turnIds);
+      const userStored = ctx.persistedTurns?.includes(ctx._lastPersistedUserTurn);
+      ctx.agentConverseMessages = [messages[0], ...history, ...(userStored ? [] : [messages.at(-1)])];
+      messages = ctx.agentConverseMessages;
+      turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER);
+      resp = await send();
     }
     
     log(`[CONVERSE] sendChat returned`);
@@ -1220,6 +1230,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       _type: "normal",
       _chars: assistantText.length,
     };
+    // The answer as later contexts are sent it (each value its bare kind); this session's context gets the real one.
+    if (typeof resp?.assistant_masked === "string") assistantTurn._masked = resp.assistant_masked;
     assistantTurn._refs = collectTurnRefs(assistantTurn);
     registerTurnRefs(assistantTurn);
     if (resp?.thinking) {
@@ -1230,6 +1242,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     try {
       if (ctx.persistedTurns && ctx.chatMeta) {
         const { evictedTurns } = await appendTurn(assistantTurn, ctx.persistedTurns);
+        turnLoop?.scope.session?.turnIds.add(assistantTurn._id);
         if (evictedTurns?.length) {
           cleanupEvictedIds(evictedTurns);
           // Show truncation indicator in DOM

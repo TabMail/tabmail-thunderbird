@@ -498,7 +498,8 @@ async function _periodicKbUpdateImpl(options = {}) {
             const chatHistoryParts = [];
             for (const pair of chunk) {
                 const userText = pair.user.user_message || pair.user.content || "";
-                const assistantText = pair.assistant.content || "";
+                // The answer's masked form: the update's fresh context cannot see a value the chat's context knew.
+                const assistantText = pair.assistant._masked ?? pair.assistant.content ?? "";
                 if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
                 if (assistantText) chatHistoryParts.push(`[AGENT]: ${await renderToPlainText(assistantText)}`);
             }

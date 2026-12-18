@@ -1824,6 +1824,7 @@ export async function sendChat(
     // parse, each decoded string restored and the tree encoded again for the caller's own reader.
     if (json && typeof json.assistant === "string") {
       json.assistant = normalizeUnicode(json.assistant.trim());
+      if (typeof json.assistant_masked === "string") json.assistant_masked = normalizeUnicode(json.assistant_masked.trim());
       if (privacy.reader.kind === "json") {
         try {
           json.assistant = privacy.restoredAnswer(json.assistant);

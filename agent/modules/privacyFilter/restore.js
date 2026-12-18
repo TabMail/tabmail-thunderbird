@@ -99,6 +99,20 @@ export class PrivacyRestore {
     return cut ? answer.slice(0, start) : answer;
   }
 
+  /** A resolved text answer's masked form, for a request a later context sends (`restoreText` has checked it): the same
+   * end trim, then every exact match of a carried spelling written as its bare kind (`[CODE]`, `[LINK]`). A bare kind is
+   * ordinary text to every context, so a model that repeats it never fails an answer, and it carries no value. */
+  maskText(answer, carried) {
+    const trimmed = this.trimCutToken(answer, carried.placeholders);
+    let masked = "";
+    let copied = 0;
+    for (const match of PrivacyAnswerCheck.exactMatches(trimmed, carried.placeholders)) {
+      masked += `${trimmed.slice(copied, match.range.start)}[${match.placeholder.kind}]`;
+      copied = match.range.end;
+    }
+    return masked + trimmed.slice(copied);
+  }
+
   /** Throws when any of `texts`, each a model-form reading of one answer, is unresolved. */
   requireResolved(texts, carried) {
     for (const text of texts) {
