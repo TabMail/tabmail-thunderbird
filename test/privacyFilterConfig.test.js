@@ -165,13 +165,13 @@ const BROKEN = [
   ],
   [
     "detection kinds",
-    "\"kind\": \"CODE\"",
-    "\"kind\": \"TEXT\""
+    "\"code\": {\n      \"kind\": \"CODE\"",
+    "\"code\": {\n      \"kind\": \"TEXT\""
   ],
   [
     "detection kinds",
-    "\"kind\": \"PASSWORD\"",
-    "\"kind\": \"TEXT\""
+    "\"password\": {\n      \"kind\": \"PASSWORD\"",
+    "\"password\": {\n      \"kind\": \"TEXT\""
   ],
   [
     "site characters",
@@ -530,18 +530,18 @@ const BROKEN = [
   ],
   [
     "detection kinds",
-    "\"kind\": \"CODE\"",
-    "\"kind\": \"OTP\""
+    "\"code\": {\n      \"kind\": \"CODE\"",
+    "\"code\": {\n      \"kind\": \"OTP\""
   ],
   [
     "detection kinds",
-    "\"kind\": \"PASSWORD\"",
-    "\"kind\": \"LINK\""
+    "\"password\": {\n      \"kind\": \"PASSWORD\"",
+    "\"password\": {\n      \"kind\": \"LINK\""
   ],
   [
     "detection kinds",
-    "\"kind\": \"PASSWORD\"",
-    "\"kind\": \"CODE\""
+    "\"password\": {\n      \"kind\": \"PASSWORD\"",
+    "\"password\": {\n      \"kind\": \"CODE\""
   ],
   [
     "code and password characters",
@@ -795,13 +795,13 @@ const BROKEN = [
   ],
   [
     "detection kinds",
-    "\"kind\": \"PASSWORD\"",
-    "\"kind\": \"SECRET\""
+    "\"password\": {\n      \"kind\": \"PASSWORD\"",
+    "\"password\": {\n      \"kind\": \"SECRET\""
   ],
   [
     "detection kinds",
-    "\"kind\": \"CODE\"",
-    "\"kind\": \"LINK\""
+    "\"code\": {\n      \"kind\": \"CODE\"",
+    "\"code\": {\n      \"kind\": \"LINK\""
   ],
   [
     "password pairs",
@@ -907,6 +907,71 @@ const BROKEN = [
     "tool call results",
     "\"privateName\": \"This value is private to the user and cannot be used here.\"",
     "\"privateName\": \"\""
+  ],
+  [
+    "credential kinds",
+    "\"credential\": {\n      \"kind\": \"PASSWORD\"",
+    "\"credential\": {\n      \"kind\": \"CODE\""
+  ],
+  [
+    "credential kinds",
+    "\"recovery\": {\n      \"kind\": \"CODE\"",
+    "\"recovery\": {\n      \"kind\": \"PASSWORD\""
+  ],
+  [
+    "credential characters",
+    "\"jsonWebToken\": {\"start\": \"eyJ\"",
+    "\"jsonWebToken\": {\"start\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"stops\": \"/\"",
+    "\"stops\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"joiner\": \"-\"",
+    "\"joiner\": \"--\""
+  ],
+  [
+    "recovery characters",
+    "\"joiner\": \"-\"",
+    "\"joiner\": \"a\""
+  ],
+  [
+    "credential lengths",
+    "\"wordsMaximum\": 40",
+    "\"wordsMaximum\": 5"
+  ],
+  [
+    "credential lengths",
+    "\"minimum\": 35",
+    "\"minimum\": 0"
+  ],
+  [
+    "credential prefixes",
+    "\"prefixes\": [\"npm_\"]",
+    "\"prefixes\": []"
+  ],
+  [
+    "credential prefixes",
+    "\"keepPrefix\": false, \"body\": \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\", \"minimum\": 16",
+    "\"keepPrefix\": false, \"body\": \"\", \"minimum\": 16"
+  ],
+  [
+    "recovery cues",
+    "\"cues\": [\"recovery code\", ",
+    "\"cues\": [\"\", \"recovery code\", "
+  ],
+  [
+    "recovery lengths",
+    "\"window\": 400",
+    "\"window\": 0"
+  ],
+  [
+    "recovery lengths",
+    "\"maximum\": 32",
+    "\"maximum\": 5"
   ]
 ];
 
@@ -918,7 +983,8 @@ describe("privacy filter config", () => {
     expect(result.config.siteKind).toBe("LINK");
     expect(result.config.literalKind).toBe("TEXT");
     expect(Object.isFrozen(result.config.detection.link)).toBe(true);
-    expect(unheldEndLookAhead(result.config)).toBe(Math.max(result.config.detection.code.cueWindow, result.config.detection.password.maximumLength));
+    expect(unheldEndLookAhead(result.config)).toBe(Math.max(result.config.detection.code.cueWindow, result.config.detection.password.maximumLength,
+      result.config.detection.recovery.window));
   });
 
   it("keeps a tag space of at least 26 x (36^4 - 26^4)", () => {
@@ -929,7 +995,7 @@ describe("privacy filter config", () => {
   });
 
   it("holds every iOS broken-config row", () => {
-    expect(BROKEN.length).toBe(178);
+    expect(BROKEN.length).toBe(191);
   });
 
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {
