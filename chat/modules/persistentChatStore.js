@@ -445,7 +445,7 @@ export async function filterAndConvertTurns(ownTurnIds = new Set()) {
 export async function indexTurnToFTS(userTurn, assistantTurn) {
   try {
     const userText = userTurn?.user_message || userTurn?.content || "";
-    const assistantContent = assistantTurn?.content || "";
+    const assistantContent = assistantTurn?._masked ?? assistantTurn?.content ?? "";
 
     if (!userText.trim() && !assistantContent.trim()) return;
 
@@ -454,9 +454,13 @@ export async function indexTurnToFTS(userTurn, assistantTurn) {
     // User text: render through markdown pipeline to resolve [Email](N) references
     const cleanUserText = await renderToPlainText(userText);
 
-    // Assistant text: use _rendered snapshot if available (skip renderMarkdown)
+    // Assistant text: the answer's masked form when it has one. Memory search and read give it to any later request, a
+    // filter context that did not restore it and may not see a value its own context knew (a bare code); each value
+    // goes as its bare kind ([CODE]). Otherwise the _rendered snapshot if available (skip renderMarkdown).
     let cleanAssistantText;
-    if (assistantTurn._rendered) {
+    if (typeof assistantTurn?._masked === "string") {
+      cleanAssistantText = await renderToPlainText(assistantTurn._masked);
+    } else if (assistantTurn._rendered) {
       cleanAssistantText = extractPlainTextFromHtml(assistantTurn._rendered);
     } else {
       cleanAssistantText = await renderToPlainText(assistantContent);
