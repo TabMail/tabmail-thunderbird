@@ -972,6 +972,116 @@ const BROKEN = [
     "recovery lengths",
     "\"maximum\": 32",
     "\"maximum\": 5"
+  ],
+  [
+    "credential characters",
+    "\"wordCharacters\": \"ABC",
+    "\"wordCharacters\": \"𐀀ABC"
+  ],
+  [
+    "credential characters",
+    "\"part\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-\"",
+    "\"part\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"words\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \"",
+    "\"words\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=\"",
+    "\"body\": \"𐀀ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=\""
+  ],
+  [
+    "credential characters",
+    "\"schemeCharacters\": \"ABC",
+    "\"schemeCharacters\": \"𐀀ABC"
+  ],
+  [
+    "credential characters",
+    "\"characters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\",",
+    "\"characters\": \"𐀀ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\","
+  ],
+  [
+    "credential characters",
+    "\"userEnd\": \":\"",
+    "\"userEnd\": \"::\""
+  ],
+  [
+    "credential characters",
+    "\"passwordEnd\": \"@\"",
+    "\"passwordEnd\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"begin\": \"-----BEGIN \"",
+    "\"begin\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"end\": \"-----END \"",
+    "\"end\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"label\": \"PRIVATE KEY\"",
+    "\"label\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"close\": \"-----\"",
+    "\"close\": \"\""
+  ],
+  [
+    "credential characters",
+    "\"start\": \"://\"",
+    "\"start\": \"\""
+  ],
+  [
+    "recovery characters",
+    "\"characters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\",",
+    "\"characters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\","
+  ],
+  [
+    "credential prefixes",
+    "\"prefixes\": [\"hf_\"]",
+    "\"prefixes\": [\"\"]"
+  ],
+  [
+    "credential prefixes",
+    "\"prefixed\": [\n        {\"prefixes\": [\"Bearer\"], \"ignoreCase\": true, \"wordEdge\": true, \"spaces\": true, \"keepPrefix\": true, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~+/=-\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"sk-\"], \"ignoreCase\": false, \"wordEdge\": true, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"sk_live_\", \"rk_live_\", \"pk_live_\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"sk_test_\", \"rk_test_\", \"pk_test_\"], \"ignoreCase\": false, \"wordEdge\": true, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"whsec_\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"ghp_\", \"gho_\", \"ghu_\", \"ghs_\", \"ghr_\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"github_pat_\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"glpat-\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"AKIA\", \"ASIA\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\", \"minimum\": 16, \"exact\": true},\n        {\"prefixes\": [\"AIza\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-\", \"minimum\": 35, \"exact\": true},\n        {\"prefixes\": [\"xoxa-\", \"xoxb-\", \"xoxe-\", \"xoxp-\", \"xoxr-\", \"xoxs-\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"npm_\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\", \"minimum\": 16, \"exact\": false},\n        {\"prefixes\": [\"hf_\"], \"ignoreCase\": false, \"wordEdge\": false, \"spaces\": false, \"keepPrefix\": false, \"body\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\", \"minimum\": 16, \"exact\": false}\n      ],",
+    "\"prefixed\": [],"
+  ],
+  [
+    "recovery cues",
+    "\"cues\": [\"recovery code\", \"recovery codes\", \"backup code\", \"backup codes\", \"backup verification code\", \"backup verification codes\"]",
+    "\"cues\": []"
+  ],
+  [
+    "recovery lengths",
+    "\"minimum\": 6,",
+    "\"minimum\": 0,"
+  ],
+  [
+    "credential lengths",
+    "\"wordsMaximum\": 40",
+    "\"wordsMaximum\": 2147483648"
+  ],
+  [
+    "credential lengths",
+    "\"minimum\": 35",
+    "\"minimum\": 2147483648"
+  ],
+  [
+    "recovery lengths",
+    "\"window\": 400",
+    "\"window\": 2147483648"
+  ],
+  [
+    "recovery lengths",
+    "\"maximum\": 32",
+    "\"maximum\": 2147483648"
   ]
 ];
 
@@ -995,7 +1105,7 @@ describe("privacy filter config", () => {
   });
 
   it("holds every iOS broken-config row", () => {
-    expect(BROKEN.length).toBe(191);
+    expect(BROKEN.length).toBe(213);
   });
 
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {
