@@ -133,6 +133,14 @@ export class PrivacySessionContext {
   }
 }
 
+/** A nudge's masked form: its first paragraph (the greeting and what it is about), the reminders listed after it
+ * replaced by a note that they were shown. A later filter context gets this: the reminders hold text other AI jobs
+ * restored, which that context cannot check. */
+export function maskedNudge(text) {
+  const end = text.indexOf("\n\n");
+  return end === -1 ? text : `${text.slice(0, end)}\n\n(the reminders were shown to the user here)`;
+}
+
 /** A session context on the bundled engine. */
 export async function bundledSessionContext() {
   return new PrivacySessionContext(await bundledEngine());

@@ -13,6 +13,7 @@ import {
   formatRemindersForDisplay,
   getRandomReminders,
 } from "../../agent/modules/reminderBuilder.js";
+import { bundledSessionContext, maskedNudge } from "../../agent/modules/privacyLoop.js";
 import { ctx } from "./context.js";
 import { getUserName, streamText } from "./helpers.js";
 
@@ -272,6 +273,7 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
 
   // Check for pending proactive message (arrives regardless of idle state)
   let proactiveText = null;
+  let proactiveMasked = null;
   try {
     const { consumePendingProactiveMessage } = await import("../../agent/modules/proactiveCheckin.js");
     const proactiveData = await consumePendingProactiveMessage();
@@ -286,6 +288,7 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
         }
       }
       proactiveText = text;
+      proactiveMasked = proactiveData.masked;
       log(`[TMDBG Init] Pending proactive message found (${proactiveText.length} chars)`);
     }
   } catch (e) {
@@ -309,27 +312,11 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
   if (lastTurnIsTask) {
     log(`[TMDBG Init] Skipping welcome-back — last turn is task_result`);
   } else if (proactiveText) {
-    await _insertNudge(meta, proactiveText, "proactive");
+    await _insertNudge(meta, proactiveText, "proactive", proactiveMasked);
   } else {
     // Build welcome-back text with reminders
-    const parts = [`Welcome back ${userName}`];
-    if (SETTINGS.reminderGeneration?.showInChat) {
-      try {
-        const reminderData = await getRandomReminders(3);
-        if (reminderData?.reminders?.length > 0) {
-          const formatted = formatRemindersForDisplay(reminderData.reminders);
-          parts.push(`, a few reminders:\n\n${formatted}\n\n`);
-        } else {
-          parts.push("!\n\n");
-        }
-      } catch (e) {
-        parts.push("!\n\n");
-      }
-    } else {
-      parts.push("!\n\n");
-    }
-    parts.push("What would you like to do?");
-    await _insertNudge(meta, parts.join(""), "welcome_back");
+    const { text, masked } = await _welcomeBackNudge(userName);
+    await _insertNudge(meta, text, "welcome_back", masked);
   }
 
   const idleMs = Date.now() - (meta.lastActivityTs || 0);
@@ -641,7 +628,9 @@ function _applySessionGreyOut() {
 let _nudgeInProgress = false;
 let _currentNudgeDOMRow = null; // Track current nudge's DOM element for replacement
 let _pendingNudgeTurn = null; // Nudge turn waiting to be persisted on next user message
-async function _insertNudge(meta, text, type) {
+// `masked` is the nudge as a later filter context gets it: its frame, without the reminders it lists (they hold text
+// other AI jobs restored, which that context cannot check). The session it is shown in gets `text`.
+async function _insertNudge(meta, text, type, masked) {
   if (_nudgeInProgress) {
     log(`[TMDBG Init] Skipping ${type} nudge (another nudge already in progress)`);
     return;
@@ -672,6 +661,14 @@ async function _insertNudge(meta, text, type) {
       _type: type,
       _chars: text.length,
     };
+    if (typeof masked === "string") _pendingNudgeTurn._masked = masked;
+    // The session it is shown in sends it as shown: its context, made now when the session has none yet.
+    try {
+      ctx.privacySession ??= await bundledSessionContext();
+      ctx.privacySession.turnIds.add(_pendingNudgeTurn._id);
+    } catch (e) {
+      log(`[TMDBG Init] Privacy filter unavailable for the nudge: ${e?.code ?? e}`, "debug");
+    }
 
     // Generate rendered HTML snapshot for persistence (streamText is fire-and-forget,
     // so we generate _rendered via renderMarkdown directly)
@@ -780,13 +777,29 @@ export async function insertTaskResultBubble(text, taskTurns) {
   log(`[TMDBG Init] Task result bubble inserted (${text.length} chars)`);
 }
 
-export async function insertProactiveNudge(text) {
+/** The welcome-back nudge: its text, with up to three reminders, and when it lists any, its masked form without them. */
+async function _welcomeBackNudge(userName) {
+  let reminders = "";
+  if (SETTINGS.reminderGeneration?.showInChat) {
+    try {
+      const reminderData = await getRandomReminders(3);
+      if (reminderData?.reminders?.length > 0) reminders = formatRemindersForDisplay(reminderData.reminders);
+    } catch (e) {
+      log(`[TMDBG Init] Reminders for welcome-back unavailable: ${e}`, "debug");
+    }
+  }
+  if (!reminders) return { text: `Welcome back ${userName}!\n\nWhat would you like to do?`, masked: undefined };
+  const text = `Welcome back ${userName}, a few reminders:\n\n${reminders}\n\nWhat would you like to do?`;
+  return { text, masked: maskedNudge(text) };
+}
+
+export async function insertProactiveNudge(text, masked) {
   const meta = ctx.chatMeta;
   if (!meta) {
     log(`[TMDBG Init] Cannot insert proactive nudge: no chatMeta`, "warn");
     return;
   }
-  await _insertNudge(meta, text, "proactive");
+  await _insertNudge(meta, text, "proactive", masked);
 }
 
 /**
@@ -896,24 +909,8 @@ export async function checkAndInsertWelcomeBack() {
   await _insertSessionBreak(meta);
 
   const userName = await getUserName();
-  const parts = [`Welcome back ${userName}`];
-  if (SETTINGS.reminderGeneration?.showInChat) {
-    try {
-      const reminderData = await getRandomReminders(3);
-      if (reminderData?.reminders?.length > 0) {
-        const formatted = formatRemindersForDisplay(reminderData.reminders);
-        parts.push(`, a few reminders:\n\n${formatted}\n\n`);
-      } else {
-        parts.push("!\n\n");
-      }
-    } catch (e) {
-      parts.push("!\n\n");
-    }
-  } else {
-    parts.push("!\n\n");
-  }
-  parts.push("What would you like to do?");
-  await _insertNudge(meta, parts.join(""), "welcome_back");
+  const { text, masked } = await _welcomeBackNudge(userName);
+  await _insertNudge(meta, text, "welcome_back", masked);
 }
 
 
