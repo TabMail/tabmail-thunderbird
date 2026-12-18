@@ -94,6 +94,16 @@ describe('a chat answer in memory', () => {
     expect(read).toContain('[AGENT]: [CODE]');
   });
 
+  it('indexes the user message in its masked form too: its session hid the bare value on the mail\'s cue', async () => {
+    const asked = { role: 'user', content: 'chat_converse', user_message: `Is ${VALUE} still valid?`, _masked: 'Is [CODE] still valid?' };
+    await indexTurnToFTS(asked, { role: 'assistant', _id: 'a3', _ts: AT, content: 'Yes.' });
+    const loop = await singleLoop(TEXT_READER);
+    loop.prepare({ messages: [{ role: 'user', content: 'What did I ask yesterday?' }] });
+    const read = await toolRound(loop, { id: 'c3', function: { name: 'memory_read', arguments: JSON.stringify({ timestamp: AT }) } });
+    expect(read).not.toContain(VALUE);
+    expect(rows[0].content).toBe('[USER]: Is [CODE] still valid?\n\n[AGENT]: Yes.');
+  });
+
   it('is indexed as it is shown when it has no masked form (an answer that carried no value, a nudge)', async () => {
     await indexTurnToFTS({ role: 'user', content: 'Hello' }, { role: 'assistant', _id: 'a2', _ts: AT, content: 'Hi **there**', _rendered: '<p>Hi <b>there</b></p>' });
     expect(rows[0].content).toBe('[USER]: Hello\n\n[AGENT]: Hi there');

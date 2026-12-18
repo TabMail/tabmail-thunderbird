@@ -233,6 +233,16 @@ export class PrivacyToolLoop {
     return { ...payload, messages };
   }
 
+  /** A text field of a message this chain held, as the chain sent it with each carried value written as its bare kind:
+   * the form a later context is sent (`maskText`). Null when the chain wrote no placeholder or did not hold the message
+   * (`message` as it was given). */
+  maskedHeld(message, field) {
+    if (!this.flagged || !this.held) return null;
+    const input = JSON.stringify(message);
+    const text = this.held.find((entry) => entry.input === input)?.sent?.[field];
+    return typeof text === "string" ? this.scope.engine.restore.maskText(text, this.carried) : null;
+  }
+
   newChain(parts) {
     return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { outer: this.scope.outer });
   }

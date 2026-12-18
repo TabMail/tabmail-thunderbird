@@ -460,6 +460,21 @@ export async function agentConverse(userText) {
 // Main conversation loop - turn-based approach
 // `privacyLoop` is the turn's privacy chain when this continues a turn (a resume, or an empty-response retry that
 // carries the turn's conversation_state); otherwise a new chain on the chat session's context.
+/** The turn's user message as a later filter context is sent it: what the turn's first request sent, each value its bare
+ * kind. A value the session's context hid only because another text cued it is one a later context cannot see; that
+ * session keeps sending the message as typed. Once per turn, on the request that first filtered the message. */
+function keepUserTurnMasked(loop, messages) {
+  const turn = ctx._lastPersistedUserTurn;
+  if (!loop?.started || !turn || typeof turn._masked === "string") return;
+  const sent = messages.findLast(m => m.role === "user" && m.user_message === turn.user_message);
+  const masked = sent ? loop.maskedHeld(sent, "user_message") : null;
+  // A message its request carried no value in is sent as typed to every context.
+  if (typeof masked !== "string" || masked === turn.user_message) return;
+  turn._masked = masked;
+  loop.scope.session?.turnIds.add(turn._id);
+  changeTurns({ update: [turn] }).catch(e => log(`[CONVERSE] Failed to store the user turn's masked form: ${e}`, "warn"));
+}
+
 async function getAgentResponse(messages, retryCount = 0, existingBubble = null, conversationState = null, privacyLoop = null) {
   const maxRetries = CHAT_SETTINGS?.llmEmptyResponseMaxRetries ?? 5;
   
@@ -844,6 +859,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER);
       resp = await send();
     }
+    keepUserTurnMasked(turnLoop, messages);
     
     log(`[CONVERSE] sendChat returned`);
   } finally {

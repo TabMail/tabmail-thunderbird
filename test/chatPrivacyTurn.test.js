@@ -64,7 +64,8 @@ function appendSystemBubble() {
 const container = { querySelectorAll: () => [] };
 const window = {};
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage'], {
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage', 'keepUserTurnMasked'], {
+  changeTurns: async () => ({ applied: true }),
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window,
   setTimeout,

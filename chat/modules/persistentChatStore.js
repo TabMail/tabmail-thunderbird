@@ -372,7 +372,8 @@ export function turnToLLMMessage(turn) {
  */
 export async function turnsToLLMMessages(turns, ownTurnIds = new Set()) {
   // An answer another filter context restored goes in its masked form, with no thinking (restored text with no masked
-  // form of its own): a value that context knew may be one this request's context cannot see.
+  // form of its own): a value that context knew may be one this request's context cannot see. A user message another
+  // context filtered goes in its masked form too: a value that context hid on another text's cue is one this one may not.
   const assistantIds = turns.filter(t => t.role === "assistant" && t._id && ownTurnIds.has(t._id)).map(t => t._id);
   const thinkingMap = assistantIds.length > 0 ? await loadThinkingBatch(assistantIds) : {};
 
@@ -386,7 +387,7 @@ export async function turnsToLLMMessages(turns, ownTurnIds = new Set()) {
     if (turn.role === "assistant" && turn._id && thinkingMap[turn._id]) {
       msg.thinking = thinkingMap[turn._id];
     }
-    if (typeof turn._masked === "string" && !ownTurnIds.has(turn._id)) msg.content = turn._masked;
+    if (typeof turn._masked === "string" && !ownTurnIds.has(turn._id)) msg[turn.role === "user" ? "user_message" : "content"] = turn._masked;
     return msg;
   });
 }
@@ -444,7 +445,8 @@ export async function filterAndConvertTurns(ownTurnIds = new Set()) {
  */
 export async function indexTurnToFTS(userTurn, assistantTurn) {
   try {
-    const userText = userTurn?.user_message || userTurn?.content || "";
+    // A user message's masked form when it has one: its session hid a value on another text's cue (see below).
+    const userText = userTurn?._masked ?? (userTurn?.user_message || userTurn?.content || "");
     const assistantContent = assistantTurn?._masked ?? assistantTurn?.content ?? "";
 
     if (!userText.trim() && !assistantContent.trim()) return;

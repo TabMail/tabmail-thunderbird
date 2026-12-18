@@ -43,6 +43,8 @@ let replies;
 let stored;
 let thinking;
 const appendTurn = vi.fn(async (turn) => { stored.push(turn); return { evictedTurns: [] }; });
+// The stored turns' writer (the window's copy holds the same turn objects).
+const changeTurns = vi.fn(async () => ({ applied: true }));
 const saveThinking = vi.fn(async (id, text) => { thinking[id] = text; });
 
 /** The send: records each call and what its loop prepares (the request as it would go), and answers the next reply.
@@ -75,7 +77,7 @@ function bubble() {
 
 const container = { querySelectorAll: () => [] };
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['agentConverse', 'getAgentResponse', 'resumeInterruptedTurn'], {
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['agentConverse', 'getAgentResponse', 'resumeInterruptedTurn', 'keepUserTurnMasked'], {
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window: {},
   setTimeout,
@@ -89,6 +91,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   saveThinking,
   updateConversationTokenUsage: () => {},
   appendTurn,
+  changeTurns,
   generateTurnId: () => `t${stored.length}`,
   indexTurnToFTS: async () => {},
   filterAndConvertTurns: (...args) => filterAndConvertTurns(...args),
@@ -147,6 +150,7 @@ beforeEach(() => {
   stored = [];
   thinking = {};
   appendTurn.mockClear();
+  changeTurns.mockClear();
   saveThinking.mockClear();
 });
 
@@ -270,6 +274,44 @@ describe("a stored chat answer sent to a later filter context", () => {
   });
 });
 
+describe('a stored user message sent to a later filter context', () => {
+  // The user types the code bare: the session's context hides it only because the mail it read earlier cued it.
+  const ASK = `Is ${VALUE} still valid?`;
+  const asked = m => m.role === 'user' && m.user_message?.startsWith('Is ');
+
+  it('goes to its own session as typed and, after a session break, with the value as a bare kind', async () => {
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    await turn(QUESTION, MAIL);
+    replies.push({ assistant: 'Yes.' });
+    await converse().agentConverse(ASK);
+    const askedOn = sends.at(-1);
+    // Its own session: as typed, so the session's context hides it under its own placeholder again.
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('Thanks.');
+    const own = sends.at(-1);
+    // A new context never saw the cue: the message goes masked, so the code does not go at all.
+    await sessionBreak()({});
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('And now?');
+    const later = sends.at(-1);
+
+    for (const call of [askedOn, own, later]) expect(call.body).not.toContain(VALUE);
+    expect(own.sent.find(asked).user_message).toMatch(CODE);
+    expect(later.sent.find(asked).user_message).toBe('Is [CODE] still valid?');
+    // Stored as typed, with the masked form its first request gives a later context, written to the stored turns.
+    const typed = stored.find(asked);
+    expect(typed).toMatchObject({ user_message: ASK, _masked: 'Is [CODE] still valid?' });
+    expect(changeTurns).toHaveBeenCalledWith({ update: [expect.objectContaining({ _id: typed._id, _masked: 'Is [CODE] still valid?' })] });
+  });
+
+  it('keeps no masked form when its request carried no value', async () => {
+    replies.push({ assistant: 'Hello.' });
+    await converse().agentConverse('Hello there.');
+    expect(stored.find(t => t.role === 'user')).not.toHaveProperty('_masked');
+    expect(changeTurns).not.toHaveBeenCalled();
+  });
+});
+
 describe('the masked form', () => {
   const restore = engine.restore;
   const context = new loopModule.PrivacySessionContext(engine).context;
@@ -301,6 +343,10 @@ describe('the KB update', () => {
   it('sends each stored answer in its masked form: its fresh context cannot see a value the chat knew', async () => {
     const bodies = [];
     const turns = [
+      // A user message whose value its session hid on another text's cue: sent in its masked form. First, so no cue
+      // later in the update's text can hide the value.
+      { role: 'user', _id: 'u0', content: 'chat_converse', user_message: `Is ${VALUE} still valid?`, _masked: 'Is [CODE] still valid?' },
+      { role: 'assistant', _id: 'a0', content: 'Yes.' },
       { role: 'user', _id: 'u1', content: QUESTION },
       { role: 'assistant', _id: 'a1', content: VALUE, _masked: '[CODE]' },
       // An answer stored before masked forms (or a nudge): sent as it is.
@@ -337,5 +383,7 @@ describe('the KB update', () => {
     expect(bodies[0]).not.toContain(VALUE);
     expect(bodies[0]).toContain('[AGENT]: [CODE]');
     expect(bodies[0]).toContain('[AGENT]: You are welcome.');
+    expect(bodies[0]).toContain('[USER]: Is [CODE] still valid?');
+    expect(bodies[0]).toContain('[USER]: Bye');
   });
 });

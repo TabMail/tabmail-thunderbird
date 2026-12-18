@@ -497,8 +497,8 @@ async function _periodicKbUpdateImpl(options = {}) {
             // Render through markdown pipeline so [Email](id) becomes stable subject text
             const chatHistoryParts = [];
             for (const pair of chunk) {
-                const userText = pair.user.user_message || pair.user.content || "";
-                // The answer's masked form: the update's fresh context cannot see a value the chat's context knew.
+                // Each turn's masked form: the update's fresh context cannot see a value the chat's context knew.
+                const userText = pair.user._masked ?? (pair.user.user_message || pair.user.content || "");
                 const assistantText = pair.assistant._masked ?? pair.assistant.content ?? "";
                 if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
                 if (assistantText) chatHistoryParts.push(`[AGENT]: ${await renderToPlainText(assistantText)}`);
