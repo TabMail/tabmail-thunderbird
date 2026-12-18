@@ -19,6 +19,8 @@ export class PrivacyCredentialDetector {
     this.recovery = config.detection.recovery;
     this.recoveryCues = new PrivacyCues(this.recovery.cues);
     this.wordUnits = new Set(this.credential.wordCharacters);
+    // A credential is a password-kind value, so it ends as a labelled password does.
+    this.trailingUnits = new Set(config.detection.password.trailingPunctuation);
     this.digitUnits = new Set(config.detection.code.digits);
     this.years = config.detection.code.years;
     this.whitespaceRanges = config.detection.whitespaceRanges;
@@ -142,7 +144,9 @@ export class PrivacyCredentialDetector {
           if (bodyStart === afterPrefix) continue;
         }
         if (bodyStart >= count) continue;
-        const run = runEnd(bodyStart, this.bodyTable[prefix.entry]) - bodyStart;
+        // A body never takes the punctuation that ends its sentence (`Bearer <token>.`).
+        let run = runEnd(bodyStart, this.bodyTable[prefix.entry]) - bodyStart;
+        while (run > 0 && this.trailingUnits.has(units[bodyStart + run - 1])) run -= 1;
         if (run < entry.minimum) continue;
         const bodyEnd = bodyStart + (entry.exact ? entry.minimum : run);
         found.push({ span: { start: entry.keepPrefix ? bodyStart : index, end: bodyEnd }, evidence: { start: index, end: bodyEnd } });
