@@ -37,6 +37,7 @@ let reminders;
 let remindersFail;
 let settings;
 let pendingProactive;
+let reminderCounts;
 
 const row = () => ({ remove: vi.fn() });
 const init = () => experimentFunctions(resolve('chat/modules/init.js'),
@@ -45,7 +46,7 @@ const init = () => experimentFunctions(resolve('chat/modules/init.js'),
     _nudgeInProgress: false, _currentNudgeDOMRow: null, _pendingNudgeTurn: null, IDLE_THRESHOLD_MS: 1000,
     LAZY_RENDER_VIEWPORT_TURNS: 10,
     SETTINGS: settings,
-    getRandomReminders: async () => { if (remindersFail) throw new Error('reminders unavailable'); return { reminders }; },
+    getRandomReminders: async count => { reminderCounts.push(count); if (remindersFail) throw new Error('reminders unavailable'); return { reminders }; },
     __import: async path => {
       if (path.endsWith('proactiveCheckin.js')) return { consumePendingProactiveMessage: async () => pendingProactive?.() ?? null };
       if (path.endsWith('markdown.js')) return { renderMarkdown: async text => text };
@@ -140,6 +141,7 @@ beforeEach(() => {
   remindersFail = false;
   settings = { reminderGeneration: { showInChat: true } };
   pendingProactive = null;
+  reminderCounts = [];
 });
 
 describe('a nudge in chat history', () => {
@@ -149,10 +151,13 @@ describe('a nudge in chat history', () => {
     const turn = storePendingNudge(nudges);
     expect(turn.content).toBe(`Welcome back Reader, a few reminders:\n\n${REMINDER}\n\nWhat would you like to do?`);
     expect(turn._masked).toBe('Welcome back Reader, a few reminders:\n\n(the reminders were shown to the user here)');
+    expect(reminderCounts).toEqual([3]);
 
     // Its own session: the nudge as the user saw it (then filtered as any text of the session).
     const own = await nextRequest();
     expect(own.history).toContainEqual({ role: 'assistant', content: turn.content });
+    // The filter does not see the reminder's value by itself: it goes to its own session as shown.
+    expect(own.body).toContain(VALUE);
 
     // A session break (a page reload, an idle return): a new context gets the masked form, so no reminder text.
     await nudges._insertSessionBreak(ctx.chatMeta);
