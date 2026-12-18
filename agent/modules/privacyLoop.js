@@ -70,8 +70,13 @@ export const PRIVACY_REFUSED = "privacy_refused";
 
 /** The add-on's error result for a privacy stop. */
 export function privacyRefusal(error) {
-  return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, [PRIVACY_REFUSED]: true };
+  return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, code: error?.code, [PRIVACY_REFUSED]: true };
 }
+
+/** The refusal of a first round past the bound of a session context whose own answers the history carries with their
+ * real values: the context is renewed and nothing is sent. The caller builds the history again (every answer masked)
+ * and sends once more. */
+export const SESSION_RENEWED = "sessionRenewed";
 
 /** The queue jobs (a summary, an action vote, a reply precompute) a privacy stop ended, for this process: each is sent at most once per
  * process, not again at every queue pass (as iOS `ActiveAIQueue.privacyRefusedJobs`). Keyed by the job's kind and
@@ -195,8 +200,9 @@ export class PrivacyToolLoop {
   /** The payload to send: the first round filtered, or, once started, the held messages after the chain's check. A
    * started chain must be given the messages it held, as given then, followed by any new ones: a record it handed
    * back (`handBack`) is sent unchanged, any other is filtered as new text of this round, and both are held from now
-   * on. A first round past the context's bound is filtered once more on a fresh session context. Never changes
-   * `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
+   * on. A first round past the context's bound is filtered once more on a fresh session context, unless the session
+   * had answers of its own: their real values, which only the old context knew, are in this history, so it throws
+   * `sessionRenewed` instead. Never changes `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
    * nothing is sent. */
   prepare(payload) {
     if (this.started) return { ...payload, messages: this.continued(payload.messages) };
@@ -206,7 +212,9 @@ export class PrivacyToolLoop {
       chain = this.newChain(parts);
     } catch (e) {
       if (e?.code !== "contextBound" || !this.scope.session) throw e;
+      const ownAnswers = this.scope.session.turnIds.size > 0;
       this.context = this.scope.session.renew();
+      if (ownAnswers) throw new PrivacyFilterError(SESSION_RENEWED);
       chain = this.newChain(parts);
     }
     const messages = messagesWith(payload.messages, slots, chain.first.parts);

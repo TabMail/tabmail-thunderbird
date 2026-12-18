@@ -23,7 +23,7 @@ const { PrivacyEngine, TEXT_READER } = await import('../agent/modules/privacyFil
 const { PrivacyCarried } = await import('../agent/modules/privacyFilter/restore.js');
 const loopModule = await import('../agent/modules/privacyLoop.js');
 const { PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } = loopModule;
-const { config } = await import('./helpers/privacyFilter.js');
+const { boundConfig, code: codeText, config } = await import('./helpers/privacyFilter.js');
 
 const resolve = path => new URL(`../${path}`, import.meta.url);
 const CODE = /\[CODE_[a-z0-9]+\]/;
@@ -33,6 +33,9 @@ const MAIL = `Your verification code is ${VALUE}.`;
 // No cue in the question: the KB update joins it to the answer in one text.
 const QUESTION = 'In the email from example.com, what is the number I need? Answer with just the value.';
 const engine = new PrivacyEngine(config);
+// The entries the first turn's request leaves in its context (the mail's code): a bound this size holds that turn and no
+// new value after it.
+const BOUND = 1;
 
 let ctx;
 let sends;
@@ -42,11 +45,16 @@ let thinking;
 const appendTurn = vi.fn(async (turn) => { stored.push(turn); return { evictedTurns: [] }; });
 const saveThinking = vi.fn(async (id, text) => { thinking[id] = text; });
 
-/** The send: records each call and what its loop prepares (the request as it would go), and answers the next reply. */
+/** The send: records each call and what its loop prepares (the request as it would go), and answers the next reply.
+ * A request its loop refuses goes nothing out and gets the refusal, as the real sendChat gives it. */
 const sendChat = vi.fn(async (messages, options) => {
   const call = { messages: structuredClone(messages), options };
   sends.push(call);
-  call.sent = options.privacyLoop.prepare({ messages }).messages;
+  try {
+    call.sent = options.privacyLoop.prepare({ messages }).messages;
+  } catch (e) {
+    return loopModule.privacyRefusal(e);
+  }
   call.body = JSON.stringify(call.sent);
   const reply = replies.shift();
   return typeof reply === 'function' ? reply(call) : reply;
@@ -67,7 +75,7 @@ function bubble() {
 
 const container = { querySelectorAll: () => [] };
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse'], {
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['agentConverse', 'getAgentResponse'], {
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window: {},
   setTimeout,
@@ -83,6 +91,14 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   appendTurn,
   generateTurnId: () => `t${stored.length}`,
   indexTurnToFTS: async () => {},
+  filterAndConvertTurns: (...args) => filterAndConvertTurns(...args),
+  consumePendingNudge: () => null,
+  getUserKBPrompt: async () => '',
+  buildReminderList: async () => ({ reminders: [] }),
+  resetToolPaginationSessions: () => {},
+  formatTimestampForAgent: () => 'now',
+  awaitUserInput: () => {},
+  saveMeta: () => {},
 }, {
   '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
   '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
@@ -94,7 +110,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
   '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
-  './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
+  './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {}, processToolResultTBtoLLM: x => x },
 });
 
 const { filterAndConvertTurns } = experimentFunctions(resolve('chat/modules/persistentChatStore.js'), ['turnsToLLMMessages', 'filterAndConvertTurns'], {
@@ -158,6 +174,56 @@ describe("a stored chat answer sent to a later filter context", () => {
     const next = await turn('Say it again.');
     expect(next.sent.find(isAnswer)).toEqual({ role: 'assistant', content: code, thinking: `Found ${code} in the mail.` });
     expect(next.body).not.toContain(VALUE);
+  });
+
+  it('is sent as agentConverse builds the history: real to its own session, masked after a break', async () => {
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    const first = await turn(QUESTION, MAIL);
+    const code = first.body.match(CODE)[0];
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('Say it again.');
+    expect(sends.at(-1).sent.find(isAnswer)).toEqual({ role: 'assistant', content: code, thinking: `Found ${code} in the mail.` });
+    await sessionBreak()({});
+    replies.push({ assistant: 'Done.' });
+    await converse().agentConverse('And now?');
+    expect(sends.at(-1).body).not.toContain(VALUE);
+    expect(sends.at(-1).sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
+  });
+
+  it('goes masked when the session\'s context passes its bound before the turn is sent, and the turn is sent once more', async () => {
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    await turn(QUESTION, MAIL);
+    const used = ctx.privacySession.context;
+    const before = sends.length;
+    replies.push({ assistant: 'Done.' });
+    // A new value the turn reads takes the context past its bound.
+    await turn('And this one?', codeText('771234'));
+    const tries = sends.slice(before);
+    // The renewed context never saw the answer's cue: the code never goes out.
+    for (const t of tries) expect(t.body ?? '').not.toContain(VALUE);
+    expect(tries).toHaveLength(2);
+    // The first try sent nothing; the second sends the history with the answer masked, on the renewed context.
+    expect(tries[0].sent).toBeUndefined();
+    expect(tries[1].body).not.toContain(VALUE);
+    expect(tries[1].sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
+    expect(tries[1].options.privacyLoop.context).toBe(ctx.privacySession.context);
+    expect(ctx.privacySession.context).not.toBe(used);
+    expect(stored.at(-1)).toMatchObject({ role: 'assistant', content: 'Done.' });
+  });
+
+  it('stops the turn when the history sent again still passes the bound: nothing goes out, one try more only', async () => {
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    replies.push(answerWithCode, { assistant: 'Done.' });
+    await turn(QUESTION, MAIL);
+    const before = sends.length;
+    const kept = stored.length;
+    await turn('And these?', `${codeText('771234')} ${codeText('550912')}`);
+    const tries = sends.slice(before);
+    expect(tries).toHaveLength(2);
+    expect(tries.every(t => t.sent === undefined)).toBe(true);
+    // No answer is stored; only the user's turn was added.
+    expect(stored.slice(kept).map(t => t.role)).toEqual(['user']);
   });
 
   it('goes masked once the session\'s context is renewed (its bound), as to any other context', async () => {
