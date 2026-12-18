@@ -228,10 +228,28 @@ describe("time", () => {
     repeated("password\n \n", 10_000),
     repeated("password:\r\n\r\n", 8_000),
     repeated("new_series_event_id", 5_000),
+    repeated("a://b:", 16_000),
+    repeated("Bearer sk-Ab9 ", 7_000),
   ];
   it.each(hostile.map((text, index) => [index, text]))("finishes hostile text %i in linear time", (_index, text) => {
     const started = performance.now();
     detector.detectInSentText(text);
     expect(performance.now() - started).toBeLessThan(5000);
+  }, 30_000);
+  // One long run a credential rule keeps measuring: a key prefix whose body runs on through every later prefix,
+  // recovery cues whose windows overlap, key headers with one end line after them all, and token starts back to back.
+  // Each is found, so the run is measured, not skipped.
+  const credentialRuns = [
+    repeated("sk-", 33_000),
+    repeated("backup codes a1b2c3 ", 5_000),
+    repeated("-----BEGIN " + "PRIVATE KEY-----\nAAAA\n", 3_000) + "-----END " + "PRIVATE KEY-----",
+    repeated("ey" + "Ja.", 20_000),
+  ];
+  it.each(credentialRuns.map((text, index) => [index, text]))("finds credential run %i in linear time", (_index, text) => {
+    const started = performance.now();
+    const found = detector.detectInSentText(text);
+    // About 0.1 s here; a lost run memo makes the first run quadratic (about 6 s), so the bound is tighter than above.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(found.length).toBeGreaterThan(0);
   }, 30_000);
 });

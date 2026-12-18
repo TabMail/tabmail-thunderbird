@@ -97,7 +97,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each(KINDS)("a $kind value", (row) => {
+describe.each(KINDS)("a $name value", (row) => {
   const { text, original } = row;
   const ask = (onToolExecution = null) => sendChatCompletions({ messages: [{ role: "user", content: text }] }, null, onToolExecution, true);
 
@@ -147,8 +147,10 @@ describe.each(KINDS)("a $kind value", (row) => {
     const resp = await sendChat([{ role: "system", content: "system_prompt_summary", body: text }], { privacyReader: STRUCTURED_JSON_READER });
     expectHidden(fetchMock, row);
     const summary = processSummaryJson(resp.assistant);
-    expect(summary.blurb).toBe(`About ${original}.`);
-    expect(summary.todos).toBe(`• Use ${original}`);
+    // The blurb and each to-do are one line: the reader turns a line break into a space after the value is restored.
+    const oneLine = original.replace(/\n/g, " ");
+    expect(summary.blurb).toBe(`About ${oneLine}.`);
+    expect(summary.todos).toBe(`• Use ${oneLine}`);
   });
 
   it("comes back exact in an action-rule patch read through its fenced JSON reader", async () => {
