@@ -113,6 +113,18 @@ const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), 
   '../../agent/modules/utils.js': { log: () => {} },
 })._insertSessionBreak;
 
+const taskResultBubble = () => experimentFunctions(resolve('chat/modules/init.js'), ['insertTaskResultBubble'], {
+  cleanupEvictedIds: () => {}, enforceBudget: () => [], streamText,
+  createNewAgentBubble: async () => {
+    const made = bubble();
+    agentBubbles.push(made);
+    return made;
+  },
+}, {
+  './context.js': { get ctx() { return ctx; } },
+  '../../agent/modules/utils.js': { log: () => {} },
+}).insertTaskResultBubble;
+
 const user = content => ({ role: 'user', content });
 const codeOf = messages => JSON.stringify(messages).match(CODE)[0];
 
@@ -168,6 +180,31 @@ describe("a chat turn's privacy chain", () => {
     expect(resumed.options.conversation_state).toEqual({ round: 2 });
     expect(resumed.sent.slice(0, 2)).toEqual(first.sent);
     expect(resumed.sent[2].content).toMatch(/^Welcome back\. Your verification code is \[CODE_[a-z0-9]+\]\.$/);
+    expect(ctx.resumeState).toBeNull();
+  });
+
+  it('shows a task result that arrives while a cut-off turn waits, and resumes the turn without a copy of it', async () => {
+    const { getAgentResponse, retryLastMessage } = converse();
+    replies.push({ connection_lost: true, resume_conversation_state: { round: 2 } }, { assistant: 'Done.' });
+    await getAgentResponse(ctx.agentConverseMessages);
+    const turnLoop = sends[0].options.privacyLoop;
+
+    // A task's answer gives a code bare (its cue was in the task run's own texts): its stored turn has the masked form.
+    ctx.chatMeta = {};
+    const shown = '**Scheduled Task** _(Mondays at 09:00)_\n\n771234';
+    const taskTurn = { role: 'assistant', _id: 'task1', _type: 'task_result', content: shown, _masked: '**Scheduled Task** _(Mondays at 09:00)_\n\n[CODE]' };
+    await taskResultBubble()(shown, [taskTurn]);
+    expect(agentBubbles.at(-1).classList.contains('task-result')).toBe(true);
+    expect(streamText).toHaveBeenLastCalledWith(agentBubbles.at(-1), shown);
+    expect(ctx.persistedTurns).toContain(taskTurn);
+
+    await retryLastMessage();
+    const [first, resumed] = sends;
+    // The turn resumes on its own chain with its messages as sent, and the result's real text does not go with it; the
+    // next send rebuilds the history from the stored turns, where the result goes masked.
+    expect(resumed.options.privacyLoop).toBe(turnLoop);
+    expect(JSON.stringify(resumed.sent)).not.toContain('771234');
+    expect(resumed.sent).toEqual(first.sent);
     expect(ctx.resumeState).toBeNull();
   });
 

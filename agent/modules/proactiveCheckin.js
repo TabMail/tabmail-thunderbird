@@ -634,7 +634,7 @@ async function _handleTaskEvaluation() {
       const cached = await getCachedResult(hash, today);
       if (cached) {
         log(`[ProActReach] Task ${hash} has cached result, delivering`);
-        await _deliverTaskResult(task, hash, cached.content, cached.sessionId);
+        await _deliverTaskResult(task, hash, cached.content, cached.sessionId, cached.masked);
         await markFired(hash, true, task.timezone);
         continue;
       }
@@ -647,8 +647,8 @@ async function _handleTaskEvaluation() {
           // before its next scheduled time.
           await markFired(hash, true, task.timezone);
         } else if (result) {
-          await setCachedResult(hash, today, result.content, result.sessionId);
-          await _deliverTaskResult(task, hash, result.content, result.sessionId);
+          await setCachedResult(hash, today, result.content, result.sessionId, result.masked);
+          await _deliverTaskResult(task, hash, result.content, result.sessionId, result.masked);
           await markFired(hash, true, task.timezone);
 
           // Broadcast cache via Device Sync
@@ -828,14 +828,20 @@ async function _executeTask(task, taskHash) {
       }
 
       // No tool calls = final response
-      finalResponse = response.assistant;
+      finalResponse = response;
       break;
     }
 
-    if (finalResponse) {
-      log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.length} chars)`);
-      // Cache durable references before this task-local ID map disappears.
-      return { content: processLLMResponseLLMtoTB(finalResponse, idContext), sessionId };
+    if (finalResponse?.assistant) {
+      log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.assistant.length} chars)`);
+      // Cache durable references before this task-local ID map disappears. The run's own context restored the answer,
+      // so its masked form (each value its bare kind) is what any later context is sent. Kept only when it differs: an
+      // answer with no value in it is sent as it is, and the cache (synced whole) does not hold it twice.
+      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId };
+      if (typeof finalResponse.assistant_masked === "string" && finalResponse.assistant_masked !== finalResponse.assistant) {
+        result.masked = processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
+      }
+      return result;
     }
 
     log(`[ProActReach] Task ${taskHash} returned no assistant response`, "warn");
@@ -856,7 +862,7 @@ async function _executeTask(task, taskHash) {
  * Task results must survive across window opens/closes and not be evicted by new nudges.
  * If chat window is open, also renders inline. Always persisted regardless.
  */
-async function _deliverTaskResult(task, taskHash, content, sessionId) {
+async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
   let scheduleLabel;
   if (task.kind === "once" && task.scheduleDate) {
     scheduleLabel = `${task.scheduleDate} at ${task.scheduleTime}`;
@@ -898,6 +904,8 @@ async function _deliverTaskResult(task, taskHash, content, sessionId) {
       _taskHash: taskHash,
       _sessionId: sessionId,
     };
+    // The task run's context restored the answer: every chat context is a later one, so it is sent the masked form.
+    if (typeof masked === "string") taskTurn._masked = `**Scheduled Task** _(${scheduleLabel})_\n\n${masked}`;
 
     try {
       const { renderMarkdown } = await import("../../chat/modules/markdown.js");
@@ -1347,6 +1355,7 @@ export async function sendTestProactiveNudge() {
 
 export const _testExports = {
   _executeTask,
+  _deliverTaskResult,
   TASK_EVAL_SYSTEM_PROMPT,
   INTERACTIVE_SYSTEM_PROMPT,
   _hashReminderList,

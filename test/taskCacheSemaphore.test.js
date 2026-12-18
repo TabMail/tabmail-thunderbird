@@ -49,7 +49,7 @@ function pauseMergeRead(a) {
 
 function peerMessage(key) {
   const ts = new Date().toISOString();
-  return { type: 'prompt_state', data: { taskCache: { [key]: { content: 'Peer result', sessionId: 'peer-session', ts } }, taskCache_updated_at: ts } };
+  return { type: 'prompt_state', data: { taskCache: { [key]: { content: 'Peer result 482193', masked: 'Peer result [CODE]', sessionId: 'peer-session', ts } }, taskCache_updated_at: ts } };
 }
 
 const stored = (a) => a.store.values[CACHE_KEY] ?? {};
@@ -87,7 +87,9 @@ describe('the task cache while a peer cache is merged (DS-SEMAPHORE)', () => {
       pause.resume();
       await Promise.all([receiving, writing]);
 
-      expect(stored(a)[peerKey]?.content).toBe('Peer result');
+      expect(stored(a)[peerKey]?.content).toBe('Peer result 482193');
+      // The masked form (the answer as a later filter context is sent it) arrives with the entry.
+      expect(stored(a)[peerKey]?.masked).toBe('Peer result [CODE]');
       writer.check(stored(a));
     });
 
@@ -96,7 +98,7 @@ describe('the task cache while a peer cache is merged (DS-SEMAPHORE)', () => {
       await a.receive(peerMessage(peerKey));
       await writer.run(cache);
 
-      expect(stored(a)[peerKey]?.content).toBe('Peer result');
+      expect(stored(a)[peerKey]?.content).toBe('Peer result 482193');
       writer.check(stored(a));
     });
   }
@@ -113,7 +115,7 @@ describe('the task cache while a peer cache is merged (DS-SEMAPHORE)', () => {
     await receiving;
 
     expect(stored(a)[localKey]?.content).toBe('Local result');
-    expect(stored(a)[peerKey]?.content).toBe('Peer result');
+    expect(stored(a)[peerKey]?.content).toBe('Peer result 482193');
     expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true);
   });
 
@@ -164,7 +166,7 @@ describe('the task cache while a peer cache is merged (DS-SEMAPHORE)', () => {
     expect(history()).toHaveLength(recorded);
     // Control: a newer peer result is taken and recorded.
     await a.receive(peerMessage(peerKey));
-    expect(stored(a)[peerKey].content).toBe('Peer result');
+    expect(stored(a)[peerKey].content).toBe('Peer result 482193');
     expect(history()).toHaveLength(recorded + 1);
   });
 });

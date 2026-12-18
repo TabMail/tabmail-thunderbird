@@ -96,7 +96,11 @@ describe('a scheduled task run', () => {
     // The chain records each text it sent once: round two's scope adds round one's filtered output, and the records
     // handed back are not counted again as new text.
     expect(round2.sent).toEqual([...round1.sent, sent[1].messages[3].content]);
-    expect(result).toEqual({ content: 'Your code is 482193; the email said 771234.', sessionId: 'task:synthetic-task' });
+    expect(result).toEqual({
+      content: 'Your code is 482193; the email said 771234.',
+      masked: 'Your code is [CODE]; the email said [CODE].',
+      sessionId: 'task:synthetic-task',
+    });
   });
 
   it('flags every request of a run, even one whose texts hold no value, and refuses a placeholder it never sent', async () => {
