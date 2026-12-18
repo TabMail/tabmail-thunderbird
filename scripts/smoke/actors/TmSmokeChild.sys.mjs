@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// The release smoke's window actor, child side. tb-smoke.mjs registers it for the add-on's chat page only, so checks
+// The release smoke's window actor, child side. harness.mjs registers it for the add-on's chat page only, so checks
 // f and g can drive that page, which runs in the extension process where Marionette's chrome scripts cannot reach.
 // The reply text goes back to the harness process only, which prints counts and booleans, never the text.
 export class TmSmokeChild extends JSWindowActorChild {

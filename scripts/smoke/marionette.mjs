@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// A minimal Marionette client for the release smoke (scripts/smoke/tb-smoke.mjs). Marionette frames are
+// A minimal Marionette client for the release smoke (scripts/smoke/harness.mjs). Marionette frames are
 // `<byte length>:<JSON>`; a command is [0, id, name, params] and its reply [1, id, error, result]. The server
 // opens with one frame of its own ({applicationType, marionetteProtocol}).
 

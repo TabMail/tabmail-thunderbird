@@ -1,16 +1,37 @@
-// The release smoke harness's pure parts (scripts/smoke): Marionette framing, the privacy verdict on captured request
-// bodies, and the smoke profile's prefs.
+// The release smoke harness (scripts/smoke), without Thunderbird: Marionette framing and the client, the verdicts, the
+// helper, chat and Trash checks against fakes, the run's check order, the chat page's actor, and the command.
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Marionette, frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
-import { SMOKE_SUBJECT_PREFIX, TEST_CARD, TEST_CODE, privacyVerdict, shownValuesVerdict, testMail } from "../scripts/smoke/checks.mjs";
 import {
-  PROFILE_PREFS, SMOKE, activeHelperPath, allPassed, checkInstall, helperVerdict, installVerdict, launchArgs,
-  oauthGoogleAccounts, reopenedWindowCheck, userJs,
-} from "../scripts/smoke/tb-smoke.mjs";
+  ACCOUNT_STATE, ADDON_STATE, CHAT_QUERY, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX,
+  START_CAPTURE, TEST_CARD, TEST_CODE, TRASH_TEST_MAIL, privacyVerdict, shownValuesVerdict, testMail,
+} from "../scripts/smoke/checks.mjs";
+import {
+  PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, helperProcesses, helperVerdict,
+  installVerdict, launchArgs, oauthGoogleAccounts, reopenedWindowCheck, runChecks, userJs,
+} from "../scripts/smoke/harness.mjs";
+
+/** A Marionette client whose chrome scripts are answered by `answers`, keyed by the script; records each call. */
+function scriptedClient(answers) {
+  const calls = [];
+  return {
+    calls,
+    useWindow: async () => {},
+    chrome: async (script, args = []) => {
+      const name = Object.entries({ ACCOUNT_STATE, ADDON_STATE, CHAT_QUERY, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, START_CAPTURE, TRASH_TEST_MAIL })
+        .find(([, text]) => text === script)?.[0] ?? "other";
+      calls.push([name, args]);
+      return answers[name] ? answers[name](args) : null;
+    },
+  };
+}
 
 describe("Marionette framing", () => {
   it("frames a command by its UTF-8 byte length", () => {
@@ -133,11 +154,10 @@ describe("the run's verdicts", () => {
   });
 
   it("wants one helper, started by the smoke Thunderbird, on the smoke profile (check b)", () => {
-    expect(helperVerdict({ registered: true, processes: 1, underProfile: 1 })).toBe(true);
-    expect(helperVerdict({ registered: false, processes: 1, underProfile: 1 })).toBe(false);
-    expect(helperVerdict({ registered: true, processes: 0, underProfile: 0 })).toBe(false);
-    expect(helperVerdict({ registered: true, processes: 2, underProfile: 1 })).toBe(false);
-    expect(helperVerdict({ registered: true, processes: 1, underProfile: 0 })).toBe(false);
+    expect(helperVerdict({ processes: 1, underProfile: 1 })).toBe(true);
+    expect(helperVerdict({ processes: 0, underProfile: 0 })).toBe(false);
+    expect(helperVerdict({ processes: 2, underProfile: 1 })).toBe(false);
+    expect(helperVerdict({ processes: 1, underProfile: 0 })).toBe(false);
   });
 
   it("counts only Google accounts signed in with OAuth (check c)", () => {
@@ -203,6 +223,30 @@ describe("the Marionette client", () => {
     expect(await good).toBe(1);
   });
 
+  it("sets the script timeout only when it changes, and passes the script its args", async () => {
+    const { client, socket, answer } = fakeClient();
+    const reply = () => answer([1, socket.written.at(-1)[1], null, socket.written.at(-1)[2] === "WebDriver:SetTimeouts" ? null : { value: { ok: true, value: 1 } }]);
+    const run = async (...call) => {
+      const pending = client.chrome(...call);
+      for (let i = 0; i < 2 && socket.written.length; i++) {
+        await new Promise((r) => setImmediate(r));
+        reply();
+      }
+      return pending;
+    };
+    await run("return 1", ["a"]);
+    await run("return 1", ["b"]);
+    await run("return 1", [], 120000);
+    expect(socket.written.map((f) => [f[2], f[3].script === undefined ? undefined : typeof f[3].script, f[3].args])).toEqual([
+      ["WebDriver:SetTimeouts", "number", undefined],
+      ["WebDriver:ExecuteAsyncScript", "string", ["a"]],
+      ["WebDriver:ExecuteAsyncScript", "string", ["b"]],
+      ["WebDriver:SetTimeouts", "number", undefined],
+      ["WebDriver:ExecuteAsyncScript", "string", []],
+    ]);
+    expect(socket.written.filter((f) => f[2] === "WebDriver:SetTimeouts").map((f) => f[3])).toEqual([{ script: 60000 }, { script: 120000 }]);
+  });
+
   it("fails every waiting command when the connection closes, and refuses new ones", async () => {
     const { client, socket } = fakeClient();
     const waiting = client.send("WebDriver:GetWindowHandles");
@@ -238,29 +282,292 @@ describe("the smoke profile", () => {
   });
 });
 
-describe("the helper Thunderbird starts", () => {
-  const manifest = (dir, name, path) => {
-    const file = join(dir, name);
-    writeFileSync(file, JSON.stringify({ name: "tabmail_fts", path, type: "stdio" }));
-    return file;
+describe("the helpers the smoke Thunderbird started (check b)", () => {
+  /** A command runner standing in for pgrep, ps and lsof: `children` are the smoke Thunderbird's child processes by
+   * pid, each with its program path and its open files. pgrep with no match fails, as the real one does. */
+  function runner(parentPid, children) {
+    const calls = [];
+    const exec = (program, args) => {
+      calls.push([program, ...args]);
+      if (program === "pgrep") {
+        expect(args).toEqual(["-P", String(parentPid)]);
+        const pids = Object.keys(children);
+        if (!pids.length) throw new Error("pgrep: no match");
+        return pids.join("\n") + "\n";
+      }
+      const child = children[args[args.indexOf("-p") + 1]];
+      if (!child) throw new Error("no such process");
+      if (program === "ps") return `${child.path}\n`;
+      if (program === "lsof") return child.files.map((f) => `n${f}`).join("\n");
+      throw new Error(`unexpected ${program}`);
+    };
+    return { exec, calls };
+  }
+  const inProfile = (name) => `${SMOKE.profileDir}/${name}`;
+
+  it("asks for the smoke Thunderbird's own children only", () => {
+    const { exec, calls } = runner(4242, { 100: { path: "/a/fts_helper", files: [inProfile("tabmail_fts/db")] } });
+    expect(helperProcesses(4242, exec)).toEqual({ processes: 1, underProfile: 1 });
+    expect(calls[0]).toEqual(["pgrep", "-P", "4242"]);
+  });
+
+  it("counts a child by the helper's file name, wherever it is installed", () => {
+    const { exec } = runner(1, {
+      10: { path: "/Applications/TabMail.app/Contents/Resources/fts_helper", files: [inProfile("x")] },
+      11: { path: "/Users/someone/Library/Application Support/TabMail/fts_helper", files: [] },
+      12: { path: "/usr/bin/fts_helper_old", files: [inProfile("x")] },
+      13: { path: "/Applications/Thunderbird.app/Contents/MacOS/plugin-container", files: [inProfile("x")] },
+    });
+    expect(helperProcesses(1, exec)).toEqual({ processes: 2, underProfile: 1 });
+  });
+
+  it("counts a helper as on the smoke profile only for a file inside its folder", () => {
+    const { exec } = runner(1, {
+      20: { path: "/x/fts_helper", files: [`${SMOKE.profileDir}-other/db`, SMOKE.profileDir] },
+    });
+    expect(helperProcesses(1, exec)).toEqual({ processes: 1, underProfile: 0 });
+  });
+
+  it("finds none when the smoke Thunderbird started no child, or the helper ended", () => {
+    expect(helperProcesses(1, runner(1, {}).exec)).toEqual({ processes: 0, underProfile: 0 });
+    const gone = runner(1, { 30: { path: "/x/fts_helper", files: [] } });
+    const exec = (program, args) => (program === "pgrep" ? gone.exec(program, args) : (() => { throw new Error("gone"); })());
+    expect(helperProcesses(1, exec)).toEqual({ processes: 0, underProfile: 0 });
+  });
+});
+
+describe("check i: the test mail goes to Trash", () => {
+  /** Runs the chrome script against fake folders: `folders` maps a folder flag to its messages' subjects. */
+  async function sweep(folders, subject) {
+    const deleted = [];
+    const folder = (flag) => ({
+      messages: (folders[flag] || []).map((mime2DecodedSubject) => ({ mime2DecodedSubject })),
+      updateFolderWithListener: (_window, listener) => listener.OnStopRunningUrl(),
+      deleteMessages: (hdrs, window, deleteStorage, isMove, listener, allowUndo) => {
+        deleted.push({ flag, subjects: hdrs.map((h) => h.mime2DecodedSubject), deleteStorage, isMove, allowUndo });
+        listener.onStopCopy();
+      },
+    });
+    globalThis.Ci = { nsMsgFolderFlags: { Inbox: "inbox", SentMail: "sent", Drafts: "drafts" } };
+    globalThis.ChromeUtils = {
+      importESModule: () => ({
+        MailServices: { accounts: { getAccount: (key) => {
+          expect(key).toBe("account1");
+          return { incomingServer: { rootFolder: { getFolderWithFlags: (flag) => (flag in folders ? folder(flag) : null) } } };
+        } } },
+      }),
+    };
+    try {
+      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+      const moved = await new AsyncFunction(TRASH_TEST_MAIL)("account1", subject);
+      return { moved, deleted };
+    } finally {
+      delete globalThis.Ci;
+      delete globalThis.ChromeUtils;
+    }
+  }
+
+  it("moves every copy holding the subject, replies included, and nothing else", async () => {
+    const { moved, deleted } = await sweep({
+      inbox: ["TabMail smoke abc", "Other mail"], sent: ["TabMail smoke abc"], drafts: ["Re: TabMail smoke abc", "Draft"],
+    }, "TabMail smoke abc");
+    expect(moved).toBe(3);
+    expect(deleted.map((d) => [d.flag, d.subjects])).toEqual([
+      ["inbox", ["TabMail smoke abc"]], ["sent", ["TabMail smoke abc"]], ["drafts", ["Re: TabMail smoke abc"]],
+    ]);
+  });
+
+  it("moves to Trash, never deleting for good", async () => {
+    const { deleted } = await sweep({ inbox: ["TabMail smoke abc"] }, "TabMail smoke abc");
+    expect(deleted).toEqual([{ flag: "inbox", subjects: ["TabMail smoke abc"], deleteStorage: false, isMove: false, allowUndo: true }]);
+  });
+
+  it("skips a missing folder and one with no copy", async () => {
+    expect(await sweep({ inbox: ["Other mail"] }, "TabMail smoke abc")).toEqual({ moved: 0, deleted: [] });
+  });
+});
+
+describe("a chat turn (checks f and g)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("judges only the requests of its own turn, and returns the reply once the turn ended", async () => {
+    const capture = [{ path: "/earlier", body: `older ${TEST_CODE}` }];
+    let polls = 0;
+    const client = scriptedClient({
+      READ_CAPTURE: () => capture.slice(),
+      CHAT_QUERY: ([what]) => {
+        if (what === "send") {
+          capture.push({ path: "/agent/completions/chat", body: "masked [CODE_1]" });
+          return true;
+        }
+        polls++;
+        if (polls === 1) return { busy: false, replies: ["first"], notices: ["old notice"] };
+        if (polls === 2) return { busy: true, replies: ["first"], notices: ["old notice"] };
+        return { busy: false, replies: ["first", "second"], notices: ["old notice"] };
+      },
+    });
+    const turn = chatTurn(client, "question", 10 * SMOKE.mailPollMs);
+    await vi.runAllTimersAsync();
+    const out = await turn;
+    expect(out.reply).toBe("second");
+    expect(out.bodies).toEqual(["masked [CODE_1]"]);
+    expect(out.leakPaths).toEqual([]);
+    expect(out.turn).toBe("busy false, replies 1 to 2");
+  });
+
+  it("names the paths that carried a real value, and the turn's own notices", async () => {
+    const capture = [];
+    const client = scriptedClient({
+      READ_CAPTURE: () => capture.slice(),
+      CHAT_QUERY: ([what]) => {
+        if (what === "send") {
+          capture.push({ path: "/agent/completions/chat", body: `raw ${TEST_CARD.replace(/ /g, "")}` });
+          return true;
+        }
+        return { busy: false, replies: [], notices: capture.length ? ["stopped"] : [] };
+      },
+    });
+    const turn = chatTurn(client, "question", 2 * SMOKE.mailPollMs);
+    await vi.runAllTimersAsync();
+    const out = await turn;
+    expect(out.reply).toBe(null);
+    expect(out.leakPaths).toEqual(["/agent/completions/chat"]);
+    expect(out.turn).toBe('busy false, replies 0 to 0, notices: "stopped"');
+  });
+});
+
+describe("the run's checks in order", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const mail = testMail("m1");
+  const signedIn = (moved) => scriptedClient({
+    ADDON_STATE: () => ({ isActive: true, version: "1" }),
+    ACCOUNT_STATE: () => [{ key: "account1", google: true, oauth: true }],
+    TRASH_TEST_MAIL: ([, subject]) => (subject === SMOKE_SUBJECT_PREFIX ? 0 : moved),
+  });
+
+  async function checks(client, testMailStep) {
+    const pending = runChecks(client, 77, mail, "m1", { helper: (pid) => pid === 77, testMail: testMailStep });
+    await vi.runAllTimersAsync();
+    return pending;
+  }
+
+  it("passes when every check passed, and cleans up last", async () => {
+    const client = signedIn(2);
+    expect(await checks(client, async (_c, key, _m, _k, results) => { results.push(key === "account1"); })).toBe(true);
+    const order = client.calls.map(([name, args]) => (name === "TRASH_TEST_MAIL" ? `TRASH ${args[1]}` : name));
+    expect(order).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE", `TRASH ${SMOKE_SUBJECT_PREFIX}`, `TRASH ${mail.subject}`]);
+  });
+
+  it("fails when a check fails, or only the clean-up does", async () => {
+    expect(await checks(signedIn(2), async (_c, _k, _m, _k2, results) => { results.push(false); })).toBe(false);
+    expect(await checks(signedIn(0), async (_c, _k, _m, _k2, results) => { results.push(true); })).toBe(false);
+  });
+
+  it("still moves the test mail to Trash when a check throws", async () => {
+    const client = signedIn(2);
+    const pending = runChecks(client, 77, mail, "m1", { helper: () => true, testMail: async () => { throw new Error("window gone"); } });
+    const settled = pending.then(() => "resolved", (e) => e.message);
+    await vi.runAllTimersAsync();
+    expect(await settled).toBe("window gone");
+    expect(client.calls.at(-1)).toEqual(["TRASH_TEST_MAIL", ["account1", mail.subject]]);
+  });
+
+  it("stops before sending any mail without exactly one signed-in Google account", async () => {
+    const client = scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] });
+    expect(await checks(client, async () => { throw new Error("must not run"); })).toBe(false);
+    expect(client.calls.map(([name]) => name)).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE"]);
+  });
+
+  it("fails the run when the request capture is lost after the test mail arrived", async () => {
+    let reads = 0;
+    const client = scriptedClient({
+      FIND_TEST_MAIL: () => ({ found: true, action: "none" }),
+      READ_CAPTURE: () => (++reads === 1 ? [{ body: "about m1", status: 200 }] : null),
+    });
+    const results = [];
+    const pending = checkTestMail(client, "account1", mail, "m1", results);
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(results).toEqual([true, false]);
+    expect(client.calls.map(([name]) => name)).toEqual(["SEND_SELF_MAIL", "FIND_TEST_MAIL", "READ_CAPTURE", "READ_CAPTURE"]);
+  });
+});
+
+describe("the chat page's window actor (checks f and g)", () => {
+  async function actorOn(html) {
+    const dom = new JSDOM(`<!doctype html><body>${html}</body>`);
+    globalThis.JSWindowActorChild = class {};
+    try {
+      const { TmSmokeChild } = await import("../scripts/smoke/actors/TmSmokeChild.sys.mjs");
+      const actor = new TmSmokeChild();
+      actor.document = dom.window.document;
+      actor.contentWindow = dom.window;
+      return { actor, document: dom.window.document };
+    } finally {
+      delete globalThis.JSWindowActorChild;
+    }
+  }
+  const page = (button) => `<div id="user-input" contenteditable="true"></div>${button}
+    <div class="agent-message"><div class="bubble-content">one</div></div>
+    <div class="agent-message tool"><div class="bubble-content">tool call</div></div>
+    <div class="agent-message loading">...</div>
+    <div class="agent-message">two</div>
+    <div class="system-message">  ${"n".repeat(130)}  </div>`;
+
+  it("reads the replies without tool or loading bubbles, and the notices cut short", async () => {
+    const { actor } = await actorOn(page('<button id="send-btn"></button>'));
+    expect(actor.receiveMessage({ name: "replies" })).toEqual({ busy: false, replies: ["one", "two"], notices: ["n".repeat(120)] });
+  });
+
+  it("is busy while the send button is a stop button or disabled", async () => {
+    expect((await actorOn(page('<button id="send-btn" class="stop-mode"></button>'))).actor.receiveMessage({ name: "replies" }).busy).toBe(true);
+    expect((await actorOn(page('<button id="send-btn" disabled></button>'))).actor.receiveMessage({ name: "replies" }).busy).toBe(true);
+  });
+
+  it("types the text, tells the page, and sends it", async () => {
+    const { actor, document } = await actorOn(page('<button id="send-btn"></button>'));
+    const seen = [];
+    document.getElementById("user-input").addEventListener("input", (e) => seen.push(["input", e.target.textContent]));
+    document.getElementById("send-btn").addEventListener("click", () => seen.push(["click"]));
+    expect(actor.receiveMessage({ name: "send", data: { text: "hello" } })).toBe(true);
+    expect(seen).toEqual([["input", "hello"], ["click"]]);
+    expect(actor.receiveMessage({ name: "state" })).toEqual({ input: true, send: true });
+    expect(actor.receiveMessage({ name: "other" })).toBe(null);
+  });
+});
+
+describe("the command", () => {
+  const command = fileURLToPath(new URL("../scripts/smoke/tb-smoke.mjs", import.meta.url));
+  const runCommand = (path, args) => {
+    try {
+      return { status: 0, out: execFileSync(process.execPath, [path, ...args], { encoding: "utf8" }) };
+    } catch (e) {
+      return { status: e.status, out: e.stdout };
+    }
   };
 
-  it("is the per-user manifest's helper when that manifest exists", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tm-smoke-"));
-    const user = manifest(dir, "user.json", "/user/fts_helper");
-    const system = manifest(dir, "system.json", "/system/fts_helper");
-    expect(activeHelperPath([user, system])).toBe("/user/fts_helper");
+  it("fails with its usage on an unknown command, reached by path or through a symlink", () => {
+    const link = join(mkdtempSync(join(tmpdir(), "tm-smoke-cli-")), "tb-smoke.mjs");
+    symlinkSync(command, link);
+    for (const path of [command, link]) {
+      const { status, out } = runCommand(path, ["nothing"]);
+      expect(status).toBe(2);
+      expect(out).toMatch(/^FAIL usage: tb-smoke\.mjs install/);
+    }
   });
 
-  it("falls back to the system manifest, and is null with none", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tm-smoke-"));
-    const system = manifest(dir, "system.json", "/system/fts_helper");
-    expect(activeHelperPath([join(dir, "missing.json"), system])).toBe("/system/fts_helper");
-    expect(activeHelperPath([join(dir, "missing.json")])).toBe(null);
-  });
-
-  it("reads Thunderbird's per-user manifest first", () => {
-    expect(SMOKE.userNativeHost.endsWith("Library/Mozilla/NativeMessagingHosts/tabmail_fts.json")).toBe(true);
+  it("refuses an install without an existing XPI and its hash", () => {
+    const { status, out } = runCommand(command, ["install", "--xpi", join(tmpdir(), "no-such-file.xpi"), "--sha256", "0"]);
+    expect(status).toBe(2);
+    expect(out).toMatch(/^FAIL install needs --xpi/);
   });
 });
 
