@@ -1,32 +1,55 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // The release smoke harness (scripts/smoke), without Thunderbird: Marionette framing and the client, the verdicts, the
 // helper, chat and Trash checks against fakes, the run's check order, the chat page's actor, and the command.
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Marionette, frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
+import * as checks from "../scripts/smoke/checks.mjs";
 import {
-  ACCOUNT_STATE, ADDON_STATE, CHAT_QUERY, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX,
-  START_CAPTURE, TEST_CARD, TEST_CODE, TRASH_TEST_MAIL, privacyVerdict, shownValuesVerdict, testMail,
+  REOPEN_AND_PAINT, SMOKE_SUBJECT_PREFIX, TAKE_DRAFT, TEST_CARD, TEST_CODE, TRASH_TEST_MAIL, privacyVerdict,
+  shownValuesVerdict, testMail,
 } from "../scripts/smoke/checks.mjs";
 import {
-  PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, helperProcesses, helperVerdict,
-  installVerdict, launchArgs, oauthGoogleAccounts, reopenedWindowCheck, runChecks, userJs,
+  PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
+  helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, reopenedWindowCheck, runChecks, userJs,
 } from "../scripts/smoke/harness.mjs";
+
+/** The chrome scripts by name, to tell a fake client's calls apart. */
+const SCRIPTS = Object.entries(checks)
+  .filter(([name, value]) => typeof value === "string" && !["TEST_CARD", "TEST_CODE", "SMOKE_SUBJECT_PREFIX"].includes(name));
+
+/** Runs a chrome script in this process, with `globals` standing in for Thunderbird's (Services, Ci, ChromeUtils). */
+async function evaluate(script, args, globals) {
+  Object.assign(globalThis, globals);
+  try {
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    return await new AsyncFunction(script)(...args);
+  } finally {
+    for (const name of Object.keys(globals)) delete globalThis[name];
+  }
+}
 
 /** A Marionette client whose chrome scripts are answered by `answers`, keyed by the script; records each call. */
 function scriptedClient(answers) {
   const calls = [];
+  let handles = ["main"];
   return {
     calls,
-    useWindow: async () => {},
+    useWindow: async (handle) => { calls.push(["useWindow", [handle]]); },
+    windowHandles: async () => handles.slice(),
     chrome: async (script, args = []) => {
-      const name = Object.entries({ ACCOUNT_STATE, ADDON_STATE, CHAT_QUERY, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, START_CAPTURE, TRASH_TEST_MAIL })
-        .find(([, text]) => text === script)?.[0] ?? "other";
+      const name = SCRIPTS.find(([, text]) => text === script)?.[0] ?? "other";
+      if (name === "OPEN_HOLD_WINDOW") handles = [...handles, "hold"];
+      if (name === "CLOSE_HOLD_WINDOW") handles = handles.filter((h) => h !== "hold");
       calls.push([name, args]);
       return answers[name] ? answers[name](args) : null;
     },
@@ -139,13 +162,25 @@ describe("shownValuesVerdict", () => {
 });
 
 describe("the run's verdicts", () => {
-  it("installs only an active, enabled and compatible add-on (check a)", () => {
-    expect(installVerdict({ isActive: true, appDisabled: false, isCompatible: true })).toBe(true);
-    expect(installVerdict({ isActive: false, appDisabled: false, isCompatible: true })).toBe(false);
-    expect(installVerdict({ isActive: true, appDisabled: true, isCompatible: true })).toBe(false);
-    expect(installVerdict({ isActive: true, appDisabled: false, isCompatible: false })).toBe(false);
-    expect(installVerdict(null)).toBe(false);
+  it("installs only this XPI: its own version active after the restart, never an earlier one (check a)", () => {
+    const xpi = { id: SMOKE.addonId, version: "2.0.0" };
+    const active = { version: "2.0.0", isActive: true, appDisabled: false, isCompatible: true };
+    expect(installVerdict({ xpi, outcome: "installed" }, active)).toBe(true);
+    expect(installVerdict({ xpi, outcome: "postponed" }, active)).toBe(true);
+    // Refused, while the profile still runs an earlier version.
+    const earlier = { ...active, version: "1.9.0" };
+    expect(installVerdict({ xpi, outcome: "failed" }, earlier)).toBe(false);
+    expect(installVerdict({ xpi, outcome: "postponed" }, earlier)).toBe(false);
+    expect(installVerdict({ xpi, outcome: "failed" }, active)).toBe(false);
+    expect(installVerdict({ xpi, outcome: "cancelled" }, active)).toBe(false);
+    expect(installVerdict({ xpi: { id: null, version: null }, outcome: "not loaded" }, earlier)).toBe(false);
+    expect(installVerdict({ xpi: { id: "other@example.com", version: "2.0.0" }, outcome: "installed" }, active)).toBe(false);
+    expect(installVerdict({ xpi, outcome: "installed" }, { ...active, isActive: false })).toBe(false);
+    expect(installVerdict({ xpi, outcome: "installed" }, { ...active, appDisabled: true })).toBe(false);
+    expect(installVerdict({ xpi, outcome: "installed" }, { ...active, isCompatible: false })).toBe(false);
+    expect(installVerdict({ xpi, outcome: "installed" }, null)).toBe(false);
   });
+
 
   it("refuses an XPI whose sha256 is not the expected one, before starting Thunderbird (check a)", async () => {
     const xpi = join(mkdtempSync(join(tmpdir(), "tm-smoke-xpi-")), "addon.xpi");
@@ -265,6 +300,14 @@ describe("the Marionette client", () => {
 });
 
 describe("the smoke profile", () => {
+  it("is private to the user: the folder and its parent 0700, its prefs file 0600", () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "tm-smoke-profile-")), "profile");
+    ensureProfile(dir);
+    const mode = (path) => statSync(path).mode & 0o777;
+    expect([mode(join(dir, "..")), mode(dir), mode(join(dir, "user.js"))]).toEqual([0o700, 0o700, 0o600]);
+    expect(readFileSync(join(dir, "user.js"), "utf8")).toBe(userJs(PROFILE_PREFS));
+  });
+
   it("writes each pref as a user_pref line", () => {
     expect(userJs({ "a.b": true, "c.d": 2830, "e.f": "x" })).toBe(
       'user_pref("a.b", true);\nuser_pref("c.d", 2830);\nuser_pref("e.f", "x");\n');
@@ -463,7 +506,7 @@ describe("the run's checks in order", () => {
     const client = signedIn(2);
     expect(await checks(client, async (_c, key, _m, _k, results) => { results.push(key === "account1"); })).toBe(true);
     const order = client.calls.map(([name, args]) => (name === "TRASH_TEST_MAIL" ? `TRASH ${args[1]}` : name));
-    expect(order).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE", `TRASH ${SMOKE_SUBJECT_PREFIX}`, `TRASH ${mail.subject}`]);
+    expect(order).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE", `TRASH ${SMOKE_SUBJECT_PREFIX}`, "useWindow", `TRASH ${mail.subject}`]);
   });
 
   it("fails when a check fails, or only the clean-up does", async () => {
@@ -477,7 +520,7 @@ describe("the run's checks in order", () => {
     const settled = pending.then(() => "resolved", (e) => e.message);
     await vi.runAllTimersAsync();
     expect(await settled).toBe("window gone");
-    expect(client.calls.at(-1)).toEqual(["TRASH_TEST_MAIL", ["account1", mail.subject]]);
+    expect(client.calls.slice(-2)).toEqual([["useWindow", [undefined]], ["TRASH_TEST_MAIL", ["account1", mail.subject]]]);
   });
 
   it("stops before sending any mail without exactly one signed-in Google account", async () => {
@@ -498,6 +541,196 @@ describe("the run's checks in order", () => {
     await pending;
     expect(results).toEqual([true, false]);
     expect(client.calls.map(([name]) => name)).toEqual(["SEND_SELF_MAIL", "FIND_TEST_MAIL", "READ_CAPTURE", "READ_CAPTURE"]);
+  });
+});
+
+describe("the test mail's checks (d, c, h, e) and the chat's (f, g)", () => {
+  const marker = "m1";
+  const mail = testMail(marker);
+  const masked = (text) => text.split(TEST_CARD).join("[CARD_ab1cd]").split(TEST_CODE).join("[CODE_ab1cd]");
+  const shown = `Card ${TEST_CARD}, code ${TEST_CODE}.`;
+  let printed;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    printed = [];
+    vi.spyOn(console, "log").mockImplementation((...line) => printed.push(line.join(" ")));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Thunderbird and the backend as the checks see them. Each option turns one thing wrong. */
+  function world({ statuses = [200], mailLeak = false, action = "none", open = true, askLeak = false, draftLeak = false,
+    draft = { found: true, text: shown }, sendThrows = false } = {}) {
+    const capture = statuses.map((status) => ({ method: "POST", path: "/agent/x", status, body: mailLeak ? mail.body : masked(mail.body) }));
+    const replies = [];
+    const client = scriptedClient({
+      SEND_SELF_MAIL: () => true,
+      FIND_TEST_MAIL: () => ({ found: true, action }),
+      READ_CAPTURE: () => capture.slice(),
+      REOPEN_AND_PAINT: () => ({ closed: true, opened: true, tabs: [0, 1].map(() => ({
+        cards: { layout: "cards", withAction: 1, painted: 1 }, table: { layout: "table", withAction: 1, painted: 1 } })) }),
+      OPEN_CHAT: () => open,
+      CHAT_QUERY: ([what]) => {
+        if (what !== "send") return { busy: false, replies: replies.slice(), notices: [] };
+        if (sendThrows) throw new Error("chat page gone");
+        const leak = replies.length === 0 ? askLeak : draftLeak;
+        capture.push({ method: "POST", path: "/agent/completions/chat", status: 200, body: leak ? mail.body : masked(mail.body) });
+        replies.push(shown);
+        return true;
+      },
+      TAKE_DRAFT: () => draft,
+      CLOSE_CHAT: () => true,
+    });
+    return client;
+  }
+  async function run(options) {
+    const client = world(options);
+    const results = [];
+    const pending = checkTestMail(client, "account1", mail, marker, results);
+    const settled = pending.then(() => null, (e) => e);
+    await vi.runAllTimersAsync();
+    return { results, error: await settled, client };
+  }
+
+  it("passes d, c, h, e, f and g in that order, and closes the chat last", async () => {
+    const { results, error, client } = await run();
+    expect(error).toBe(null);
+    expect(results).toEqual([true, true, true, true, true, true]);
+    expect(client.calls.at(-1)[0]).toBe("CLOSE_CHAT");
+  });
+
+  it("never prints the card, the code, the mail's text or the reply", async () => {
+    await run({ mailLeak: true, askLeak: true });
+    const out = printed.join("\n");
+    expect(printed.length).toBeGreaterThan(0);
+    for (const secret of [TEST_CARD, TEST_CARD.replace(/ /g, ""), TEST_CODE, "The card on file is", shown]) {
+      expect(out).not.toContain(secret);
+    }
+  });
+
+  it("fails d when the add-on never gave the test mail an action", async () => {
+    expect((await run({ action: "" })).results[0]).toBe(false);
+  });
+
+  it("fails c when the backend refused a request, or answered none", async () => {
+    expect((await run({ statuses: [200, 401] })).results[1]).toBe(false);
+    expect((await run({ statuses: [200, 403] })).results[1]).toBe(false);
+    expect((await run({ statuses: [500] })).results[1]).toBe(false);
+  });
+
+  it("fails h when a request about the test mail carried its real values", async () => {
+    expect((await run({ mailLeak: true })).results[2]).toBe(false);
+  });
+
+  it("fails f when the chat's turn sent a real value, though its reply shows them", async () => {
+    expect((await run({ askLeak: true })).results[4]).toBe(false);
+  });
+
+  it("fails g when no draft opened, or its turn sent a real value", async () => {
+    expect((await run({ draft: { found: false, text: "" } })).results[5]).toBe(false);
+    expect((await run({ draftLeak: true })).results[5]).toBe(false);
+    expect((await run({ draft: { found: true, text: "Card [CARD_ab1cd], code [CODE_ab1cd]." } })).results[5]).toBe(false);
+  });
+
+  it("fails f and asks nothing when the chat page did not open", async () => {
+    const { results, client } = await run({ open: false });
+    expect(results).toEqual([true, true, true, true, false]);
+    expect(client.calls.some(([name]) => name === "CHAT_QUERY")).toBe(false);
+  });
+
+  it("closes the chat when a turn throws", async () => {
+    const { error, client } = await run({ sendThrows: true });
+    expect(error?.message).toBe("chat page gone");
+    expect(client.calls.at(-1)[0]).toBe("CLOSE_CHAT");
+  });
+});
+
+describe("the draft's own text (check g)", () => {
+  const compose = (subject, html) => {
+    const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
+    return {
+      closed: false,
+      document: { getElementById: (id) => (id === "msgSubject" ? { value: subject } : { contentDocument: doc }) },
+      close() { this.closed = true; },
+    };
+  };
+
+  it("reads the draft holding the marker without the quote, the cite line or the signature, and closes it unsent", async () => {
+    const other = compose("Re: another mail", "Other text");
+    const mine = compose("Re: TabMail smoke m1", `Card one<div class="moz-cite-prefix">On a day, someone wrote:</div>`
+      + `<blockquote>quoted ${TEST_CODE}</blockquote><div class="moz-signature">-- sig</div>`);
+    const out = await evaluate(TAKE_DRAFT, ["m1"], { Services: { wm: { getEnumerator: () => [other, mine] } } });
+    expect(out).toEqual({ found: true, text: "Card one" });
+    expect(mine.closed).toBe(true);
+    expect(mine.ComposeCanClose()).toBe(true);
+    expect(other.closed).toBe(false);
+  });
+
+  it("finds nothing when no draft holds the marker", async () => {
+    const out = await evaluate(TAKE_DRAFT, ["m1"], { Services: { wm: { getEnumerator: () => [compose("Re: another", "x")] } } });
+    expect(out).toEqual({ found: false, text: "" });
+  });
+});
+
+describe("the reopened window's painted rows (check e)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** One main window, a folder tab plus another tab, and Inbox rows given as { action, painted }. */
+  function thunderbird(rows) {
+    const prefs = new Map();
+    const folderView = (folderURI) => {
+      const view = {
+        gFolder: folderURI ? { URI: folderURI } : null,
+        displayFolder: (uri) => { view.gFolder = { URI: uri }; },
+        gDBView: { rowCount: rows.length, getMsgHdrAt: (i) => ({ getStringProperty: () => rows[i].action }) },
+        threadPane: { updateThreadView: () => {} },
+        threadTree: {
+          getAttribute: () => (prefs.get("mail.threadpane.listview") === 1 ? "table" : "cards"),
+          querySelectorAll: () => rows.map((r, index) => ({ index, classList: { contains: (c) => r.painted && c === `tm-action-${r.action}` } })),
+        },
+      };
+      return { mode: { name: "mail3PaneTab" }, chromeBrowser: { contentWindow: view } };
+    };
+    const tabInfo = [folderView(null), { mode: { name: "contentTab" } }];
+    const tabmail = {
+      tabInfo,
+      switchToTab: () => {},
+      openTab: (_mode, { folderURI }) => tabInfo.push(folderView(folderURI)),
+      closeTab: (tab) => tabInfo.splice(tabInfo.indexOf(tab), 1),
+    };
+    let windows = [{ close: () => { windows = []; } }];
+    const inbox = { URI: "inbox-uri" };
+    const globals = {
+      Ci: { nsMsgFolderFlags: { Inbox: 1 } },
+      ChromeUtils: { importESModule: () => ({ MailServices: { accounts: { getAccount: () => ({ incomingServer: { rootFolder: { getFolderWithFlags: () => inbox } } }) } } }) },
+      Services: {
+        prefs: {
+          prefHasUserValue: (n) => prefs.has(n), getIntPref: (n) => prefs.get(n),
+          setIntPref: (n, v) => prefs.set(n, v), clearUserPref: (n) => prefs.delete(n),
+        },
+        wm: { getEnumerator: () => windows.slice() },
+        ww: { openWindow: () => ({ document: { getElementById: () => tabmail } }) },
+      },
+    };
+    return { globals, prefs, tabInfo };
+  }
+
+  it("counts a row painted only when it carries its own action's class, in both tabs and both views", async () => {
+    const { globals, prefs, tabInfo } = thunderbird([
+      { action: "reply", painted: true }, { action: "none", painted: false }, { action: "", painted: false }, { action: "other", painted: true },
+    ]);
+    const pending = evaluate(REOPEN_AND_PAINT, ["account1"], globals);
+    await vi.runAllTimersAsync();
+    const out = await pending;
+    const view = (layout) => ({ layout, rows: 4, withAction: 2, painted: 1 });
+    expect(out).toEqual({ closed: true, opened: true, tabs: [0, 1].map(() => ({ cards: view("cards"), table: view("table") })) });
+    expect(reopenedWindowCheck(out)).toBe(false);
+    // The view pref is put back, and one folder tab is left for the next window to restore.
+    expect(prefs.has("mail.threadpane.listview")).toBe(false);
+    expect(tabInfo.filter((t) => t.mode.name === "mail3PaneTab")).toHaveLength(1);
   });
 });
 
@@ -562,6 +795,14 @@ describe("the command", () => {
       expect(status).toBe(2);
       expect(out).toMatch(/^FAIL usage: tb-smoke\.mjs install/);
     }
+  });
+
+  it("exits 1 when a check fails: an XPI that is not the expected build, before Thunderbird starts", () => {
+    const xpi = join(mkdtempSync(join(tmpdir(), "tm-smoke-cli-")), "addon.xpi");
+    writeFileSync(xpi, "not the build");
+    const { status, out } = runCommand(command, ["install", "--xpi", xpi, "--sha256", "0".repeat(64)]);
+    expect(status).toBe(1);
+    expect(out).toMatch(/^FAIL a: XPI sha256 [0-9a-f]{64} is not the expected 0{64}\n$/);
   });
 
   it("refuses an install without an existing XPI and its hash", () => {

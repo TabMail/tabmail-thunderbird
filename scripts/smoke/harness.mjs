@@ -6,10 +6,10 @@
 
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { sha256Of } from "../release-checks.mjs";
 import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
@@ -86,10 +86,6 @@ export function launch({ headless }) {
   return spawn(SMOKE.app, args, { env, stdio: "ignore", detached: false });
 }
 
-export function sha256File(path) {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}
-
 async function withThunderbird(headless, body) {
   ensureProfile(SMOKE.profileDir);
   const child = launch({ headless });
@@ -109,9 +105,12 @@ async function withThunderbird(headless, body) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = (pass, id, text) => { console.log(`${pass ? "ok  " : "FAIL"} ${id}: ${text}`); return pass; };
 
-/** Check a's verdict on what the AddonManager reports: installed, enabled and compatible with this Thunderbird. */
-export function installVerdict(addon) {
-  return !!(addon && addon.isActive && !addon.appDisabled && addon.isCompatible);
+/** Check a's verdict: this XPI (the add-on's id) was installed or staged for the restart, and after the restart the
+ * active add-on is this XPI's version, enabled and compatible. An earlier version left active in the profile fails. */
+export function installVerdict(installed, addon, id = SMOKE.addonId) {
+  return !!(installed && installed.xpi && installed.xpi.id === id && installed.xpi.version
+    && (installed.outcome === "installed" || installed.outcome === "postponed")
+    && addon && addon.isActive && !addon.appDisabled && addon.isCompatible && addon.version === installed.xpi.version);
 }
 
 /** Check b's verdict: the smoke Thunderbird runs exactly one helper, and it has the smoke profile's files open. */
@@ -131,38 +130,43 @@ export function oauthGoogleAccounts(accounts) {
 
 // Check a: install the XPI through the AddonManager as a file install, the way a user's "Install Add-on From File"
 // does, and report what Thunderbird made of it. Nothing here relaxes compatibility checking.
+// Installs the XPI and returns its own version and how the install ended. The add-on listens for
+// runtime.onUpdateAvailable, so Thunderbird postpones an upgrade of the running add-on until it restarts (install()
+// then never settles): the install's own listener reports the outcome, and checkInstall restarts Thunderbird.
 export const INSTALL_SCRIPT = `
-  const [path, id] = arguments;
+  const [path] = arguments;
   const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
   const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
   file.initWithPath(path);
   const install = await AddonManager.getInstallForFile(file);
-  const before = { state: install.state, error: install.error };
-  let thrown = null;
-  if (install.state === AddonManager.STATE_DOWNLOADED) {
-    try { await install.install(); } catch (e) { thrown = String(e); }
-  }
-  const addon = await AddonManager.getAddonByID(id);
-  return {
-    appVersion: Services.appinfo.version,
-    before, after: { state: install.state, error: install.error }, thrown,
-    addon: addon && { version: addon.version, isActive: addon.isActive, appDisabled: addon.appDisabled,
-                      userDisabled: addon.userDisabled, isCompatible: addon.isCompatible },
-  };
+  const xpi = { id: install.addon ? install.addon.id : null, version: install.addon ? install.addon.version : null };
+  if (install.state !== AddonManager.STATE_DOWNLOADED) return { xpi, outcome: "not loaded", error: install.error };
+  const outcome = await new Promise((resolve) => {
+    install.addListener({
+      onInstallEnded: () => resolve("installed"),
+      onInstallPostponed: () => resolve("postponed"),
+      onInstallFailed: () => resolve("failed"),
+      onInstallCancelled: () => resolve("cancelled"),
+    });
+    install.install().catch(() => {});
+  });
+  return { xpi, outcome, error: install.error, appVersion: Services.appinfo.version };
 `;
 
 export async function checkInstall(xpi, expected) {
-  const actual = sha256File(xpi);
+  const actual = sha256Of(readFileSync(xpi));
   if (actual !== expected) {
     console.log(`FAIL a: XPI sha256 ${actual} is not the expected ${expected}`);
     return false;
   }
   console.log(`ok   a: XPI sha256 matches ${expected.slice(0, 12)}…`);
-  const r = await withThunderbird(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi, SMOKE.addonId], 120000));
-  console.log(`info a: Thunderbird ${r.appVersion}; install state ${r.before.state}->${r.after.state}, error ${r.after.error}${r.thrown ? `, threw ${r.thrown}` : ""}`);
-  console.log(`info a: add-on ${JSON.stringify(r.addon)}`);
-  const pass = installVerdict(r.addon);
-  console.log(`${pass ? "ok  " : "FAIL"} a: the add-on is installed and active`);
+  const installed = await withThunderbird(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi], 120000));
+  console.log(`info a: Thunderbird ${installed.appVersion}; XPI ${installed.xpi.id} ${installed.xpi.version}, install ${installed.outcome}, error ${installed.error}`);
+  // A fresh start applies a postponed install, and shows which version Thunderbird actually runs.
+  const addon = await withThunderbird(true, (c) => c.chrome(ADDON_STATE, [SMOKE.addonId]));
+  console.log(`info a: after a restart, add-on ${JSON.stringify(addon)}`);
+  const pass = installVerdict(installed, addon);
+  console.log(`${pass ? "ok  " : "FAIL"} a: this XPI's version is installed and active`);
   return pass;
 }
 
