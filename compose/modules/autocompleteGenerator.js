@@ -24,6 +24,8 @@ export async function generateCorrection(context) {
     // Precomputed summary context for the quoted thread (required)
     summaryBlurb,
     summaryDetailed,
+    // The summary's hidden values, hidden again where its blurb and detailed summary repeat them
+    summaryHidden = [],
     /* starterHistory deprecated – always ignored */
     sessionId = null,
   } = context;
@@ -56,7 +58,7 @@ export async function generateCorrection(context) {
     cursor_position: typeof cursorPosition === "number" ? cursorPosition : 0,
   };
 
-  const resp = await sendChat([systemMsg], { ignoreSemaphore: true });
+  const resp = await sendChat([systemMsg], { ignoreSemaphore: true, privacySeeded: summaryHidden });
   // A correction the privacy filter stopped (one that does not keep the draft's placeholders in order, or holds one the
   // request did not carry) is dropped like any unusable correction.
   if (resp?.[PRIVACY_REFUSED]) {

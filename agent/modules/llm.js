@@ -1713,9 +1713,10 @@ const sendChatProjection = (text) => normalizeUnicode(text.trim());
 
 /** A request chain for `sendChat` requests (`options.privacyLoop`) on `scope`, read with `reader` (`TEXT_READER`, or the
  * caller's JSON reader; always given, as iOS requires it): every request given it continues the chain, so its own texts
- * are filtered once and the records it hands back are sent as they are. */
-export function sendChatLoop(scope, reader) {
-  return new PrivacyToolLoop(reader, scope, { projection: sendChatProjection });
+ * are filtered once and the records it hands back are sent as they are. `seeded`: the values stored beside a text its
+ * first round holds (`PrivacyToolLoop`). */
+export function sendChatLoop(scope, reader, seeded = []) {
+  return new PrivacyToolLoop(reader, scope, { projection: sendChatProjection, seeded });
 }
 
 /**
@@ -1733,11 +1734,15 @@ export function sendChatLoop(scope, reader) {
  *   caller's reader
  * @param {Object} options.privacyLoop - The chain this request belongs to (`sendChatLoop`): a chat turn, a scheduled task
  *   run, a reply or compose edit job. Without one the request is its own chain, on a fresh context. The chain's reader
- *   reads the answer, so a request given both a chain and `privacyReader` is refused, with nothing sent.
+ *   reads the answer and its seeds were given where it was made, so a request given both a chain and `privacyReader`,
+ *   `privacyScope` or `privacySeeded` is refused, with nothing sent.
+ * @param {Array} options.privacySeeded - The values stored beside a text this request sends (a summary's hidden values),
+ *   hidden again wherever they stand whole (`PrivacyToolLoop`), when this request starts its own chain.
  * @param {Function} options.privacyScope - `(engine) => scope` (`PrivacyLoopScope`): this request starts a chain of its
  *   own on that scope, read with `privacyReader`, flagged as a continuing scope is (a reply job, a compose edit, the FSM
  *   planner). A config that cannot be read returns the privacy stop, as for a request with no scope.
- * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
+ * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error; an answer also
+ *   has `hiddenValues(stored)`, the values this request hid that stand whole in `stored`
  */
 export async function sendChat(
   messages,
@@ -1750,6 +1755,7 @@ export async function sendChat(
     privacyReader = null,
     privacyLoop = null,
     privacyScope = null,
+    privacySeeded = [],
   } = {}
 ) {
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1779,9 +1785,9 @@ export async function sendChat(
     // projection: the restore checks its result too.
     let privacy = privacyLoop;
     try {
-      if (privacyLoop && (privacyReader || privacyScope)) throw new PrivacyFilterError("readerConflict");
-      if (privacyScope) privacy = sendChatLoop(privacyScope(await bundledEngine()), privacyReader ?? TEXT_READER);
-      privacy ??= await singleLoop(privacyReader ?? TEXT_READER, { projection: sendChatProjection });
+      if (privacyLoop && (privacyReader || privacyScope || privacySeeded.length > 0)) throw new PrivacyFilterError("readerConflict");
+      if (privacyScope) privacy = sendChatLoop(privacyScope(await bundledEngine()), privacyReader ?? TEXT_READER, privacySeeded);
+      privacy ??= await singleLoop(privacyReader ?? TEXT_READER, { projection: sendChatProjection, seeded: privacySeeded });
     } catch (e) {
       log(`sendChat privacy filter unavailable: ${e?.code ?? e}`, "debug");
       return privacyRefusal(e);
@@ -1835,7 +1841,12 @@ export async function sendChat(
       }
     }
 
-    return json || { err: "Empty response from server" };
+    if (!json) return { err: "Empty response from server" };
+    // The values this request hid that stand whole in `stored`, the texts the caller stores from the restored answer,
+    // listed to be stored beside them (`PrivacyToolLoop.hiddenValues`). Not enumerable, so a caller that hands the
+    // answer on (a runtime message, a log) copies only its data.
+    Object.defineProperty(json, "hiddenValues", { value: (stored) => privacy.hiddenValues(stored) });
+    return json;
   } catch (e) {
     if (e.name === "AbortError") {
       log(`sendChat aborted`, "info");

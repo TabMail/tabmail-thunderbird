@@ -260,3 +260,17 @@ describe('buildInboxContext dateMs', () => {
     expect(ctx.map((e) => [e.internalId, e.dateMs])).toEqual([[1, messages[0].date.getTime()], [4, 0]]);
   });
 });
+
+describe("buildInboxContext and the summaries' hidden values", () => {
+  it("carries each email's summary list on its own item, and an empty one where the summary has none", async () => {
+    const { getSummary } = await import('../agent/modules/summaryGenerator.js');
+    const CODE = { kind: 'CODE', value: '739104' };
+    getHasAttachmentBulk.mockResolvedValue([false, false, false]);
+    getSummary.mockImplementation(async (header) => (header.id === 2
+      ? { blurb: 'Gym locker 739104 is yours', todos: '', detailed: '', hidden: [CODE] }
+      : { blurb: 'Plain', todos: '', detailed: '' }));
+    const items = JSON.parse(await buildInboxContext());
+    expect(items.map((e) => [e.internalId, e.hidden])).toEqual([[1, []], [2, [CODE]], [3, []]]);
+    getSummary.mockImplementation(async () => null);
+  });
+});

@@ -23,6 +23,9 @@ export const ctx = {
   // Persist agent converse message list across consecutive converse cycles
   // Pattern: converse -> init_and_greet_user -> converse
   agentConverseMessages: null,
+  // The hidden values of the summaries the system message's reminders come from (`buildReminderList`): every turn's
+  // chain seeds them. Set with the reminders it goes with.
+  reminderSeeds: [],
   // FSM tool execution context
   toolExecutionMode: null,
   activeToolCallId: null, // current MCP tool call id for FSM workflows

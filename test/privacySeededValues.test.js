@@ -52,8 +52,8 @@ describe("values stored beside an AI answer, seeded into a later request", () =>
 
   // A first round seeds what its request holds: the knowledge base's stored values are hidden with no cue.
   it("hides a first round's seeds", async () => {
-    const loop = await singleLoop(TEXT_READER);
-    const sent = loop.prepare(request("- Door code at the office 482193"), { seeded: [CODE] });
+    const loop = await singleLoop(TEXT_READER, { seeded: [CODE] });
+    const sent = loop.prepare(request("- Door code at the office 482193"));
     expect(typeof sent.messages[0].user_kb_content).toBe("string");
     expect(sent.messages[0].user_kb_content).not.toContain("482193");
     expect(loop.flagged).toBe(true);

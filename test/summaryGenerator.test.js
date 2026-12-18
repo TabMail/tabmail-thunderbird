@@ -74,8 +74,10 @@ vi.mock("../agent/modules/llm.js", () => ({
     todos: "• Do something",
     reminder: null,
   })),
+  // An answer lists the values its request hid (`sendChat`); this request hid none.
   sendChat: vi.fn(async () => ({
     assistant: "Todos:\n- Do something\n\nTwo-line summary:\nTest summary blurb\n\nReminder due date: none\nReminder content: none",
+    hiddenValues: () => [],
   })),
 }));
 
@@ -625,5 +627,83 @@ describe("generateSummary", () => {
     const sysMsg = chatCall[0][0];
     expect(sysMsg.subject).toBe("Not Available");
     expect(sysMsg.from_sender).toBe("Unknown");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Hidden values: the values a summary's request hid, kept with the summary
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("a summary's hidden values", () => {
+  const CODE = { kind: "CODE", value: "739104" };
+  const KEY = "summary:msg-abc-123";
+
+  it("are listed from the fresh summary's texts, stored with it and returned", async () => {
+    const hiddenValues = vi.fn(() => [CODE]);
+    sendChat.mockResolvedValueOnce({
+      assistant: "Todos:\n- Open locker 739104\n\nTwo-line summary:\nGym locker 739104 is yours\n\nReminder due date: none\nReminder content: none",
+      hiddenValues,
+    });
+    const result = await generateSummary(makeHeader());
+    expect(hiddenValues).toHaveBeenCalledOnce();
+    expect(hiddenValues.mock.calls[0][0]).toEqual(expect.arrayContaining([result.blurb, result.todos]));
+    expect(idbStore[KEY].hidden).toEqual([CODE]);
+    expect(result.hidden).toEqual([CODE]);
+  });
+
+  it("are listed from every text the summary stores, its reminder content and detailed summary included", async () => {
+    const hiddenValues = vi.fn(() => [CODE]);
+    sendChat.mockResolvedValueOnce({ assistant: "labelled answer", hiddenValues });
+    processSummaryResponse.mockReturnValueOnce({
+      blurb: "Gym sign-in email", detailed: "Locker 482193 opens at six.", todos: "- Go to the gym",
+      reminder: { dueDate: "2027-01-05", dueTime: null, content: "Use code 739104 at the desk" },
+    });
+    await generateSummary(makeHeader());
+    expect(hiddenValues.mock.calls[0][0]).toEqual(["Gym sign-in email", "Locker 482193 opens at six.", "- Go to the gym", "Use code 739104 at the desk"]);
+    expect(idbStore[KEY].hidden).toEqual([CODE]);
+  });
+
+  it("are not stored when the request hid none the summary holds", async () => {
+    // A copy, as IndexedDB stores a structured clone: the caller's later changes to the object are not stored.
+    idb.set.mockImplementationOnce(async (obj) => { Object.assign(idbStore, structuredClone(obj)); });
+    const result = await generateSummary(makeHeader());
+    expect(idbStore[KEY]).not.toHaveProperty("hidden");
+    expect(result.hidden).toEqual([]);
+  });
+
+  it("come back with the summary from every cached read", async () => {
+    idbStore[KEY] = { blurb: "Gym locker 739104 is yours", todos: "", detailed: "", reminder: null, hidden: [CODE] };
+    expect((await getSummary(makeHeader())).hidden).toEqual([CODE]);
+    expect((await generateSummary(makeHeader())).hidden).toEqual([CODE]);
+    idbStore[KEY] = { blurb: "An entry from before lists", todos: "", detailed: "", reminder: null };
+    expect((await getSummary(makeHeader())).hidden).toEqual([]);
+    delete idbStore[KEY];
+    expect((await getSummary(makeHeader(), false, true)).hidden).toEqual([]);
+  });
+
+  it("from a peer are kept to the values its summary holds, and a peer with none stores none", async () => {
+    probeAICache.mockResolvedValueOnce({
+      blurb: "Gym locker 739104 is yours", detailed: "", todos: "", reminderDate: null, reminderContent: null,
+      hidden: '[{"kind":"CODE","value":"739104"},{"kind":"CODE","value":"555000"}]',
+    });
+    const result = await generateSummary(makeHeader());
+    expect(idbStore[KEY].hidden).toEqual([CODE]);
+    expect(result.hidden).toEqual([CODE]);
+    expect(sendChat).not.toHaveBeenCalled();
+
+    idbStore = {};
+    probeAICache.mockResolvedValueOnce({
+      blurb: "Gym sign-in email", detailed: "Locker 482193 opens at six.", todos: "", reminderDate: "2027-01-05",
+      reminderContent: "Use code 739104 at the desk",
+      hidden: '[{"kind":"CODE","value":"482193"},{"kind":"CODE","value":"739104"}]',
+    });
+    expect((await generateSummary(makeHeader())).hidden).toEqual([{ kind: "CODE", value: "482193" }, CODE]);
+    expect(idbStore[KEY].hidden).toEqual([{ kind: "CODE", value: "482193" }, CODE]);
+
+    idbStore = {};
+    probeAICache.mockResolvedValueOnce({ blurb: "Plain", detailed: "", todos: "", reminderDate: null, reminderContent: null });
+    const plain = await generateSummary(makeHeader());
+    expect(idbStore[KEY]).not.toHaveProperty("hidden");
+    expect(plain.hidden).toEqual([]);
   });
 });

@@ -17,6 +17,7 @@ vi.mock('../agent/modules/utils.js', () => ({
   log() {},
 }));
 import { registerTabKeyHandlers, cleanupTagActionKeyListeners } from '../agent/modules/tagActionKey.js';
+import { encodedHiddenList } from '../agent/modules/privacyFilter/hiddenValue.js';
 
 function startAgent({ welcome = false, tabKeyRegistrar, updatedRegistrar, threadTagRegistrar, coverageMessage, syncRegistrar, syncProbeRegistrar, syncIdb } = {}) {
   const source = readFileSync(new URL('../agent/background.js', import.meta.url), 'utf8');
@@ -45,6 +46,7 @@ function startAgent({ welcome = false, tabKeyRegistrar, updatedRegistrar, thread
       + script.slice(entry.start, entry.end).replace(/[^\r\n]/g, ' ')
       + script.slice(entry.end);
   }
+  globals.encodedHiddenList = encodedHiddenList;
   globals.enqueueProcessMessage = enqueueProcessMessage;
   globals.signalChatTyping = signalChatTyping;
   globals.isInboxFolder = () => true;
@@ -125,6 +127,22 @@ describe('agent background startup and canceled suspend', () => {
     });
     expect(await responder(['probe@example.invalid'], ['reply'])).toEqual({ 'probe@example.invalid': { reply: 'Synthetic reply' } });
     expect(await responder(['missing@example.invalid'])).toEqual({});
+  });
+
+  it('the early cache responder sends a summary\'s hidden values as its stored list, and none when it has none', async () => {
+    let responder;
+    const suffix = 'synthetic:/Inbox:probe@example.invalid';
+    const stored = {
+      [`summary:${suffix}`]: { blurb: 'Gym locker 739104', todos: '', detailed: '', reminder: null, hidden: [{ kind: 'CODE', value: '739104' }] },
+      [`summary:${suffix}-plain`]: { blurb: 'Plain', todos: '', detailed: '', reminder: null },
+    };
+    startAgent({ syncProbeRegistrar: handler => { responder = handler; }, syncIdb: {
+      getAllKeys: async () => Object.keys(stored),
+      get: async keys => Object.fromEntries(keys.map(key => [key, stored[key]])),
+    } });
+    const answer = await responder(['probe@example.invalid', 'probe@example.invalid-plain'], ['summary']);
+    expect(answer['probe@example.invalid'].summary.hidden).toBe('[{"kind":"CODE","value":"739104"}]');
+    expect(answer['probe@example.invalid-plain'].summary).not.toHaveProperty('hidden');
   });
 
   it('registers the stock message-update wake listener before async startup', () => {

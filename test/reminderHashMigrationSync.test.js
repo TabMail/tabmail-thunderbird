@@ -13,6 +13,7 @@ import vm from 'node:vm';
 import { parse } from 'acorn';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
+import { hiddenList } from '../agent/modules/privacyFilter/hiddenValue.js';
 
 const REMINDERS = 'agent/modules/reminderStateStore.js';
 const OLD_HASH = 'm:synthetic-local-id';
@@ -34,7 +35,7 @@ function buildReminderList(reminders) {
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   const node = ast.body.map((n) => n.declaration ?? n).find((n) => n.type === 'FunctionDeclaration' && n.id.name === 'buildReminderList');
   const context = vm.createContext({
-    ...reminders, log() {}, normalizeUnicode: (text) => text,
+    ...reminders, log() {}, normalizeUnicode: (text) => text, hiddenList,
     collectMessageReminders: async () => [{ source: 'message', uniqueId: 'synthetic-local-id', rfc822MessageId: 'synthetic-message@example.com', content: 'Synthetic reminder' }],
     getKBReminders: async () => [], readView: async () => ({ content: '', captured: [] }),
     parseTasksFromKB: () => [], labelClaimer: () => () => [],

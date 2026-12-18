@@ -948,8 +948,8 @@ describe("a chain's scope", () => {
     const bounded = new PrivacyEngine(boundConfig(1, 393216));
     const session = new PrivacySessionContext(bounded);
     session.context = contextAtTheBound(bounded.config, ["111111"]);
-    const loop = loopOn(PrivacyLoopScope.session(session));
-    const sent = loop.prepare({ messages: [user("Locker 482193 is free.")] }, { seeded: [{ kind: "CODE", value: "482193" }] });
+    const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.session(session), { seeded: [{ kind: "CODE", value: "482193" }] });
+    const sent = loop.prepare({ messages: [user("Locker 482193 is free.")] });
     expect(JSON.stringify(sent.messages)).not.toContain("482193");
     expect(codeOf(sent.messages)).toMatch(CODE);
   });

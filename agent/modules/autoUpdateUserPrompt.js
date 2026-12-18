@@ -144,7 +144,8 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
 
         const messages = [systemMsg];
         // The patch is read with processJSONResponse: its strings are restored after that parse (the fenced reader).
-        const resp = await sendChat(messages, { privacyReader: FENCED_JSON_READER });
+        // The summary's hidden values, hidden again where its blurb and todos repeat them.
+        const resp = await sendChat(messages, { privacyReader: FENCED_JSON_READER, privacySeeded: summary.hidden ?? [] });
         if (!resp?.assistant) {
             log(`[TMDBG AutoPrompt] LLM returned empty patch for ${uniqueKey}`, "warn");
             return;
