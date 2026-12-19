@@ -498,3 +498,31 @@ describe('markTemplatesMigrated', () => {
     expect(browser.storage.local.set).toHaveBeenCalledWith({ templates_migrated: true });
   });
 });
+
+// A template's name is what the user wrote: the log names the template by its id.
+describe('template logs', () => {
+  it('log adding, updating, deleting and de-duplicating a template by id, never by name', async () => {
+    const { SETTINGS } = await import('../agent/modules/config.js');
+    const printed = [];
+    const spies = ['log', 'warn'].map((level) => vi.spyOn(console, level).mockImplementation((...args) => { printed.push(args.join(' ')); }));
+    SETTINGS.verboseLogging = true;
+    SETTINGS.debugLogging = true;
+    try {
+      storageData.user_templates = [];
+      const added = await addTemplate({ name: 'quillfeather one' });
+      await updateTemplate(added.id, { name: 'quillfeather two' });
+      await deleteTemplate(added.id);
+      storageData.user_templates = [createTemplate({ id: 'dup', name: 'quillfeather three' }), createTemplate({ id: 'dup', name: 'quillfeather four' })];
+      expect((await dedupeTemplates()).removed).toBe(1);
+      // Non-vacuous: each step was logged, by id.
+      for (const step of [`Added template ${added.id}`, `Updated template ${added.id}`, `Soft-deleted template ${added.id}`, 'Found duplicate template dup']) {
+        expect(printed.some((line) => line.includes(step)), step).toBe(true);
+      }
+      expect(printed.filter((line) => line.includes('quillfeather'))).toEqual([]);
+    } finally {
+      SETTINGS.verboseLogging = false;
+      SETTINGS.debugLogging = false;
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});

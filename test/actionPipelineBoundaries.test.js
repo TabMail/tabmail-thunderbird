@@ -273,3 +273,35 @@ it('older completion cannot consume a later actual menu recompute',async()=>{
  expect(h.store[owner.payloadKey(key)]).toBe('delete');expect(h.native.get(1)).toBe('delete');
  await queue.cleanupProcessMessageQueue();menus.cleanupContextMenus();
 });
+
+// An incoming message's subject and sender are the user's mail: queueing and processing it log its ids only.
+it('processes a message without logging its subject or sender',async()=>{
+ const marked={...header,subject:'quillfeather subject',author:'Quill Sender <quill@example.com>'};
+ browser.messages.get=async()=>marked;
+ h.resolve.mockResolvedValue({weID:1,weFolder:folder,headerID:header.headerMessageId});
+ const queue=await import('../agent/modules/messageProcessorQueue.js');
+ const {log}=await import('../agent/modules/utils.js');
+ log.mockClear();
+ await queue.enqueueProcessMessage(marked); await queue.drainProcessMessageQueue();
+ // Non-vacuous: the message was queued, processed and given its action, and both steps were logged.
+ expect(h.store['action:'+key]).toBe('archive');
+ const logged=log.mock.calls.map(([message])=>String(message));
+ expect(logged.some(message=>message.includes('Enqueued processMessage'))).toBe(true);
+ expect(logged.some(message=>message.includes('Starting processing for message 1'))).toBe(true);
+ expect(logged.filter(message=>/quill/i.test(message))).toEqual([]);
+});
+
+// The debug dump prints a message's headers and cached AI text to the console, so its menu item exists only with debug
+// mode on, which the user turns on in the debug settings.
+it.each([[false,false],[true,true]])('the debug dump menu item exists only with debug mode on (debug mode %s)',async(debugMode,shown)=>{
+ const created=[];
+ browser.menus={removeAll:async()=>{},create:item=>created.push(item.id),refresh:async()=>{},
+  onClicked:{addListener:()=>{},removeListener:()=>{}},onShown:{addListener:()=>{},removeListener:()=>{}}};
+ browser.storage.local.get=async()=>({debugModeDevProject:debugMode});
+ const menus=await import('../agent/modules/contextMenus.js');
+ await menus.initContextMenus();
+ // Non-vacuous: the ordinary items were created either way.
+ expect(created).toContain('tabmail-agent-tag-reply');
+ expect(created.includes('tabmail-agent-debug-dump')).toBe(shown);
+ menus.cleanupContextMenus();
+});

@@ -147,7 +147,7 @@ export async function addTemplate(templateData) {
     try {
         const newTemplate = createTemplate(templateData);
         await editTemplates("template add", (templates) => ({ save: [...templates, newTemplate], result: null }));
-        log(`${PFX}Added template: ${newTemplate.name} (${newTemplate.id})`);
+        log(`${PFX}Added template ${newTemplate.id}`);
         return newTemplate;
     } catch (e) {
         log(`${PFX}Error adding template: ${e}`, "error");
@@ -181,7 +181,7 @@ export async function updateTemplate(id, updates) {
             log(`${PFX}Template not found: ${id}`, "warn");
             return null;
         }
-        log(`${PFX}Updated template: ${updated.name} (${id})`);
+        log(`${PFX}Updated template ${id}`);
         return updated;
     } catch (e) {
         log(`${PFX}Error updating template: ${e}`, "error");
@@ -208,7 +208,7 @@ export async function deleteTemplate(id) {
             log(`${PFX}Template not found for deletion: ${id}`, "warn");
             return false;
         }
-        log(`${PFX}Soft-deleted template: ${deleted.name} (${id})`);
+        log(`${PFX}Soft-deleted template ${id}`);
         return true;
     } catch (e) {
         log(`${PFX}Error deleting template: ${e}`, "error");
@@ -431,7 +431,7 @@ export async function dedupeTemplates() {
         let removed = 0;
         for (const template of templates.filter((t) => !t.deleted)) {
             if (seen.has(template.id)) {
-                log(`${PFX}Found duplicate template: ${template.name} (${template.id})`);
+                log(`${PFX}Found duplicate template ${template.id}`);
                 removed++;
             } else {
                 seen.add(template.id);

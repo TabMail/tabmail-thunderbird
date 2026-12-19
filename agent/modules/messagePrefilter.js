@@ -136,7 +136,7 @@ export async function analyzeEmailForReplyFilter(messageHeader, fullMessage = nu
         log(`[EmailFilter] Analyzing email ${messageHeader.id} for reply filter`);
 
         const isNoReply = await isNoReplyAddress(messageHeader);
-        log(`[EmailFilter] Message ${messageHeader.id}: isNoReply=${isNoReply} (author: ${messageHeader.author})`);
+        log(`[EmailFilter] Message ${messageHeader.id}: isNoReply=${isNoReply}`);
 
         // Compute hasUnsubscribe for LLM context (NOT used in skipCachedReply)
         let hasUnsubscribe = false;

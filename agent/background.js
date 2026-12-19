@@ -166,11 +166,6 @@ function setupRuntimeMessageListener() {
       return;
     }
 
-    if (message.command === "tmHdr-log" && typeof message.text === "string") {
-        try { console.log(message.text); } catch(_) {}
-        return; // no response needed
-    }
-
     // Chat typing signal — pauses background getFull calls to reduce main-thread contention
     if (message.command === "chat-typing") {
         try { signalChatTyping(); } catch(_) {}
@@ -285,7 +280,7 @@ function setupRuntimeMessageListener() {
                     log(`Successfully deleted KB ${type || "reminder"}: ${hash}`);
                     return { ok: true };
                 }
-                log(`Failed to delete KB ${type || "reminder"}: ${result.error}`, "error");
+                log(`Failed to delete KB ${type || "reminder"} (error len=${String(result.error ?? "").length})`, "error");
                 return { ok: false, error: result.error };
             } catch (e) {
                 log(`Error deleting KB ${type || "reminder"}: ${e}`, "error");
@@ -924,7 +919,7 @@ if (!_onNewMailReceivedListener) {
 
     // Log each message for debugging
     notification.messages.forEach((msg, idx) => {
-      log(`[InboxActivity] Message ${idx + 1}: id=${msg.id}, subject="${msg.subject}", author="${msg.author}", date=${msg.date}`);
+      log(`[InboxActivity] Message ${idx + 1}: id=${msg.id}, date=${msg.date}`);
     });
 
     // Check if folder is inbox
@@ -1116,7 +1111,7 @@ function attachTmMsgNotifyListeners() {
   }
   
   _tmMsgNotifyAddedListener = async (messageInfo) => {
-    log(`[tmMsgNotify] onMessageAdded: eventType=${messageInfo.eventType}, folder=${messageInfo.folderPath}, subject="${messageInfo.subject?.substring(0, 50)}"`);
+    log(`[tmMsgNotify] onMessageAdded: eventType=${messageInfo.eventType}, folder=${messageInfo.folderPath}`);
     
     // IMMEDIATELY log to persistent storage for debugging race conditions
     logMessageEvent("tmMsgNotify:onMessageAdded", "experiment", {
@@ -1176,7 +1171,7 @@ function attachTmMsgNotifyListeners() {
     
     // Enqueue the message for processing
     // processMessage handles internal/external distinction internally
-    log(`[tmMsgNotify] Enqueueing message ${msgHeader.id}: "${msgHeader.subject}"`);
+    log(`[tmMsgNotify] Enqueueing message ${msgHeader.id}`);
     
     try {
       await enqueueProcessMessage(msgHeader, { isPriority: false, source: "tmMsgNotify.onMessageAdded" });

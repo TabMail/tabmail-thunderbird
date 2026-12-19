@@ -910,8 +910,8 @@ export function attachOnMovedListeners({ scheduleSweep = true } = {}) {
           }
 
           // Processing for autoUpdateUserPromptOnMove
-          console.log("[TabMail Agent] messages.onDeleted details:", details);
           const { items } = _extractListsFromArgs([details]);
+          console.log(`[TabMail Agent] messages.onDeleted: ${items.length} message(s)`);
           for (const item of items) {
             let action = null;
             const special = Array.isArray(item?.folder?.specialUse)

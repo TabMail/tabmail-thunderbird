@@ -64,7 +64,7 @@ export function parseTasksFromKB(kbText) {
       const expandedDays = expandDays(daysStr.toLowerCase());
 
       if (expandedDays.length === 0) {
-        log(`[TaskParser] Skipping task with unrecognized days "${daysStr}": "${trimmed}"`, "warn");
+        log(`[TaskParser] Skipping task with unrecognized days (days len=${daysStr.length}, line len=${trimmed.length})`, "warn");
         continue;
       }
 
@@ -99,7 +99,7 @@ export function parseTasksFromKB(kbText) {
       continue;
     }
 
-    log(`[TaskParser] Skipping malformed task line: "${trimmed}"`, "warn");
+    log(`[TaskParser] Skipping malformed task line (len=${trimmed.length})`, "warn");
   }
 
   log(`[TaskParser] Parsed ${results.length} task entries from KB`);

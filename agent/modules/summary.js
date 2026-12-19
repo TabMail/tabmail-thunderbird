@@ -290,7 +290,7 @@ async function processVisibleMessages(tab, messages) {
           try {
             if (SETTINGS?.actionTagging?.debugTagRace?.enabled === true) {
               log(
-                `[TMDBG TagRace] summary internalCheck id=${msg?.id} internal=${internal} author="${msg?.author || ""}" subject="${msg?.subject || ""}"`
+                `[TMDBG TagRace] summary internalCheck id=${msg?.id} internal=${internal}`
               );
             }
           } catch (_) {}
@@ -515,7 +515,7 @@ async function onMessagesDisplayed(tab, messageList) {
 
   // Log details of each message for debugging
   messageArray.forEach((msg, idx) => {
-    log(`[Summary] Message ${idx + 1}: id=${msg.id}, subject="${msg.subject}", author="${msg.author}"`);
+    log(`[Summary] Message ${idx + 1}: id=${msg.id}`);
   });
 
   log(`[Summary] Processing ${messageArray.length} visible messages in tab ${tab.id}`);

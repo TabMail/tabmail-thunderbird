@@ -273,7 +273,7 @@ async function _compactActionRulesNowImpl() {
         // (guard trip / non-applying ops / model failure) so a discarded merge
         // is distinguishable from a genuinely clean rules file.
         const reason = typeof parsed.reason === "string" ? parsed.reason : "";
-        log(`[TMDBG AutoPrompt] compactActionRulesNow: empty patch; reason=${reason || "none"}.`);
+        log(`[TMDBG AutoPrompt] compactActionRulesNow: empty patch; reason len=${reason.length}.`);
         return { ok: true, applied: 0, reason };
     }
 

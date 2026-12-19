@@ -397,7 +397,7 @@ export async function isLoggedIn() {
     const contentType = resp.headers.get("content-type") || "";
     if (!contentType.includes("application/json")) {
       const text = await resp.text();
-      log(`[SupabaseAuth] isLoggedIn: Got non-JSON response (${contentType}), first 200 chars: ${text.substring(0, 200)}`);
+      log(`[SupabaseAuth] isLoggedIn: Got non-JSON response (${contentType}, len=${text.length})`);
       return false;
     }
 

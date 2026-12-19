@@ -5,6 +5,7 @@
 // tbAccessAuth.js – Cloudflare Access authentication helper for Thunderbird addon
 import { getBackendUrl, SETTINGS } from "./config.js";
 import { log } from "./utils.js";
+import { hostOf } from "../../chat/modules/logText.js";
 import { ownServerFetch } from "./ownServerFetch.js";
 
 // Cache for maintenance mode check (avoid repeated requests)
@@ -104,7 +105,7 @@ export async function isLoggedIn() {
     const contentType = resp.headers.get("content-type") || "";
     if (!contentType.includes("application/json")) {
       const text = await resp.text();
-      log(`[Auth] isLoggedIn: Got non-JSON response (${contentType}), first 200 chars: ${text.substring(0, 200)}`);
+      log(`[Auth] isLoggedIn: Got non-JSON response (${contentType}, len=${text.length})`);
       return false;
     }
     
@@ -169,7 +170,7 @@ export async function ensureSignedIn() {
     }
     const popupTab = tabs[0];
 
-    log(`[Auth] Popup tab ID: ${popupTab.id}, initial URL: ${popupTab.url}`);
+    log(`[Auth] Popup tab ID: ${popupTab.id}, initial URL host: ${hostOf(popupTab.url)}`);
     log("[Auth] ⚠️ IMPORTANT: Open the popup's console (right-click → Inspect) and look for:");
     log("[Auth]    '[TabMail Auth] Injecting stay-in-window script at document_start'");
     log("[Auth]    If you DON'T see this message, the content script isn't loading!");
@@ -180,7 +181,7 @@ export async function ensureSignedIn() {
       if (details.sourceTabId === popupTab.id) {
         log(`[Auth] ⚠️ INTERCEPTING new navigation target from popup!`);
         log(`[Auth]    Source tab: ${details.sourceTabId}, New tab: ${details.tabId}`);
-        log(`[Auth]    URL: ${details.url}`);
+        log(`[Auth]    URL host: ${hostOf(details.url)}`);
         log(`[Auth]    This means content script didn't prevent window.open!`);
         try {
           // Navigate our popup to the new URL instead

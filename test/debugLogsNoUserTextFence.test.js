@@ -17,18 +17,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-// Every source file of the chat window and the search helper's client, and the background's model-text modules: a new
-// log site anywhere in them meets the same rule. Experiment code runs in Thunderbird's own process and logs nothing of this kind.
+// Every source file of the background, the chat window and the search helper's client: a new log site anywhere in
+// them meets the same rule. Experiment code runs in Thunderbird's own process and is not read here.
 const walk = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
   const child = `${rel}/${entry.name}`;
   if (entry.isDirectory()) return entry.name === 'experiments' ? [] : walk(child);
   return entry.name.endsWith('.js') ? [child] : [];
 });
-// The background's model-text modules: the answers, the summaries and actions the model writes, the knowledge base and
-// reminders built from them.
-const FILES = [...['chat', 'fts'].flatMap(walk), ...['llm', 'knowledgebase', 'reminderBuilder', 'proactiveCheckin',
-  'taskExecutionCache', 'chatHistoryQueue', 'summaryGenerator', 'actionGenerator', 'replyGenerator']
-  .map((name) => `agent/modules/${name}.js`)];
+const FILES = ['agent', 'chat', 'fts'].flatMap(walk);
 
 // Names that hold user or restored text in these files. A length, a key list or a type of one of them is fine.
 const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content', 'args', 'argsJson', 'processedArgs',
@@ -39,6 +35,7 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   'rawDays', 'rawDate', 'rawTime', 'dueDate', 'dueTime', 'dueDateStr', 'timestamp', 'from_date', 'to_date',
   // A server tool's label quotes its query ("Searching the web: <query>"), restored on the device.
   'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line', 'selection', 'label', 'contactDetails', 'tooltipData',
+  'trimmed', 'daysStr',
   // A tool's error message for the model quotes what it was asked for.
   'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
 // A listed name with a suffix that marks a form of the same text (dueDateClean, subjectPart, selectionData) is that
@@ -56,6 +53,14 @@ const holdsText = (code) => {
   const rest = code.replace(SAFE_USE, '');
   return TEXT_NAME.test(rest) || ERROR_FIELD.test(rest) || PREVIEW.test(rest);
 };
+// A console call prints every argument it is given, so an object passed on its own (an event, a header, a list of
+// lines) is printed whole, whatever it is called. An error is read as the error lines above are. (The add-on's log
+// helpers print only their first argument; the second is the level.)
+const BARE_NAME = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$/;
+const ERROR_NAME = /^(?:e|err|error|ex|e[A-Z][\w$]*|[\w$]*Err(?:or)?)(?:\.message)?$/;
+const ID_NAME = /(?:^|\.)(?:id|[\w$]*Id)$/;
+const passesAnObject = (text) => /^console\./.test(text)
+  && topLevelArguments(text).some((arg) => BARE_NAME.test(arg) && !ERROR_NAME.test(arg) && !ID_NAME.test(arg));
 
 // Calls that hold one of those shapes but print no text, each found by a piece of its own text, with its reason.
 const ALLOWED = [
@@ -118,8 +123,83 @@ const ALLOWED = [
   // A field's name (recipients, cc, bcc), not its value.
   ['chat/fsm/emailCompose.js', 'Normalized ${label} from'],
   ['chat/fsm/emailCompose.js', 'normalizeRecipients failed for ${label}'],
+  // The summary display setting, a boolean.
+  ['agent/modules/summaryDisplaySettings.js', 'Saved showAiSummariesEnabled=${val}'],
+  // Message ids, their prefixes, and sync keys, field names and the user id's prefix.
+  ['agent/background.js', 'message.entry?.id?.substring(0, 8)'],
+  ['agent/background.js', 'messageId.substring(0, 40)'],
+  ['agent/background.js', 'messageId?.substring(0, 40)'],
+  ['agent/modules/deviceSync.js', 'entry.id?.substring(0, 8)'],
+  ['agent/modules/deviceSync.js', 'Sent ai_cache_probe for'],
+  ['agent/modules/deviceSync.js', 'parsed.probeId?.substring(0, 8)'],
+  ['agent/modules/deviceSync.js', 'parsed.probeId.substring(0, 8)'],
+  ['agent/modules/deviceSync.js', 'matchedKeys.join('],
+  ['agent/modules/deviceSync.js', 'parsed.userId?.substring(0, 8)'],
+  // Thunderbird's own results and status objects, the search helper's state, the menu ids clicked.
+  ['agent/background.js', 'setUnthreadedView result: ${JSON.stringify(result)}'],
+  ['agent/modules/contextMenus.js', 'JSON.stringify(info.menuIds)'],
+  ['agent/modules/utils.js', '${category} ${JSON.stringify(details)}'],
+  ['agent/modules/utils.js', 'JSON.stringify(stats || {})'],
+  ['agent/modules/utils.js', 'JSON.stringify(stored || {})'],
+  ['agent/modules/utils.js', 'JSON.stringify({ connected: !!hostInfoRaw, hostInfo: hostInfoRaw })'],
+  ['agent/modules/messageProcessorQueue.js', 'res=${JSON.stringify(res || {})}'],
+  // The add-on's own reasons (tag cleanup, cache trims, moves) and the tags it set or removed.
+  ['agent/modules/messageProcessorQueue.js', 'reason=${res?.reason || "unknown"}'],
+  ['agent/modules/onMoved.js', 'tag-strip id=${id}'],
+  ['agent/modules/onMoved.js', 'tag-strip failed id=${messageId}'],
+  ['agent/modules/onMoved.js', 'folderIds.length'],
+  ['agent/modules/tagCleanup.js', 'TagCleanup messages.update id=${id}'],
+  ['agent/modules/tagCleanup.js', 'removed=[${removed.join(",")}] reason=${reason || ""}`'],
+  ['agent/modules/tagCleanup.js', 'Failed clearing TabMail tags for id=${weId}'],
+  ['agent/modules/utils.js', 'cache maxEntries enforced (${reason})'],
+  // An action-rules patch's operation (ADD, DEL) and action type, which the backend validates before it returns them.
+  ['agent/modules/patchApplier.js', 'operation: ${JSON.stringify(operation)}'],
+  ['agent/modules/patchApplier.js', 'actionType: ${JSON.stringify(actionType)}'],
+  // The action names chosen.
+  ['agent/modules/summary.js', 'JSON.stringify(actions)'],
+  // The account's own address and calendar: identity, not message text.
+  ['agent/background.js', 'matchingCal.organizer_email'],
+  ['agent/modules/accessAuth.js', 'isLoggedIn: email=${data?.email'],
+  ['agent/modules/folderResolver.js', 'email'],
+  ['agent/modules/supabaseAuth.js', 'session.user?.email'],
+  ['agent/modules/utils.js', 'defaultIdentity.email'],
+  // The debug-mode event log (an explicit opt-in that signs in at the dev project, as saveChatLog does): it records
+  // the event as it came, for race debugging.
+  ['agent/modules/eventLogger.js', 'JSON.stringify(details)'],
+  ['agent/modules/eventLogger.js', 'folder=${entry.folderPath} | headerMsgId=${entry.headerMessageId} | subject='],
+  ['agent/modules/eventLogger.js', 'to=${entry.destinationFolderPath}'],
+  ['agent/modules/eventLogger.js', 'fts:${operation}'],
+  // An operation's name ("onMoved", "template add", a semaphore holder's label), not text.
+  ['agent/modules/onMoved.js', 'index warmed count='],
+  ['agent/modules/promptStore.js', 'leaseMs'],
+  ['agent/modules/promptStore.js', 'releasing the prompt semaphore failed'],
+  ['agent/modules/promptStore.js', 'updated.length'],
+  ['agent/modules/promptStore.js', 'outcome === "saved"'],
+  ['agent/modules/promptStore.js', 'e?.busy ?'],
+  ['agent/modules/templateManager.js', 'save.length'],
+  // The log helper prints the message each call passes, and this check reads every call.
+  ['agent/modules/utils.js', 'console.error(prefix)'],
+  ['agent/modules/utils.js', 'console.log(prefix)', 2],
+  ['agent/modules/utils.js', 'console.warn(prefix)'],
+  // A folder URI's parts (account and folder, identity), Thunderbird's own preferences, a folder's special use, the
+  // signature delimiter's hits (each is "--"), and the search helper's own diagnostics (its configuration, its stats
+  // and its self-test results).
+  ['agent/modules/folderResolver.js', 'Parsed URI='],
+  ['agent/modules/startupPrefs.js', 'branch dump:'],
+  ['agent/modules/onMoved.js', 'onDeleted unclassified'],
+  ['agent/modules/quoteAndSignature.js', 'Signature delimiter hits'],
+  ['fts/diagnostics.js', 'results.config'],
+  ['fts/diagnostics.js', 'results.workerTest'],
+  ['fts/diagnostics.js', 'configResponse'],
+  ['fts/diagnostics.js', 'ftsResponse'],
+  ['fts/diagnostics.js', 'results.engineTest'],
+  ['fts/diagnostics.js', 'Complete diagnostic results:'],
+  // The debug-mode message dump: the user picks a message and the "Debug Dump" menu item, which exists only with
+  // debug mode on.
+  ['agent/modules/messageDebugDump.js', 'message dump'],
   // The backend's own address.
   ['agent/modules/llm.js', 'Sending request to ${url}'],
+  ['agent/modules/config.js', 'getDeviceSyncUrl: url=${url}'],
   // How many of the parallel calls chose each action, and the action chosen.
   ['agent/modules/actionGenerator.js', 'JSON.stringify(actionCounts)'],
 ];
@@ -160,13 +240,36 @@ function argumentCode(source, start) {
   return { code, end: i };
 }
 
+// The arguments of a call, split at its top-level commas (strings, templates and brackets kept whole).
+function topLevelArguments(text) {
+  const inner = text.slice(text.indexOf('(') + 1, -1);
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let from = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const c = inner[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') quote = c;
+    else if ('([{'.includes(c)) depth += 1;
+    else if (')]}'.includes(c)) depth -= 1;
+    else if (c === ',' && depth === 0) { args.push(inner.slice(from, i).trim()); from = i + 1; }
+  }
+  args.push(inner.slice(from).trim());
+  return args;
+}
+
 // Every log call in a file: its line, its whole text and the code of its arguments.
 function logCalls(source) {
   const calls = [];
   for (const start of source.matchAll(/(?:(?<![\w$.])(?:log|safeLog)|console\.(?:log|warn|error|info|debug))\(/g)) {
-    // A call commented out on its line is not run.
+    // A call commented out on its line is not run, and a function named log is not a call.
     const lineStart = source.lastIndexOf('\n', start.index) + 1;
-    if (/^\s*\/\//.test(source.slice(lineStart, start.index))) continue;
+    if (/^\s*\/\/|\bfunction\s*$/.test(source.slice(lineStart, start.index))) continue;
     const open = start.index + start[0].length;
     const { code, end } = argumentCode(source, open);
     calls.push({ line: source.slice(0, start.index).split('\n').length, text: source.slice(start.index, end + 1), code });
@@ -176,13 +279,13 @@ function logCalls(source) {
 
 describe('tool and memory logs carry no user text', () => {
   const calls = FILES.flatMap((file) => logCalls(fs.readFileSync(path.join(root, file), 'utf8')).map((call) => ({ file, ...call })));
-  const flagged = calls.filter(({ code }) => holdsText(code));
+  const flagged = calls.filter(({ code, text }) => holdsText(code) || passesAnObject(text));
   const allowedBy = (call) => ALLOWED.filter(([file, anchor]) => call.file === file && call.text.includes(anchor));
 
   it('reads every log call of every file it checks', () => {
     for (const file of FILES) expect(fs.existsSync(path.join(root, file)), file).toBe(true);
-    expect(FILES.length).toBeGreaterThan(90);
-    for (const file of ['chat/chat.js', 'chat/modules/markdown.js', 'agent/modules/llm.js', 'fts/engine.js', 'chat/tools/web_read.js']) expect(FILES).toContain(file);
+    expect(FILES.length).toBeGreaterThan(190);
+    for (const file of ['agent/background.js', 'agent/modules/deviceSync.js', 'chat/chat.js', 'chat/modules/markdown.js', 'agent/modules/llm.js', 'fts/engine.js', 'chat/tools/web_read.js']) expect(FILES).toContain(file);
     // Non-vacuous: the scan sees the files' log calls, multi-line ones and ones it must let through among them.
     expect(calls.length).toBeGreaterThan(1000);
     expect(calls.some(({ text }) => text.includes('\n'))).toBe(true);
@@ -194,9 +297,9 @@ describe('tool and memory logs carry no user text', () => {
     expect(offending).toEqual([]);
   });
 
-  it('allows each listed call exactly once, so an allowance covers no other line', () => {
-    for (const [file, anchor] of ALLOWED) {
-      expect(flagged.filter((call) => call.file === file && call.text.includes(anchor)).length, `${file}: ${anchor}`).toBe(1);
+  it('allows each listed call exactly once (or the times it names), so an allowance covers no other line', () => {
+    for (const [file, anchor, times = 1] of ALLOWED) {
+      expect(flagged.filter((call) => call.file === file && call.text.includes(anchor)).length, `${file}: ${anchor}`).toBe(times);
     }
   });
 
@@ -239,8 +342,15 @@ describe('tool and memory logs carry no user text', () => {
       'log(`Unexpected date format (len=${dueDateClean.length})`, "warn")',
       'log(`content type ${contentType}, line ${lineIndex}`)',
     ]) expect(holdsText(codeOf(call)), call).toBe(false);
+    // An object passed on its own to a console call is printed whole; an error, an id, a template and the log
+    // helper's level are not objects of that kind.
+    for (const call of ['console.log("onDeleted details:", details)', 'console.log("lines:", interesting)',
+      'console.warn("no key for header", header)', 'console.log(`dump:`, msg.headers)']) expect(passesAnObject(call), call).toBe(true);
+    for (const call of ['console.log("failed:", e)', 'console.warn("failed:", eTag)', 'console.log("failed:", e.message)',
+      'console.warn("no header for", msgId)', 'console.log(`count ${n}`)', 'log(`parsed`, level)', 'console.log("x", fetchError)'])
+      expect(passesAnObject(call), call).toBe(false);
     // A call commented out on its line is not read; the same call live is.
-    expect(logCalls('  // log(`x ${subject}`);\n  log(`y ${subject}`);').map(({ line }) => line)).toEqual([2]);
+    expect(logCalls('  // log(`x ${subject}`);\n  log(`y ${subject}`);\nfunction log(...args) {}').map(({ line }) => line)).toEqual([2]);
     // The ICS parser's own wrapper is read as a log call.
     expect(logCalls('safeLog(`x ${line}`, "warn")')).toHaveLength(1);
   });
