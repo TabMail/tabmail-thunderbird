@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivacyEngine } from '../agent/modules/privacyFilter/exchange.js';
 import { config } from './helpers/privacyFilter.js';
 import { TEST_KEY } from "./helpers/privacyFilter.js";
+import { textAnswer } from "./helpers/storedFields.js";
 
 const h = vi.hoisted(() => {
   globalThis.browser = {
@@ -77,7 +78,7 @@ afterEach(() => { SETTINGS.protocolVersion = SHIPPED_PROTOCOL; });
 describe('a reply precompute', () => {
   it.each([['2.0.0', STRUCTURED_JSON_READER], ['1.11.6', null]])('at protocol %s is a job of its own, read as its reader reads it', async (protocol, reader) => {
     SETTINGS.protocolVersion = protocol;
-    h.send.mockResolvedValue({ assistant: protocol === '2.0.0' ? JSON.stringify({ body: 'Thanks.' }) : 'Body:\nThanks.' });
+    h.send.mockResolvedValue(textAnswer(protocol === '2.0.0' ? JSON.stringify({ body: 'Thanks.' }) : 'Body:\nThanks.'));
     await cacheReply('synthetic:one', header, {});
     await cacheReply('synthetic:two', header, {});
     const [one, two] = scopes();
@@ -111,7 +112,7 @@ describe('a reply precompute', () => {
     await cacheReply('synthetic:keyless', header, {});
     expect(h.send).toHaveBeenCalledTimes(2);
     expect(privacyRefusedJobs.has('reply', 'synthetic:keyless')).toBe(false);
-    h.send.mockResolvedValue({ assistant: 'Body:\nThanks.' });
+    h.send.mockResolvedValue(textAnswer('Body:\nThanks.'));
     SETTINGS.protocolVersion = '1.11.6';
     await cacheReply('synthetic:keyless', header, {});
     expect(h.send).toHaveBeenCalledTimes(3);
@@ -136,8 +137,8 @@ describe('a reply precompute', () => {
 describe('a compose edit', () => {
   const emptyThenBody = () => {
     // The labelled reader finds no body in the first answer, so the edit retries once.
-    h.send.mockResolvedValueOnce({ assistant: 'Response: Expanded the draft.\n\nSubject: Plan\n\nHello team.' })
-      .mockResolvedValueOnce({ assistant: 'Subject: Plan\n\nBody:\nEdited draft.' });
+    h.send.mockResolvedValueOnce(textAnswer('Response: Expanded the draft.\n\nSubject: Plan\n\nHello team.'))
+      .mockResolvedValueOnce(textAnswer('Subject: Plan\n\nBody:\nEdited draft.'));
   };
 
   it('a chat tool started sends on the calling round\'s scope, its body retry a new chain on the same scope', async () => {
@@ -160,7 +161,7 @@ describe('a compose edit', () => {
     SETTINGS.protocolVersion = '1.11.6';
     emptyThenBody();
     await runComposeEdit({ body: 'Draft.', request: 'Expand' });
-    h.send.mockResolvedValueOnce({ assistant: 'Subject: Plan\n\nBody:\nEdited draft.' });
+    h.send.mockResolvedValueOnce(textAnswer('Subject: Plan\n\nBody:\nEdited draft.'));
     await runComposeEdit({ body: 'Draft.', request: 'Again' });
     const [first, retry, next] = scopes();
     expect(first.outer).toEqual([]);

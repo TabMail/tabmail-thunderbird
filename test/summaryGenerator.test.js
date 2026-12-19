@@ -74,9 +74,11 @@ vi.mock("../agent/modules/llm.js", () => ({
     todos: "• Do something",
     reminder: null,
   })),
-  sendChat: vi.fn(async () => ({
-    assistant: "Todos:\n- Do something\n\nTwo-line summary:\nTest summary blurb\n\nReminder due date: none\nReminder content: none",
-  })),
+  // An unflagged answer as the send step gives it: the answer and its stored form, with no entries.
+  sendChat: vi.fn(async () => {
+    const text = "Todos:\n- Do something\n\nTwo-line summary:\nTest summary blurb\n\nReminder due date: none\nReminder content: none";
+    return { assistant: text, assistant_encoded: { text, values: [] } };
+  }),
 }));
 
 // ─── Mock chat helpers ──────────────────────────────────────────────────────

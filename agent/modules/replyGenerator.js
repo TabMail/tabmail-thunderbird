@@ -7,6 +7,7 @@ import { executeToolsHeadless } from "../../chat/tools/core.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
 import { processEditResponse, processReplyJson, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
+import { readValues } from "./privacyFilter/encoded.js";
 import { PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusedJobs } from "./privacyLoop.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "./promptGenerator.js";
 import { extractBodyFromParts, formatForLog, getIdentityForMessage, getRealSubject, getUniqueMessageKey, log, safeGetFull, saveChatLog, splitConvertedTextForQuote } from "./utils.js";
@@ -67,7 +68,8 @@ export async function purgeExpiredReplyEntries() {
     }
 }
 
-async function _persistReply(key, replyText) {
+/** Stores a reply as stored AI text: `replyText` with its ids in place, and `values`, the entries of those ids. */
+async function _persistReply(key, replyText, values) {
     try {
         const payloadKey = STORAGE_PREFIX + key;
         const metaKey = TS_PREFIX + key;
@@ -85,6 +87,7 @@ async function _persistReply(key, replyText) {
 
         const payload = {
             reply: replyText,
+            values: readValues(values),
             ts: Date.now(),
         };
         await idb.set({ [payloadKey]: payload, [metaKey]: { ts: Date.now() } });
@@ -110,8 +113,8 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     // Don't block on the 2s WebSocket timeout — overlap device sync latency with body I/O.
     let deviceSyncProbePromise = null;
     try {
-        const { probeAICache } = await import("./deviceSync.js");
-        deviceSyncProbePromise = probeAICache(messageHeader.headerMessageId, "reply");
+        const { probeAIEntry } = await import("./deviceSync.js");
+        deviceSyncProbePromise = probeAIEntry(messageHeader.headerMessageId, "reply");
     } catch (probeErr) {
         log(`${PFX}Device sync probe init failed for ${uniqueMessageKey}: ${probeErr}`, "warn");
     }
@@ -147,7 +150,8 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
             ]);
             if (peerReply) {
                 log(`${PFX}Device sync cache HIT for ${uniqueMessageKey} — using peer reply (LLM skipped)`);
-                await _persistReply(uniqueMessageKey, peerReply);
+                // Stored as the peer stored it, with the entries the peer sent beside it.
+                await _persistReply(uniqueMessageKey, peerReply.reply, peerReply.replyValues);
                 return;
             }
         } catch (probeErr) {
@@ -234,10 +238,12 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     }
 
     // From protocol 2.0.0 the backend sends the precache reply as JSON; below it, the labelled
-    // text, parsed with the same parser as edit_reply.
+    // text, parsed with the same parser as edit_reply. The stored form (`assistant_encoded`) is read: its ids in place,
+    // with the entries of those ids, which the record keeps.
+    const answer = response.assistant_encoded;
     let replyBody;
     if (takesStructuredJson()) {
-        replyBody = processReplyJson(assistantResp);
+        replyBody = processReplyJson(answer.text);
         if (!replyBody) {
             // Not the reply object: store nothing, never the raw answer.
             log(`${PFX}LLM reply for key ${uniqueMessageKey} is not a readable reply`, "error");
@@ -245,12 +251,12 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
         }
     } else {
         // Extract the body from the parsed response (edit flow returns subject + body)
-        const parsed = processEditResponse(assistantResp);
-        replyBody = parsed.body || parsed.message || assistantResp;
+        const parsed = processEditResponse(answer.text);
+        replyBody = parsed.body || parsed.message || answer.text;
     }
 
     // Persist final reply only.
-    await _persistReply(uniqueMessageKey, replyBody);
+    await _persistReply(uniqueMessageKey, replyBody, answer.values);
 
     // Save chat log for debugging/auditing.
     try {

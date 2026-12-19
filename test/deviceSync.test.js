@@ -1397,6 +1397,23 @@ describe('Device Sync', () => {
       expect(result).toEqual({ subject: 'Hello' });
     });
 
+    it('probeAIEntry returns a reply with the entries the peer sent beside it, and null without the field', async () => {
+      const ws = await establishConnection();
+      const entry = { reply: 'Thanks, I used [CODE_a1b2c3d4e5].', replyValues: [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }] };
+      const answer = async (results) => {
+        await new Promise((r) => setTimeout(r, 10));
+        const probeSent = ws.sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'ai_cache_probe').at(-1);
+        expect(probeSent.fields).toEqual(['reply']);
+        await sendSocketMessage(ws, { type: 'ai_cache_response', probeId: probeSent.probeId, results });
+      };
+      let probe = deviceSync.probeAIEntry('<msg@example.com>', 'reply');
+      await answer({ 'msg@example.com': entry });
+      expect(await probe).toEqual(entry);
+      probe = deviceSync.probeAIEntry('<msg@example.com>', 'reply');
+      await answer({ 'msg@example.com': { action: 'archive' } });
+      expect(await probe).toBeNull();
+    });
+
     it('probeAICache returns null when no result for key', async () => {
       const ws = await establishConnection();
 

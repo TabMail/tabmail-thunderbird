@@ -19,6 +19,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivacyToolRound } from '../agent/modules/privacyFilter/toolRound.js';
 import { config } from './helpers/privacyFilter.js';
 import { shownThrough } from './helpers/searchRound.js';
+import { textAnswer } from './helpers/storedFields.js';
 
 const world = vi.hoisted(() => ({ memory: [], mail: [], inbox: [], events: [] }));
 
@@ -320,7 +321,7 @@ const RUNNERS = {
       changeMidRun();
       const [second] = await options.onToolExecution([call('inbox_read', { page_index: 2 })], null);
       pages.push(inboxLines(second.output));
-      return { assistant: 'Synthetic reply.' };
+      return textAnswer('Synthetic reply.');
     };
     await cacheReply('synthetic-key', { id: 1, headerMessageId: 'synthetic@example.com' }, {});
     return pages;
@@ -352,7 +353,7 @@ describe('a reply hands its tools the round recorder', () => {
     otherTool.run.mockClear();
     model.sendChat = async (messages, options) => {
       await options.onToolExecution([call('web_read', { url: 'https://example.com/page' })], null, recorder);
-      return { assistant: 'Synthetic reply.' };
+      return textAnswer('Synthetic reply.');
     };
     await cacheReply('synthetic-key', { id: 1, headerMessageId: 'synthetic@example.com' }, {});
     expect(otherTool.run).toHaveBeenCalledTimes(1);

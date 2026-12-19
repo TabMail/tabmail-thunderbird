@@ -64,6 +64,7 @@ vi.mock('../chatlink/modules/compose.js', () => ({
 import { sendChat } from '../agent/modules/llm.js';
 import { runComposeEdit } from '../compose/modules/edit.js';
 import { cacheReply } from '../agent/modules/replyGenerator.js';
+import { textAnswer } from './helpers/storedFields.js';
 
 // The first account is listed first; the second holds the sender's identities.
 const ACCOUNTS = [
@@ -119,7 +120,7 @@ afterEach(() => {
   delete globalThis.requestAnimationFrame;
 });
 
-const EDIT = { assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) };
+const EDIT = textAnswer(JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }));
 const signedAs = () => sendChat.mock.calls.map(([messages]) => messages[0].user_name);
 
 describe('an email the assistant writes is signed as its sender (#472)', () => {
@@ -155,7 +156,7 @@ describe('an email the assistant writes is signed as its sender (#472)', () => {
   });
 
   it('an edit asked again for a missing body is signed as the same identity', async () => {
-    sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Only a subject' }) }).mockResolvedValueOnce(EDIT);
+    sendChat.mockResolvedValueOnce(textAnswer(JSON.stringify({ subject: 'Only a subject' }))).mockResolvedValueOnce(EDIT);
     await runComposeEdit({ body: 'Draft.', request: 'Expand', ignoreSemaphore: true, identityId: 'id2' });
     expect(signedAs()).toEqual(['Second Person', 'Second Person']);
   });
@@ -185,7 +186,7 @@ describe('an email the assistant writes is signed as its sender (#472)', () => {
   });
 
   it('a prepared reply is signed as the identity of the replied message\'s account', async () => {
-    sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ body: 'Synthetic reply.' }) });
+    sendChat.mockResolvedValueOnce(textAnswer(JSON.stringify({ body: 'Synthetic reply.' })));
     await cacheReply('synthetic-key', structuredClone(REPLIED), { subject: 'Re: Synthetic subject' });
     expect(signedAs()).toEqual(['Second Person']);
   });
