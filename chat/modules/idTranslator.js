@@ -155,7 +155,7 @@ export function processToolCallLLMtoTB(toolName, args, overrideCtx) {
   if (!args || typeof args !== 'object') return args;
 
   try {
-    log(`[TMDBG IDTranslator] processToolCallLLMtoTB called for tool: ${toolName} with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG IDTranslator] processToolCallLLMtoTB called for tool: ${toolName} with keys: ${Object.keys(args || {}).join(",")}`);
     const processedArgs = { ...args };
 
     // Handle different tool types based on their name prefix
@@ -283,7 +283,7 @@ function processStringLLMtoTB(str, overrideCtx) {
   // Debug: Log what we're processing
   if (str.includes('[Email]') || str.includes('[Contact]') || str.includes('[Event]') || 
       str.includes('unique_id') || str.includes('contact_id')) {
-    log(`[TMDBG IDTranslator] Processing LLM response with markdown: ${str.substring(0, 200)}...`);
+    log(`[TMDBG IDTranslator] Processing LLM response with markdown (len=${str.length})`);
   }
 
   // FIRST: Handle exception patterns (malformed ID references) before normal patterns
@@ -451,7 +451,7 @@ function processStringTBtoLLM(str, overrideCtx) {
 
   // Debug: Log what we're processing
   if (str.includes('unique_id:') || str.includes('contact_id:') || str.includes('event_id:') || str.includes('calendar_id:') || str.includes('addressbook_id:')) {
-    log(`[TMDBG IDTranslator] Processing string with ID patterns: ${str.substring(0, 200)}...`);
+    log(`[TMDBG IDTranslator] Processing string with ID patterns (len=${str.length})`);
   }
 
 
@@ -693,9 +693,9 @@ function processObjectTBtoLLM(obj, overrideCtx) {
                 value.includes('event_id:') || value.includes('calendar_id:') ||
                 value.includes('addressbook_id:'))) {
       // Process string fields that contain ID patterns (like 'results' field)
-      log(`[TMDBG IDTranslator] Processing string field '${key}' with ID patterns: ${value.substring(0, 100)}...`);
+      log(`[TMDBG IDTranslator] Processing string field '${key}' with ID patterns (len=${value.length})`);
       processed[key] = processStringTBtoLLM(value, overrideCtx);
-      log(`[TMDBG IDTranslator] String field result: ${processed[key].substring(0, 100)}...`);
+      log(`[TMDBG IDTranslator] String field result (len=${processed[key].length})`);
     } else {
       processed[key] = processObjectTBtoLLM(value, overrideCtx);
     }
@@ -710,10 +710,10 @@ export function processToolResultTBtoLLM(result, overrideCtx) {
   try {
     log(`[TMDBG IDTranslator] processToolResultTBtoLLM called with: ${typeof result}`);
     if (typeof result === 'string') {
-      log(`[TMDBG IDTranslator] Processing string result: ${result.substring(0, 200)}...`);
+      log(`[TMDBG IDTranslator] Processing string result (len=${result.length})`);
       return processStringTBtoLLM(result, overrideCtx);
     } else if (typeof result === 'object' && result !== null) {
-      log(`[TMDBG IDTranslator] Processing object result: ${JSON.stringify(result).substring(0, 200)}...`);
+      log(`[TMDBG IDTranslator] Processing object result (keys=${Object.keys(result).join(",")})`);
       return processObjectTBtoLLM(result, overrideCtx);
     }
     return result;

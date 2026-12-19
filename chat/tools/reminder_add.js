@@ -51,7 +51,7 @@ export async function run(args = {}, options = {}) {
     const dueDate = typeof args?.due_date === "string" ? args.due_date.trim() : null;
     if (dueDate) {
       if (!/^\d{4}\/\d{2}\/\d{2}$/.test(dueDate)) {
-        log(`[TMDBG Tools] reminder_add: invalid due_date format '${dueDate}'`, "error");
+        log(`[TMDBG Tools] reminder_add: invalid due_date format (len=${String(dueDate).length})`, "error");
         return { error: "invalid due_date format, expected YYYY/MM/DD" };
       }
     }
@@ -60,7 +60,7 @@ export async function run(args = {}, options = {}) {
     const dueTime = typeof args?.due_time === "string" ? args.due_time.trim() : null;
     if (dueTime) {
       if (!/^\d{2}:\d{2}$/.test(dueTime)) {
-        log(`[TMDBG Tools] reminder_add: invalid due_time format '${dueTime}'`, "error");
+        log(`[TMDBG Tools] reminder_add: invalid due_time format (len=${String(dueTime).length})`, "error");
         return { error: "invalid due_time format, expected HH:MM" };
       }
     }
@@ -69,7 +69,7 @@ export async function run(args = {}, options = {}) {
     // their entries.
     const stored = storedArgument(options, "text", text);
     const entry = formatReminderEntry(normalizeUnicode(stored.text).trim(), dueDate, dueTime);
-    log(`[TMDBG Tools] reminder_add: formatted entry='${entry.slice(0, 140)}' len=${entry.length}`);
+    log(`[TMDBG Tools] reminder_add: formatted entry len=${entry.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
     const refused = await editText("kb", "reminder_add", (current, values) => {

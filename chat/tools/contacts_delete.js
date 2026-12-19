@@ -114,9 +114,7 @@ async function findContactIdByExactEmailInDefault(defaultParentId, email) {
 export async function run(args = {}, options = {}) {
   try {
     log(
-      `[TMDBG Tools] contacts_delete: Tool called with args: ${JSON.stringify(
-        args
-      )}`
+      `[TMDBG Tools] contacts_delete: Tool called with keys: ${Object.keys(args || {}).join(",")}`
     );
     try {
       requestAnimationFrame(() => {
@@ -171,7 +169,7 @@ async function _runDeleteContact(args = {}, options = {}) {
   } catch (_) {}
 
   const failOut = async (reason) => {
-    log(`[TMDBG Tools] contacts_delete: ${reason}`, "error");
+    log(`[TMDBG Tools] contacts_delete: failed (len=${String(reason).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].failReason = reason;
     } catch (_) {}
@@ -236,7 +234,7 @@ export async function completeExecution(currentState, prevState) {
     "";
   if (failReason) {
     log(
-      `[TMDBG Tools] contacts_delete.completeExecution: failed – ${failReason}`
+      `[TMDBG Tools] contacts_delete.completeExecution: failed (len=${String(failReason).length})`
     );
     return `Failed: ${failReason}`;
   }

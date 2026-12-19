@@ -94,11 +94,12 @@ function getEndpointType(messages) {
   ];
   
   if (autocompletePrompts.includes(systemPrompt)) {
-    log(`[ENDPOINT] Routing to autocomplete endpoint for ${systemPrompt}`);
+    log(`[ENDPOINT] Routing to autocomplete endpoint for system_prompt_autocomplete`);
     return "autocomplete";
   }
   
-  log(`[ENDPOINT] Routing to agent endpoint for ${systemPrompt}`);
+  // The first message is not always a prompt name: it can be what the user wrote.
+  log(`[ENDPOINT] Routing to agent endpoint (first message role=${firstMessage?.role})`);
   return "agent";
 }
 
@@ -154,7 +155,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
       
       if (done) {
         log(`[SSE] Stream ended (done=true from reader)`);
-        log(`[SSE] Remaining buffer content: "${buffer}"`);
+        log(`[SSE] Remaining buffer (len=${buffer.length})`);
         log(`[SSE] Buffer length: ${buffer.length}`);
         
         // CRITICAL: Process any remaining buffered data before breaking
@@ -183,7 +184,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
                 }
               }
             } else if (currentEvent === "error") {
-              log(`[SSE] Received error event (from buffer): ${eventData.error}`, "error");
+              log(`[SSE] Received error event (from buffer, len=${String(eventData.error ?? "").length})`, "error");
               finalResponse = { err: eventData.error };
             } else {
               log(`[SSE] Ignoring non-final event in buffer: ${currentEvent}`, "warn");
@@ -199,7 +200,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
       const chunk = decoder.decode(value, { stream: true });
       log(`[SSE] Received chunk: ${chunk.length} bytes`);
       try {
-        log(`[SSE] Chunk content (first 500 chars): ${chunk.substring(0, 500)}`);
+        log(`[SSE] Chunk received (len=${chunk.length})`);
       } catch (e) {
         log(`[SSE] Failed to log chunk content: ${e}`, "error");
       }
@@ -232,7 +233,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
             if (currentEvent === "keepalive") {
               log(`[SSE] Keepalive received`);
             } else if (currentEvent === "tool_started") {
-              log(`[SSE] Tool started: ${eventData.display_label}`);
+              log(`[SSE] Tool started: ${eventData.tool_name} (${eventData.execution_id})`);
               
               // Track status
               serverToolStatuses.set(eventData.execution_id, {
@@ -261,7 +262,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
                 }
               } catch (_) {}
             } else if (currentEvent === "tool_completed") {
-              log(`[SSE] Tool completed: ${eventData.display_label} (${eventData.elapsed_ms}ms)`);
+              log(`[SSE] Tool completed: ${eventData.tool_name} (${eventData.execution_id}, ${eventData.elapsed_ms}ms)`);
               
               // Update status
               const status = serverToolStatuses.get(eventData.execution_id);
@@ -313,7 +314,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
                 } catch (_) {}
               }
             } else if (currentEvent === "tool_failed") {
-              log(`[SSE] Tool failed: ${eventData.display_label} - ${eventData.error}`, "error");
+              log(`[SSE] Tool failed: ${eventData.tool_name} (${eventData.execution_id}, error len=${String(eventData.error ?? "").length})`, "error");
               
               // Update status
               const status = serverToolStatuses.get(eventData.execution_id);
@@ -385,7 +386,7 @@ async function readSSEStream(response, abortSignal = null, onToolExecution = nul
                 }
               } catch (_) {}
             } else if (currentEvent === "error") {
-              log(`[SSE] Received error event: ${eventData.error}`, "error");
+              log(`[SSE] Received error event (len=${String(eventData.error ?? "").length})`, "error");
               finalResponse = { err: eventData.error };
             } else {
               log(`[SSE] Unknown event type: ${currentEvent}`, "warn");
@@ -962,7 +963,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   
   // Check for errors
       if (data.error || data.err) {
-        log(`[COMPLETIONS] Server returned error: ${data.error || data.err}`, "error");
+        log(`[COMPLETIONS] Server returned error (len=${String(data.error || data.err).length})`, "error");
         return { err: `Server error: ${privacy.shown(data.error || data.err) ?? WITHHELD_ERROR}` };
       }
       
@@ -1100,7 +1101,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   
   // Check for errors
   if (data.error) {
-    log(`[COMPLETIONS] Server returned error: ${data.error}`, "error");
+    log(`[COMPLETIONS] Server returned error (len=${String(data.error).length})`, "error");
     return { err: `Server error: ${privacy.shown(data.error) ?? WITHHELD_ERROR}` };
   }
   
@@ -1639,7 +1640,7 @@ export function processSummaryResponse(text) {
   const dueTimeClean = reminderDueTimeSection.replace(/\n/g, " ").trim();
   const contentClean = reminderContentSection.replace(/\n/g, " ").trim();
 
-  log(`[LLM] Parsing reminder - dueDate: "${dueDateClean}", dueTime: "${dueTimeClean}", content: "${contentClean.slice(0, 60)}..."`);
+  log(`[LLM] Parsing reminder - dueDate len=${dueDateClean.length}, dueTime len=${dueTimeClean.length}, content len=${contentClean.length}`);
 
   // Check if we have valid reminder content
   if (contentClean && contentClean.toLowerCase() !== "none" && contentClean !== "") {
@@ -1651,10 +1652,10 @@ export function processSummaryResponse(text) {
       // Check for full YYYY-MM-DD format (backend should have converted relative dates)
       if (/^\d{4}-\d{2}-\d{2}$/.test(dueDateClean)) {
         dueDate = dueDateClean;
-        log(`[LLM] ✓ Valid reminder parsed: dueDate=${dueDate}, content="${contentClean.slice(0, 40)}..."`);
+        log(`[LLM] ✓ Valid reminder parsed (content len=${contentClean.length})`);
       } else {
         // Backend should have converted this - log warning if it didn't
-        log(`[LLM] ⚠️ Unexpected date format from backend: "${dueDateClean}", expected YYYY-MM-DD`, "warn");
+        log(`[LLM] ⚠️ Unexpected date format from backend (len=${dueDateClean.length}), expected YYYY-MM-DD`, "warn");
         // Still store it - might be a relative date that wasn't converted
         dueDate = dueDateClean;
       }
@@ -1665,9 +1666,9 @@ export function processSummaryResponse(text) {
     if (dueTimeClean && dueTimeClean.toLowerCase() !== "none" && dueTimeClean !== "") {
       if (/^\d{2}:\d{2}$/.test(dueTimeClean)) {
         dueTime = dueTimeClean;
-        log(`[LLM] ✓ Valid reminder time parsed: dueTime=${dueTime}`);
+        log(`[LLM] ✓ Valid reminder time parsed`);
       } else {
-        log(`[LLM] ⚠️ Unexpected time format: "${dueTimeClean}", expected HH:MM`, "warn");
+        log(`[LLM] ⚠️ Unexpected time format (len=${dueTimeClean.length}), expected HH:MM`, "warn");
       }
     }
 
@@ -1677,7 +1678,7 @@ export function processSummaryResponse(text) {
       content: contentClean
     };
   } else {
-    log(`[LLM] No valid reminder content found (contentClean="${contentClean}")`);
+    log(`[LLM] No valid reminder content found (content len=${contentClean.length})`);
   }
 
   return { todos: todosClean, blurb: blurbClean, reminder: reminderObj };
@@ -1797,7 +1798,7 @@ export async function sendChat(
 
     if (json.err) {
       // A privacy stop is logged only with debug logging on.
-      log(`sendChat error: ${json.err}`, json[PRIVACY_REFUSED] ? "debug" : "error");
+      log(`sendChat error (len=${String(json.err).length})`, json[PRIVACY_REFUSED] ? "debug" : "error");
       return json;
     }
 

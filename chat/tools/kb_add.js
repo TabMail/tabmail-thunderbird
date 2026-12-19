@@ -27,7 +27,7 @@ export async function run(args = {}, options = {}) {
       return { error: "missing statement" };
     }
 
-    log(`[TMDBG Tools] kb_add: starting with statement='${statement.slice(0, 140)}' len=${statement.length}`);
+    log(`[TMDBG Tools] kb_add: starting with statement len=${statement.length}`);
     // Stored AI text: the model's own form of the statement, its ids in place, with their entries.
     const stored = storedArgument(options, "statement", statement);
     const storedStatement = normalizeUnicode(stored.text).trim();

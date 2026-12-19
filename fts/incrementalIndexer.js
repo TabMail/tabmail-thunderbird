@@ -311,7 +311,7 @@ async function queueMessageUpdate(type, messageHeader) {
     }, folderKey);
     if (!admitted) return;
     
-    log(`[TMDBG FTS] Queued ${type} for message ${uniqueKey}: "${(messageHeader.subject || '').slice(0, 40)}" (queue size: ${_pendingUpdates.size})`);
+    log(`[TMDBG FTS] Queued ${type} for message ${uniqueKey} (queue size: ${_pendingUpdates.size})`);
     
     // Log enqueue to event logger for full traceability
     logFtsOperation("enqueue", "success", {
@@ -1164,7 +1164,7 @@ export async function onExperimentMessageAdded(messageInfo) {
   _lastSyncEventMs = Date.now();
   _invalidateFolderReconProofForMessageEvent(messageInfo);
 
-  log(`[TMDBG FTS] Experiment msgAdded: type=${messageInfo.eventType}, folder=${messageInfo.folderPath}, subject="${messageInfo.subject?.substring(0, 50)}"`);
+  log(`[TMDBG FTS] Experiment msgAdded: type=${messageInfo.eventType}, folder=${messageInfo.folderPath}`);
 
   let queued = false;
   try {

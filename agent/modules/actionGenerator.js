@@ -75,7 +75,7 @@ async function _finalAction(header, action) {
 }
 
 export async function getAction(messageHeader, { forceRecompute = false, token } = {}) {
-  log(`${PFX}>>> getAction CALLED for message ${messageHeader.id} subject="${messageHeader.subject}" forceRecompute=${forceRecompute}`);
+  log(`${PFX}>>> getAction CALLED for message ${messageHeader.id} forceRecompute=${forceRecompute}`);
 
   const uniqueKey = await getUniqueMessageKey(messageHeader);
   const ownsToken = !token;
@@ -167,7 +167,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
       // Log extracted body details for debugging (especially for spam emails moved to inbox)
       log(`${PFX}Body extraction for ${uniqueKey}: bodyHtml.length=${bodyHtml?.length ?? 0}, plainBody.length=${plainBody?.length ?? 0}`);
       if ((plainBody?.length ?? 0) < 50) {
-        log(`${PFX}Short plainBody for ${uniqueKey}: "${plainBody?.substring(0, 100) ?? ''}"`);
+        log(`${PFX}Short plainBody for ${uniqueKey} (len=${plainBody?.length ?? 0})`);
       }
 
       // DISABLED: Pre-filter for empty body was incorrectly triggering for spam emails moved to inbox
@@ -228,7 +228,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
         ...(recipientStatus ? { recipient_status: recipientStatus } : {}),
       };
 
-      log(`${PFX}Preparing LLM call for ${uniqueKey}. summaryData=${summaryData ? 'EXISTS' : 'NULL'}, blurb="${summaryData?.blurb?.substring(0, 50) || 'N/A'}..."`);
+      log(`${PFX}Preparing LLM call for ${uniqueKey}. summaryData=${summaryData ? 'EXISTS' : 'NULL'}, blurb len=${summaryData?.blurb?.length ?? 0}`);
 
       // Make multiple parallel LLM calls and pick the mode result
       const parallelCalls = SETTINGS.actionGenerationParallelCalls;

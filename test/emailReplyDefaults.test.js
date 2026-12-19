@@ -113,3 +113,30 @@ it('leaves both defaults empty when the replied message\'s header cannot be read
   globalThis.browser.tmHdr.getAddressFields = vi.fn(async () => { throw new Error('synthetic read failure'); });
   expect(await runReply()).toEqual({ recipients: [], cc: [] });
 });
+
+// A reply's request, the replied message's subject and every recipient's name and address are the user's (the request
+// restored on the device): its log lines carry counts and lengths only.
+it('logs no recipient, subject or request of the reply it writes', async () => {
+  const { log } = await import('../agent/modules/utils.js');
+  repliedHeader = messages.add(
+    { from: 'Quill Sender <quillsender@example.com>', to: 'me@example.com', cc: 'Quill Copy <quillcopy@example.com>' },
+    { subject: 'quillfeather subject' },
+  );
+  sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
+  const tool = await import('../chat/tools/email_reply.js');
+  await tool.run(
+    { unique_id: 'synthetic-message', request: 'quillfeather request', add_bcc: [{ name: 'Quill Hidden', email: 'quillhidden@example.com' }] },
+    { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
+  );
+  await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
+
+  // Non-vacuous: every marker reached the draft, and the reply logged its recipients and its stored request.
+  expect(JSON.stringify(shared.calls[0].draft)).toMatch(/quillsender@example\.com/);
+  expect(JSON.stringify(shared.calls[0].draft)).toMatch(/quillcopy@example\.com/);
+  expect(JSON.stringify(shared.calls[0].draft)).toMatch(/quillhidden@example\.com/);
+  expect(JSON.stringify(shared.ctx.composeDraft)).toMatch(/quillfeather request/);
+  const logged = log.mock.calls.map(([message]) => String(message));
+  expect(logged.some((message) => message.includes('final recipients'))).toBe(true);
+  expect(logged.some((message) => message.includes('Stored composeDraft.request'))).toBe(true);
+  expect(logged.filter((message) => /quill/i.test(message))).toEqual([]);
+});

@@ -36,12 +36,12 @@ function normalizeTimeInput(timeInput, userTz = null) {
     } else if (timeInput instanceof Date) {
       date = new Date(timeInput.getTime());
     } else {
-      log(`[TMDBG TimeNorm] Invalid time input: ${timeInput}`, "error");
+      log(`[TMDBG TimeNorm] Invalid time input (${typeof timeInput})`, "error");
       return new Date();
     }
     
     if (isNaN(date.getTime())) {
-      log(`[TMDBG TimeNorm] Invalid date created from: ${timeInput}`, "error");
+      log(`[TMDBG TimeNorm] Invalid date created from a ${typeof timeInput}`, "error");
       return new Date();
     }
     
@@ -49,10 +49,10 @@ function normalizeTimeInput(timeInput, userTz = null) {
     // but adjusted for display/calculation in the user's timezone
     const normalized = new Date(date.toLocaleString("en-US", { timeZone: tz }));
     
-    log(`[TMDBG TimeNorm] Normalized ${timeInput} (${typeof timeInput}) -> ${normalized.toISOString()} in tz=${tz}`);
+    log(`[TMDBG TimeNorm] Normalized a ${typeof timeInput} -> ${normalized.toISOString()} in tz=${tz}`);
     return normalized;
   } catch (e) {
-    log(`[TMDBG TimeNorm] Error normalizing time input ${timeInput}: ${e}`, "error");
+    log(`[TMDBG TimeNorm] Error normalizing a ${typeof timeInput} time input: ${e}`, "error");
     return new Date();
   }
 }
@@ -142,9 +142,8 @@ export async function run(args = {}, options = {}) {
     }
     try {
       const hasSlash = /[\\\/]/.test(q);
-      const previewLen = Number(CHAT_SETTINGS.calendarQueryLogPreviewChars) || 120;
       if (hasSlash) {
-        log(`[TMDBG Tools] calendar_search: query contains slash/backslash; raw='${q.slice(0,previewLen)}'`);
+        log(`[TMDBG Tools] calendar_search: query contains slash/backslash (len=${q.length})`);
       } else {
         log(`[TMDBG Tools] calendar_search: query does not contain slash/backslash; len=${q.length}`);
       }
@@ -268,7 +267,7 @@ async function buildCalendarSummary(args) {
         originalEndMs: item.endMs
       };
       
-      log(`[TMDBG CalendarSummary] Item ${index}: ${item.title} -> dayKey=${dayKey} start=${normalizedStart.toISOString()}`);
+      log(`[TMDBG CalendarSummary] Item ${index} -> dayKey=${dayKey} start=${normalizedStart.toISOString()}`);
       return normalized;
     } catch (e) {
       log(`[TMDBG CalendarSummary] Failed to normalize item ${index}: ${e}`, "error");
@@ -315,11 +314,9 @@ async function buildCalendarSummary(args) {
       const lcTerms = terms.map((t) => t.toLowerCase());
       const hasQuoted = !!lcPhrase;
       try {
-        const termsCount = Number(CHAT_SETTINGS.calendarQueryLogTermsPreviewCount) || 5;
-        const termsPreview = lcTerms.slice(0, termsCount).join(" | ");
         const slashInTerms = lcTerms.some(t => /[\\\/]/.test(t));
-        log(`[TMDBG CalendarSummary] post-filter parse: terms=${lcTerms.length} phrase='${(phrase||'').slice(0,80)}' preview='${termsPreview}' slashInTerms=${slashInTerms}`);
-      } catch (_) { log(`[TMDBG CalendarSummary] post-filter parse: terms=${lcTerms.length} phrase='${(phrase||'').slice(0,80)}'`); }
+        log(`[TMDBG CalendarSummary] post-filter parse: terms=${lcTerms.length} phraseLen=${(phrase||'').length} slashInTerms=${slashInTerms}`);
+      } catch (_) { log(`[TMDBG CalendarSummary] post-filter parse: terms=${lcTerms.length} phraseLen=${(phrase||'').length}`); }
 
       filteredItems = normalizedItems.filter((it) => {
         try {
@@ -345,8 +342,7 @@ async function buildCalendarSummary(args) {
           return false;
         }
       });
-      const previewLen = Number(CHAT_SETTINGS.calendarQueryLogPreviewChars) || 120;
-      log(`[TMDBG CalendarSummary] post-filter applied raw='${raw.slice(0,previewLen)}' terms=${lcTerms.length} phrase=${hasQuoted} kept=${filteredItems.length}/${normalizedItems.length}`);
+      log(`[TMDBG CalendarSummary] post-filter applied len=${raw.length} terms=${lcTerms.length} phrase=${hasQuoted} kept=${filteredItems.length}/${normalizedItems.length}`);
     }
   } catch (e) {
     log(`[TMDBG CalendarSummary] post-filter error: ${e}`, "warn");
@@ -404,7 +400,7 @@ async function buildCalendarSummary(args) {
       const dayKey = it.dayKey; // Already computed during normalization
       
       if (!dayKey) {
-        log(`[TMDBG CalendarSummary] SKIPPING ITEM: no dayKey for '${title}'`, "warn");
+        log(`[TMDBG CalendarSummary] SKIPPING ITEM: no dayKey`, "warn");
         continue;
       }
       
@@ -422,7 +418,7 @@ async function buildCalendarSummary(args) {
         continue;
       }
       
-      log(`[TMDBG CalendarSummary] PROCESSING ITEM: title='${title}' dayKey='${dayKey}' normalizedStart=${it.normalizedStart.toISOString()}`);
+      log(`[TMDBG CalendarSummary] PROCESSING ITEM: dayKey='${dayKey}' normalizedStart=${it.normalizedStart.toISOString()}`);
       
       const beforeInsert = days[dayKey];
       log(`[TMDBG CalendarSummary] BEFORE INSERT: dayKey='${dayKey}' exists=${!!beforeInsert} type=${typeof beforeInsert}`);
@@ -564,7 +560,7 @@ function resolveDateRange(args) {
         const [year, month, day] = args.from_date.split("-").map(x => parseInt(x, 10));
         const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
         fromIso = toIsoNoMs(startOfDay);
-        log(`[TMDBG DateRange] from_date date-only detected: '${args.from_date}' -> parsed as y=${year} m=${month} d=${day} -> ${fromIso}`);
+        log(`[TMDBG DateRange] from_date date-only detected -> parsed as y=${year} m=${month} d=${day} -> ${fromIso}`);
       } else {
         const fromDate = new Date(args.from_date);
         fromIso = toIsoNoMs(fromDate);
@@ -582,7 +578,7 @@ function resolveDateRange(args) {
         const [year, month, day] = args.to_date.split("-").map(x => parseInt(x, 10));
         const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
         toIso = toIsoNoMs(endOfDay);
-        log(`[TMDBG DateRange] to_date date-only detected: '${args.to_date}' -> parsed as y=${year} m=${month} d=${day} -> ${toIso}`);
+        log(`[TMDBG DateRange] to_date date-only detected -> parsed as y=${year} m=${month} d=${day} -> ${toIso}`);
       } else {
         const toDate = new Date(args.to_date);
         toIso = toIsoNoMs(toDate);

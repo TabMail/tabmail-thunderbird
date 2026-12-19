@@ -107,7 +107,7 @@ export async function run(args = {}, options = {}) {
     // the instruction must be self-contained and describe WHAT to do, not WHICH item.
     const idRefError = _checkForIdReferences(text);
     if (idRefError) {
-      log(`[TMDBG Tools] task_add: rejected — instruction references specific items: ${idRefError}`, "error");
+      log(`[TMDBG Tools] task_add: rejected — instruction references specific items (len=${String(idRefError).length})`, "error");
       return { error: idRefError };
     }
 
@@ -132,7 +132,7 @@ export async function run(args = {}, options = {}) {
     if (rawDays.trim()) {
       scheduleDays = validateScheduleDays(rawDays);
       if (!scheduleDays) {
-        log(`[TMDBG Tools] task_add: invalid schedule_days '${rawDays}'`, "error");
+        log(`[TMDBG Tools] task_add: invalid schedule_days (len=${String(rawDays).length})`, "error");
         return { error: "invalid schedule_days, expected daily, weekdays, weekends, or comma-separated mon/tue/wed/thu/fri/sat/sun" };
       }
     }
@@ -140,7 +140,7 @@ export async function run(args = {}, options = {}) {
     if (rawDate.trim()) {
       scheduleDate = validateScheduleDate(rawDate);
       if (!scheduleDate) {
-        log(`[TMDBG Tools] task_add: invalid schedule_date '${rawDate}'`, "error");
+        log(`[TMDBG Tools] task_add: invalid schedule_date (len=${String(rawDate).length})`, "error");
         return { error: "invalid schedule_date, expected YYYY/MM/DD format with a valid date" };
       }
     }
@@ -152,7 +152,7 @@ export async function run(args = {}, options = {}) {
       return { error: "missing schedule_time" };
     }
     if (!/^\d{2}:\d{2}$/.test(rawTime.trim())) {
-      log(`[TMDBG Tools] task_add: invalid schedule_time format '${rawTime}'`, "error");
+      log(`[TMDBG Tools] task_add: invalid schedule_time format (len=${String(rawTime).length})`, "error");
       return { error: "invalid schedule_time format, expected HH:MM" };
     }
     const scheduleTime = rawTime.trim();
@@ -162,7 +162,7 @@ export async function run(args = {}, options = {}) {
     const stored = storedArgument(options, "text", text);
     const entry = formatTaskEntry(normalizeUnicode(stored.text).trim(), { scheduleDays, scheduleDate, scheduleTime });
     const shownEntry = formatTaskEntry(text, { scheduleDays, scheduleDate, scheduleTime });
-    log(`[TMDBG Tools] task_add: formatted entry='${entry.slice(0, 140)}' len=${entry.length}`);
+    log(`[TMDBG Tools] task_add: formatted entry len=${entry.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
     const refused = await editText("kb", "task_add", (current, values) => {

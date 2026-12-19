@@ -417,6 +417,35 @@ describe("the answer", () => {
     expect(statuses).toEqual(["no page for 482193", undefined]);
   });
 
+  // A label quotes the tool's query and an error what the tool was asked for, both restored on the device: the stream's
+  // log lines name the tool and its execution, never the label or the error.
+  it("logs neither a tool's label nor its error, which the chat window still shows restored", async () => {
+    const { log } = await import("../agent/modules/utils.js");
+    const started = [];
+    const statuses = [];
+    window.onServerToolExecutionsStarted = (executions) => started.push(executions[0].display_label);
+    window.onServerToolExecutionStatus = (status) => statuses.push(status.error);
+    const fetchMock = stubFetch(async () => sse([
+      ["tool_started", { execution_id: "e1", display_label: `Searching the web: quillfeather ${sentCode(fetchMock)}`, tool_name: "web_search" }],
+      ["tool_completed", { execution_id: "e1", display_label: `Searching the web: quillfeather ${sentCode(fetchMock)}`, tool_name: "web_search", elapsed_ms: 5, success: true }],
+      ["tool_started", { execution_id: "e2", display_label: "Searching the web: quillfeather", tool_name: "web_search" }],
+      ["tool_failed", { execution_id: "e2", display_label: "Searching the web: quillfeather", tool_name: "web_search", error: `no page for quillfeather ${sentCode(fetchMock)}` }],
+      ["final", { assistant: "ok" }],
+    ]));
+    log.mockClear();
+    try {
+      await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
+    } finally {
+      delete window.onServerToolExecutionStatus;
+    }
+    // Non-vacuous: the window got both restored, and the stream logged each event by its tool.
+    expect(started).toEqual(["Searching the web: quillfeather 482193", "Searching the web: quillfeather"]);
+    expect(statuses.filter(Boolean)).toEqual(["no page for quillfeather 482193"]);
+    const logged = log.mock.calls.map(([message]) => String(message));
+    expect(logged.filter((message) => message.includes("web_search (e"))).toHaveLength(4);
+    expect(logged.filter((message) => /quillfeather|482193|CODE_/.test(message))).toEqual([]);
+  });
+
   it("shows an unflagged label as today", async () => {
     const started = [];
     window.onServerToolExecutionsStarted = (executions) => started.push(executions[0].display_label);

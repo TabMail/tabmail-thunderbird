@@ -31,14 +31,14 @@ export async function run(args = {}, options = {}) {
       return { error: "missing query" };
     }
 
-    log(`[TMDBG Tools] contacts_search: starting query='${queryText}' limit=${limit} timeoutMs=${timeoutMs}`);
+    log(`[TMDBG Tools] contacts_search: starting query (len=${queryText.length}) limit=${limit} timeoutMs=${timeoutMs}`);
 
     // Get raw rows first - this ensures we have consistent data source for both candidates and IDs
     const rawRows = await findContactsRawRows(queryText, { timeoutMs });
     log(`[TMDBG Tools] contacts_search: rawRows=${rawRows.length}`);
 
     if (rawRows.length === 0) {
-      log(`[TMDBG Tools] contacts_search: no raw rows found for query='${queryText}'`);
+      log(`[TMDBG Tools] contacts_search: no raw rows found for the query`);
       return "";
     }
 
@@ -76,7 +76,7 @@ export async function run(args = {}, options = {}) {
         const allEmails = Array.from(new Set(allEmailsRaw.map((e) => String(e).trim())));
 
         if (allEmails.length === 0) {
-          log(`[TMDBG Tools] contacts_search: skipping contact with no email (name='${resolvedName}', id='${id}')`);
+          log(`[TMDBG Tools] contacts_search: skipping contact with no email (id='${id}')`);
           continue;
         }
 
@@ -124,7 +124,7 @@ export async function run(args = {}, options = {}) {
       const primaryResolved = candidate.primaryEmail || selectedEmail || "";
       const others = candidate.emails.filter((e) => e.toLowerCase() !== primaryResolved.toLowerCase());
 
-      log(`[TMDBG Tools] contacts_search: processing '${name}' id='${candidate.id}' email='${selectedEmail}' addressbookId='${candidate.addressbookId}'`);
+      log(`[TMDBG Tools] contacts_search: processing id='${candidate.id}' addressbookId='${candidate.addressbookId}'`);
 
       return [
         `name: ${name}`,

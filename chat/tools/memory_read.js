@@ -102,12 +102,12 @@ export async function run(args = {}, options = {}) {
     );
 
     log(
-      `[TMDBG Tools] memory_read: timestamp=${timestamp} tolerance=${toleranceMs}ms maxTurns=${maxTurns}`
+      `[TMDBG Tools] memory_read: timestamp len=${String(timestamp).length} tolerance=${toleranceMs}ms maxTurns=${maxTurns}`
     );
 
     if (!timestamp || typeof timestamp !== "number") {
       log(
-        `[TMDBG Tools] memory_read: invalid or missing timestamp: ${timestamp}`,
+        `[TMDBG Tools] memory_read: invalid or missing timestamp (${typeof timestamp}, len=${String(timestamp ?? "").length})`,
         "error"
       );
       return { error: "Invalid or missing timestamp. Use a timestamp value from memory_search results." };
@@ -122,7 +122,7 @@ export async function run(args = {}, options = {}) {
     }
 
     if (results.length === 0) {
-      log(`[TMDBG Tools] memory_read: no entries found for timestamp ${timestamp}`);
+      log(`[TMDBG Tools] memory_read: no entries found for the timestamp`);
       return "No conversation found around this timestamp.";
     }
 
@@ -154,7 +154,7 @@ export async function run(args = {}, options = {}) {
       return { error: `memory read failed: ${e?.message || e}` };
     }
     if (results.length === 0) {
-      log(`[TMDBG Tools] memory_read: the entries listed for timestamp ${timestamp} are gone`);
+      log(`[TMDBG Tools] memory_read: the entries listed for the timestamp are gone`);
       return "No conversation found around this timestamp.";
     }
 
@@ -182,7 +182,7 @@ export async function run(args = {}, options = {}) {
       .join("\n\n");
 
     log(
-      `[TMDBG Tools] memory_read: returning ${results.length} entries for timestamp ${timestamp}`
+      `[TMDBG Tools] memory_read: returning ${results.length} entries for the timestamp`
     );
     return formatted;
   } catch (e) {

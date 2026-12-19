@@ -107,7 +107,7 @@ export async function refreshEntityCache() {
         // Resolve contact details using the real contact ID
         const contactDetails = await resolveContactDetails(entity.realContactId);
         if (contactDetails) {
-          log(`[MentionAutocomplete] Contact resolved: name="${contactDetails.name}", compoundId="${compoundNumericId}"`, 'debug');
+          log(`[MentionAutocomplete] Contact resolved: compoundId="${compoundNumericId}"`, 'debug');
           items.push({
             type: "contact",
             compoundId: compoundNumericId,
@@ -123,7 +123,7 @@ export async function refreshEntityCache() {
         // Resolve event details using the real event ID
         const eventDetails = await resolveEventDetails(entity.realEventId);
         if (eventDetails) {
-          log(`[MentionAutocomplete] Event resolved: title="${eventDetails.title}", compoundId="${compoundNumericId}"`, 'debug');
+          log(`[MentionAutocomplete] Event resolved: compoundId="${compoundNumericId}"`, 'debug');
           items.push({
             type: "event",
             compoundId: compoundNumericId,
@@ -457,7 +457,7 @@ async function handleInput(contenteditable, dropdown) {
   // Refresh caches only when first entering @ mode (not on every keystroke)
   const justActivated = !autocompleteState.isActive;
   if (justActivated) {
-    log(`[MentionAutocomplete] @ detected at position ${atPos}, query: "${query}"`, 'debug');
+    log(`[MentionAutocomplete] @ detected at position ${atPos}, query len=${query.length}`, 'debug');
     await refreshEntityCache();
     await refreshTemplateCache();
     // Stale check after async work
@@ -578,7 +578,7 @@ async function updateMatches(query) {
   }
 
   autocompleteState.matches = matches;
-  log(`[MentionAutocomplete] Found ${matches.length} matches for query "${query}"`, 'debug');
+  log(`[MentionAutocomplete] Found ${matches.length} matches for the query (len=${query.length})`, 'debug');
 }
 
 /**
@@ -654,7 +654,7 @@ function showAutocomplete(contenteditable, dropdown, atPos) {
 
     // Click handler
     item.addEventListener("click", (e) => {
-      log(`[MentionAutocomplete] Dropdown item clicked: index=${index}, label="${match.label}"`, 'debug');
+      log(`[MentionAutocomplete] Dropdown item clicked: index=${index}`, 'debug');
       e.preventDefault();
       e.stopPropagation();
       log(`[MentionAutocomplete] Prevented default and stopped propagation`, 'debug');
@@ -764,7 +764,7 @@ async function selectMatch(index, contenteditable, dropdown) {
     return;
   }
   
-  log(`[MentionAutocomplete] Match found: type="${match.type}", label="${match.label}"`, 'debug');
+  log(`[MentionAutocomplete] Match found: type="${match.type}"`, 'debug');
   
   // Determine numeric ID, label, and chip display based on match type
   let numericId = null;
@@ -933,8 +933,8 @@ async function selectMatch(index, contenteditable, dropdown) {
   closeAutocomplete(dropdown);
 
   // Debug: log contenteditable state
-  log(`[MentionAutocomplete] Contenteditable innerHTML: "${contenteditable.innerHTML}"`, 'debug');
-  log(`[MentionAutocomplete] Contenteditable textContent: "${contenteditable.textContent}"`, 'debug');
+  log(`[MentionAutocomplete] Contenteditable innerHTML len=${contenteditable.innerHTML.length}`, 'debug');
+  log(`[MentionAutocomplete] Contenteditable textContent len=${contenteditable.textContent.length}`, 'debug');
   log(`[MentionAutocomplete] Contenteditable isEmpty: ${contenteditable.childNodes.length === 0}`, 'debug');
   log(`[MentionAutocomplete] Contenteditable data-placeholder: "${contenteditable.getAttribute('data-placeholder')}"`, 'debug');
 

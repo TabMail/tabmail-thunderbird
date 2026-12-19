@@ -15,7 +15,7 @@ import { getTemplate } from "../../agent/modules/templateManager.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_share: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_share: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     try {
       requestAnimationFrame(() => {
@@ -122,7 +122,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
 
   if (failReason) {
-    log(`[TMDBG Tools] template_share.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] template_share.completeExecution: failed (len=${String(failReason).length})`);
     return { error: failReason };
   }
 

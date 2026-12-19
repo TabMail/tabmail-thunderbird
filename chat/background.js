@@ -172,7 +172,7 @@ async function handleOpenEmailInThread(message) {
 async function handleOpenContactInAddressBook(message) {
   try {
     const { contactId } = message;
-    log(`[Chat Background] Contact click received for ${contactId} - tooltip-only mode`);
+    log(`[Chat Background] Contact click received (id len=${String(contactId).length}) - tooltip-only mode`);
     return { ok: true, message: "Contact information available in tooltip only" };
   } catch (e) {
     log(`[Chat Background] Error handling contact click: ${e}`, "error");
@@ -183,7 +183,7 @@ async function handleOpenContactInAddressBook(message) {
 async function handleOpenCalendarEvent(message) {
   try {
     const { calendarId, eventId } = message;
-    log(`[Chat Background] Calendar event click received for ${calendarId}:${eventId} - tooltip-only mode`);
+    log(`[Chat Background] Calendar event click received (calendar id len=${String(calendarId).length}, event id len=${String(eventId).length}) - tooltip-only mode`);
     return { ok: true, message: "Calendar event information available in tooltip only" };
   } catch (e) {
     log(`[Chat Background] Error handling calendar event click: ${e}`, "error");

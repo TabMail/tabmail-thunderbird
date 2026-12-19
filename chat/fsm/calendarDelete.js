@@ -151,7 +151,7 @@ export async function runStateDeleteCalendarEventList() {
       details && details.error ? String(details.error) : "unknown error";
     // Same realId-leak guard as calendarEdit — keep id in internal log only.
     log(
-      `[CalendarDelete] details fetch failed for id=${eventId}: ${errMsg}`,
+      `[CalendarDelete] details fetch failed for id=${eventId} (len=${errMsg.length})`,
       "error"
     );
     const userFacing = `Failed to read event details: ${errMsg}.`;
@@ -246,7 +246,7 @@ export async function runStateDeleteCalendarEventExec() {
     const ok = !!(res && (res.ok === true || res === true));
     if (!ok) {
       const err = (res && res.error) || "failed to delete event";
-      log(`[CalendarDelete] delete failed: ${err}`, "error");
+      log(`[CalendarDelete] delete failed (len=${String(err).length})`, "error");
       throw new Error(String(err));
     }
 

@@ -54,7 +54,7 @@ function normalizeArgs(args = {}) {
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] calendar_event_delete: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] calendar_event_delete: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Immediately schedule the actual routine to the next frame to let WS set up the waiter
     try {
@@ -95,7 +95,7 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
   } catch (_) {}
 
   const failOut = async (reason) => {
-    log(`[TMDBG Tools] calendar_event_delete: ${reason}`, "error");
+    log(`[TMDBG Tools] calendar_event_delete: failed (len=${String(reason).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].failReason = reason;
     } catch (_) {}
@@ -137,7 +137,7 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
   if (details?.ok) {
     log(`[TMDBG Tools] calendar_event_delete: pre-fetched event details for id=${norm.event_id}`);
   } else {
-    log(`[TMDBG Tools] calendar_event_delete: event details not confirmed pre-list: ${details?.error || "unknown"}`, "warn");
+    log(`[TMDBG Tools] calendar_event_delete: event details not confirmed pre-list (error len=${String(details?.error || "").length})`, "warn");
   }
 
   if (!details?.ok) {
@@ -270,7 +270,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
   
   if (failReason) {
-    log(`[TMDBG Tools] calendar_event_delete.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] calendar_event_delete.completeExecution: failed (len=${String(failReason).length})`);
     return { error: failReason };
   }
   

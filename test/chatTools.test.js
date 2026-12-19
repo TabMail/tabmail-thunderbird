@@ -1942,6 +1942,26 @@ describe('TB-071: contacts_search handler logic', () => {
     expect(result).toContain('last_name: Smith');
   });
 
+  // A contact's names and addresses are the user's: the search logs ids and counts, the result keeps the details.
+  it('logs no name, address or query of the contacts it returns', async () => {
+    const { log } = await import('../agent/modules/utils.js');
+    const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
+    findContactsRawRows.mockResolvedValueOnce([
+      { id: 'contact1', parentId: 'ab1', properties: { DisplayName: 'Quill Feather', FirstName: 'Quill', LastName: 'Feather', NickName: 'Quilly', PrimaryEmail: 'quill@example.com', SecondEmail: 'feather@example.com' }, vCard: '' },
+    ]);
+    parseVCardBasic.mockReturnValueOnce({ fn: 'Quill Feather', emails: ['quillwork@example.com'], firstName: 'Quill', lastName: 'Feather', nickName: 'Quilly', preferredEmail: 'quill@example.com' });
+    log.mockClear();
+
+    const result = await contactsSearch.run({ query: 'quill' });
+
+    // Non-vacuous: the details reach the result, and the search logged the contact it processed.
+    expect(result).toContain('name: Quill Feather');
+    expect(result).toContain('quillwork@example.com');
+    const logged = log.mock.calls.map(([message]) => String(message));
+    expect(logged.some((message) => message.includes("processing id='contact1'"))).toBe(true);
+    expect(logged.filter((message) => /quill|feather/i.test(message))).toEqual([]);
+  });
+
   it('deduplicates contacts by id', async () => {
     const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
     findContactsRawRows.mockResolvedValueOnce([

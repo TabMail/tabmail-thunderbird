@@ -137,7 +137,7 @@ export async function retryLastMessage() {
       return;
     }
 
-    log(`[TMDBG Converse] Retrying last message: "${lastMessage}"`);
+    log(`[TMDBG Converse] Retrying last message (len=${lastMessage.length})`);
 
     // Remove the last system error bubble (the one with retry link)
     const container = document.getElementById("chat-container");
@@ -370,7 +370,7 @@ export async function agentConverse(userText) {
     ctx.lastUserMessage = userText;
     ctx.canRetry = false; // Reset retry state at start of new message
     ctx.resumeState = null; // A fresh send abandons any interrupted-turn resume
-    log(`[TMDBG Converse] Tracked last user message for retry: "${userText.substring(0, 50)}..."`);
+    log(`[TMDBG Converse] Tracked last user message for retry (len=${userText.length})`);
 
     // Reset tool pagination sessions at the start of each converse turn
     try {
@@ -519,7 +519,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
           ctx.activeToolCallId = null;
         } catch (_) {}
         
-        log(`[CONVERSE] Created server-side tool bubble for ${exec.display_label} (execution_id=${exec.execution_id})`);
+        log(`[CONVERSE] Created server-side tool bubble for ${exec.tool_name} (execution_id=${exec.execution_id})`);
         
         // Don't log here - comprehensive log saved in SSE stream reader when tool completes
       } catch (err) {
@@ -716,11 +716,11 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
           if (typeof resultObj.ok === "boolean") {
             ok = resultObj.ok;
             if (!ok && resultObj.error) {
-              log(`[CONVERSE] Tool ${name} returned error: ${resultObj.error}`, "error");
+              log(`[CONVERSE] Tool ${name} returned an error (len=${String(resultObj.error).length})`, "error");
             }
           } else if (resultObj.error) {
             ok = false;
-            log(`[CONVERSE] Tool ${name} returned error (legacy format): ${resultObj.error}`, "error");
+            log(`[CONVERSE] Tool ${name} returned an error (legacy format, len=${String(resultObj.error).length})`, "error");
           }
         }
         
@@ -929,7 +929,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
   // The privacy filter stopped a round or the answer: a plain error of its own, with no Retry (a resend would be stopped
   // the same way) and no resume. Never the connection-lost path.
   if (resp?.[PRIVACY_REFUSED]) {
-    log(`[CONVERSE] Privacy filter stopped the turn: ${resp.err}`, "debug");
+    log(`[CONVERSE] Privacy filter stopped the turn (len=${String(resp.err).length})`, "debug");
     try {
       agentBubble.remove();
     } catch (_) {}
@@ -1128,7 +1128,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         }
       }
       
-      log(`[CONVERSE] Created system error bubble with retry link: ${resp.err}`);
+      log(`[CONVERSE] Created system error bubble with retry link (len=${String(resp.err).length})`);
       
       // Enable retry
       ctx.canRetry = true;

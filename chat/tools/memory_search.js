@@ -88,7 +88,7 @@ function previewChars() {
 async function requestMemory({ q, ids = [], from, to, limit }) {
   const ignoreDate = from === null && to === null;
   log(
-    `[TMDBG Tools] memory_search: QUERY raw='${String(q || "").slice(0, 80)}' from=${from ?? "-"} to=${to ?? "-"} ignoreDate=${ignoreDate} limit=${limit}`
+    `[TMDBG Tools] memory_search: QUERY len=${String(q || "").length} from=${from ?? "-"} to=${to ?? "-"} ignoreDate=${ignoreDate} limit=${limit}`
   );
   const t0 = Date.now();
   let hits;
@@ -145,7 +145,7 @@ async function requestMemory({ q, ids = [], from, to, limit }) {
 
   // Check if backend returned an error object instead of array
   if (hits && typeof hits === "object" && hits.error) {
-    log(`[TMDBG Tools] memory_search: backend returned error: ${hits.error}`, "error");
+    log(`[TMDBG Tools] memory_search: backend returned an error (len=${String(hits.error).length})`, "error");
     return { error: `memory search failed: ${hits.error}` };
   }
   if (!Array.isArray(hits)) {

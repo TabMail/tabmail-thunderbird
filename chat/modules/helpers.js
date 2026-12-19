@@ -393,7 +393,7 @@ export async function setBubbleText(element, text, options = {}) {
           // DIAGNOSTIC: Log exactly what we received
           const realNewlineCount = (codeText.match(/\n/g) || []).length;
           const escapedNewlineCount = (codeText.match(/\\n/g) || []).length;
-          log(`[TMDBG ChatHelpers] Code block streaming diagnostic: len=${codeText.length}, realNewlines=${realNewlineCount}, escapedNewlines=${escapedNewlineCount}, sample=${JSON.stringify(codeText.slice(0, 120))}`);
+          log(`[TMDBG ChatHelpers] Code block streaming diagnostic: len=${codeText.length}, realNewlines=${realNewlineCount}, escapedNewlines=${escapedNewlineCount}`);
           
           steps.push(() => {
             const pre = document.createElement('pre');
@@ -764,7 +764,7 @@ export function toNaiveIso(input, timezone) {
       date = new Date(input);
     } else if (typeof input === 'string') {
       if (/[()]/.test(input)) {
-        log(`[TMDBG Helpers] toNaiveIso: ${input} has a note in parentheses; not read`, 'warn');
+        log(`[TMDBG Helpers] toNaiveIso: an input with a note in parentheses (len=${String(input).length}); not read`, 'warn');
         return null;
       }
       const bareDate = /^\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(input);
@@ -773,7 +773,7 @@ export function toNaiveIso(input, timezone) {
       const cleaned = input.replace(/[zZ]$/, '').replace(/[+\-]\d{2}:?\d{2}$/, '');
       if (timezone) {
         const naive = wallClockDigits(cleaned);
-        log(`[TMDBG Helpers] toNaiveIso: ${input} in ${timezone} -> ${naive}`);
+        log(`[TMDBG Helpers] toNaiveIso: read in ${timezone}`);
         return naive;
       }
       date = new Date(cleaned);
@@ -799,7 +799,7 @@ export function toNaiveIso(input, timezone) {
     const seconds = pad2(date.getSeconds());
     
     const naive = `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`;
-    log(`[TMDBG Helpers] toNaiveIso: ${input} -> ${naive}`);
+    log(`[TMDBG Helpers] toNaiveIso: read`);
     return naive;
   } catch (e) {
     log(`[TMDBG Helpers] toNaiveIso failed: ${e}`, 'warn');
@@ -1324,14 +1324,11 @@ export async function renderEmailSelectionList(container, emailArray, options = 
       row.classList.add("hovered");
       try {
         console.log(`[TMDBG EmailSelect] Tooltip mouseenter for item:`, {
-          subject: item.subject,
           uniqueId: item.uniqueId,
           hasBlurb: !!item.blurb,
           blurbLength: item.blurb?.length || 0,
           hasTodos: !!item.todos,
-          todosLength: item.todos?.length || 0,
-          blurbValue: item.blurb,
-          todosValue: item.todos
+          todosLength: item.todos?.length || 0
         });
       } catch(_) {}
       // Built from text nodes: the todos and summary show as written, as in
@@ -1361,7 +1358,7 @@ export async function renderEmailSelectionList(container, emailArray, options = 
       if (parts.length === 0) parts.push("(No details)");
       tooltip.replaceChildren(...parts);
       try {
-        console.log(`[TMDBG EmailSelect] Tooltip content: ${tooltip.textContent.substring(0, 100)}`);
+        console.log(`[TMDBG EmailSelect] Tooltip content len=${tooltip.textContent.length}`);
       } catch(_) {}
 
       const rowRect = row.getBoundingClientRect();

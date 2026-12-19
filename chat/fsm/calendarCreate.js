@@ -164,7 +164,7 @@ export async function runStateCreateCalendarEventExec() {
     const ok = !!(res && (res.ok === true || res === true));
     if (!ok) {
       const err = (res && res.error) || "failed to create event";
-      log(`[CalendarCreate] create failed: ${err}`, "error");
+      log(`[CalendarCreate] create failed (len=${String(err).length})`, "error");
       throw new Error(String(err));
     }
 

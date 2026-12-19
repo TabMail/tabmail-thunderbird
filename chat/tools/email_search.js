@@ -139,10 +139,10 @@ export async function run(args = {}, options = {}) {
         const t0 = Date.now();
         
         log(
-          `[TMDBG Tools] email_search: FTS QUERY raw='${String(rawQuery||"").slice(0,80)}'`
+          `[TMDBG Tools] email_search: FTS QUERY len=${String(rawQuery||"").length}`
         );
         log(
-          `[TMDBG Tools] email_search: effective dates from_date='${norm.from_date}' to_date='${norm.to_date}' → fromIso='${fromIso || "-"}' toIso='${toIso || "-"}' ignoreDate=${ignoreDate} limit=${fetchLimit} sort=${sort}`
+          `[TMDBG Tools] email_search: effective dates from_date len=${String(norm.from_date ?? '').length} to_date len=${String(norm.to_date ?? '').length} → fromIso='${fromIso || "-"}' toIso='${toIso || "-"}' ignoreDate=${ignoreDate} limit=${fetchLimit} sort=${sort}`
         );
         
         // Search through ftsRequest: a runtime message from a page, a direct
@@ -202,7 +202,7 @@ export async function run(args = {}, options = {}) {
         
         // Check if FTS backend returned an error object instead of array
         if (hits && typeof hits === 'object' && hits.error) {
-          log(`[TMDBG Tools] email_search: FTS backend returned error: ${hits.error}`, "error");
+          log(`[TMDBG Tools] email_search: FTS backend returned an error (len=${String(hits.error).length})`, "error");
           return { error: `fts search failed: ${hits.error}` };
         }
         

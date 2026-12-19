@@ -144,7 +144,7 @@ const RESTATABLE_FIELDS = ["title", "location", "description", "transparency"];
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] calendar_event_edit: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] calendar_event_edit: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Immediately schedule the actual routine to the next frame to let WS set up the waiter
     try {
@@ -185,7 +185,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   } catch (_) {}
 
   const failOut = async (reason) => {
-    log(`[TMDBG Tools] calendar_event_edit: ${reason}`, "error");
+    log(`[TMDBG Tools] calendar_event_edit: failed (len=${String(reason).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].failReason = reason;
     } catch (_) {}
@@ -338,7 +338,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
         const targetCalendar = calendarInfo.calendars.find(cal => cal.id === norm.calendar_id);
         if (targetCalendar?.organizer_email) {
           norm.organizer_email = targetCalendar.organizer_email;
-          log(`[TMDBG Tools] calendar_event_edit: auto-extracted organizer email: ${norm.organizer_email}`);
+          log(`[TMDBG Tools] calendar_event_edit: auto-extracted the organizer email`);
         }
       }
     } catch (e) {
@@ -377,7 +377,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
       try { const pid = ctx.activePid || ctx.activeToolCallId || 0; if (pid) ctx.fsmSessions[pid].editEventDetails = details; } catch (_) {}
       log(`[TMDBG Tools] calendar_event_edit: pre-fetched event details for id=${norm.event_id}`);
     } else {
-      log(`[TMDBG Tools] calendar_event_edit: event details not confirmed pre-list: ${(details && details.error) || "unknown"}`, "warn");
+      log(`[TMDBG Tools] calendar_event_edit: event details not confirmed pre-list (error len=${String((details && details.error) || "").length})`, "warn");
     }
   } catch (e) {
     log(`[TMDBG Tools] calendar_event_edit: failed to prefetch details: ${e}`, "warn");
@@ -450,7 +450,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
   
   if (failReason) {
-    log(`[TMDBG Tools] calendar_event_edit.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] calendar_event_edit.completeExecution: failed (len=${String(failReason).length})`);
     return { ok: false, error: failReason };
   }
 

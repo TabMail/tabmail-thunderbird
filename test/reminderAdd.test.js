@@ -87,3 +87,20 @@ describe('formatReminderEntry', () => {
     expect(result).toBe(`[Reminder] ${longText}`);
   });
 });
+
+// A refused due date or time is the model's argument (restored on the device); the error-level log line, written in
+// every build, carries its length only.
+describe('run refuses a malformed due date or time without logging it', () => {
+  it.each([
+    ['due_date', { text: 'Synthetic reminder', due_date: 'quillfeather/03/25' }, 'invalid due_date format'],
+    ['due_time', { text: 'Synthetic reminder', due_time: 'quillfeather 2pm' }, 'invalid due_time format'],
+  ])('%s', async (_field, args, refusal) => {
+    const { log } = await import('../agent/modules/utils.js');
+    const { run } = await import('../chat/tools/reminder_add.js');
+    log.mockClear();
+    expect(await run(args)).toEqual({ error: expect.stringContaining(refusal) });
+    const logged = log.mock.calls.map(([message]) => String(message));
+    expect(logged.some((message) => message.includes(refusal))).toBe(true);
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+});

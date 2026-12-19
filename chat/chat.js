@@ -93,7 +93,7 @@ function updateRetryVisibility(cachedVal) {
       }
     }
     
-    log(`[TMDBG Chat] updateRetryVisibility: val="${val.substring(0, 20)}", canRetry=${canRetry}, chatMode=${chatMode}`);
+    log(`[TMDBG Chat] updateRetryVisibility: val len=${val.length}, canRetry=${canRetry}, chatMode=${chatMode}`);
   } catch (e) {
     log(`[TMDBG Chat] updateRetryVisibility failed: ${e}`, "warn");
   }
@@ -821,7 +821,7 @@ window.addEventListener("DOMContentLoaded", async () => {
           textarea.setAttribute("data-placeholder", `${suggestion}`);
           textarea.classList.add("has-fsm-suggestion");
           textarea.classList.remove("has-retry-suggestion");
-          log(`[TMDBG Chat] Set placeholder to suggestion: "${suggestion}"`, "info");
+          log(`[TMDBG Chat] Set placeholder to the suggestion (len=${suggestion.length})`, "info");
         }
         if (hintEl) {
           hintEl.textContent =
@@ -921,7 +921,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         
         const val = extractMarkdownFromContentEditable(textarea).trim();
         const suggestion = (ctx.pendingSuggestion || "").trim();
-        log(`[TMDBG Chat] Tab pressed: val="${val}", suggestion="${suggestion}"`, "info");
+        log(`[TMDBG Chat] Tab pressed: val len=${val.length}, suggestion len=${suggestion.length}`, "info");
         if (!val && suggestion) {
           e.preventDefault();
           // Accept suggestion as user input
@@ -960,7 +960,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
         if (chatMode !== "send") return;
         const txt = extractMarkdownFromContentEditable(textarea).trim();
-        log(`[TMDBG Chat] Enter pressed, sending message: "${txt}"`, "info");
+        log(`[TMDBG Chat] Enter pressed, sending message (len=${txt.length})`, "info");
         if (txt) {
           createNewUserBubble(txt);
           clearContentEditable(textarea);
@@ -1000,7 +1000,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
       if (chatMode !== "send") return;
       const txt = extractMarkdownFromContentEditable(textarea).trim();
-      log(`[TMDBG Chat] Send button clicked, message: "${txt}"`, "info");
+      log(`[TMDBG Chat] Send button clicked, message len=${txt.length}`, "info");
       if (txt) {
         createNewUserBubble(txt);
         clearContentEditable(textarea);

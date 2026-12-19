@@ -40,6 +40,8 @@ let agentBubbles;
 const streamText = vi.fn(async () => {});
 const saveThinking = vi.fn(async () => {});
 const appendTurn = vi.fn(async () => ({ evictedTurns: [] }));
+const logged = [];
+const executeToolByName = vi.fn();
 
 /** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. An
  * answer comes with its stored form as sendChat gives it: an unflagged answer's is the answer with no entries. */
@@ -75,8 +77,9 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   AbortController,
   DOMException,
   PRIVACY_STOPPED_MESSAGE: 'privacy stopped (the constant)',
-  createNewAgentBubble: async () => {
+  createNewAgentBubble: async (label) => {
     const made = bubble();
+    made.label = label;
     agentBubbles.push(made);
     return made;
   },
@@ -100,13 +103,13 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
       return session;
     },
   },
-  '../../agent/modules/utils.js': { log: () => {}, saveChatLog: () => {}, saveToolCallLog: async () => {} },
+  '../../agent/modules/utils.js': { log: (message) => { logged.push(String(message)); }, saveChatLog: () => {}, saveToolCallLog: async () => {} },
   './chatConfig.js': { CHAT_SETTINGS: { llmEmptyResponseMaxRetries: 2, toolBubbleFadeMs: 0 } },
   './context.js': { get ctx() { return ctx; } },
   './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false, PRIVACY_OPT_OUT_ERROR_MESSAGE: 'AI is off.' },
   './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
-  '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
+  '../tools/core.js': { executeToolByName, getToolActivityLabel: async () => '', isServerSideTool: () => false },
   './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
   './storedSnapshot.js': { storedSnapshot: async (text) => `<p>${text}</p>` },
 });
@@ -145,6 +148,8 @@ beforeEach(() => {
   streamText.mockClear();
   saveThinking.mockClear();
   appendTurn.mockClear();
+  logged.length = 0;
+  executeToolByName.mockReset();
 });
 
 describe("a chat turn's privacy chain", () => {
@@ -319,5 +324,63 @@ describe("a chat turn's privacy chain", () => {
   it("says what iOS says when the privacy filter stops a turn", () => {
     const source = readFileSync(resolve('chat/modules/converse.js'), 'utf8');
     expect(source).toContain(`const PRIVACY_STOPPED_MESSAGE = ${JSON.stringify(IOS_STOPPED)};`);
+  });
+});
+
+// A tool's error text quotes what it was asked for (a reminder's or a task's words, restored on the device), and the
+// chat window logs a failed tool at error level, which every build writes. The log line names the tool and the
+// error's length; the error itself goes back to the model unchanged.
+describe("a chat tool's error text stays out of the log", () => {
+  const ERROR = "No reminder found matching 'quillfeather renewal'.";
+  it.each([
+    ['an error with no ok field', { error: ERROR }],
+    ['an error with ok false', { ok: false, error: ERROR }],
+  ])('%s', async (_name, result) => {
+    const { getAgentResponse } = converse();
+    executeToolByName.mockResolvedValueOnce(result);
+    let returned;
+    replies = [(call) => (async () => {
+      returned = await call.options.onToolExecution([{ id: 'call_1', function: { name: 'reminder_del', arguments: JSON.stringify({ text: 'quillfeather renewal' }) } }], null, undefined);
+      return { assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } };
+    })()];
+
+    await getAgentResponse(ctx.agentConverseMessages);
+
+    expect(executeToolByName).toHaveBeenCalledTimes(1);
+    // Non-vacuous: the error reaches the model with its words, and the failure was logged.
+    expect(JSON.stringify(returned)).toContain('quillfeather');
+    expect(logged.some((message) => message.includes('Tool reminder_del returned an error'))).toBe(true);
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+});
+
+// A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both
+// restored on the device: the chat window shows them, its log names the tool and the error's length.
+describe("a server tool's label and a server error stay out of the chat window's log", () => {
+  it('shows the label in its bubble, logged by the tool name', async () => {
+    const { getAgentResponse } = converse();
+    replies = [() => (async () => {
+      await window.onServerToolExecutionsStarted([{ execution_id: 'e1', display_label: 'Searching the web: quillfeather', tool_name: 'web_search' }]);
+      return { assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } };
+    })()];
+    const created = agentBubbles.length;
+
+    await getAgentResponse(ctx.agentConverseMessages);
+
+    expect(logged.some((message) => message.includes('server-side tool bubble for web_search (execution_id=e1)'))).toBe(true);
+    expect(agentBubbles.slice(created).map((made) => made.label)).toContain('Searching the web: quillfeather');
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+
+  it('shows a server error with Retry, logged by its length', async () => {
+    const { getAgentResponse } = converse();
+    replies.push({ err: 'Server error: no page for quillfeather' });
+
+    await getAgentResponse(ctx.agentConverseMessages);
+
+    expect(systemBubbles[0].content.appendChild).toHaveBeenCalled();
+    expect(JSON.stringify(systemBubbles[0].content.appendChild.mock.calls.map(([child]) => child.textContent))).toContain('quillfeather');
+    expect(logged.some((message) => message.includes('system error bubble with retry link'))).toBe(true);
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
   });
 });

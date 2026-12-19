@@ -190,7 +190,7 @@ async function _kbUpdateImpl(conversationHistory = []) {
         saveChatLog("tabmail_kb_update", Date.now(), [systemMsg], response);
 
         if (!response || response.err) {
-            log(`-- KB -- KB update LLM returned error: ${response?.err || 'empty response'}`, "warn");
+            log(`-- KB -- KB update LLM returned error (len=${String(response?.err || 'empty response').length})`, "warn");
             return;
         }
 
@@ -320,7 +320,7 @@ export async function kbCompress() {
 
             if (!response || response.err) {
                 const errMsg = response?.err || "empty response";
-                log(`-- KB -- KB compress error: ${errMsg}`, "warn");
+                log(`-- KB -- KB compress error (len=${String(errMsg).length})`, "warn");
                 return { ok: false, error: errMsg };
             }
 

@@ -32,7 +32,7 @@ export async function queryContacts(searchString, timeoutMs) {
     const elapsedMs = Date.now() - startedAt;
     try {
       log(
-        `[TMDBG Contacts] contacts.query('${searchString}') returned ${Array.isArray(result) ? result.length : 0} in ${elapsedMs}ms${didTimeout ? " (timeout)" : ""}`
+        `[TMDBG Contacts] contacts.query (len=${String(searchString || "").length}) returned ${Array.isArray(result) ? result.length : 0} in ${elapsedMs}ms${didTimeout ? " (timeout)" : ""}`
       );
     } catch (_) {}
     return { rows: Array.isArray(result) ? result : [], didTimeout, elapsedMs };
@@ -118,7 +118,7 @@ export async function findContactsCandidates(queryText, options = {}) {
   const limit = Number.isFinite(options.limit) ? options.limit : undefined;
 
   if (!queryText || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    log(`[TMDBG Contacts] findContactsCandidates: invalid params query='${queryText}' timeoutMs='${timeoutMs}'`, "error");
+    log(`[TMDBG Contacts] findContactsCandidates: invalid params query=${typeof queryText} timeoutMs='${timeoutMs}'`, "error");
     return [];
   }
 
@@ -240,7 +240,7 @@ export async function findContactsCandidates(queryText, options = {}) {
 
       if (allEmails.length === 0) {
         log(
-          `[TMDBG Contacts] findContactsCandidates: skipping contact with no email (name='${resolvedName}')`
+          `[TMDBG Contacts] findContactsCandidates: skipping contact with no email`
         );
         continue;
       }
@@ -261,7 +261,7 @@ export async function findContactsCandidates(queryText, options = {}) {
           const oldNameLen = (existing.name || "").length;
           if (newNameLen > oldNameLen) {
             log(
-              `[TMDBG Contacts] findContactsCandidates: dedupe choose longer name '${entry.name}' over '${existing.name}' for ${key}`
+              `[TMDBG Contacts] findContactsCandidates: dedupe chose the longer name`
             );
             byEmail.set(key, { name: entry.name, email, primaryEmail: entry.primaryEmail });
           }
@@ -294,7 +294,7 @@ export async function findContactsRawRows(queryText, options = {}) {
     : [];
 
   if (!queryText || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    log(`[TMDBG Contacts] findContactsRawRows: invalid params query='${queryText}' timeoutMs='${timeoutMs}'`, "error");
+    log(`[TMDBG Contacts] findContactsRawRows: invalid params query=${typeof queryText} timeoutMs='${timeoutMs}'`, "error");
     return [];
   }
 
@@ -501,18 +501,18 @@ export async function normalizeRecipients(inputRecipients) {
       let resolvedName = "";
       try {
         const candidates = await findContactsCandidates(email, { timeoutMs, limit: 10 });
-        log(`[TMDBG Contacts] normalizeRecipients: candidates for '${email}' = ${candidates.length}`);
+        log(`[TMDBG Contacts] normalizeRecipients: candidates = ${candidates.length}`);
         let selected = candidates.find((c) => String(c.email || "").toLowerCase() === email.toLowerCase());
         if (!selected) selected = candidates.find((c) => String(c.primaryEmail || "").toLowerCase() === email.toLowerCase());
         if (!selected && candidates.length > 0) selected = candidates[0];
         if (selected) {
           resolvedName = (selected.name || "").trim();
-          log(`[TMDBG Contacts] normalizeRecipients: selected name='${resolvedName}' for ${email}`);
+          log(`[TMDBG Contacts] normalizeRecipients: selected a name (len=${resolvedName.length})`);
         } else {
-          log(`[TMDBG Contacts] normalizeRecipients: no candidate matched for ${email}`);
+          log(`[TMDBG Contacts] normalizeRecipients: no candidate matched`);
         }
       } catch (e) {
-        log(`[TMDBG Contacts] normalizeRecipients: findContactsCandidates failed for ${email}: ${e}`, "warn");
+        log(`[TMDBG Contacts] normalizeRecipients: findContactsCandidates failed: ${e}`, "warn");
       }
 
       // Overwrite name if address book provides one, else keep LLM name or empty

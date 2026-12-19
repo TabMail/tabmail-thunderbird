@@ -12,7 +12,7 @@ import { ownServerFetch } from "../../agent/modules/ownServerFetch.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_search: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_search: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     const query = typeof args?.query === "string" ? args.query.trim() : "";
     const category = typeof args?.category === "string" ? args.category.trim() : "";
@@ -101,7 +101,7 @@ export async function run(args = {}, options = {}) {
         params.set("limit", "10");
 
         const url = `${baseUrl}/list?${params.toString()}`;
-        log(`[TMDBG Tools] template_search: fetching ${url}`);
+        log(`[TMDBG Tools] template_search: fetching the marketplace search`);
 
         const controller = new AbortController();
         const searchTimeout = setTimeout(() => controller.abort(), 15000);

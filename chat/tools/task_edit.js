@@ -142,7 +142,7 @@ export async function run(args = {}, options = {}) {
       log(`[TMDBG Tools] task_edit: clear exec state failed: ${e}`, "warn");
     }
 
-    log(`[TMDBG Tools] task_edit: success — '${oldStatement.slice(0, 60)}' → '${newEntry.slice(0, 60)}'`);
+    log(`[TMDBG Tools] task_edit: success (len ${oldStatement.length} → ${newEntry.length})`);
     // The stored lines, given back with their own entries (their ids carried).
     const given = (text) => storedPiece(options.privacyRound?.recorder, text, entries);
     return { ok: true, previous: given(oldStatement), updated: given(newEntry) };

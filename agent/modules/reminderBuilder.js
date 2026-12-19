@@ -70,7 +70,7 @@ async function collectMessageReminders() {
       try {
         // Skip messages that have already been replied to
         if (item.replied === true) {
-          log(`[ReminderBuilder] Skipping message (already replied): "${item.subject?.slice(0, 60)}..."`, 'debug');
+          log(`[ReminderBuilder] Skipping message ${item.uniqueId ?? ""} (already replied)`, 'debug');
           skippedReplied++;
           continue;
         }
@@ -82,12 +82,12 @@ async function collectMessageReminders() {
 
         const summaryData = await getSummaryWithHeaderId(uniqueId);
         if (!summaryData) {
-          log(`[ReminderBuilder] No summary data for message ${uniqueId} (${item.subject?.slice(0, 40)}...)`, 'debug');
+          log(`[ReminderBuilder] No summary data for message ${uniqueId}`, 'debug');
           continue;
         }
         
         if (!summaryData.reminder) {
-          log(`[ReminderBuilder] No reminder field in summary for message ${uniqueId} (${item.subject?.slice(0, 40)}...)`, 'debug');
+          log(`[ReminderBuilder] No reminder field in summary for message ${uniqueId}`, 'debug');
           continue;
         }
 
@@ -117,7 +117,7 @@ async function collectMessageReminders() {
         // Its text is the summary's stored text: its entries go with it.
         reminderEntries.set(reminder, readValues(summaryData.values));
         messageReminders.push(reminder);
-        log(`[ReminderBuilder] Added message reminder: "${reminder.content.slice(0, 80)}..." (dueDate: ${reminder.dueDate || "none"})`, 'debug');
+        log(`[ReminderBuilder] Added message reminder (len=${reminder.content.length}, dueDate: ${Boolean(reminder.dueDate)})`, 'debug');
       } catch (e) {
         log(`[ReminderBuilder] Error processing reminder for message ${item.uniqueId || item.internalId}: ${e}`, "warn");
         continue;
@@ -441,7 +441,7 @@ export async function getRandomReminders(count = 2) {
           // Parse YYYY-MM-DD format explicitly to ensure year is included
           const dateParts = reminder.dueDate.split("-");
           if (dateParts.length !== 3) {
-            log(`[ReminderBuilder] Invalid date format: ${reminder.dueDate}`, "warn");
+            log(`[ReminderBuilder] Invalid date format (len=${String(reminder.dueDate).length})`, "warn");
             otherReminders.push(reminder);
             continue;
           }
@@ -460,7 +460,7 @@ export async function getRandomReminders(count = 2) {
           if (dueDateMidnight.getFullYear() !== dueYear || 
               dueDateMidnight.getMonth() !== dueMonth || 
               dueDateMidnight.getDate() !== dueDay) {
-            log(`[ReminderBuilder] Date parsing mismatch for ${reminder.dueDate}`, "warn");
+            log(`[ReminderBuilder] Date parsing mismatch (len=${String(reminder.dueDate).length})`, "warn");
             otherReminders.push(reminder);
             continue;
           }
@@ -470,12 +470,12 @@ export async function getRandomReminders(count = 2) {
             urgentReminders.push(reminder);
             const status = dueDateTimestamp < todayTimestamp ? "overdue" : 
                           dueDateTimestamp === todayTimestamp ? "today" : "tomorrow";
-            log(`[ReminderBuilder] Urgent reminder found (${status}): "${reminder.content.slice(0, 60)}..." due ${reminder.dueDate}`, 'debug');
+            log(`[ReminderBuilder] Urgent reminder found (${status}, len=${reminder.content.length})`, 'debug');
             continue;
           }
         } catch (e) {
           log(
-            `[ReminderBuilder] Failed to parse due date: ${reminder.dueDate}`,
+            `[ReminderBuilder] Failed to parse due date (len=${String(reminder.dueDate).length})`,
             "warn"
           );
         }
@@ -587,7 +587,7 @@ export function formatRemindersForDisplay(reminders) {
       // Parse YYYY-MM-DD format explicitly to ensure year is included
       const dateParts = dueDateStr.split("-");
       if (dateParts.length !== 3) {
-        log(`[ReminderBuilder] Invalid date format in formatDueDate: ${dueDateStr}`, "warn");
+        log(`[ReminderBuilder] Invalid date format in formatDueDate (len=${String(dueDateStr).length})`, "warn");
         return "";
       }
       
@@ -609,7 +609,7 @@ export function formatRemindersForDisplay(reminders) {
       if (dueDateMidnight.getFullYear() !== dueYear || 
           dueDateMidnight.getMonth() !== dueMonth || 
           dueDateMidnight.getDate() !== dueDay) {
-        log(`[ReminderBuilder] Date parsing mismatch in formatDueDate for ${dueDateStr}`, "warn");
+        log(`[ReminderBuilder] Date parsing mismatch in formatDueDate (len=${String(dueDateStr).length})`, "warn");
         return "";
       }
 
@@ -642,7 +642,7 @@ export function formatRemindersForDisplay(reminders) {
       return `Due ${formatted}${timeSuffix}`;
     } catch (e) {
       log(
-        `[ReminderBuilder] Failed to format due date: ${dueDateStr}`,
+        `[ReminderBuilder] Failed to format due date (len=${String(dueDateStr).length})`,
         "warn"
       );
       return "";

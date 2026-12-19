@@ -10,6 +10,7 @@
 
 import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
 import { log } from "../../agent/modules/utils.js";
+import { hostOf } from "../modules/logText.js";
 
 const CONFIG = {
   TIMEOUT_MS: 30000,
@@ -23,7 +24,7 @@ const CONFIG = {
  */
 async function fetchWithPrivileged(url, timeout) {
   try {
-    log(`[TMDBG Tools] web_read: Using tmWebFetch.fetch() for ${url}`);
+    log(`[TMDBG Tools] web_read: Using tmWebFetch.fetch() for host ${hostOf(url)}`);
     const response = await browser.tmWebFetch.fetch(url, { timeout });
     log(`[TMDBG Tools] web_read: tmWebFetch.fetch() returned status ${response.status}`);
     return response;
@@ -90,7 +91,7 @@ export async function run(args = {}, options = {}) {
   try {
     const url = args?.url;
     
-    log(`[TMDBG Tools] web_read: Starting with url='${url}'`);
+    log(`[TMDBG Tools] web_read: Starting with host ${hostOf(url)}`);
     
     // Validate URL
     if (!url || typeof url !== "string") {
@@ -106,12 +107,12 @@ export async function run(args = {}, options = {}) {
         return { error: "Only http:// and https:// URLs are supported" };
       }
     } catch (e) {
-      log(`[TMDBG Tools] web_read: invalid URL format: ${e}`, "error");
+      log(`[TMDBG Tools] web_read: invalid URL format`, "error");
       return { error: "Invalid URL format" };
     }
     
     // Fetch the content
-    log(`[TMDBG Tools] web_read: Fetching content from ${url}`);
+    log(`[TMDBG Tools] web_read: Fetching content from host ${hostOf(url)}`);
     
     let response;
     try {

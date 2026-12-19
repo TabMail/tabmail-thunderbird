@@ -14,7 +14,7 @@ import { ctx, initFsmSession } from "../modules/context.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_create: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_create: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Schedule actual routine to next frame to let WS set up the waiter
     try {
@@ -101,7 +101,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
 
   if (failReason) {
-    log(`[TMDBG Tools] template_create.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] template_create.completeExecution: failed (len=${String(failReason).length})`);
     return { error: failReason };
   }
 
