@@ -743,6 +743,20 @@ describe('search excerpts are recorded with their sources', () => {
     ]);
   });
 
+  it('memory_search: searches the query as the model wrote it, with its ids', async () => {
+    browser.runtime.sendMessage.mockImplementation(async (msg) => {
+      if (msg?.cmd === 'memorySearch') return [];
+      if (msg?.cmd === 'readSources') return { ok: true, next: null, results: [] };
+      return undefined;
+    });
+    const modelForm = 'the code [CODE_h318hm4q7z]';
+    await runOnRound(memorySearch.run, { query: 'the code 482193' }, { forwardedArguments: { query: modelForm } });
+    expect(sent('memorySearch').map((m) => m.q)).toEqual([modelForm]);
+    // Control: an unflagged call (nothing hidden, nothing forwarded) searches its own words.
+    await runOnRound(memorySearch.run, { query: 'the weekly sync' });
+    expect(sent('memorySearch').map((m) => m.q)).toEqual([modelForm, 'the weekly sync']);
+  });
+
   it.each([['email_search', () => emailSearch, 'search'], ['memory_search', () => memorySearch, 'memorySearch']])(
     '%s fails closed with no recorder, before any search', async (_name, tool, cmd) => {
       await expect(tool().run({ query: 'budget' })).rejects.toMatchObject({ code: 'noRecorder' });

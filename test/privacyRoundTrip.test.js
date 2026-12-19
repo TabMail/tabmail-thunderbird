@@ -204,6 +204,9 @@ describe.each(KINDS)("a $name value", (row) => {
     const forwarding = ran.find((c) => c.function.name === "template_search");
     expect(JSON.parse(forwarding.function.arguments).query).toBe(`About ${original} here`);
     expect(forwarding.forwardedArguments.query).toBe(`About ${p} here`);
+    // memory_search searches stored turns, which hold the value as its id: its query is forwarded as the model wrote it.
+    const memory = ran.find((c) => c.function.name === "memory_search");
+    expect(memory.forwardedArguments?.query).toBe(`About ${p} here`);
     for (const [name, key] of FORWARDED_WRITES) {
       const write = ran.filter((c) => c.function.name === name).find((c) => c.id.startsWith("w"));
       expect(JSON.parse(write.function.arguments)[key], name).toBe(`About ${original} here`);

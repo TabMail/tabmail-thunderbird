@@ -194,7 +194,10 @@ export async function run(args = {}, options = {}) {
   if (!round) throw new PrivacyFilterError("noRecorder");
   try {
     const searchSessions = sessions.of(options.headlessRun);
-    const norm = normalizeArgs(args);
+    // The query is searched as the model wrote it (`options.forwardedArguments`, set when the privacy filter restored the
+    // call): stored turns hold a hidden value as its id, so the id is what matches them.
+    const forwarded = options.forwardedArguments;
+    const norm = normalizeArgs(typeof forwarded?.query === "string" ? { ...args, query: forwarded.query } : args);
     // An empty query lists the most recent conversations, newest first (the
     // helper's memorySearch does that for an empty q): "what have we discussed".
     const rawQuery = norm.query;
