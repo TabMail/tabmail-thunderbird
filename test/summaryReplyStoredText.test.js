@@ -8,6 +8,7 @@
 // the record's own entries (storedText.js).
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 const h = vi.hoisted(() => {
   globalThis.browser = {
@@ -120,6 +121,23 @@ describe('a peer\'s answer', () => {
     expect(h.send).not.toHaveBeenCalled();
     expect(h.store['summary:synthetic@example.com']).toMatchObject({ blurb: 'Your code is [CODE_a1b2c3d4e5].', values: [CODE] });
     expect((await decodedSummary(result)).blurb).toBe('Your code is 482193.');
+  });
+
+  // The shared Device Sync vectors' probe cases (the same file the iOS app reads): what the asking device keeps from an
+  // answer. The time stamp is the receiver's own and is left out of the comparison.
+  const PROBE_CASES = JSON.parse(readFileSync(new URL('./device-sync-vectors.json', import.meta.url), 'utf8')).probe.cases;
+  const withoutTs = ({ ts, ...rest }) => rest;
+  it.each(PROBE_CASES.map(c => [c.id, c]))('keeps probe case %s as the vectors say', async (_id, c) => {
+    h.peer = c.answer;
+    if (c.kept.summary) {
+      await generateSummary(header);
+      expect(withoutTs(h.store['summary:synthetic@example.com'])).toEqual(c.kept.summary);
+    }
+    if (c.kept.reply) {
+      await cacheReply('synthetic:key', header, {});
+      expect(withoutTs(h.store['reply:synthetic:key'])).toEqual(c.kept.reply);
+    }
+    expect(h.send).not.toHaveBeenCalled();
   });
 
   it('a peer reply is stored with the entries sent beside it, and decodes to the values', async () => {

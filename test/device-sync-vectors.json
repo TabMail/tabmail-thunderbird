@@ -9625,5 +9625,304 @@
         }
       ]
     }
-  ]
+  ],
+  "probe": {
+    "note": "The AI-cache probe: a device answers a probe for a message from its stored summary and cached reply, and the asking device stores what it receives. Stored AI text travels as stored, its hidden values as keyed ids, with the entries of those ids: a summary's inside the summary (`values`), a reply's beside it (`replyValues`). `stored` is the answering device's record for the message, `answer` what it sends for it (only the fields asked for: those `stored` holds), `kept` the asking device's record after it receives `answer` (its timestamp left out). A case without `stored` is an answer as another app or an older version may send it. Entries are read as D13 reads every `values` field: anything but a list, an entry that is not an object with string `kind`, `id` and `value` (`kind` and `id` not empty), or one id (kind and lower-cased id) given two values makes the whole field no entries ([]); ids are lower-cased; an entry given twice is kept once, at its first place. A text whose ids have no entries is still sent and kept: its ids show as ids.",
+    "rules": [
+      "D13-VALUES"
+    ],
+    "cases": [
+      {
+        "id": "summary-with-entries",
+        "note": "The summary's entries go inside it and are kept with it; an id in upper case is lower-cased, and an entry given twice is kept once.",
+        "stored": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "Confirm [CODE_a1b2c3d4e5]",
+            "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
+            "reminder": {
+              "date": "2030-01-04",
+              "time": "09:00",
+              "content": "Use [CODE_a1b2c3d4e5]"
+            },
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "A1B2C3D4E5",
+                "value": "482193"
+              },
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              }
+            ]
+          }
+        },
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "Confirm [CODE_a1b2c3d4e5]",
+            "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
+            "reminderDate": "2030-01-04",
+            "reminderTime": "09:00",
+            "reminderContent": "Use [CODE_a1b2c3d4e5]",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              }
+            ]
+          }
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
+            "todos": "Confirm [CODE_a1b2c3d4e5]",
+            "reminder": {
+              "date": "2030-01-04",
+              "time": "09:00",
+              "content": "Use [CODE_a1b2c3d4e5]"
+            },
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "reply-with-entries",
+        "note": "The reply's entries go beside it as `replyValues` and are kept with it, in order.",
+        "stored": {
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "LINK",
+                "id": "f6g7h8j9k0",
+                "value": "https://example.com/r/7731"
+              }
+            ]
+          }
+        },
+        "answer": {
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+          "replyValues": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            },
+            {
+              "kind": "LINK",
+              "id": "f6g7h8j9k0",
+              "value": "https://example.com/r/7731"
+            }
+          ]
+        },
+        "kept": {
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "LINK",
+                "id": "f6g7h8j9k0",
+                "value": "https://example.com/r/7731"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "stored-without-entries",
+        "note": "A record stored with no `values` (nothing hidden, or stored before encoding) is answered with no entries, never without the field.",
+        "stored": {
+          "summary": {
+            "blurb": "A plain summary.",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminder": null
+          },
+          "reply": {
+            "reply": "A plain reply."
+          }
+        },
+        "answer": {
+          "summary": {
+            "blurb": "A plain summary.",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null,
+            "values": []
+          },
+          "reply": "A plain reply.",
+          "replyValues": []
+        },
+        "kept": {
+          "summary": {
+            "blurb": "A plain summary.",
+            "detailed": "Nothing hidden.",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "A plain reply.",
+            "values": []
+          }
+        }
+      },
+      {
+        "id": "answer-without-entries",
+        "note": "An answer whose summary has no `values` and whose reply has no `replyValues` is kept with no entries.",
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null
+          },
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com]."
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": []
+          }
+        }
+      },
+      {
+        "id": "stored-entries-malformed",
+        "note": "Stored entries that do not read (an entry without its value; one id given two values) are answered as no entries; the texts still go.",
+        "stored": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminder": null,
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "LINK",
+                "id": "f6g7h8j9k0"
+              }
+            ]
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "CODE",
+                "id": "A1B2C3D4E5",
+                "value": "999999"
+              }
+            ]
+          }
+        },
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null,
+            "values": []
+          },
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+          "replyValues": []
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "Nothing hidden.",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": []
+          }
+        }
+      },
+      {
+        "id": "answer-entries-malformed",
+        "note": "Received entries that do not read (not a list; an entry with an empty id) are kept as no entries; the texts are still kept.",
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null,
+            "values": "[CODE_a1b2c3d4e5]=482193"
+          },
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+          "replyValues": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            },
+            {
+              "kind": "CODE",
+              "id": "",
+              "value": "1"
+            }
+          ]
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "Nothing hidden.",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": []
+          }
+        }
+      }
+    ]
+  }
 }

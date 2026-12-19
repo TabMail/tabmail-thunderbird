@@ -132,6 +132,21 @@ describe('agent background startup and canceled suspend', () => {
     expect(await responder(['missing@example.invalid'])).toEqual({});
   });
 
+  // The shared Device Sync vectors' probe cases (the same file the iOS app reads): what a device answers from its stored
+  // records. Cases with no `stored` record are a receiver's cases only (summaryReplyStoredText.test.js).
+  const PROBE_CASES = JSON.parse(readFileSync(new URL('./device-sync-vectors.json', import.meta.url), 'utf8')).probe.cases;
+  it.each(PROBE_CASES.filter(c => c.stored).map(c => [c.id, c]))('the cache responder answers probe case %s as the vectors say', async (_id, c) => {
+    let responder;
+    const suffix = 'synthetic:/Inbox:vector@example.invalid';
+    const stored = Object.fromEntries(Object.entries(c.stored).map(([field, record]) => [`${field}:${suffix}`, record]));
+    startAgent({ syncProbeRegistrar: handler => { responder = handler; }, syncIdb: {
+      getAllKeys: async () => Object.keys(stored),
+      get: async keys => Object.fromEntries(keys.map(key => [key, stored[key]])),
+    } });
+    const fields = Object.keys(c.stored);
+    expect(await responder(['vector@example.invalid'], fields)).toEqual({ 'vector@example.invalid': c.answer });
+  });
+
   it('registers the stock message-update wake listener before async startup', () => {
     const source = readFileSync(new URL('../agent/background.js', import.meta.url), 'utf8');
     const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
