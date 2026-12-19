@@ -11,10 +11,11 @@
 import { PrivacyFilterError } from "./config.js";
 import { makeDetection } from "./detection.js";
 import { PrivacyDetector } from "./detector.js";
+import { EncodedText, entryMap, plainText } from "./encoded.js";
 import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
 import { PrivacyOffsetMap } from "./offsetMap.js";
 import { keyedId } from "./keyedId.js";
-import { idKey, makePlaceholder, placeholderKey, placeholderText } from "./placeholder.js";
+import { idKey, makePlaceholder, placeholderKey, placeholderText, PrivacyPlaceholderPatterns } from "./placeholder.js";
 import { PrivacyReadingView } from "./readingView.js";
 import { deleteFrom } from "./textDeletion.js";
 import { parseURL, percentDecodedLeniently } from "./urlParts.js";
@@ -44,6 +45,7 @@ export class PrivacyRequestFilter {
   constructor(config) {
     this.config = config;
     this.detector = new PrivacyDetector(config);
+    this.patterns = new PrivacyPlaceholderPatterns(config);
   }
 
   /** Whether a value the context holds is searched for again in every text. A link is not: wherever it appears it is a
@@ -73,7 +75,8 @@ export class PrivacyRequestFilter {
 
   /** Filters a request's texts in one call: `{ texts, written, offsets }`, the sent texts filtered in the order given,
    * the placeholders written into them (each once, in first-written order: the tokens this request carries), and per
-   * text a `PrivacyOffsetMap` from the caller's text to the filtered one. */
+   * text a `PrivacyOffsetMap` from the caller's text to the filtered one. A text is a string (fresh) or an `EncodedText`
+   * (read back from storage with its own entries, `rewrite`). */
   filterTexts(texts, context, { scanOnly = [] } = {}) {
     // Detection reads no map, so it runs before the transaction; everything after it (the placeholders, the search and
     // the rewrite) runs in it.
@@ -83,13 +86,16 @@ export class PrivacyRequestFilter {
 
   /** The detections of scan-only texts, as `prepare` reads them. */
   scanned(scanOnly) {
-    return scanOnly.flatMap((text) => this.detector.detectInSentText(deleteFrom(text, this.config.deletion)));
+    return scanOnly.flatMap((text) => this.detector.detectInSentText(deleteFrom(plainText(text), this.config.deletion)));
   }
 
   /** A request's texts read for detection, with the scan-only texts' detections already read (`scanned`): the texts, the
    * sent texts (after deletion), their reading views and detections, link extents and placeholder-shaped ranges, and
-   * the scan-only detections. Reads no map. */
-  prepare(texts, scanned) {
+   * the scan-only detections, and per text its own entries (an id key to value map) when it is encoded, else null. Reads
+   * no map. */
+  prepare(given, scanned) {
+    const texts = given.map(plainText);
+    const entries = given.map((text) => (text instanceof EncodedText && text.values.length > 0 ? entryMap(text.values) : null));
     const sent = texts.map((text) => deleteFrom(text, this.config.deletion));
     const views = sent.map((text) => new PrivacyReadingView(text, this.config.detection.readThroughRanges));
     const detected = views.map((view, i) => this.detector.detect(view, sent[i]));
@@ -101,6 +107,7 @@ export class PrivacyRequestFilter {
       extents: detected.map((d) => d.linkExtents),
       placeholders: detected.map((d) => d.placeholders),
       scanned,
+      entries,
     };
   }
 
@@ -144,6 +151,28 @@ export class PrivacyRequestFilter {
     // do not; the transaction checks the bound on every entry of the map the call keeps, once its unsent originals are
     // dropped (a link the second pass hides adds an entry).
     for (const detection of [...prepared.detections.flat(), ...prepared.scanned]) placeholder(detection);
+    // An encoded text's tokens whose ids are in its own entries are carried as they stand: each id joins the call with its
+    // value (another value under that id fails the call closed), and the value is searched for like any other, so a bare
+    // repeat of it in any text is hidden under the current key's id. A link is not searched for: wherever it stands bare
+    // it is a link again, hidden by its own rules. Every other token-shaped run stays a literal (below).
+    const carried = new Map();
+    prepared.entries.forEach((entries, position) => {
+      if (entries === null) return;
+      const units = prepared.sent[position];
+      for (const range of prepared.placeholders[position]) {
+        const span = prepared.views[position].sentRange(range.start, range.end);
+        const token = this.ownToken(units.slice(span.start, span.end), entries);
+        if (token === null) continue;
+        const key = idKey(token.placeholder.kind, token.placeholder.id);
+        const holder = map.ids.get(key);
+        if (holder !== undefined && holder !== token.value) throw new PrivacyFilterError("idConflict");
+        map.ids.set(key, token.value);
+        carried.set(`${position}:${span.start}`, token.placeholder);
+        if (token.placeholder.kind !== siteKind) {
+          placeholder(makeDetection({ kind: token.placeholder.kind, span, evidence: span, original: token.value, spread: token.value }));
+        }
+      }
+    });
     const searchedNow = this.searchedValues(map);
     this.checkWorkingMap(searchedNow.size, map.bytes);
     const searched = PrivacyRequestFilter.withJSONForms(searchedNow);
@@ -182,11 +211,16 @@ export class PrivacyRequestFilter {
 
       // A placeholder-shaped literal no span took travels as a placeholder of its own, whose original is the literal as
       // written, so no source text reaches the model as a token. One inside a detected original or a hidden link stays in
-      // that original. Not a value: never searched again (no spread).
+      // that original. Not a value: never searched again (no spread). An encoded text's own token is carried instead.
       for (const range of prepared.placeholders[position]) {
         const span = view.sentRange(range.start, range.end);
         if (span.end <= span.start || anyMarked(taken, span)) continue;
         mark(taken, span);
+        const own = carried.get(`${position}:${span.start}`);
+        if (own !== undefined) {
+          replacements.push({ span, placeholder: own });
+          continue;
+        }
         replacements.push({ span, placeholder: placeholder(makeDetection({
           kind: this.config.literalKind, span, evidence: span, original: units.slice(span.start, span.end),
         })) });
@@ -286,6 +320,18 @@ export class PrivacyRequestFilter {
       if (this.searchedAgain(spread)) map.bytes -= utf8Count(spread);
     }
     return { filtered: { texts: filtered, written, offsets }, replaced };
+  }
+
+  /** `slice`, placeholder-shaped text of an encoded text, as one of that text's own tokens: `{ placeholder, value }`
+   * when it is exactly one token whose id is in `entries` (its own, id key to value), else null (a literal). */
+  ownToken(slice, entries) {
+    const tokens = [...slice.matchAll(this.patterns.token)];
+    if (tokens.length !== 1 || tokens[0][0] !== slice) return null;
+    const [token] = this.patterns.tokens(slice);
+    if (token === undefined) return null;
+    const value = entries.get(idKey(token.kind, token.id));
+    if (value === undefined) return null;
+    return { placeholder: makePlaceholder(token.kind, token.id, token.site), value };
   }
 
   /** The second pass over one sent text: every kept link holding a known value (`{ link }`, a detection of the whole

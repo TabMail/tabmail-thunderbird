@@ -10,6 +10,7 @@
 
 import { PRIVACY_STORAGE_KEYS } from "../../chat/modules/privacySettings.js";
 import { privacyKey } from "./privacyKey.js";
+import { EncodedText } from "./privacyFilter/encoded.js";
 import { CONFIG_RESOURCE, decodeConfig, PrivacyFilterError } from "./privacyFilter/config.js";
 import { PrivacyFilterChain } from "./privacyFilter/chain.js";
 import { PrivacyEngine, PrivacyExchange } from "./privacyFilter/exchange.js";
@@ -101,6 +102,12 @@ export function _resetPrivacyRefusedJobs() {
 }
 
 let bundled = null;
+
+/** A stored AI text as a screen shows it or an action uses it: each of its own tokens written as its value, from
+ * `values`, the entries stored beside it (malformed reads as none). Every read of stored AI text goes through here. */
+export async function decodeStored(text, values) {
+  return (await configEngine()).decode(text, values);
+}
 
 /** The engine on the bundled config, read once. A config that cannot be read fails every request. */
 function configEngine() {
@@ -294,15 +301,23 @@ export class PrivacyToolLoop {
   }
 
   /** What a tool call of the round now starting is given for a request it makes itself (`PrivacyLoopScope.nested`): the
-   * round's recorder, the context, and every text this chain and its enclosing chains sent. */
+   * round's recorder, the context, and every text this chain and its enclosing chains sent. A tool that stores its
+   * model-form argument stores `values(texts)` beside it: the round context's entries for the ids standing in it (an id
+   * made in this turn may never reach the final answer). */
   roundScope(recorder) {
-    return Object.freeze({ recorder, engine: this.scope.engine, context: this.context, sent: [...this.scope.outer, ...(this.chain?.sent ?? [])] });
+    const { engine } = this.scope;
+    const context = this.context;
+    return Object.freeze({
+      recorder, engine, context, sent: [...this.scope.outer, ...(this.chain?.sent ?? [])],
+      values: (texts) => engine.contextValues(texts, context),
+    });
   }
 
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
    * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
-   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent. The texts no
+   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent, and as
+   * `assistant_encoded` (`encodedAnswer`), the form stored. The texts no
    * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
@@ -318,6 +333,7 @@ export class PrivacyToolLoop {
         }
         out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
         out.assistant_masked = restore.maskText(data.assistant, this.carried);
+        out.assistant_encoded = restore.encode(data.assistant, this.carried);
       }
     }
     if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
@@ -381,6 +397,14 @@ export class PrivacyToolLoop {
     return result;
   }
 
+  /** An answer's encoded form, the one stored: `{ text, values }`, the model form with the entries of the carried ids
+   * standing in it (a JSON answer's tree is read from `text` by the caller's reader, so its reshaping runs on both forms).
+   * Unflagged, the answer as given with no entries. Call it once the answer has resolved. */
+  encodedAnswer(answer) {
+    if (!this.flagged) return { text: answer, values: [] };
+    return this.scope.engine.restore.encode(answer, this.carried);
+  }
+
   /** A JSON reader's answer, as `sendChat` hands it over after its own step: each decoded string restored and the tree
    * encoded again; an answer the reader cannot decode is restored as text. Unflagged, the answer as given. Throws
    * `unresolvedAnswer`. */
@@ -442,9 +466,11 @@ function slotsOf(messages) {
   const parts = [];
   messages.forEach((message, index) => {
     const { role, content } = message;
-    if (typeof content !== "string") throw new PrivacyFilterError("unfilteredField");
-    // An earlier answer the request resends is text whatever it starts with; only another role names a prompt.
-    if (role === "assistant" || !isPromptAlias(content)) {
+    // A content read back from storage comes as an `EncodedText`, with its own entries: its own tokens are carried.
+    if (typeof content !== "string" && !(content instanceof EncodedText)) throw new PrivacyFilterError("unfilteredField");
+    // An earlier answer the request resends is text whatever it starts with; only another role names a prompt. An encoded
+    // content is always a text slot, so it is always replaced by its filtered text and never sent as it is.
+    if (role === "assistant" || content instanceof EncodedText || !isPromptAlias(content)) {
       slots.push({ message: index, key: null });
       parts.push({ text: content });
     }

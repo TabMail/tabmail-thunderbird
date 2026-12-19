@@ -22,6 +22,7 @@
 // - `{ excerpt, sources, marks, withheld }`: an excerpt its producer cut from one of `sources` and marked with `marks`,
 //   aligned as `alignedExcerpt` aligns it; `withheld` is sent in its place when it is withheld.
 
+import { EncodedText, plainText } from "./encoded.js";
 import { unheldEndLookAhead } from "./config.js";
 import { cut, protectedRangesOf } from "./cuts.js";
 import { aligned, ProtectedRanges } from "./excerpts.js";
@@ -39,7 +40,8 @@ export class Pieces {
 }
 
 function partKind(part) {
-  if (typeof part.text === "string") return "text";
+  // A whole text part may be an encoded text (read back from storage with its entries); a piece is always fresh.
+  if (typeof part.text === "string" || part.text instanceof EncodedText) return "text";
   if (Array.isArray(part.pieces)) return "pieces";
   if ("json" in part) return "json";
   throw new Error("a part is a text, a JSON value or pieces");
@@ -98,7 +100,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
   const replacements = [];
   for (const part of parts) {
     const kind = partKind(part);
-    if (kind === "text") others.push(part.text);
+    if (kind === "text") others.push(plainText(part.text));
     else if (kind === "json") others.push(...jsonStrings(part.json, structuralSet(part)));
   }
   for (const group of groups) {

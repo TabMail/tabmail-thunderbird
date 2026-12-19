@@ -100,6 +100,28 @@ export class PrivacyRestore {
     return cut ? answer.slice(0, start) : answer;
   }
 
+  /** A resolved answer's encoded form, the one stored: `{ text, values }`, the model form as the check read it (the same
+   * end trim) and the entries of every carried id standing in it, values from the context. `restoreText` or
+   * `restoreDecoded` has checked it. A `TEXT` id stands for its literal, so a literal decodes as the literal. */
+  encode(answer, carried) {
+    const text = this.trimCutToken(answer, carried.placeholders);
+    return { text, values: this.valuesFor([text], carried) };
+  }
+
+  /** The entries `{ kind, id, value }` of every carried id standing in `texts` (an encoded JSON answer's strings, say),
+   * each once, in the order first found. */
+  valuesFor(texts, carried) {
+    const values = new Map();
+    for (const text of texts) {
+      for (const match of PrivacyAnswerCheck.exactMatches(text, carried.placeholders)) {
+        const { kind, id } = match.placeholder;
+        const key = idKey(kind, id);
+        if (!values.has(key)) values.set(key, { kind, id, value: carried.originals.get(placeholderKey(match.placeholder)) });
+      }
+    }
+    return [...values.values()];
+  }
+
   /** A resolved text answer's masked form, for a request a later context sends (`restoreText` has checked it): the same
    * end trim, then every exact match of a carried spelling written as its bare kind (`[CODE]`, `[LINK]`). A bare kind is
    * ordinary text to every context, so a model that repeats it never fails an answer, and it carries no value. */

@@ -9,7 +9,9 @@
 // variables by Thunderbird's own field names, come with the seams that send requests.
 
 import { PrivacyFilterContext } from "./context.js";
+import { decodeText } from "./encoded.js";
 import { isJSONObject } from "./jsonValues.js";
+import { idKey, PrivacyPlaceholderPatterns } from "./placeholder.js";
 import { PrivacyRequestFilter } from "./requestFilter.js";
 import { PrivacyCarried, PrivacyRestore } from "./restore.js";
 import { PrivacyToolCall } from "./toolCall.js";
@@ -29,6 +31,28 @@ export class PrivacyEngine {
     this.filter = new PrivacyRequestFilter(config);
     this.restore = new PrivacyRestore(config);
     this.toolCalls = new PrivacyToolCall(config);
+    this.patterns = new PrivacyPlaceholderPatterns(config);
+  }
+
+  /** A stored text with each of its own tokens written as its value (`values`, its stored entries): what a screen shows,
+   * or an action uses, of stored AI text. Needs no key. */
+  decode(text, values) {
+    return decodeText(text, values, this.patterns);
+  }
+
+  /** The entries `{ kind, id, value }` `context` holds for the ids standing in `texts` (a tool's model-form argument it
+   * stores, say), each once, in the order first found: what is stored beside those texts. An id the context does not
+   * hold has none (it stays as written, visible). */
+  contextValues(texts, context) {
+    const ids = context.snapshot.ids;
+    const values = new Map();
+    for (const text of texts) {
+      for (const { kind, id } of this.patterns.tokens(text)) {
+        const key = idKey(kind, id);
+        if (!values.has(key) && ids.has(key)) values.set(key, { kind, id, value: ids.get(key) });
+      }
+    }
+    return [...values.values()];
   }
 
   /** This engine's filter and restore with `key`: the account key read for one operation. */

@@ -1825,6 +1825,11 @@ export async function sendChat(
     if (json && typeof json.assistant === "string") {
       json.assistant = normalizeUnicode(json.assistant.trim());
       if (typeof json.assistant_masked === "string") json.assistant_masked = normalizeUnicode(json.assistant_masked.trim());
+      // The form a caller stores (`encodedAnswer`): a JSON answer's model form, a text answer's encoded form, normalized
+      // as the answer is.
+      if (privacy.reader.kind === "json") json.assistant_encoded = privacy.encodedAnswer(json.assistant);
+      else if (json.assistant_encoded) json.assistant_encoded = { ...json.assistant_encoded, text: normalizeUnicode(json.assistant_encoded.text.trim()) };
+      else json.assistant_encoded = { text: json.assistant, values: [] };
       if (privacy.reader.kind === "json") {
         try {
           json.assistant = privacy.restoredAnswer(json.assistant);
