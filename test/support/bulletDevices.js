@@ -455,7 +455,7 @@ export class BulletDevice {
     return { ...read, finish };
   }
 
-  /** `values`: the writer's privacy entries, kept on each bullet whose text holds their ids (D13). */
+  /** `values`: the writer's privacy entries, kept on each bullet whose text holds their ids. */
   async commitRead(field, section, read, texts, values) {
     const parsed = this.bullets.parse(field, read.content);
     const shown = parsed.bullets.filter((item) => item.section === section).map((item) => item.text);

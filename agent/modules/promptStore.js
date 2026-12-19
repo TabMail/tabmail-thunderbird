@@ -65,7 +65,7 @@ export const SECTION_MARKER_REFUSAL = "A line can't contain \"DO NOT EDIT/DELETE
 
 // ─── Stored form ────────────────────────────────────────────────────────
 
-/** A write's privacy entries as its caller sent them: none when absent, a malformed list read as none (D13). */
+/** A write's privacy entries as its caller sent them: none when absent, a malformed list read as none. */
 const readValuesOrNone = (raw) => (raw === undefined ? undefined : readValues(raw));
 
 function toStored(state) {

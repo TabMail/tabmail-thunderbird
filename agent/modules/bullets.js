@@ -12,7 +12,7 @@
  * A field state is { head: string[], tail: string[], bullets: Bullet[], seen: Map<name, n> }, a bullet
  * { section, text, name, n, values? }. `values` holds the privacy entries { kind, id, value } of the ids standing in
  * the bullet's text (stored AI text is kept encoded): it travels and is stored with its bullet, never counts as a
- * difference (DS-SEND) and is the union of both sides' on a label both hold (D13 section 3).
+ * difference (DS-SEND) and is the union of both sides' on a label both hold.
  */
 
 import { readValues } from "./privacyFilter/encoded.js";
@@ -159,7 +159,7 @@ function textKey(bullet) {
   return `${bullet.section}\u0000${bullet.text}`;
 }
 
-// ─── Entries (D13) ──────────────────────────────────────────────────────
+// ─── Entries ────────────────────────────────────────────────────────────
 
 /** The ids standing in `text`, as `KIND\u0000id` keys (ids read in any case). */
 function idsIn(text) {
@@ -188,7 +188,7 @@ export function labelValues(bullets) {
 }
 
 /** `bullets` each with the entries `raw` (a `labelValues` field) gives its label, kept to the ids standing in its text.
- * A malformed field or row reads as none and never refuses its bullets (D13 section 2). */
+ * A malformed field or row reads as none and never refuses its bullets. */
 export function withLabelValues(bullets, raw) {
   if (!Array.isArray(raw)) return bullets;
   const byLabel = new Map();

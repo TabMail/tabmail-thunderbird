@@ -212,7 +212,7 @@ export class BulletSync {
     if (!isCount(parts, 1) || !isCount(part, 1) || part > parts) return refuse("part");
     const valid = validBullets(field, message.bullets);
     if (typeof valid === "string") return refuse(valid);
-    // The part's privacy entries beside its bullets (D13): a malformed field reads as none, and they are not part of
+    // The part's privacy entries beside its bullets: a malformed field reads as none, and they are not part of
     // the check that the parts agree.
     const bullets = withLabelValues(valid, message.values);
     const seen = validSeen(message.seen);
@@ -254,7 +254,7 @@ export class BulletSync {
     const tuples = state.bullets.map((bullet) => [bullet.section, bullet.text, bullet.name, bullet.n]);
     const snap = this.options.newID();
     const budget = this.options.budget();
-    // Each bullet's entries travel in its own part, beside the tuples (D13).
+    // Each bullet's entries travel in its own part, beside the tuples.
     const valuesOf = new Map(state.bullets.map((bullet, index) => [tuples[index], bullet.values === undefined ? undefined : [bullet.name, bullet.n, bullet.values]]));
     const message = (part, parts, bullets) => {
       const sent = { type: "bullet_state", v: 1, field, sender: this.sender, snap, part, parts, bullets, seen };

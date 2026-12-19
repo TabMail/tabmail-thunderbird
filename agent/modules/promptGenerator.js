@@ -114,7 +114,7 @@ export async function getUserCompositionPrompt() {
     }
 }
 
-/** `field` as stored, { text, values }: stored AI text, encoded, with the entries of its ids (D13). Empty when the read
+/** `field` as stored, { text, values }: stored AI text, encoded, with the entries of its ids. Empty when the read
  * was refused. */
 async function _readStored(field) {
     try {
