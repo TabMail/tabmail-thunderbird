@@ -160,6 +160,21 @@ const SHAPE = {
       digitsMinimum: INT,
       digitsMaximum: INT,
     },
+    random: {
+      kind: STRING,
+      letters: STRING,
+      digits: STRING,
+      separators: STRING,
+      padding: STRING,
+      paddingMaximum: INT,
+      minimumRun: INT,
+      minimumPiece: INT,
+      minimumSwitches: INT,
+      prefixes: STRINGS,
+      prefixJoiner: STRING,
+      addressLocalPart: STRING,
+      addressDomain: STRING,
+    },
   },
 };
 
@@ -342,6 +357,8 @@ function codeAndPasswordProblem(config) {
   if (card.separators === "" || beyondBMP(card.separators) || !isSubset(setOf(code.digits), setOf("0123456789"))) return "card characters";
   if (card.gapMaximum < 1 || card.groupDigitsMinimum < 1 || card.digitsMinimum < card.groupDigitsMinimum
     || card.digitsMaximum < card.digitsMinimum) return "card lengths";
+  const random = randomProblem(config);
+  if (random) return random;
   // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
   const unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
     code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation];
@@ -373,6 +390,29 @@ function codeAndPasswordProblem(config) {
     || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
     || password.maximumLength > INT32_MAX || password.blankLinesBeforeValue < 0
     || password.blankLinesBeforeValue > password.maximumLength) return "password lengths";
+  return null;
+}
+
+/** The first problem with the random-value rule, or null, checked in iOS's order. Its sets are ASCII, read one UTF-16
+ * unit per character (an empty one would silently turn its rule off); letters, digits, separators and padding share
+ * no character, or a run could not be read; the address sets hold no `@` (the address search reads outward from each
+ * `@`) and the domain no `.` (it joins the labels); the prefixes are the lower-case letters, and an empty list would
+ * silently turn the prefix test off. */
+function randomProblem(config) {
+  const { kinds, siteKind, literalKind, detection } = config;
+  const { random } = detection;
+  if (!kinds.includes(random.kind) || [siteKind, literalKind, detection.code.kind, detection.password.kind, detection.card.kind].includes(random.kind)) return "detection kinds";
+  if (random.minimumRun < 1 || random.minimumPiece < 1 || random.minimumSwitches < 1 || random.paddingMaximum < 0) return "random lengths";
+  const sets = [random.letters, random.digits, random.separators, random.padding, random.prefixJoiner, random.addressLocalPart, random.addressDomain];
+  if (sets.some((set) => set === "" || [...set].some((c) => c.codePointAt(0) > 0x7f))) return "random characters";
+  if (random.padding.length !== 1 || random.prefixJoiner.length !== 1 || !random.separators.includes(random.prefixJoiner)) return "random characters";
+  const seen = new Set();
+  for (const part of [random.letters, random.digits, random.separators, random.padding]) for (const c of new Set(part)) {
+    if (seen.has(c)) return "random characters";
+    seen.add(c);
+  }
+  if ((random.addressLocalPart + random.addressDomain).includes("@") || random.addressDomain.includes(".")) return "random characters";
+  if (random.prefixes.length === 0 || random.prefixes.some((p) => p === "" || p !== p.toLowerCase() || ![...p].every((c) => random.letters.includes(c)))) return "random prefixes";
   return null;
 }
 

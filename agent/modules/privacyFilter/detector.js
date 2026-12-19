@@ -13,6 +13,7 @@ import { makeDetection } from "./detection.js";
 import { PrivacyLinkDetector } from "./linkDetector.js";
 import { PrivacyPasswordDetector } from "./passwordDetector.js";
 import { PrivacyLiteralProjection, PrivacyPlaceholderPatterns } from "./placeholder.js";
+import { PrivacyRandomDetector } from "./randomDetector.js";
 import { PrivacyReadingView } from "./readingView.js";
 
 const SPACE = " ";
@@ -35,6 +36,7 @@ export class PrivacyDetector {
     this.passwords = new PrivacyPasswordDetector(config);
     this.cards = new PrivacyCardDetector(config);
     this.credentials = new PrivacyCredentialDetector(config);
+    this.randoms = new PrivacyRandomDetector(config);
     this.codeCues = new PrivacyCues(config.detection.code.cues);
     this.nonCues = new PrivacyCues(config.detection.code.nonCues);
   }
@@ -89,6 +91,9 @@ export class PrivacyDetector {
       })),
       ...this.credentials.recoveryCodes(units, text, blocked).map((code) => ({
         kind: this.config.detection.recovery.kind, span: code.span, evidence: code.evidence, site: null, spreads: true,
+      })),
+      ...this.randoms.find(units, blocked).map((span) => ({
+        kind: this.config.detection.random.kind, span, evidence: span, site: null, spreads: true,
       })),
     ];
 

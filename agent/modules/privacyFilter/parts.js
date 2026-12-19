@@ -138,7 +138,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
   const preparedSources = filter.prepare(sources,
     [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]);
   // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
-  const sourceScanned = preparedSources.detections.flat();
+  const sourceScanned = filter.scanOnlyKept(preparedSources.detections.flat());
   const result = context.transaction((map) => {
     const protectedRanges = protectedRangesOf(filter, preparedSources, map);
     const sorted = new ProtectedRanges(protectedRanges);

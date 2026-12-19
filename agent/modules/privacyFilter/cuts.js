@@ -49,8 +49,11 @@ export function placeholderSafeCut(text, limit, { keepingEnd = false, written })
  * (a rewrite on a copy of `map`, which is not changed), every detection's evidence, and every Markdown link's whole
  * source. */
 export function protectedRangesOf(filter, prepared, map) {
-  // The copy is kept nowhere; the bound it is held to limits its search, as for every call.
-  const { replaced } = filter.rewrite(prepared, copyMap(map));
+  // The copy is kept nowhere; the bound it is held to limits its search, as for every call. A source is not sent, so
+  // its random-looking values stay out of the copy (as from a scan-only text) and cannot fill the bound; their evidence
+  // below still keeps the cut out of them.
+  const unsent = { ...prepared, detections: prepared.detections.map((detections) => filter.scanOnlyKept(detections)) };
+  const { replaced } = filter.rewrite(unsent, copyMap(map));
   // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
   return prepared.views.map((view, i) => [
     ...replaced[i], ...prepared.detections[i].map((detection) => detection.evidence), ...markdownSources(view),

@@ -84,9 +84,16 @@ export class PrivacyRequestFilter {
     return context.transaction((map) => this.rewrite(prepared, map).filtered);
   }
 
-  /** The detections of scan-only texts, as `prepare` reads them. */
+  /** The detections of scan-only texts, as `prepare` reads them, random-looking values left out (`scanOnlyKept`). */
   scanned(scanOnly) {
-    return scanOnly.flatMap((text) => this.detector.detectInSentText(deleteFrom(plainText(text), this.config.deletion)));
+    return this.scanOnlyKept(scanOnly.flatMap((text) => this.detector.detectInSentText(deleteFrom(plainText(text), this.config.deletion))));
+  }
+
+  /** `detections` without the random-looking values (the ID kind), for a text read but not sent: such a value needs no
+   * cue, so wherever it is sent it is found again there, and read only in an unsent source it would fill the context's
+   * bound with values no request carries. */
+  scanOnlyKept(detections) {
+    return detections.filter((detection) => detection.kind !== this.config.detection.random.kind);
   }
 
   /** A request's texts read for detection, with the scan-only texts' detections already read (`scanned`): the texts, the
