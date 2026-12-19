@@ -10,6 +10,7 @@ import { injectPaletteIntoDocument } from "../theme/palette/palette.js";
 import { clearTestOutput, runKbRefineTest } from "./modules/developer.js";
 import { initHistoryHandlers, loadChatHistory, showClearAllConfirmation } from "./modules/history.js";
 import { BULLET_STATE_KEYS, PROMPT_KEYS, readView, SECTION_MARKER_REFUSAL } from "../agent/modules/promptStore.js";
+import { decodedLines, decodedText } from "../agent/modules/storedText.js";
 import { pageSections, removeItem } from "./modules/markdown.js";
 import { loadReminders } from "./modules/reminders.js";
 import { loadTasks } from "./modules/tasks.js";
@@ -33,7 +34,9 @@ const REMINDER_LINE_REGEX = /^-\s*(?:Reminder:|\[Reminder\])\s*/i;
 // the labels shown with it (DS-DISPLAYED).
 const FIELDS = ["composition", "action", "kb"];
 
-/** Per field, what is shown: { content, captured } from one read of the store (`readView`). */
+/** Per field, what is shown: { content, captured, values } from one read of the store (`readView`), with
+ * `decoded` (each item's stored text to the text shown, decoded from the field's entries) and `decodedContent`.
+ * Stored AI text holds hidden values as keyed ids: the page shows them decoded, and edits the stored text. */
 const shown = { composition: null, action: null, kb: null };
 /** Per field, how many reads the page has started: only the last one started is shown. */
 const readsStarted = { composition: 0, action: 0, kb: 0 };
@@ -117,7 +120,7 @@ function createBulletListEditor(field, where, items) {
 
     const textSpan = document.createElement("span");
     textSpan.className = "bullet-text";
-    textSpan.textContent = item.text;
+    textSpan.textContent = shown[field]?.decoded?.get(item.text) ?? item.text;
     itemDiv.appendChild(textSpan);
 
     const deleteBtn = document.createElement("button");
@@ -186,7 +189,7 @@ function renderField(field) {
   else renderSections(field);
   // The Developer tab's raw text is a read-only view of what is shown.
   const raw = document.getElementById(`raw-${field}-content`);
-  if (raw) raw.value = shown[field]?.content ?? "";
+  if (raw) raw.value = shown[field]?.decodedContent ?? "";
   if (focused) {
     const input = document.querySelector(`.bullet-add-input[data-box="${focused}"]`);
     if (input) {
@@ -269,8 +272,12 @@ async function loadField(field) {
   const started = ++readsStarted[field];
   try {
     const view = await readView(field);
+    const texts = pageSections(field, view.content).flatMap((section) => section.items.map((item) => item.text));
+    const values = view.values ?? [];
+    const decoded = await decodedLines(texts, values);
+    const decodedContent = await decodedText(view.content, values);
     if (readsStarted[field] !== started) return;
-    shown[field] = view;
+    shown[field] = { ...view, decoded: new Map(texts.map((text, i) => [text, decoded[i]])), decodedContent };
     renderField(field);
   } catch (e) {
     log(`[Prompts] Failed to read ${field}: ${e}`, "error");

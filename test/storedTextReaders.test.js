@@ -115,10 +115,9 @@ const ACCESSORS = {
  * - carry: hands the record with its `values` to a reader of one of the kinds above;
  * - none: no text read (a store's own cache, existence checks, key moves, purges, recomputes);
  * - turns: chat turns, read as stored (their records' `values` are wired with their writers);
- * - prompts: the prompts page, shown as stored until its edits are wired with their entries.
  * The getters `getUserKBPrompt` and `getUserActionPrompt` return encoded texts: a request that sends one encodes. */
 const HELPERS = {
-  decode: /\b(decodedText|decodedSummary|decodedReminders)\(/,
+  decode: /\b(decodedText|decodedLines|decodedSummary|decodedReminders)\(/,
   encode: /\b(encodedText|remindersForRequest|getUserKBPrompt|getUserActionPrompt)\(/,
   record: /\bstoredPiece\(/,
 };
@@ -152,7 +151,7 @@ const READERS = {
   "compose/background.js": { kinds: ["decode", "encode"], calls: { summaryKey: 1, precomposeKey: 1 } },
   "compose/modules/edit.js": { kinds: ["encode"], calls: { getUserKBPrompt: 1 } },
   "prompts/modules/history.js": { kinds: ["turns"], calls: { loadTurns: 1 } },
-  "prompts/prompts.js": { kinds: ["prompts"], calls: { readView: 1 } },
+  "prompts/prompts.js": { kinds: ["decode"], calls: { readView: 1 } },
 };
 
 /** `source` with its comments blanked. */

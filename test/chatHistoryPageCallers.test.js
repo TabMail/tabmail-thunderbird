@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { createRealm } from './support/deviceRealm.js';
+import { storedTextStub } from './helpers/storedFields.js';
 
 const noop = () => {};
 
@@ -69,6 +70,7 @@ async function openSettingsPage(helper) {
       'prompts/modules/developer.js': { clearTestOutput: noop, runKbRefineTest: noop },
       'chat/modules/persistentChatStore.js': { clearAllThinking: async () => {}, loadTurns: async () => [] },
       'agent/modules/promptStore.js': { BULLET_STATE_KEYS: {}, PROMPT_KEYS: {}, SECTION_MARKER_REFUSAL: 'refused', readView: async () => ({ content: '', captured: {} }) },
+      'agent/modules/storedText.js': storedTextStub(),
       'prompts/modules/markdown.js': { pageSections: () => [{ key: '', title: 'Section', copy: 0, items: [] }], removeItem: noop },
       'prompts/modules/reminders.js': { loadReminders: noop },
       'prompts/modules/tasks.js': { loadTasks: noop },
