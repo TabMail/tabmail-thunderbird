@@ -361,7 +361,11 @@ async function hostRestore(token, entry) {
     const shown = displayedSections(field);
     const { captured } = await engine.capture(field, shown, holds);
     if (captured === null) return { outcome: "unsaved" };
-    edits.push({ field, captured, result: parse(field, entry[field]).bullets.filter((item) => shown.includes(item.section)) });
+    // Each restored bullet takes the entries recorded beside its field (none on an entry recorded before entries were
+    // kept); the commit keeps those of the ids its text holds.
+    const values = readValuesOrNone(entry.values?.[field]);
+    const result = parse(field, entry[field]).bullets.filter((item) => shown.includes(item.section)).map((item) => (values === undefined ? item : { ...item, values }));
+    edits.push({ field, captured, result });
   }
   const result = await engine.commitCapture(edits, holds);
   if (result.outcome !== "saved" && result.outcome !== "unchanged") return { outcome: result.outcome === "stale" ? "changed" : result.outcome };
@@ -804,13 +808,17 @@ function notSaved(field, label, e) {
 }
 
 /** DS-HISTORY: the texts the store shows for the three fields, read in a hold (background only): each
- * field's saved text, an empty one included, or, for a field never saved, the text of its defaults. */
+ * field's saved text, an empty one included, or, for a field never saved, the text of its defaults. The texts are stored
+ * AI text: `values` holds, for each field with any, the entries of the ids standing in its bullets. */
 export async function shownTexts() {
-  const saved = await browser.storage.local.get(SYNC_FIELDS.map((field) => PROMPT_KEYS[field]));
-  const texts = {};
+  const saved = await browser.storage.local.get(SYNC_FIELDS.flatMap((field) => [PROMPT_KEYS[field], BULLET_STATE_KEYS[field]]));
+  const texts = { values: {} };
   for (const field of SYNC_FIELDS) {
     const text = saved[PROMPT_KEYS[field]];
     texts[field] = typeof text === "string" ? text : render(field, await (await initPromptStoreHost()).stored(field));
+    const state = fromStored(saved[BULLET_STATE_KEYS[field]]);
+    const values = state === null ? [] : fieldValues(state.bullets);
+    if (values.length > 0) texts.values[field] = values;
   }
   return texts;
 }

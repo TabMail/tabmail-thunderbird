@@ -10,7 +10,7 @@
 // The readers fence (test/storedTextReaders.test.js) holds every reader to one of the two. `values` hold real values:
 // a decoded copy never keeps them, and neither is logged.
 
-import { bundledEngine, decodeStored } from "./privacyLoop.js";
+import { bundledEngine, decodeStored, storedDecoder } from "./privacyLoop.js";
 import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
@@ -59,6 +59,13 @@ export function storedArgument(options, name, restored) {
   if (typeof text !== "string") throw new PrivacyFilterError("noModelForm");
   if (!options.privacyRound) throw new PrivacyFilterError("noRecorder");
   return { text, values: options.privacyRound.values([text]) };
+}
+
+/** `decodedText` as a function, for a caller that matches many lines at once (an action patch against the stored rules):
+ * `(text) => text as a person reads it`, each id with an entry in `values` decoded. With no entries a text reads as it is. */
+export async function decoderFor(values) {
+  if (readValues(values).length === 0) return (text) => text;
+  return storedDecoder(values);
 }
 
 /** `lines` of a stored text, each decoded with the text's `values`, in order: what a lookup by the user's or the

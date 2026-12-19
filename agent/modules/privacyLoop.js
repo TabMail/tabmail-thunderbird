@@ -107,6 +107,12 @@ export async function decodeStored(text, values) {
   return (await configEngine()).decode(text, values);
 }
 
+/** `decodeStored` for a caller that reads many lines of one stored text at once: `(text) => decoded`, from `values`. */
+export async function storedDecoder(values) {
+  const engine = await configEngine();
+  return (text) => engine.decode(text, values);
+}
+
 /** The engine on the bundled config, read once. A config that cannot be read fails every request. */
 function configEngine() {
   bundled ??= (async () => {
