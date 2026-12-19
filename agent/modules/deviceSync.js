@@ -200,6 +200,8 @@ export async function recordHistory(source, fields, holds, templates) {
     kb: texts.kb,
     templatesJSON: JSON.stringify(templates ?? state.templates ?? []),
   };
+  // The texts are stored AI text: each field's entries are kept beside it, so a restore brings its values back.
+  if (texts.values && Object.keys(texts.values).length > 0) entry.values = texts.values;
 
   const stored = await browser.storage.local.get(HISTORY_KEY);
   const history = stored[HISTORY_KEY] || [];

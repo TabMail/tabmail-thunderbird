@@ -32,6 +32,18 @@ function updateSyncToggleUI(autoEnabled, connected) {
 
 // ─── Sync History ────────────────────────────────────────────────────────
 
+const HISTORY_TEXT_FIELDS = ["composition", "action", "kb"];
+
+/** A history entry (or the live state) with its three texts as a person reads them: each id with an entry recorded
+ * beside its field decoded. Null stays null; an entry recorded before entries were kept shows its texts as written. */
+async function shownEntry(entry) {
+  if (!entry || !HISTORY_TEXT_FIELDS.some((field) => Array.isArray(entry.values?.[field]) && entry.values[field].length > 0)) return entry;
+  const { decodedText } = await import("../agent/modules/storedText.js");
+  const shown = { ...entry };
+  for (const field of HISTORY_TEXT_FIELDS) shown[field] = await decodedText(entry[field], entry.values?.[field]);
+  return shown;
+}
+
 async function loadSyncHistory() {
   const container = document.getElementById("sync-history-list");
   if (!container) return;
@@ -61,20 +73,28 @@ async function loadSyncHistory() {
     let liveState = null;
     try {
       const { withPromptStore } = await import("../agent/modules/promptStore.js");
-      const texts = await withPromptStore(async (store) => ({
-        composition: await store.text("composition"),
-        action: await store.text("action"),
-        kb: await store.text("kb"),
-      }), { label: "history page" });
+      const texts = await withPromptStore(async (store) => {
+        const views = {};
+        for (const field of HISTORY_TEXT_FIELDS) views[field] = await store.view(field);
+        return views;
+      }, { label: "history page" });
       const live = await browser.storage.local.get({ user_templates: [] });
-      liveState = { ...texts, templatesJSON: JSON.stringify(live.user_templates || []) };
+      liveState = { values: {}, templatesJSON: JSON.stringify(live.user_templates || []) };
+      for (const field of HISTORY_TEXT_FIELDS) {
+        liveState[field] = texts[field].content;
+        liveState.values[field] = texts[field].values;
+      }
     } catch (e) {
       log(`Live state not read: ${e}`, "warn");
     }
 
+    // The texts are stored AI text: each side is shown as a person reads it, decoded from the entries recorded beside
+    // it. A restore sends the entry as it was recorded.
+    const shown = await Promise.all(sorted.map(shownEntry));
+    const shownLive = await shownEntry(liveState);
     for (let i = sorted.length - 1; i >= 0; i--) {
-      const afterEntry = i < sorted.length - 1 ? sorted[i + 1] : liveState;
-      container.appendChild(renderSyncHistoryEntry(sorted[i], afterEntry));
+      const afterEntry = i < sorted.length - 1 ? shown[i + 1] : shownLive;
+      container.appendChild(renderSyncHistoryEntry(shown[i], afterEntry, sorted[i]));
     }
   } catch (e) {
     log(`[SyncHistory] Failed to load: ${e}`, "error");
@@ -135,7 +155,7 @@ function renderFieldDiff(container, oldText, newText) {
   }
 }
 
-function renderSyncHistoryEntry(entry, afterEntry) {
+function renderSyncHistoryEntry(entry, afterEntry, recorded = entry) {
   const div = document.createElement("div");
   div.className = "section-container sync-history-entry";
 
@@ -251,7 +271,7 @@ function renderSyncHistoryEntry(entry, afterEntry) {
     restoreBtn.textContent = "Restoring...";
     restoreBtn.disabled = true;
     try {
-      const resp = await browser.runtime.sendMessage({ command: "prompt-history-restore", entry });
+      const resp = await browser.runtime.sendMessage({ command: "prompt-history-restore", entry: recorded });
       if (resp?.ok) {
         restoreBtn.textContent = "Restored!";
         setTimeout(() => loadSyncHistory(), 1000);
