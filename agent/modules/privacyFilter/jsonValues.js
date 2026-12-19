@@ -5,6 +5,11 @@
 // jsonValues.js - the string values of a JSON tree, read and written back in one order.
 // Follows iOS Shared/AI/PrivacyFilter/PrivacyJSONValues.swift (PrivacyJSONValues and PrivacyPackedFields).
 
+import { EncodedText } from "./encoded.js";
+
+/** Whether `value` stands where a JSON string does: a string, or an encoded text a tool output's pieces assembled to. */
+const isStringValue = (value) => typeof value === "string" || value instanceof EncodedText;
+
 /** Whether `value` is a JSON object: a plain object, as `JSON.parse` or a builder's literal makes one. Any other object (a
  * `Pieces` value, an array) is not. */
 export function isJSONObject(value) {
@@ -25,7 +30,7 @@ export function sortedKeys(object) {
 export function jsonStrings(tree, structural) {
   const found = [];
   const walk = (value) => {
-    if (typeof value === "string") {
+    if (isStringValue(value)) {
       found.push(value);
     } else if (Array.isArray(value)) {
       value.forEach(walk);
@@ -42,7 +47,7 @@ export function jsonStrings(tree, structural) {
 export function jsonReplacing(tree, structural, replacements) {
   let next = 0;
   const walk = (value) => {
-    if (typeof value === "string") {
+    if (isStringValue(value)) {
       if (next >= replacements.length) throw new Error("one replacement for each string value");
       return replacements[next++];
     }

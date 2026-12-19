@@ -7,6 +7,7 @@
 // comes back (the answer and status texts restored, an unresolved one refused) and how a stop is returned.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 vi.mock("../agent/modules/config.js", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -21,6 +22,9 @@ vi.mock("../chat/chat.js", () => ({ createNewAgentBubble: async () => ({ classLi
 vi.mock("../chat/modules/helpers.js", () => ({ setBubbleText: vi.fn() }));
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
   getAccessToken: vi.fn(async () => "access-token"),
+  // The signed-in account, for the real bundled engine's key read.
+  getSession: vi.fn(async () => ({ access_token: "access-token" })),
+  accountOf: (session) => (session ? "account-1" : null),
   isAuthError: (response) => response.status === 401 || response.status === 403,
   handleAuthError: vi.fn(async () => true),
 }));
@@ -172,10 +176,25 @@ describe("the bundled config", () => {
       vi.resetModules();
       const actual = await vi.importActual("../agent/modules/privacyLoop.js");
       const fetchMock = stubFetch(new Response(text));
+      // The signed-in account's key, as the background stores it.
+      const record = { key: btoa(String.fromCharCode(...TEST_KEY)), created: 1 };
+      let keys = { "account-1": record };
+      browser.storage.local.get.mockImplementation(async (name) => (name === "privacy_keys" ? { privacy_keys: keys } : {}));
       const engine = await actual.bundledEngine();
       expect(fetchMock.mock.calls[0][0]).toBe("moz-extension://addon/agent/modules/privacyFilter/privacy-filter-config.json");
       expect(engine.config).toBeDefined();
-      expect(await actual.bundledEngine()).toBe(engine);
+      expect(engine.key).toEqual(TEST_KEY);
+      // The config is read once; the key is read again for every engine.
+      expect((await actual.bundledEngine()).config).toBe(engine.config);
+
+      // No key for the account, or no account: nothing is sent.
+      keys = {};
+      await expect(actual.bundledEngine()).rejects.toMatchObject({ code: "noKey" });
+      await expect(actual.singleLoop(TEXT_READER)).rejects.toMatchObject({ code: "noKey" });
+      keys = { "account-1": record };
+      const { getSession } = await import("../agent/modules/supabaseAuth.js");
+      getSession.mockResolvedValueOnce(null);
+      await expect(actual.bundledEngine()).rejects.toMatchObject({ code: "noKey" });
 
       // The add-on's own loop keeps the caller's projection: a tag the request did not carry, which only the normalizer
       // turns into a bracketed tag, fails the check.
@@ -184,7 +203,7 @@ describe("the bundled config", () => {
       const tag = JSON.stringify(loop.prepare({ messages: [{ role: "user", content: CODE_TEXT }] }).messages).match(CODE)[0];
       expect(loop.flagged).toBe(true);
       expect(loop.restored({ assistant: `Use ${tag}.` }).assistant).toBe("Use 482193.");
-      expect(() => loop.restored({ assistant: "See \u3010CODE_zz9zz\u3011." })).toThrow(expect.objectContaining({ code: "unresolvedAnswer" }));
+      expect(() => loop.restored({ assistant: "See \u3010CODE_zz9zzzz9zz\u3011." })).toThrow(expect.objectContaining({ code: "unresolvedAnswer" }));
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       vi.resetModules();
@@ -193,6 +212,7 @@ describe("the bundled config", () => {
       await expect(broken.bundledEngine()).rejects.toMatchObject({ code: "invalidConfig" });
     } finally {
       delete globalThis.browser.runtime.getURL;
+      browser.storage.local.get.mockImplementation(async () => ({}));
       vi.resetModules();
     }
   });
@@ -259,6 +279,17 @@ describe("one loop per outermost call", () => {
     expect(lines.filter(([, level]) => level !== "debug")).toEqual([]);
   });
 
+  it("sends nothing without the account key, and gives a plain error a queue retries, not a privacy stop", async () => {
+    // Signed out, or signed in before the background made the account's key.
+    const fetchMock = stubFetch(json(200, { assistant: "ok" }));
+    singleLoop.mockRejectedValueOnce(Object.assign(new Error("no key"), { code: "noKey" }));
+    const result = await sendChat([{ role: "user", content: CODE_TEXT }]);
+    expect(result).toMatchObject({ code: "noKey" });
+    expect(result.err).toBeTruthy();
+    expect(PRIVACY_REFUSED in result).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses with AI turned off before the filter reads the request", async () => {
     const fetchMock = stubFetch(json(200, { assistant: "ok" }));
     assertAiBackendAllowed.mockRejectedValueOnce(new Error("AI is turned off"));
@@ -269,6 +300,22 @@ describe("one loop per outermost call", () => {
 });
 
 describe("the answer", () => {
+  it("comes with its stored forms: encoded with the request's entries when flagged, its text with none when not", async () => {
+    const fetchMock = stubFetch(async () => json(200, { assistant: ` Use ${sentCode(fetchMock)}. `, refined_kb: `- ${sentCode(fetchMock)}\n` }));
+    const flagged = await sendChat([{ role: "user", content: CODE_TEXT }]);
+    const token = sentCode(fetchMock);
+    const id = token.slice("[CODE_".length, -1);
+    expect(flagged.assistant).toBe("Use 482193.");
+    expect(flagged.assistant_encoded).toEqual({ text: `Use ${token}.`, values: [{ kind: "CODE", id, value: "482193" }] });
+    expect(flagged.refined_kb).toBe("- 482193\n");
+    expect(flagged.refined_kb_encoded).toEqual({ text: `- ${token}\n`, values: [{ kind: "CODE", id, value: "482193" }] });
+
+    stubFetch(json(200, { assistant: " ok ", refined_kb: "- plain\n" }));
+    const plain = await sendChat([{ role: "user", content: "hello" }]);
+    expect(plain.assistant_encoded).toEqual({ text: "ok", values: [] });
+    expect(plain.refined_kb_encoded).toEqual({ text: "- plain\n", values: [] });
+  });
+
   it("comes back with its real values, its thinking too; an unknown tag refuses it", async () => {
     let fetchMock = stubFetch(async () => json(200, { assistant: `Use ${sentCode(fetchMock)}.`, thinking: `Saw ${sentCode(fetchMock)}`, refined_kb: `- ${sentCode(fetchMock)}` }));
     const restored = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
@@ -900,7 +947,7 @@ const { boundConfig, config: testConfig, contextAtTheBound } = await import("./h
 describe("a chain's scope", () => {
   const config = testConfig;
   const { PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } = loopModule;
-  const engine = new PrivacyEngine(config);
+  const engine = new PrivacyEngine(config, TEST_KEY);
   const loopOn = (scope) => new PrivacyToolLoop(TEXT_READER, scope);
   const user = (content) => ({ role: "user", content });
   const codeOf = (messages) => JSON.stringify(messages).match(CODE)[0];
@@ -931,7 +978,7 @@ describe("a chain's scope", () => {
   });
 
   it("filters a session's first round past the bound once more on a fresh session context", () => {
-    const bounded = new PrivacyEngine(boundConfig(1, 393216));
+    const bounded = new PrivacyEngine(boundConfig(1, 393216), TEST_KEY);
     const session = new PrivacySessionContext(bounded);
     const full = contextAtTheBound(bounded.config, ["111111"]);
     session.context = full;
@@ -944,18 +991,8 @@ describe("a chain's scope", () => {
     expect(() => job.prepare({ messages: [user(CODE_TEXT)] })).toThrow(expect.objectContaining({ code: "contextBound" }));
   });
 
-  it("seeds the first round again when it is filtered once more on a fresh session context", () => {
-    const bounded = new PrivacyEngine(boundConfig(1, 393216));
-    const session = new PrivacySessionContext(bounded);
-    session.context = contextAtTheBound(bounded.config, ["111111"]);
-    const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.session(session), { seeded: [{ kind: "CODE", value: "482193" }] });
-    const sent = loop.prepare({ messages: [user("Locker 482193 is free.")] });
-    expect(JSON.stringify(sent.messages)).not.toContain("482193");
-    expect(codeOf(sent.messages)).toMatch(CODE);
-  });
-
   it("stops a later round past the bound and renews the session's context, so its next turn starts fresh", () => {
-    const bounded = new PrivacyEngine(boundConfig(1, 393216));
+    const bounded = new PrivacyEngine(boundConfig(1, 393216), TEST_KEY);
     const session = new PrivacySessionContext(bounded);
     const loop = loopOn(PrivacyLoopScope.session(session));
     loop.prepare({ messages: [user(CODE_TEXT)] });
@@ -999,13 +1036,19 @@ describe("a chain's scope", () => {
     expect(checked((round) => ({ ...PrivacyLoopScope.nested(round, engine), outer: [] }))).not.toThrow();
   });
 
-  it("keeps a session's context when its first round stops for anything but the bound", () => {
-    // A config whose tags can never hold enough digits: the first value found exhausts the draws.
-    const undrawable = new PrivacyEngine({ ...config, tag: { ...config.tag, minimumDigits: config.tag.length + 1 } });
-    const session = new PrivacySessionContext(undrawable);
+  it("keeps a session's context when its first round stops for anything but the bound", async () => {
+    // An engine whose filter fails every call with a stop other than the bound (two values under one id).
+    const { PrivacyFilterError } = await import("../agent/modules/privacyFilter/config.js");
+    const filter = Object.assign(Object.create(Object.getPrototypeOf(engine.filter)), engine.filter, {
+      prepare() {
+        throw new PrivacyFilterError("idConflict");
+      },
+    });
+    const failing = Object.assign(Object.create(PrivacyEngine.prototype), engine, { filter });
+    const session = new PrivacySessionContext(failing);
     const context = session.context;
     const loop = loopOn(PrivacyLoopScope.session(session));
-    expect(() => loop.prepare({ messages: [user(CODE_TEXT)] })).toThrow(expect.objectContaining({ code: "tagDrawExhausted" }));
+    expect(() => loop.prepare({ messages: [user(CODE_TEXT)] })).toThrow(expect.objectContaining({ code: "idConflict" }));
     expect(session.context).toBe(context);
   });
 
@@ -1131,8 +1174,8 @@ describe("a chain's scope", () => {
       sent.push(codeOf(bodies(fetchMock)[0].messages));
     }
     expect(sent[0]).toBe(outerCode);
-    // With no round, the edit is a job of its own: a fresh context.
-    expect(sent[1]).not.toBe(outerCode);
+    // With no round, the edit is a job of its own, on a fresh context: the same value takes the same keyed id there.
+    expect(sent[1]).toBe(outerCode);
   });
 
   it("hands each tool round's executor the round's scope: its recorder, the chain's context and what it sent", async () => {

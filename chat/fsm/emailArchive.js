@@ -9,6 +9,7 @@ import { ctx } from "../modules/context.js";
 import { renderEmailSelectionList, streamText } from "../modules/helpers.js";
 
 import { buildInboxContext } from "../../agent/modules/inboxContext.js";
+import { decodedText } from "../../agent/modules/storedText.js";
 import { getArchiveFolderForHeader, log } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
@@ -48,11 +49,13 @@ export async function runStateArchiveListEmails() {
           // Fetch summary if available (cache-only, don't generate)
           let blurb = "";
           let todos = "";
+          let values = [];
           try {
             const { getSummary } = await import("../../agent/modules/summaryGenerator.js");
             const summaryObj = await getSummary(header, false, true); // cache only
             blurb = summaryObj?.blurb || "";
             todos = summaryObj?.todos || "";
+            values = summaryObj?.values || [];
             log(`[TMDBG ArchiveList] Override id=${id} summary: blurb=${!!blurb} todos=${!!todos}`);
           } catch (e) {
             log(`[TMDBG ArchiveList] Failed to fetch summary for override id=${id}: ${e}`, "warn");
@@ -69,6 +72,7 @@ export async function runStateArchiveListEmails() {
             dateMs,
             blurb: blurb,
             todos: todos,
+            values,
             action: "archive",
           });
         } catch (e) {
@@ -143,15 +147,16 @@ export async function runStateArchiveListEmails() {
     streamText(agentBubble, assistantText);
 
     try {
-      const uiArray = archiveContextArray.map((itm) => ({
+      // Shown: the stored blurb and todos decoded from the summary's own entries.
+      const uiArray = await Promise.all(archiveContextArray.map(async (itm) => ({
         uniqueId: itm.uniqueId,
         messageId: itm.internalId,
         subject: itm.subject,
         from: itm.from,
         dateMs: itm.dateMs,
-        blurb: itm.blurb || "",
-        todos: itm.todos || "",
-      }));
+        blurb: await decodedText(itm.blurb || "", itm.values),
+        todos: await decodedText(itm.todos || "", itm.values),
+      })));
       
       // Diagnostic: Log first item to verify data integrity
       if (uiArray.length > 0) {

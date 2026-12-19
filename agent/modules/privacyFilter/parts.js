@@ -22,6 +22,7 @@
 // - `{ excerpt, sources, marks, withheld }`: an excerpt its producer cut from one of `sources` and marked with `marks`,
 //   aligned as `alignedExcerpt` aligns it; `withheld` is sent in its place when it is withheld.
 
+import { EncodedText, plainText } from "./encoded.js";
 import { unheldEndLookAhead } from "./config.js";
 import { cut, protectedRangesOf } from "./cuts.js";
 import { aligned, ProtectedRanges } from "./excerpts.js";
@@ -39,21 +40,22 @@ export class Pieces {
 }
 
 function partKind(part) {
-  if (typeof part.text === "string") return "text";
+  // A text part or a text piece may be an encoded text (stored text read back with its entries).
+  if (typeof part.text === "string" || part.text instanceof EncodedText) return "text";
   if (Array.isArray(part.pieces)) return "pieces";
   if ("json" in part) return "json";
   throw new Error("a part is a text, a JSON value or pieces");
 }
 
 function pieceKind(piece) {
-  if (typeof piece.text === "string") return "text";
+  if (typeof piece.text === "string" || piece.text instanceof EncodedText) return "text";
   if (typeof piece.cut === "string") return "cut";
   if (typeof piece.excerpt === "string") return "excerpt";
   throw new Error("a piece is a text, a cut or an excerpt");
 }
 
 /** A piece's text as given: a text, a cut's whole text, or an excerpt as its producer wrote it. */
-const pieceText = (piece) => piece.text ?? piece.cut ?? piece.excerpt;
+const pieceText = (piece) => plainText(piece.text ?? piece.cut ?? piece.excerpt);
 
 const structuralSet = (part) => new Set(part.structural ?? []);
 
@@ -81,10 +83,8 @@ export function partStrings(part) {
  *   away is still hidden.
  * A call whose read pieces are all texts reads its texts before the transaction, as `filterTexts` does. Any failure
  * throws and leaves the context as it was. `sentBefore` is what a request chain sent in earlier rounds: a value found only
- * in this call's scan-only texts stays in the context when it stands bare there (`rewrite`). `seeded` are the values
- * stored beside a text the call sends (`seeding`): a cut never splits one, and the assembled texts hide each. `draw`
- * issues a tag not in the given set. */
-export function filterParts(filter, parts, context, { scanOnly = [], seeded = [], sentBefore = [], draw = filter.defaultDraw } = {}) {
+ * in this call's scan-only texts stays in the context when it stands bare there (`rewrite`). */
+export function filterParts(filter, parts, context, { scanOnly = [], sentBefore = [] } = {}) {
   // Each assembled text's pieces, in the order the parts hold them, and whether the filter reads it: a `Pieces` value
   // under a structural key is assembled plainly and never read, as no structural value is.
   const groups = parts.flatMap((part) => {
@@ -100,14 +100,14 @@ export function filterParts(filter, parts, context, { scanOnly = [], seeded = []
   const replacements = [];
   for (const part of parts) {
     const kind = partKind(part);
-    if (kind === "text") others.push(part.text);
+    if (kind === "text") others.push(plainText(part.text));
     else if (kind === "json") others.push(...jsonStrings(part.json, structuralSet(part)));
   }
   for (const group of groups) {
     if (!group.read) continue;
     for (const piece of group.pieces) {
       switch (pieceKind(piece)) {
-        case "text": others.push(piece.text); break;
+        case "text": others.push(plainText(piece.text)); break;
         case "cut": sources.push(piece.cut); break;
         default:
           sources.push(...piece.sources);
@@ -124,8 +124,8 @@ export function filterParts(filter, parts, context, { scanOnly = [], seeded = []
       throw new Error("a call whose read pieces are all texts resolves nothing against the map");
     });
     const resolved = assembling(parts, assembled);
-    const prepared = filter.seeding(filter.prepare(resolved.flatMap(partStrings), callerScanned), seeded, sentBefore);
-    const filtered = context.transaction((map) => filter.rewrite(prepared, map, { sentBefore, draw }).filtered);
+    const prepared = filter.prepare(resolved.flatMap(partStrings), callerScanned);
+    const filtered = context.transaction((map) => filter.rewrite(prepared, map, { sentBefore }).filtered);
     return rebuilding(resolved, filtered, cuts, withheld);
   }
 
@@ -135,8 +135,8 @@ export function filterParts(filter, parts, context, { scanOnly = [], seeded = []
     .filter((group) => group.read && group.pieces.some((piece) => pieceKind(piece) === "cut"))
     .map((group) => group.pieces.map(pieceText).join(""));
   const uncutScanned = filter.scanned(uncut);
-  const preparedSources = filter.seeding(filter.prepare(sources,
-    [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]), seeded, sentBefore);
+  const preparedSources = filter.prepare(sources,
+    [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]);
   // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
   const sourceScanned = preparedSources.detections.flat();
   const result = context.transaction((map) => {
@@ -162,8 +162,8 @@ export function filterParts(filter, parts, context, { scanOnly = [], seeded = []
       }
     });
     const texts = assembling(parts, assembled).flatMap(partStrings);
-    const prepared = filter.seeding(filter.prepare(texts, [...callerScanned, ...sourceScanned, ...uncutScanned]), seeded, sentBefore);
-    const filtered = filter.rewrite(prepared, map, { sentBefore, draw }).filtered;
+    const prepared = filter.prepare(texts, [...callerScanned, ...sourceScanned, ...uncutScanned]);
+    const filtered = filter.rewrite(prepared, map, { sentBefore }).filtered;
     return { assembled, cuts, withheld, filtered };
   });
   return rebuilding(assembling(parts, result.assembled), result.filtered, result.cuts, result.withheld);
@@ -230,10 +230,11 @@ function rebuilding(resolved, filtered, cuts, withheld) {
  * part, and a `Pieces` value a string. */
 function assembling(parts, assembled) {
   let next = 0;
+  // Pieces joined keep an encoded piece's entries on its region (`EncodedText.joined`).
   const joined = (count) => {
-    let text = "";
-    for (let i = 0; i < count && next < assembled.length; i++) text += assembled[next++];
-    return text;
+    const segments = [];
+    for (let i = 0; i < count && next < assembled.length; i++) segments.push(assembled[next++]);
+    return EncodedText.joined(segments);
   };
   return parts.map((part) => {
     switch (partKind(part)) {

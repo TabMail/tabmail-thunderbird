@@ -11,31 +11,30 @@
 import { PrivacyAnswerCheck } from "./answerCheck.js";
 import { PrivacyFilterError } from "./config.js";
 import { isJSONObject } from "./jsonValues.js";
-import { hiddenList } from "./hiddenValue.js";
-import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
-import { fillableSpellings, placeholderKey } from "./placeholder.js";
+import { fillableSpellings, idKey, placeholderKey } from "./placeholder.js";
 
 // Swift's `CharacterSet.whitespacesAndNewlines`: space separators, tab, U+000A to U+000D, U+0085, U+2028 and U+2029.
 const BLANK = /^[\p{Zs}\t\n\v\f\r\u0085\u2028\u2029]*$/u;
 
-/** The scope's originals and issued tags for one answer, read from the context once. */
+/** The scope's originals and issued ids for one answer, read from the context once. */
 export class PrivacyCarried {
-  /** `placeholders` (any iterable) are the ones the filter wrote into the texts the chain sent. Each has exactly one
-   * original in the context (a new original draws a new tag; another spelling of a value reuses its holder's placeholder
-   * with no entry of its own), so the map is inverted over them. One with no original did not come from this context,
-   * so nothing can be restored and the answer is refused. */
+  /** `placeholders` (any iterable) are the ones the filter wrote into the texts the chain sent. Each id names exactly one
+   * original in the context (`ids`), whatever its site. One with no original did not come from this context, so nothing
+   * can be restored and the answer is refused. */
   constructor(placeholders, context) {
-    const wanted = new Map();
-    for (const placeholder of placeholders) wanted.set(placeholderKey(placeholder), placeholder);
     const map = context.snapshot;
+    const wanted = new Map();
     const originals = new Map();
-    for (const [original, placeholder] of map.byOriginal) {
+    for (const placeholder of placeholders) {
       const key = placeholderKey(placeholder);
-      if (wanted.has(key)) originals.set(key, original);
+      wanted.set(key, placeholder);
+      const original = map.ids.get(idKey(placeholder.kind, placeholder.id));
+      if (original === undefined) throw new PrivacyFilterError("unresolvedAnswer");
+      originals.set(key, original);
     }
-    if (originals.size !== wanted.size) throw new PrivacyFilterError("unresolvedAnswer");
     this.placeholders = [...wanted.values()];
-    this.issuedTags = map.tags;
+    /** Every id the scope issued, lower case. */
+    this.issuedIds = new Set([...map.ids.keys()].map((key) => key.slice(key.indexOf("\u0000") + 1)));
     this.originals = originals;
   }
 }
@@ -43,26 +42,6 @@ export class PrivacyCarried {
 export class PrivacyRestore {
   constructor(config) {
     this.check = new PrivacyAnswerCheck(config);
-    /** The kind of a placeholder-shaped literal: not a value, never listed by `hiddenValues`. */
-    this.literalKind = config.literalKind;
-  }
-
-  /** The values the chain hid (`carried`) whose original stands whole in `stored`, the texts a caller stores from the
-   * restored answer after its own reshaping, as the second pass's occurrence search finds a value: the list stored beside
-   * them, so a later request that sends them hides the values again. A literal is not a value and is left out; a value
-   * that stood only in what the request sent (the email a summary was written from) is not in `stored` and is left out
-   * too. Empty when the chain carried nothing. */
-  hiddenValues(stored, carried) {
-    const candidates = carried.placeholders.filter((placeholder) => placeholder.kind !== this.literalKind)
-      .filter((placeholder) => carried.originals.has(placeholderKey(placeholder)))
-      .map((placeholder) => ({ kind: placeholder.kind, value: carried.originals.get(placeholderKey(placeholder)) }));
-    if (candidates.length === 0) return [];
-    const index = new PrivacyOccurrenceIndex(candidates.map((candidate) => candidate.value));
-    const found = new Set();
-    for (const text of stored) {
-      for (const occurrence of index.wholeOccurrences(text)) found.add(occurrence.value);
-    }
-    return hiddenList([...found].map((position) => candidates[position]));
   }
 
   /** A text answer: the end trim of a cut answer, the check on the trimmed model form and on the caller's `projection`
@@ -100,7 +79,7 @@ export class PrivacyRestore {
       if (isJSONObject(value)) {
         // `fromEntries` defines each key as its own property, so a `__proto__` key stays a key.
         return Object.fromEntries(Object.keys(value).map((key) => {
-          if (this.check.isUnresolved(key, [], carried.issuedTags)) throw new PrivacyFilterError("unresolvedAnswer");
+          if (this.check.isUnresolved(key, [], carried.issuedIds)) throw new PrivacyFilterError("unresolvedAnswer");
           return [key, walk(value[key])];
         }));
       }
@@ -121,6 +100,28 @@ export class PrivacyRestore {
     return cut ? answer.slice(0, start) : answer;
   }
 
+  /** A resolved answer's encoded form, the one stored: `{ text, values }`, the model form as the check read it (the same
+   * end trim) and the entries of every carried id standing in it, values from the context. `restoreText` or
+   * `restoreDecoded` has checked it. A `TEXT` id stands for its literal, so a literal decodes as the literal. */
+  encode(answer, carried) {
+    const text = this.trimCutToken(answer, carried.placeholders);
+    return { text, values: this.valuesFor([text], carried) };
+  }
+
+  /** The entries `{ kind, id, value }` of every carried id standing in `texts` (an encoded JSON answer's strings, say),
+   * each once, in the order first found. */
+  valuesFor(texts, carried) {
+    const values = new Map();
+    for (const text of texts) {
+      for (const match of PrivacyAnswerCheck.exactMatches(text, carried.placeholders)) {
+        const { kind, id } = match.placeholder;
+        const key = idKey(kind, id);
+        if (!values.has(key)) values.set(key, { kind, id, value: carried.originals.get(placeholderKey(match.placeholder)) });
+      }
+    }
+    return [...values.values()];
+  }
+
   /** A resolved text answer's masked form, for a request a later context sends (`restoreText` has checked it): the same
    * end trim, then every exact match of a carried spelling written as its bare kind (`[CODE]`, `[LINK]`). A bare kind is
    * ordinary text to every context, so a model that repeats it never fails an answer, and it carries no value. */
@@ -138,7 +139,7 @@ export class PrivacyRestore {
   /** Throws when any of `texts`, each a model-form reading of one answer, is unresolved. */
   requireResolved(texts, carried) {
     for (const text of texts) {
-      if (this.check.isUnresolved(text, carried.placeholders, carried.issuedTags)) throw new PrivacyFilterError("unresolvedAnswer");
+      if (this.check.isUnresolved(text, carried.placeholders, carried.issuedIds)) throw new PrivacyFilterError("unresolvedAnswer");
     }
   }
 

@@ -1,0 +1,48 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// storedText.js - reading stored AI text back. Stored AI text (summaries, cached replies, the active precompose, chat
+// turns) is kept encoded, each hidden value as its keyed id, with its own entries in the record's `values` field
+// (privacyFilter/encoded.js). Its accessors return it as stored, so a missed screen shows an id (visible, never a leak):
+// - a screen or an action (a draft, a banner, a tooltip) decodes it here, from the record's own `values`;
+// - a request sends it as an `EncodedText` (`encodedText`), so its own ids are carried and a bare value is hidden again.
+// The readers fence (test/storedTextReaders.test.js) holds every reader to one of the two. `values` hold real values:
+// a decoded copy never keeps them, and neither is logged.
+
+import { decodeStored } from "./privacyLoop.js";
+import { EncodedText, readValues } from "./privacyFilter/encoded.js";
+import { PrivacyFilterError } from "./privacyFilter/config.js";
+
+/** A stored text, with the record's `values`, as a request sends it: its own ids carried. */
+export function encodedText(text, values) {
+  return new EncodedText(typeof text === "string" ? text : "", values);
+}
+
+/** A stored text, with the record's `values`, as a tool writes it into its result: through the round's privacy recorder
+ * (`recorder`, `options.privacyRound.recorder`), which returns the handle to write in its place, so its own ids are
+ * carried. A text with no entries is fresh text, written as it is. One with entries and no recorder fails closed. */
+export function storedPiece(recorder, text, values) {
+  if (typeof text !== "string" || text === "" || readValues(values).length === 0) return text;
+  if (!recorder) throw new PrivacyFilterError("noRecorder");
+  return recorder.encoded(text, values);
+}
+
+/** A stored text as a screen shows it or an action uses it. A non-string, or a text with no entries, is returned as it
+ * is. */
+export async function decodedText(text, values) {
+  if (typeof text !== "string" || readValues(values).length === 0) return text;
+  return decodeStored(text, values);
+}
+
+/** A summary (as `getSummary` returns it, with its `values`) as a screen shows it: blurb, detailed summary, todos and
+ * reminder text decoded, and no `values`. Null stays null. */
+export async function decodedSummary(summary) {
+  if (!summary) return summary;
+  const { values, ...shown } = summary;
+  for (const field of ["blurb", "detailed", "todos"]) shown[field] = await decodedText(summary[field], values);
+  if (summary.reminder && typeof summary.reminder === "object") {
+    shown.reminder = { ...summary.reminder, content: await decodedText(summary.reminder.content, values) };
+  }
+  return shown;
+}

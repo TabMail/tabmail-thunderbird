@@ -29,7 +29,7 @@ import {
 import { cleanupEvictedIds, collectTurnRefs, registerTurnRefs, unregisterTurnRefs, processToolResultTBtoLLM } from "./idTranslator.js";
 import { consumePendingNudge } from "./init.js";
 import { getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
-import { buildReminderList } from "../../agent/modules/reminderBuilder.js";
+import { buildReminderList, remindersForRequest } from "../../agent/modules/reminderBuilder.js";
 import { getPrivacyOptOutAllAiEnabled, PRIVACY_OPT_OUT_ERROR_MESSAGE } from "./privacySettings.js";
 import { finalizeToolGroup, isToolCollapseEnabled } from "./toolCollapse.js";
 import { isChatLinkMessage, relayStatusMessage } from "../../chatlink/modules/core.js";
@@ -345,21 +345,19 @@ export async function agentConverse(userText) {
     }
 
     try {
-      const { reminders, hidden } = await buildReminderList();
+      const { reminders } = await buildReminderList();
       if (reminders && reminders.length > 0) {
         let translatedReminders = reminders;
         try {
           translatedReminders = processToolResultTBtoLLM(reminders);
         } catch (_) {}
-        const freshRemindersJson = JSON.stringify(translatedReminders);
-        // The seeds follow the reminders the system message sends.
-        ctx.reminderSeeds = hidden ?? [];
-        if (freshRemindersJson !== sysMsg.user_reminders_json) {
-          sysMsg.user_reminders_json = freshRemindersJson;
+        // A tree of encoded texts with their own entries; serialized (each text as stored) only to compare.
+        const freshReminders = remindersForRequest(reminders, translatedReminders);
+        if (JSON.stringify(freshReminders) !== JSON.stringify(sysMsg.user_reminders_json)) {
+          sysMsg.user_reminders_json = freshReminders;
           log(`[TMDBG Converse] Refreshed reminders (${reminders.length} items)`);
         }
       } else if (sysMsg.user_reminders_json) {
-        ctx.reminderSeeds = [];
         sysMsg.user_reminders_json = "";
         log(`[TMDBG Converse] Cleared stale reminders`);
       }
@@ -838,7 +836,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       try {
         if (!turnLoop) {
           ctx.privacySession ??= await bundledSessionContext();
-          turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER, ctx.reminderSeeds ?? []);
+          turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER);
         }
       } catch (e) {
         log(`[CONVERSE] Privacy filter unavailable: ${e?.code ?? e}`, "debug");
@@ -864,7 +862,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       const userStored = ctx.persistedTurns?.includes(ctx._lastPersistedUserTurn);
       ctx.agentConverseMessages = [messages[0], ...history, ...(userStored ? [] : [messages.at(-1)])];
       messages = ctx.agentConverseMessages;
-      turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER, ctx.reminderSeeds ?? []);
+      turnLoop = sendChatLoop(PrivacyLoopScope.session(ctx.privacySession), TEXT_READER);
       resp = await send();
     }
     keepUserTurnMasked(turnLoop, messages);

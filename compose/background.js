@@ -9,6 +9,7 @@ console.log(
 console.log("[TabMail BG] background.js LOADED (unified addon)");
 
 import * as idb from "../agent/modules/idbStorage.js";
+import { decodedText, encodedText } from "../agent/modules/storedText.js";
 import { getUniqueMessageKey } from "../agent/modules/utils.js";
 import { generateCorrection } from "./modules/autocompleteGenerator.js";
 import { runComposeEdit } from "./modules/edit.js";
@@ -42,8 +43,6 @@ async function handleRuntimeMessage(message, sender) {
       // ==== SUMMARY & BLURB HANDLING ====
       let summaryBlurb = "Not Available (Composing new email)";
       let summaryDetailed = "Not Available (Composing new email)";
-      // The related summary's hidden values: the correction request seeds them.
-      let summaryHidden = [];
       let cachedPrecompose = null;
       let cachedPrecomposeData = null;
       
@@ -63,13 +62,13 @@ async function handleRuntimeMessage(message, sender) {
               const obj = await idb.get(summaryKey);
               const entry = obj[summaryKey];
               if (entry) {
+                // Stored AI text, sent with its own entries so its ids are carried.
                 if (typeof entry.blurb === "string" && entry.blurb.trim()) {
-                  summaryBlurb = entry.blurb.trim();
+                  summaryBlurb = encodedText(entry.blurb.trim(), entry.values);
                 }
                 if (typeof entry.detailed === "string" && entry.detailed.trim()) {
-                  summaryDetailed = entry.detailed.trim();
+                  summaryDetailed = encodedText(entry.detailed.trim(), entry.values);
                 }
-                summaryHidden = entry.hidden ?? [];
               }
             }
           } catch (e) {
@@ -130,14 +129,18 @@ async function handleRuntimeMessage(message, sender) {
       if (!userDraft && cachedPrecompose) {
         // Don't trim for direct replacement mode - preserve trailing newlines
         // For normal suggestion mode, trimStart to remove leading whitespace only
-        suggestion = shouldDirectReplace ? cachedPrecompose : cachedPrecompose.trimStart();
+        // Put in the draft: decoded from the record's own entries.
+        const shown = await decodedText(cachedPrecompose, cachedPrecomposeData.values);
+        suggestion = shouldDirectReplace ? shown : shown.trimStart();
         
         // Clear the directReplace flag after first use, but keep content in cache
         // This way: first use = force replace, subsequent empty text = normal suggestion with diffs
         if (shouldDirectReplace) {
           try {
+            // The same stored text with its own entries.
             const updatedPrecomposeData = {
               content: cachedPrecompose,
+              values: cachedPrecomposeData.values,
               directReplace: false
             };
             await idb.set({ [precomposeKey]: updatedPrecomposeData });
@@ -157,7 +160,6 @@ async function handleRuntimeMessage(message, sender) {
           cc: composeDetails.cc,
           summaryBlurb,
           summaryDetailed,
-          summaryHidden,
           sessionId: sender.tab.id,
         });
       }

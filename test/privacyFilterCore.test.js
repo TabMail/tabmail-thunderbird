@@ -11,116 +11,28 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { decodeConfig, PrivacyFilterError } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { fold, folded, PrivacyCues, scalarText } from "../agent/modules/privacyFilter/cues.js";
 import { makeDetection } from "../agent/modules/privacyFilter/detection.js";
-import { fillableSpellings, makePlaceholder, placeholderKey, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
+import { fillableSpellings, idKey, makePlaceholder, placeholderKey, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
-import { drawTag, secureRandomBelow } from "../agent/modules/privacyFilter/tagDrawer.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const config = decodeConfig(fs.readFileSync(path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json"), "utf8")).config;
 
-/** A random source that answers the scripted indexes in order, then the last one again. */
-function scripted(indexes) {
-  let i = 0;
-  return (bound) => {
-    const index = indexes[Math.min(i, indexes.length - 1)];
-    i += 1;
-    expect(index).toBeLessThan(bound);
-    return index;
-  };
-}
-
-/** The indexes that draw `tag` with the bundled alphabets. */
-const indexesFor = (tag) => [config.tag.firstAlphabet.indexOf(tag[0]), ...Array.from(tag.slice(1), (c) => config.tag.alphabet.indexOf(c))];
-
-describe("tag drawer", () => {
-  it("draws tags of the configured shape", () => {
-    const used = new Set();
-    for (let i = 0; i < 200; i++) {
-      const tag = drawTag(config.tag, used);
-      expect(tag).toMatch(/^[a-z][a-z0-9]{4}$/);
-      expect(tag).toMatch(/[0-9]/);
-      expect(used.has(tag)).toBe(false);
-      used.add(tag);
-    }
-  });
-
-  it("draws a used tag and a digit-free tag again", () => {
-    const used = new Set(["a1bcd"]);
-    const tag = drawTag(config.tag, used, scripted([...indexesFor("a1bcd"), ...indexesFor("abcde"), ...indexesFor("k2m9q")]));
-    expect(tag).toBe("k2m9q");
-  });
-
-  it("can draw the last character of each alphabet", () => {
-    expect(drawTag(config.tag, new Set(), scripted(indexesFor("z9999")))).toBe("z9999");
-  });
-
-  it("accepts a tag with exactly the minimum digits", () => {
-    expect(drawTag(config.tag, new Set(), scripted(indexesFor("abcd0")))).toBe("abcd0");
-  });
-
-  it("fails at the cap when no draw is usable, and only then", () => {
-    let draws = 0;
-    const noDigit = (bound) => {
-      draws += 1;
-      return bound === config.tag.firstAlphabet.length ? 0 : 0; // always "aaaaa"
-    };
-    expect(() => drawTag(config.tag, new Set(), noDigit)).toThrow(PrivacyFilterError);
-    expect(draws).toBe(config.tag.maximumDraws * config.tag.length);
-    try {
-      drawTag(config.tag, new Set(), noDigit);
-    } catch (error) {
-      expect(error.code).toBe("tagDrawExhausted");
-    }
-  });
-
-  it("the secure source excludes issued tags: with one possible tag, already issued, it fails at the cap", () => {
-    const one = { ...config.tag, firstAlphabet: "a", alphabet: "1", digits: "1" };
-    expect(drawTag(one, new Set(), secureRandomBelow)).toBe("a1111");
-    expect(() => drawTag(one, new Set(["a1111"]), secureRandomBelow)).toThrow(/tagDrawExhausted/);
-  });
-
-  it("the secure source is uniform enough to reach every index, and never past the bound", () => {
-    const seen = new Set();
-    for (let i = 0; i < 2000; i++) {
-      const value = secureRandomBelow(36);
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThan(36);
-      seen.add(value);
-    }
-    expect(seen.size).toBe(36);
-  });
-
-  it("the secure source draws again past the last whole multiple of the bound (no modulo bias)", () => {
-    // 0xFFFFFFFF is past floor(2^32 / 36) * 36, so it is drawn again; 5 is kept as is.
-    const words = [0xffffffff, 5];
-    const spy = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array) => {
-      array[0] = words.shift();
-      return array;
-    });
-    try {
-      expect(secureRandomBelow(36)).toBe(5);
-      expect(spy).toHaveBeenCalledTimes(2);
-    } finally {
-      spy.mockRestore();
-    }
-  });
-});
-
 describe("filter context", () => {
-  const link = makePlaceholder("LINK", "k2m9q", "example.com");
+  const link = makePlaceholder("LINK", "k2m9qw5r3t", "example.com");
 
   it("keeps a call's changes when it returns within the bound", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const result = context.transaction((map) => {
       map.byOriginal.set("https://example.com/a", link);
-      map.tags.add(link.tag);
+      map.ids.set(idKey(link.kind, link.id), "https://example.com/a");
       map.bytes += 10;
       return "done";
     });
@@ -130,17 +42,17 @@ describe("filter context", () => {
   });
 
   it("keeps nothing of a call that throws", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     expect(() => context.transaction((map) => {
       map.byOriginal.set("x", link);
-      throw new PrivacyFilterError("tagDrawExhausted");
-    })).toThrow(/tagDrawExhausted/);
+      throw new PrivacyFilterError("idConflict");
+    })).toThrow(/idConflict/);
     expect(context.snapshot.byOriginal.size).toBe(0);
   });
 
   it("keeps nothing of a call past the bound, by entries or by bytes, and fails closed", () => {
     for (const [entries, bytes] of [[2, 0], [0, config.context.maximumBytes + 1]]) {
-      const context = new PrivacyFilterContext({ context: { maximumEntries: 1, maximumBytes: config.context.maximumBytes } });
+      const context = new PrivacyFilterContext({ context: { maximumEntries: 1, maximumBytes: config.context.maximumBytes } }, TEST_KEY);
       expect(() => context.transaction((map) => {
         for (let i = 0; i < entries; i++) map.byOriginal.set(`v${i}`, link);
         map.bytes = bytes;
@@ -152,7 +64,7 @@ describe("filter context", () => {
 
   it("the bound itself is within: exactly the most entries, or exactly the most bytes, commits", () => {
     for (const [entries, bytes] of [[1, 0], [0, config.context.maximumBytes]]) {
-      const context = new PrivacyFilterContext({ context: { maximumEntries: 1, maximumBytes: config.context.maximumBytes } });
+      const context = new PrivacyFilterContext({ context: { maximumEntries: 1, maximumBytes: config.context.maximumBytes } }, TEST_KEY);
       context.transaction((map) => {
         for (let i = 0; i < entries; i++) map.byOriginal.set(`v${i}`, link);
         map.bytes = bytes;
@@ -163,11 +75,12 @@ describe("filter context", () => {
   });
 
   it("a snapshot is a copy: writing to it never changes the context", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     context.snapshot.byOriginal.set("x", link);
-    context.snapshot.tags.add("a1bcd");
+    context.snapshot.ids.set(idKey("CODE", "a1bcdefghj"), "x");
     expect(context.snapshot.byOriginal.size).toBe(0);
-    expect(context.snapshot.tags.size).toBe(0);
+    expect(context.snapshot.ids.size).toBe(0);
+    expect(context.snapshot.key).toEqual(TEST_KEY);
   });
 });
 
@@ -175,23 +88,37 @@ describe("placeholders", () => {
   const patterns = new PrivacyPlaceholderPatterns(config);
 
   it("a link placeholder fills its written and its site-less spelling, never another site's", () => {
-    expect(fillableSpellings(makePlaceholder("LINK", "k2m9q", "example.com"))).toEqual(["[LINK_k2m9q example.com]", "[LINK_k2m9q]"]);
-    expect(fillableSpellings(makePlaceholder("CODE", "h318h"))).toEqual(["[CODE_h318h]"]);
-    expect(placeholderKey(makePlaceholder("LINK", "k2m9q", "example.com"))).not.toBe(placeholderKey(makePlaceholder("LINK", "k2m9q", "example.org")));
+    expect(fillableSpellings(makePlaceholder("LINK", "k2m9qw5r3t", "example.com"))).toEqual(["[LINK_k2m9qw5r3t example.com]", "[LINK_k2m9qw5r3t]"]);
+    expect(fillableSpellings(makePlaceholder("CODE", "h318hm4q7z"))).toEqual(["[CODE_h318hm4q7z]"]);
+    expect(placeholderKey(makePlaceholder("LINK", "k2m9qw5r3t", "example.com"))).not.toBe(placeholderKey(makePlaceholder("LINK", "k2m9qw5r3t", "example.org")));
   });
 
-  it("two placeholders have the same key exactly when kind, tag and site are equal", () => {
-    const key = (kind, tag, site) => placeholderKey(makePlaceholder(kind, tag, site));
-    expect(key("LINK", "k2m9q", "example.com")).toBe(key("LINK", "k2m9q", "example.com"));
-    expect(key("CODE", "h318h")).toBe(key("CODE", "h318h", null));
-    expect(key("CODE", "h318h")).not.toBe(key("CARD", "h318h"));
-    expect(key("CODE", "h318h")).not.toBe(key("CODE", "h318j"));
-    expect(key("LINK", "k2m9q", null)).not.toBe(key("LINK", "k2m9q", ""));
+  it("two placeholders have the same key exactly when kind, id and site are equal", () => {
+    const key = (kind, id, site) => placeholderKey(makePlaceholder(kind, id, site));
+    expect(key("LINK", "k2m9qw5r3t", "example.com")).toBe(key("LINK", "k2m9qw5r3t", "example.com"));
+    expect(key("CODE", "h318hm4q7z")).toBe(key("CODE", "h318hm4q7z", null));
+    expect(key("CODE", "h318hm4q7z")).not.toBe(key("CARD", "h318hm4q7z"));
+    expect(key("CODE", "h318hm4q7z")).not.toBe(key("CODE", "h318hm4q7y"));
+    expect(key("LINK", "k2m9qw5r3t", null)).not.toBe(key("LINK", "k2m9qw5r3t", ""));
   });
 
-  it("finds any tag-shaped placeholder, issued or not, and nothing upper-case or underscored after the kind", () => {
-    for (const text of ["x [CODE_ab12c] y", "[LINK_k2m9q example.com]", "[CARD_zz9]"]) expect(patterns.tagShaped.test(text), text).toBe(true);
-    for (const text of ["[CODE_AB12C]", "[CODE_ab_12]", "[OTP_ab12c]", "[CODE_ab12c", "[CODE_]"]) expect(patterns.tagShaped.test(text), text).toBe(false);
+  it("finds any token-shaped placeholder, issued or not: lower-case runs, or ids in any letter case", () => {
+    for (const text of ["x [CODE_ab12c] y", "[LINK_k2m9qw5r3t example.com]", "[CARD_zz9]", "[CODE_H318HM4Q7Z]", "[CODE_h318HM4q7z]"]) {
+      expect(patterns.tokenShaped.test(text), text).toBe(true);
+    }
+    for (const text of ["[CODE_AB12C]", "[CODE_ab_12]", "[OTP_ab12c]", "[CODE_ab12c", "[CODE_]", "[CODE_H318HM4Q7]", "[CODE_H318HM4Q7IL]"]) {
+      expect(patterns.tokenShaped.test(text), text).toBe(false);
+    }
+  });
+
+  it("reads a token's id in lower case and a site only on the site kind", () => {
+    expect(patterns.tokens("a [CODE_H318HM4Q7Z] b [LINK_k2m9qw5r3t example.com] c [LINK_k2m9qw5r3t]")).toEqual([
+      { kind: "CODE", id: "h318hm4q7z", site: null },
+      { kind: "LINK", id: "k2m9qw5r3t", site: "example.com" },
+      { kind: "LINK", id: "k2m9qw5r3t", site: null },
+    ]);
+    // An id holds none of i, l, o, u; a site on a kind that takes none is no token.
+    expect(patterns.tokens("[CODE_h318hm4q7i] [CODE_h318hm4q7z example.com]")).toEqual([]);
   });
 
   it("finds a link placeholder whose tag was dropped, and only one with a dotted host closed by ]", () => {

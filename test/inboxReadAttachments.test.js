@@ -34,18 +34,28 @@ describe('inbox_read attachment line', () => {
   });
 });
 
-describe("inbox_read and the listed summaries' hidden values", () => {
-  it("seeds the round with the hidden values of the page's summaries, and lists none as text", async () => {
+describe('inbox_read stored summary text', () => {
+  const VALUES = [{ kind: 'CODE', id: 'abcdefghjk', value: '482193' }];
+  const items = [
+    { uniqueId: 'u1', subject: 'Stored', blurb: 'Code [CODE_abcdefghjk].', todos: '• Use [CODE_abcdefghjk]', values: VALUES },
+    { uniqueId: 'u2', subject: 'Plain', blurb: 'No values.', todos: '' },
+  ];
+
+  it("hands a summary with entries to the round's recorder, and prints one with none as it is", async () => {
     resetPaginationSessions();
-    const CODE = { kind: 'CODE', value: '739104' };
-    buildInboxContext.mockResolvedValue(JSON.stringify([
-      { uniqueId: 'u1', subject: 'Gym', blurb: 'Gym locker 739104 is yours', hidden: [CODE] },
-      { uniqueId: 'u2', subject: 'Plain', blurb: 'Lunch at noon' },
-    ]));
-    const recorder = { seed: vi.fn() };
+    buildInboxContext.mockResolvedValue(JSON.stringify(items));
+    const recorder = { encoded: vi.fn((text) => `<recorded ${text}>`) };
     const result = await run({}, { privacyRound: { recorder } });
-    expect(recorder.seed).toHaveBeenCalledWith([CODE]);
-    expect(result.results).toContain('Gym locker 739104 is yours');
-    expect(result.results).not.toContain('hidden');
+    expect(recorder.encoded.mock.calls).toEqual([['Code [CODE_abcdefghjk].', VALUES], ['• Use [CODE_abcdefghjk]', VALUES]]);
+    expect(result.results).toContain('<recorded Code [CODE_abcdefghjk].>');
+    expect(result.results).toContain('No values.');
+  });
+
+  it('fails closed on a summary with entries and no round to record it', async () => {
+    resetPaginationSessions();
+    buildInboxContext.mockResolvedValue(JSON.stringify(items));
+    const result = await run({}, {});
+    expect(result.results).toBeUndefined();
+    expect(result.error).toContain('noRecorder');
   });
 });

@@ -155,7 +155,7 @@ describe("detection results", () => {
   // No detection starts inside text shaped like a placeholder; a link that ends inside one ends where it starts.
   it("start nowhere inside placeholder-shaped text", () => {
     const kind = config.detection.code.kind;
-    const shaped = `[${kind}_${config.tag.alphabet.slice(0, 4)}]`;
+    const shaped = `[${kind}_${config.id.shapedAlphabet.slice(0, 4)}]`;
     const found = detector.detectInSentText(`Your code is ${shaped} and the code 482193.`);
     const start = `Your code is `.length;
     for (const detection of found) {
@@ -163,8 +163,8 @@ describe("detection results", () => {
     }
   });
 
-  it("reads a tag-dropped link placeholder through its closing bracket", () => {
-    const text = `[${config.siteKind}_${config.tag.alphabet.slice(0, 4)} example.com] rest`;
+  it("reads an id-shaped link placeholder through its closing bracket", () => {
+    const text = `[${config.siteKind}_${config.id.shapedAlphabet.slice(0, 4)} example.com] rest`;
     const ranges = detector.placeholderRanges(text);
     expect(ranges).toEqual([{ start: 0, end: text.indexOf("]") + 1 }]);
   });

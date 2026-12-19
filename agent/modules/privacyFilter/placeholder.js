@@ -7,26 +7,32 @@
 
 import { PrivacyFilterError } from "./config.js";
 
-/** `[KIND_tag]`, or for the site kind `[LINK_tag site]` / `[LINK_tag]`. A frozen value; two with the same kind, tag and
- * site are the same placeholder (`placeholderKey`). */
-export function makePlaceholder(kind, tag, site = null) {
-  return Object.freeze({ kind, tag, site });
+/** `[KIND_id]`, or for the site kind `[LINK_id site]` / `[LINK_id]`. `id` is the keyed id (`keyedId.js`), as written:
+ * lower case. A frozen value; two with the same kind, id and site are the same placeholder (`placeholderKey`). */
+export function makePlaceholder(kind, id, site = null) {
+  return Object.freeze({ kind, id, site });
 }
 
-/** The written placeholder: the only spelling the filter writes and the only one restore fills. */
+/** The written placeholder: the only spelling the filter writes. Restore fills it, and its id in any letter case. */
 export function placeholderText(placeholder) {
-  return placeholder.site !== null ? `[${placeholder.kind}_${placeholder.tag} ${placeholder.site}]` : `[${placeholder.kind}_${placeholder.tag}]`;
+  return placeholder.site !== null ? `[${placeholder.kind}_${placeholder.id} ${placeholder.site}]` : `[${placeholder.kind}_${placeholder.id}]`;
 }
 
-/** Every spelling restore fills: the written one, and for a placeholder with a site also the one with no site. */
+/** Every spelling restore fills (ids read lower case): the written one, and for a placeholder with a site also the one
+ * with no site. */
 export function fillableSpellings(placeholder) {
   if (placeholder.site === null) return [placeholderText(placeholder)];
-  return [placeholderText(placeholder), `[${placeholder.kind}_${placeholder.tag}]`];
+  return [placeholderText(placeholder), `[${placeholder.kind}_${placeholder.id}]`];
 }
 
 /** A key that is equal exactly when two placeholders are (Swift's Hashable). */
 export function placeholderKey(placeholder) {
-  return JSON.stringify([placeholder.kind, placeholder.tag, placeholder.site]);
+  return JSON.stringify([placeholder.kind, placeholder.id, placeholder.site]);
+}
+
+/** The key of a kind and an id, whatever the site: one id names one value per kind in a context. */
+export function idKey(kind, id) {
+  return `${kind}\u0000${id}`;
 }
 
 /** A character class holding exactly `characters`, each escaped, so no config character acts as a range or an operator.
@@ -43,20 +49,42 @@ export function characterClass(characters) {
   return `[${body}]`;
 }
 
-/** The two pattern-shaped forms that make an answer unresolved, built from the config's parts. */
+/** The id grammar, built from the config's parts: the tokens a text holds, and the token-shaped forms that make an
+ * answer unresolved. */
 export class PrivacyPlaceholderPatterns {
   constructor(config) {
     const kinds = config.kinds.map((kind) => kind.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")).join("|");
+    // An id character in either letter case: an id is read in any case, with no alias for i, l or o.
+    const idCharacter = characterClass(config.id.alphabet + config.id.alphabet.toUpperCase());
+    const id = `${idCharacter}{${config.id.length}}`;
+    const site = `${characterClass(config.site.characters)}+(?:\\.${characterClass(config.site.characters)}+)*`;
     try {
-      /** `[` + a configured kind + `_` + a run of tag-alphabet characters + `]` or a space: any tag-shaped placeholder. */
-      this.tagShaped = new RegExp(`\\[(?:${kinds})_${characterClass(config.tag.alphabet)}+[\\] ]`, "u");
+      /** `[` + a configured kind + `_` + a run of lower-case letters and digits, or exactly one id's length of id
+       * characters in any case, + `]` or a space: any token-shaped run. An upper-case run of another length (ordinary
+       * text such as `[PHONE_NUMBER]`) is not one. */
+      this.tokenShaped = new RegExp(`\\[(?:${kinds})_(?:${characterClass(config.id.shapedAlphabet)}+|${id})[\\] ]`, "u");
+      /** A token: `[KIND_id]`, or `[LINK_id site]` for the site kind only. */
+      this.token = new RegExp(`\\[(${kinds})_(${id})(?: (${site}))?\\]`, "gu");
     } catch {
       throw new PrivacyFilterError("invalidConfig", "patterns");
     }
-    /** `[` + the site kind + one space: the start of a link placeholder whose tag was dropped. */
+    this.siteKind = config.siteKind;
+    /** `[` + the site kind + one space: the start of a link placeholder whose id was dropped. */
     this.tagDroppedLinkStart = `[${config.siteKind} `;
-    /** The host characters of a tag-dropped link: the site characters in either case, and the dot. */
+    /** The host characters of an id-dropped link: the site characters in either case, and the dot. */
     this.hostCharacters = new Set(Array.from(config.site.characters + config.site.characters.toUpperCase() + "."));
+  }
+
+  /** The tokens `text` holds as written, left to right: `{ kind, id, site }`, the id read lower case. A site on a kind
+   * that has none makes no token. */
+  tokens(text) {
+    const found = [];
+    for (const match of text.matchAll(this.token)) {
+      const site = match[3] ?? null;
+      if (site !== null && match[1] !== this.siteKind) continue;
+      found.push({ kind: match[1], id: match[2].toLowerCase(), site });
+    }
+    return found;
   }
 
   /** Whether `text` holds `[` + the site kind + one space + a run of host characters with a dot in it + `]`. A scan, not a

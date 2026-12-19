@@ -33,7 +33,8 @@ vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async (
 // The reminders the window's start puts in its system prompt.
 const reminders = vi.hoisted(() => ({ list: [] }));
 vi.mock('../agent/modules/reminderBuilder.js', () => ({
-  buildReminderList: async () => ({ reminders: reminders.list }), getRandomReminders: async () => ({ reminders: [] }), formatRemindersForDisplay: () => '',
+  buildReminderList: async () => ({ reminders: reminders.list }), remindersForRequest: (_, translated) => translated,
+  decodedReminders: async (list) => list, getRandomReminders: async () => ({ reminders: [] }), formatRemindersForDisplay: () => '',
 }));
 vi.mock('../agent/modules/knowledgebase.js', () => ({ periodicKbUpdate: async () => {} }));
 vi.mock('../agent/modules/proactiveCheckin.js', () => ({ consumePendingProactiveMessage: async () => null }));
@@ -221,7 +222,8 @@ it('Clear All with the chat window open: what the window saves back afterwards i
 async function expectStartIdsKept() {
   reminders.list = [{ uniqueId: 'reminded-message', content: 'Reply to the reminded message', dueDate: null }];
   const { ctx, ids } = await openWindow();
-  const [reminder] = JSON.parse(ctx.agentConverseMessages[0].user_reminders_json);
+  // The tree the request filter serializes.
+  const [reminder] = JSON.parse(JSON.stringify(ctx.agentConverseMessages[0].user_reminders_json));
   const handedOut = { 1: 'old-message', 2: 'recent-message', [reminder.uniqueId]: 'reminded-message' };
   expect(Object.keys(handedOut)).toHaveLength(3);
   const next = ids.toNumericId('other-message');

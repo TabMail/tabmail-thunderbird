@@ -10,8 +10,11 @@ import {
   getUserKBPrompt
 } from "../../agent/modules/promptGenerator.js";
 import {
+  buildReminderList,
+  decodedReminders,
   formatRemindersForDisplay,
   getRandomReminders,
+  remindersForRequest,
 } from "../../agent/modules/reminderBuilder.js";
 import { bundledSessionContext, maskedNudge } from "../../agent/modules/privacyLoop.js";
 import { ctx } from "./context.js";
@@ -383,7 +386,8 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
 
         const reminderData = await getRandomReminders(maxReminders);
         if (reminderData?.reminders?.length > 0) {
-          const formattedReminders = formatRemindersForDisplay(reminderData.reminders);
+          // Shown: each text decoded from its own entries.
+          const formattedReminders = formatRemindersForDisplay(await decodedReminders(reminderData.reminders));
           greetingParts.push(formattedReminders);
           listsReminders = true;
           log(`[TMDBG Init] Showing ${reminderData.reminders.length} reminders`);
@@ -477,11 +481,11 @@ async function _buildSystemMessage(userName) {
     log(`[TabMail KB] Failed to load user KB content: ${e}`, "warn");
   }
 
+  // The list as a tree whose texts are encoded texts with their own entries (`remindersForRequest`); the request
+  // filter sends it serialized.
   let remindersJson = "";
   try {
-    const { reminders, hidden } = await import("../../agent/modules/reminderBuilder.js").then(m => m.buildReminderList());
-    // The hidden values of the summaries the reminders come from: the session's turns seed them (converse.js).
-    ctx.reminderSeeds = hidden ?? [];
+    const { reminders } = await buildReminderList();
     if (reminders && reminders.length > 0) {
       let translatedReminders = reminders;
       try {
@@ -491,7 +495,7 @@ async function _buildSystemMessage(userName) {
       } catch (e) {
         log(`[TabMail Reminders] ID translation failed, using original reminders: ${e}`, "warn");
       }
-      remindersJson = JSON.stringify(translatedReminders);
+      remindersJson = remindersForRequest(reminders, translatedReminders);
       log(`[TabMail Reminders] Loaded ${reminders.length} reminders for agent context.`, 'debug');
     }
   } catch (e) {
@@ -799,7 +803,8 @@ async function _welcomeBackNudge(userName) {
   if (SETTINGS.reminderGeneration?.showInChat) {
     try {
       const reminderData = await getRandomReminders(3);
-      if (reminderData?.reminders?.length > 0) reminders = formatRemindersForDisplay(reminderData.reminders);
+      // Shown: each text decoded from its own entries.
+      if (reminderData?.reminders?.length > 0) reminders = formatRemindersForDisplay(await decodedReminders(reminderData.reminders));
     } catch (e) {
       log(`[TMDBG Init] Reminders for welcome-back unavailable: ${e}`, "debug");
     }

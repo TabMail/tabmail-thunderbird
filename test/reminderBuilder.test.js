@@ -86,11 +86,17 @@ globalThis.browser = {
 // Import
 // ---------------------------------------------------------------------------
 
-const { formatRemindersForDisplay, getDisplayedReminderHashes, buildReminderList, getFilteredReminders, getRandomReminders } = await import('../agent/modules/reminderBuilder.js');
+const { formatRemindersForDisplay, getDisplayedReminderHashes, buildReminderList, getFilteredReminders, getRandomReminders,
+  decodedReminders, reminderValues, remindersForRequest } = await import('../agent/modules/reminderBuilder.js');
+const { hashReminder } = await import('../agent/modules/reminderStateStore.js');
+const { EncodedText } = await import('../agent/modules/privacyFilter/encoded.js');
+const { keyedId } = await import('../agent/modules/privacyFilter/keyedId.js');
+const { config, TEST_KEY } = await import('./helpers/privacyFilter.js');
 
 // Get mocked modules for controlling behavior in async tests
 const { buildInboxContext } = await import('../agent/modules/inboxContext.js');
 const { getKBReminders, parseRemindersFromKB } = await import('../agent/modules/kbReminderGenerator.js');
+const { getTaskHash, parseTasksFromKB } = await import('../agent/modules/kbTaskParser.js');
 const { readView } = await import('../agent/modules/promptStore.js');
 const { getSummaryWithHeaderId } = await import('../agent/modules/summaryGenerator.js');
 
@@ -303,24 +309,6 @@ describe('buildReminderList', () => {
     expect(result.counts.total).toBe(0);
     expect(result.counts.message).toBe(0);
     expect(result.counts.kb).toBe(0);
-  });
-
-  it("lists the hidden values of the summaries its message reminders come from, beside the rows and never in one", async () => {
-    const CODE = { kind: 'CODE', value: '739104' };
-    const OTHER = { kind: 'CODE', value: '482193' };
-    buildInboxContext.mockResolvedValue(JSON.stringify([
-      { uniqueId: 'u1', internalId: 1, headerMessageId: '<a@example.com>', subject: 'Gym' },
-      { uniqueId: 'u2', internalId: 2, headerMessageId: '<b@example.com>', subject: 'Plain' },
-    ]));
-    getSummaryWithHeaderId.mockImplementation(async (id) => (id === 'u1'
-      ? { reminder: { content: 'Bring the card for locker 739104' }, hidden: [OTHER, CODE] }
-      : { reminder: { content: 'Call back' } }));
-    const result = await buildReminderList();
-    expect(result.reminders.map((row) => row.content)).toEqual(expect.arrayContaining(['Bring the card for locker 739104', 'Call back']));
-    expect(result.hidden).toEqual([OTHER, CODE]);
-    for (const row of result.reminders) expect(row).not.toHaveProperty('hidden');
-    expect(JSON.stringify(result.reminders)).not.toContain('"hidden"');
-    getSummaryWithHeaderId.mockImplementation(async () => null);
   });
 
   it('includes KB reminders with source tag', async () => {
@@ -621,5 +609,71 @@ describe('getRandomReminders', () => {
     expect(result.reminders).toEqual([]);
     expect(result.urgentCount).toBe(0);
     expect(result.totalCount).toBe(0);
+  });
+});
+
+// Stored AI text in the list is encoded, with the entries of the summary or KB it was read from.
+describe('reminder entries', () => {
+  const ID = keyedId(TEST_KEY, 'CODE', '482193', config.id);
+  const VALUES = [{ kind: 'CODE', id: ID, value: '482193' }];
+  const STORED = `Use [CODE_${ID}] to sign in`;
+  const PLAIN = 'Use 482193 to sign in';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    buildInboxContext.mockResolvedValue(JSON.stringify([
+      { uniqueId: 'u1', internalId: 'm1', subject: 'Subject', from: 'a@example.com', headerMessageId: '<m1@example.com>' },
+    ]));
+    getSummaryWithHeaderId.mockResolvedValue({ reminder: { content: STORED, dueDate: null }, values: VALUES });
+    getKBReminders.mockResolvedValue([]);
+    readView.mockResolvedValue({ content: '', captured: [] });
+  });
+
+  it('keeps each item\'s entries beside it, never in the list a request serializes', async () => {
+    const { reminders } = await buildReminderList();
+    expect(reminders).toHaveLength(1);
+    if (reminders.length !== 1) return;
+    expect(reminders[0].content).toBe(STORED);
+    expect(reminderValues(reminders[0])).toEqual(VALUES);
+    expect(JSON.stringify(reminders)).not.toContain('482193');
+    // A copy has none: a screen that skips decodedReminders shows the id.
+    expect(reminderValues({ ...reminders[0] })).toEqual([]);
+  });
+
+  it('shows each text decoded, and sends it as an encoded text whose JSON is the stored text', async () => {
+    const { reminders } = await buildReminderList();
+    const [shown] = await decodedReminders(reminders);
+    expect(shown.content).toBe(PLAIN);
+    const [sent] = remindersForRequest(reminders, reminders.map((r) => ({ ...r })));
+    expect(sent.content).toBeInstanceOf(EncodedText);
+    expect(sent.content.values).toEqual(VALUES);
+    expect(JSON.stringify([sent])).toContain(STORED);
+    expect(JSON.stringify([sent])).not.toContain('482193');
+  });
+
+  it('keys a KB reminder on its decoded text, so it keeps its key when its bullet is rewritten encoded', async () => {
+    buildInboxContext.mockResolvedValue('[]');
+    getKBReminders.mockResolvedValue([{ content: STORED, dueDate: null }]);
+    readView.mockResolvedValue({ content: '', captured: [], values: VALUES });
+    const { reminders } = await buildReminderList();
+    expect(reminders).toHaveLength(1);
+    if (reminders.length !== 1) return;
+    expect(reminders[0].hash).toBe(hashReminder({ source: 'kb', content: PLAIN }));
+  });
+
+  it('keys a task on its decoded instruction and line, and shows it decoded', async () => {
+    buildInboxContext.mockResolvedValue('[]');
+    parseTasksFromKB.mockReturnValueOnce([{ kind: 'once', instruction: STORED, rawLine: `- [Task] ${STORED}`, scheduleDate: null }]);
+    readView.mockResolvedValue({ content: '', captured: [], values: VALUES });
+    // The real hash reads the line first, then the instruction: this one keeps both.
+    getTaskHash.mockImplementationOnce((task) => `t:${task.rawLine}|${task.instruction}`);
+    const { reminders } = await buildReminderList();
+    const tasks = reminders.filter((r) => r.type === 'task');
+    expect(tasks).toHaveLength(1);
+    if (tasks.length !== 1) return;
+    expect(tasks[0].hash).toBe(`t:- [Task] ${PLAIN}|${PLAIN}`);
+    expect(reminderValues(tasks[0])).toEqual(VALUES);
+    const [shown] = await decodedReminders(tasks);
+    expect([shown.content, shown.instruction]).toEqual([PLAIN, PLAIN]);
   });
 });

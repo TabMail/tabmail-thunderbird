@@ -176,28 +176,6 @@ describe('autoUpdateUserPromptOnTag', () => {
     expect(committed()).toEqual(['stable base updated']);
   });
 
-  it("seeds the summary's hidden values into the update that sends its blurb and todos", async () => {
-    const CODE = { kind: 'CODE', value: '739104' };
-    idb.get.mockImplementation(async (key) => {
-      if (key.startsWith('summary:')) {
-        return { [key]: { blurb: 'Gym locker 739104 is yours', subject: 's', fromSender: 'user@example.com', todos: 'Open 739104', hidden: [CODE] } };
-      }
-      if (key.startsWith('action:orig:')) return { [key]: 'archive' };
-      if (key.startsWith('action:userprompt:')) return { [key]: '' };
-      return {};
-    });
-    globalThis.browser.storage.local.get.mockResolvedValue({});
-    actionText.mockResolvedValue('# My action rules');
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}' });
-    llm.processJSONResponse.mockReturnValueOnce({ patch: '' });
-
-    await autoUpdateUserPromptOnTag(200, 'reply', { source: 'test' });
-
-    expect(llm.sendChat).toHaveBeenCalledTimes(1);
-    expect(llm.sendChat.mock.calls[0][0][0].summary_blurb).toBe('Gym locker 739104 is yours');
-    expect(llm.sendChat.mock.calls[0][1].privacySeeded).toEqual([CODE]);
-  });
-
   // -------------------------------------------------------------------------
   // (a) systemMsg includes action_compact_threshold
   // -------------------------------------------------------------------------
@@ -222,7 +200,7 @@ describe('autoUpdateUserPromptOnTag', () => {
 
     expect(llm.sendChat).toHaveBeenCalledTimes(1);
     // The patch is read with the fenced JSON reader (the restore after its parse is pinned in privacyRoundTrip.test.js).
-    expect(llm.sendChat.mock.calls[0][1]).toEqual({ privacyReader: llm.FENCED_JSON_READER, privacySeeded: [] });
+    expect(llm.sendChat.mock.calls[0][1]).toEqual({ privacyReader: llm.FENCED_JSON_READER });
     const callArgs = llm.sendChat.mock.calls[0][0];
     expect(Array.isArray(callArgs)).toBe(true);
     const sysMsg = callArgs[0];

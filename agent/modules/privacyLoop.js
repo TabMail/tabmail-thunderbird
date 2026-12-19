@@ -9,9 +9,10 @@
 // The context lives in memory only: never stored, logged or sent.
 
 import { PRIVACY_STORAGE_KEYS } from "../../chat/modules/privacySettings.js";
+import { privacyKey } from "./privacyKey.js";
+import { EncodedText } from "./privacyFilter/encoded.js";
 import { CONFIG_RESOURCE, decodeConfig, PrivacyFilterError } from "./privacyFilter/config.js";
 import { PrivacyFilterChain } from "./privacyFilter/chain.js";
-import { PrivacyFilterContext } from "./privacyFilter/context.js";
 import { PrivacyEngine, PrivacyExchange } from "./privacyFilter/exchange.js";
 import { isJSONObject } from "./privacyFilter/jsonValues.js";
 import { PrivacyAnswerCheck } from "./privacyFilter/answerCheck.js";
@@ -68,8 +69,11 @@ export const CORRECTED_FIELDS = Object.freeze({ text_to_correct: "cursor_positio
  * answer holding a placeholder the request did not carry. It is returned, never thrown, so no retry resends it. */
 export const PRIVACY_REFUSED = "privacy_refused";
 
-/** The add-on's error result for a privacy stop. */
+/** The add-on's error result for a privacy stop. A missing account key (`noKey`: signed out, or the background has
+ * not made the key yet) is not a stop: nothing was sent, and the same request goes once the key exists, so it is a plain
+ * error a queue retries, as a signed-out request always was. */
 export function privacyRefusal(error) {
+  if (error?.code === "noKey") return { err: "No privacy key for the signed-in account yet.", code: "noKey" };
   return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, code: error?.code, [PRIVACY_REFUSED]: true };
 }
 
@@ -102,8 +106,14 @@ export function _resetPrivacyRefusedJobs() {
 
 let bundled = null;
 
+/** A stored AI text as a screen shows it or an action uses it: each of its own tokens written as its value, from
+ * `values`, the entries stored beside it (malformed reads as none). Every read of stored AI text goes through here. */
+export async function decodeStored(text, values) {
+  return (await configEngine()).decode(text, values);
+}
+
 /** The engine on the bundled config, read once. A config that cannot be read fails every request. */
-export function bundledEngine() {
+function configEngine() {
   bundled ??= (async () => {
     const response = await fetch(browser.runtime.getURL(`agent/modules/privacyFilter/${CONFIG_RESOURCE}`));
     const decoded = decodeConfig(await response.text());
@@ -111,6 +121,13 @@ export function bundledEngine() {
     return new PrivacyEngine(decoded.config);
   })();
   return bundled;
+}
+
+/** The bundled engine with the signed-in account's key, read now: every context it makes issues that account's ids. With
+ * no key (signed out, or the background has not made it yet) it throws `noKey` and the request is not sent. */
+export async function bundledEngine() {
+  const engine = await configEngine();
+  return engine.withKey(await privacyKey());
 }
 
 /** A chat session's filter context: every turn of the session filters with it, so a value keeps one placeholder across
@@ -122,13 +139,13 @@ export function bundledEngine() {
 export class PrivacySessionContext {
   constructor(engine) {
     this.engine = engine;
-    this.context = new PrivacyFilterContext(engine.config);
+    this.context = engine.newContext();
     this.turnIds = new Set();
   }
 
   /** Replaces the context with a fresh one and returns it. */
   renew() {
-    this.context = new PrivacyFilterContext(this.engine.config);
+    this.context = this.engine.newContext();
     this.turnIds = new Set();
     return this.context;
   }
@@ -152,9 +169,9 @@ export async function bundledSessionContext() {
  * that continues (a chat session, a reply or compose edit job, a scheduled task run) flags every request; a single
  * request (a summary, an action vote, the BYOK check) only one that carries a placeholder. */
 export const PrivacyLoopScope = Object.freeze({
-  single: (engine) => scope(engine, new PrivacyFilterContext(engine.config), { flagsEveryRequest: false }),
+  single: (engine) => scope(engine, engine.newContext(), { flagsEveryRequest: false }),
   /** A job's own fresh context: a reply job, a scheduled task run, or a compose edit no tool round starts. */
-  job: (engine) => scope(engine, new PrivacyFilterContext(engine.config)),
+  job: (engine) => scope(engine, engine.newContext()),
   /** A chat session's turn, on the session's context. */
   session: (session) => scope(session.engine, session.context, { session }),
   /** A request a tool starts inside a round (a compose edit, the FSM planner): the round's context and what its chain
@@ -179,14 +196,12 @@ export async function singleLoop(reader, options = {}) {
  * place, after the chain's check. A started chain given more messages than it held (a resumed chat turn's nudges, a
  * scheduled task's next round) sends a record it handed back itself unchanged and filters any other as new text. The
  * answer and the texts the UI shows from the stream are restored against every placeholder the chain carried.
- * `projection` is the caller's own step on a text answer (`sendChat`'s normalize), whose result is checked too.
- * `seeded` are the values stored beside a text the first round holds (the knowledge base, a summary). */
+ * `projection` is the caller's own step on a text answer (`sendChat`'s normalize), whose result is checked too. */
 export class PrivacyToolLoop {
-  constructor(reader, scope, { projection = null, seeded = [] } = {}) {
+  constructor(reader, scope, { projection = null } = {}) {
     this.reader = reader;
     this.scope = scope;
     this.projection = projection;
-    this.seeded = seeded;
     this.context = scope.context;
     this.chain = null;
     this.held = null;
@@ -214,19 +229,19 @@ export class PrivacyToolLoop {
    * on. A first round past the context's bound is filtered once more on a fresh session context, unless the session
    * had answers of its own: their real values, which only the old context knew, are in this history, so it throws
    * `sessionRenewed` instead. Never changes `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
-   * nothing is sent. The first round is seeded with the loop's `seeded`. */
+   * nothing is sent. */
   prepare(payload) {
     if (this.started) return { ...payload, messages: this.continued(payload.messages) };
     const { slots, parts } = slotsOf(payload.messages);
     let chain;
     try {
-      chain = this.newChain(parts, this.seeded);
+      chain = this.newChain(parts);
     } catch (e) {
       if (e?.code !== "contextBound" || !this.scope.session) throw e;
       const ownTurns = this.scope.session.turnIds.size > 0;
       this.context = this.scope.session.renew();
       if (ownTurns) throw new PrivacyFilterError(SESSION_RENEWED);
-      chain = this.newChain(parts, this.seeded);
+      chain = this.newChain(parts);
     }
     const messages = messagesWith(payload.messages, slots, chain.first.parts);
     this.corrected = correctedField(payload.messages, messages, slots, parts, chain.first.filtered);
@@ -246,8 +261,8 @@ export class PrivacyToolLoop {
     return typeof text === "string" ? this.scope.engine.restore.maskText(text, this.carried) : null;
   }
 
-  newChain(parts, seeded) {
-    return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { seeded, outer: this.scope.outer });
+  newChain(parts) {
+    return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { outer: this.scope.outer });
   }
 
   /** A started chain's messages to send: the held ones checked against `messages`, then each new one handed back or
@@ -289,15 +304,23 @@ export class PrivacyToolLoop {
   }
 
   /** What a tool call of the round now starting is given for a request it makes itself (`PrivacyLoopScope.nested`): the
-   * round's recorder, the context, and every text this chain and its enclosing chains sent. */
+   * round's recorder, the context, and every text this chain and its enclosing chains sent. A tool that stores its
+   * model-form argument stores `values(texts)` beside it: the round context's entries for the ids standing in it (an id
+   * made in this turn may never reach the final answer). */
   roundScope(recorder) {
-    return Object.freeze({ recorder, engine: this.scope.engine, context: this.context, sent: [...this.scope.outer, ...(this.chain?.sent ?? [])] });
+    const { engine } = this.scope;
+    const context = this.context;
+    return Object.freeze({
+      recorder, engine, context, sent: [...this.scope.outer, ...(this.chain?.sent ?? [])],
+      values: (texts) => engine.contextValues(texts, context),
+    });
   }
 
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
    * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
-   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent. The texts no
+   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent, and as
+   * `assistant_encoded` (`encodedAnswer`), the form stored; `refined_kb` also comes as `refined_kb_encoded`. The texts no
    * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
@@ -313,9 +336,14 @@ export class PrivacyToolLoop {
         }
         out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
         out.assistant_masked = restore.maskText(data.assistant, this.carried);
+        out.assistant_encoded = restore.encode(data.assistant, this.carried);
       }
     }
-    if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
+    if (typeof data.refined_kb === "string") {
+      out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
+      // The form a KB writer stores, as `assistant_encoded` is for an answer.
+      out.refined_kb_encoded = restore.encode(data.refined_kb, this.carried);
+    }
     for (const key of ["thinking", "error", "error_detail"]) {
       if (typeof data[key] !== "string") continue;
       const shown = this.shown(data[key]);
@@ -358,16 +386,16 @@ export class PrivacyToolLoop {
   round(outputs, recorder) {
     const quoted = outputs.map(isJSONString);
     const parts = recorder.parts(outputs.map((output, i) => (quoted[i] ? JSON.parse(output) : output)));
-    const result = this.roundOf(parts, recorder.seeded);
+    const result = this.roundOf(parts);
     return result.outputs.map((output, i) => (quoted[i] ? JSON.stringify(output) : output));
   }
 
-  /** `parts` filtered as a later round of the chain with the values its calls seeded (`PrivacyToolRound.seed`),
-   * recorded. The bound renews the session's context, so its next turn starts fresh, and still fails this round. */
-  roundOf(parts, seeded = []) {
+  /** `parts` filtered as a later round of the chain, recorded. The bound renews the session's context, so its next turn
+   * starts fresh, and still fails this round. */
+  roundOf(parts) {
     let result;
     try {
-      result = this.chain.roundParts(parts, { seeded });
+      result = this.chain.roundParts(parts);
     } catch (e) {
       if (e?.code === "contextBound") this.scope.session?.renew();
       throw e;
@@ -376,10 +404,12 @@ export class PrivacyToolLoop {
     return result;
   }
 
-  /** The values the chain hid that stand whole in `stored`, the texts the caller stores from the restored answer
-   * (`PrivacyRestore.hiddenValues`). */
-  hiddenValues(stored) {
-    return this.scope.engine.restore.hiddenValues(stored, this.carried);
+  /** An answer's encoded form, the one stored: `{ text, values }`, the model form with the entries of the carried ids
+   * standing in it (a JSON answer's tree is read from `text` by the caller's reader, so its reshaping runs on both forms).
+   * Unflagged, the answer as given with no entries. Call it once the answer has resolved. */
+  encodedAnswer(answer) {
+    if (!this.flagged) return { text: answer, values: [] };
+    return this.scope.engine.restore.encode(answer, this.carried);
   }
 
   /** A JSON reader's answer, as `sendChat` hands it over after its own step: each decoded string restored and the tree
@@ -443,9 +473,11 @@ function slotsOf(messages) {
   const parts = [];
   messages.forEach((message, index) => {
     const { role, content } = message;
-    if (typeof content !== "string") throw new PrivacyFilterError("unfilteredField");
-    // An earlier answer the request resends is text whatever it starts with; only another role names a prompt.
-    if (role === "assistant" || !isPromptAlias(content)) {
+    // A content read back from storage comes as an `EncodedText`, with its own entries: its own tokens are carried.
+    if (typeof content !== "string" && !(content instanceof EncodedText)) throw new PrivacyFilterError("unfilteredField");
+    // An earlier answer the request resends is text whatever it starts with; only another role names a prompt. An encoded
+    // content is always a text slot, so it is always replaced by its filtered text and never sent as it is.
+    if (role === "assistant" || content instanceof EncodedText || !isPromptAlias(content)) {
       slots.push({ message: index, key: null });
       parts.push({ text: content });
     }
@@ -453,6 +485,19 @@ function slotsOf(messages) {
       if (key === "role" || key === "content" || STRUCTURAL_KEYS.has(key)) continue;
       const value = message[key];
       if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") continue;
+      // Stored text read back with its entries, in a field of its own: a text slot, replaced by its filtered text.
+      if (value instanceof EncodedText) {
+        slots.push({ message: index, key });
+        parts.push({ text: value });
+        continue;
+      }
+      // A packed field a builder gives as its tree (so stored text in it can stand as encoded texts) is filtered as the
+      // tree and sent serialized, as a packed string is.
+      if (Object.hasOwn(PACKED_FIELDS, key) && (Array.isArray(value) || isJSONObject(value))) {
+        slots.push({ message: index, key });
+        parts.push({ json: value, structural: PACKED_FIELDS[key] });
+        continue;
+      }
       if (Array.isArray(value) || isJSONObject(value)) {
         slots.push({ message: index, key, tree: true });
         parts.push({ json: value, structural: [] });

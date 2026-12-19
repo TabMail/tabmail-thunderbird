@@ -168,6 +168,8 @@ vi.mock('../agent/modules/knowledgebase.js', () => ({}));
 // Mock reminderBuilder.js
 vi.mock('../agent/modules/reminderBuilder.js', () => ({
   buildReminderList: vi.fn(async () => ({ reminders: [] })),
+  decodedReminders: vi.fn(async (reminders) => reminders),
+  reminderValues: vi.fn(() => []),
 }));
 
 // Mock chatConfig.js
@@ -1086,6 +1088,35 @@ describe('TB-067: reminder_del handler logic', () => {
     expect(result.ok).toBe(true);
     expect(result.snoozed).toContain('Reply to Bob');
     expect(result.source).toBe('email');
+  });
+
+  it("matches an email reminder on its decoded text and gives it back stored, through the round's recorder", async () => {
+    storageData['user_prompts:user_kb.md'] = '- [Pinned] My name is Alice';
+    const values = [{ kind: 'NAME', id: 'abcdefghjk', value: 'Ann' }];
+    const stored = { source: 'message', content: 'Call [NAME_abcdefghjk] back', hash: 'hash_msg_ann' };
+    const { buildReminderList, decodedReminders, reminderValues } = await import('../agent/modules/reminderBuilder.js');
+    const { setEnabled } = await import('../agent/modules/reminderStateStore.js');
+    buildReminderList.mockResolvedValue({ reminders: [stored] });
+    decodedReminders.mockImplementation(async (list) => list.map((r) => ({ ...r, content: r.content.replace('[NAME_abcdefghjk]', 'Ann') })));
+    reminderValues.mockImplementation((r) => (r === stored ? values : []));
+    try {
+      const recorder = { encoded: vi.fn(() => '<recorded>') };
+      // The stored token is not what the user reads: it matches nothing.
+      expect((await reminderDel.run({ text: 'abcdefghjk' }, { privacyRound: { recorder } })).error).toContain('No reminder found');
+      const result = await reminderDel.run({ text: 'call ann' }, { privacyRound: { recorder } });
+      expect(result).toEqual({ ok: true, snoozed: '<recorded>', source: 'email' });
+      expect(recorder.encoded).toHaveBeenCalledWith('Call [NAME_abcdefghjk] back', values);
+      expect(setEnabled).toHaveBeenCalledWith('hash_msg_ann', false);
+      // With no round to record it, nothing is snoozed and no stored text is given back.
+      setEnabled.mockClear();
+      const refused = await reminderDel.run({ text: 'call ann' }, {});
+      expect(refused).not.toHaveProperty('snoozed');
+      expect(setEnabled).not.toHaveBeenCalled();
+    } finally {
+      buildReminderList.mockImplementation(async () => ({ reminders: [] }));
+      decodedReminders.mockImplementation(async (list) => list);
+      reminderValues.mockImplementation(() => []);
+    }
   });
 
   it('handles [Reminder] format (not just "Reminder:")', async () => {

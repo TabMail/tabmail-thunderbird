@@ -58,7 +58,7 @@ function loadScript(relative,scope){
  }
  runInContext(text,scope,{filename});
 }
-async function producerSystem(rows, generatedReply = null){
+async function producerSystem(rows, generatedReply = null, decodedText = async t=>t){
  const events={};const event=k=>({addListener:fn=>{events[k]=fn},removeListener:()=>{}});
 
  const browser={tabs:{onCreated:event('created'),onRemoved:event('removed')},compose:{getComposeDetails:async()=>({type:'reply',relatedMessageId:7,subject:'Synthetic thread',from:'sender@example.com',to:['reader@example.com'],cc:[]}),onBeforeSend:event('beforeSend'),onAfterSend:event('afterSend')},runtime:{onMessage:event('message'),onSuspend:event('suspend')}};
@@ -70,7 +70,7 @@ async function producerSystem(rows, generatedReply = null){
  const tracker=createContext({...common,createReply:async()=>{ if (!generatedReply) throw Error('unexpected generator'); await idb.set({'reply:synthetic-account:synthetic-message': generatedReply}); },STORAGE_PREFIX:'reply:',applyPriorityTag:async()=>{},ACTIONS:{},getActionForWeId:async()=>null,getSentFoldersForAccount:async()=>[]});
  loadScript('agent/modules/composeTracker.js',tracker);tracker.initComposeHandlers();
  const created=events.created,removed=events.removed;
- const bg=createContext({...common,generateCorrection:async()=>{throw Error('unexpected LLM call');},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;
+ const bg=createContext({...common,decodedText,encodedText:t=>t,generateCorrection:async()=>{throw Error('unexpected LLM call');},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;
  loadScript('compose/background.js',bg);
  return {idb,read:async key=>(await idb.get(key))[key],created,removed,request:(tabId,message)=>events.message(message,{tab:{id:tabId}})};
 }
@@ -87,6 +87,19 @@ it('real tracker/background/API round trip inserts once in its original window',
  await s.tm.triggerCorrectionBackend(s.body,'','',0,true);
  expect(s.w.browser.runtime.sendMessage).toHaveBeenCalledTimes(1);expect(s.body.textContent).toBe('Synthetic agent draft.');expect(s.w.document.execCommand).toHaveBeenCalledTimes(1);
  expect((await sys.read('activePrecompose:41')).directReplace).toBe(false);
+});
+it('puts a stored draft in decoded from its own entries, and keeps the stored text and entries', async () => {
+  const key = 'reply:synthetic-account:synthetic-message';
+  const values = [{ kind: 'CODE', id: 'abcdefghjk', value: '482193' }];
+  // Stands in for decodeStored: each own token back to its value.
+  const decode = vi.fn(async (text, entries) => (entries ?? []).reduce((out, e) => out.replaceAll(`[${e.kind}_${e.id}]`, e.value), text));
+  const sys = await producerSystem({ [key]: { reply: 'Use [CODE_abcdefghjk].', values, source: 'chat_compose', ts: Date.now(), directReplace: true } }, null, decode);
+  await sys.created({ id: 41 });
+  const s = setup(''); wire(s, sys, 41);
+  await s.tm.triggerCorrectionBackend(s.body, '', '', 0, true);
+  expect(s.body.textContent).toBe('Use 482193.');
+  expect(decode).toHaveBeenCalledWith('Use [CODE_abcdefghjk].', values);
+  expect(await sys.read('activePrecompose:41')).toEqual({ content: 'Use [CODE_abcdefghjk].', values, directReplace: false });
 });
 it('a later manual reply must not re-arm an earlier chat draft insertion',async()=>{
  const key='reply:synthetic-account:synthetic-message';

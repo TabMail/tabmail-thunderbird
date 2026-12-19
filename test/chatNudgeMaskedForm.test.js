@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'acorn';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 globalThis.browser = {
   storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
@@ -29,7 +30,7 @@ const REMINDER = `- Use ${VALUE} to finish signing in at example.com`;
 const PROACTIVE = `Hey Reader, you have a reminder coming up soon:\n\n**Today**: ${REMINDER.slice(2)}`;
 const SYSTEM = { role: 'system', content: 'system_prompt_agent' };
 const COUNTS = { total: 3, countArchive: 1, countDelete: 1, countReply: 1 };
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 
 let ctx;
 let stored;
@@ -46,6 +47,7 @@ const init = () => experimentFunctions(resolve('chat/modules/init.js'),
     _nudgeInProgress: false, _currentNudgeDOMRow: null, _pendingNudgeTurn: null, IDLE_THRESHOLD_MS: 1000,
     LAZY_RENDER_VIEWPORT_TURNS: 10,
     SETTINGS: settings,
+    decodedReminders: async list => list,
     getRandomReminders: async count => { reminderCounts.push(count); if (remindersFail) throw new Error('reminders unavailable'); return { reminders }; },
     __import: async path => {
       if (path.endsWith('proactiveCheckin.js')) return { consumePendingProactiveMessage: async () => pendingProactive?.() ?? null };

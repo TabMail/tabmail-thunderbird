@@ -648,7 +648,9 @@ async function _handleTaskEvaluation() {
           // The privacy filter stopped the run: nothing is delivered, and it counts as fired, so it is not run again
           // before its next scheduled time.
           await markFired(hash, true, task.timezone);
-        } else if (result) {
+        } else if (typeof result?.content === "string") {
+          // Only a run that answered is cached and delivered; any other result (an error, or no account key yet) is
+          // tried again on a later pass.
           await setCachedResult(hash, today, result.content, result.sessionId, result.masked);
           await _deliverTaskResult(task, hash, result.content, result.sessionId, result.masked);
           await markFired(hash, true, task.timezone);
@@ -752,11 +754,8 @@ async function _executeTask(task, taskHash) {
     } catch { /* ignore */ }
     const userKBContent = (await getUserKBPrompt()) || "";
     let remindersJson = "[]";
-    // The hidden values of the summaries the sent reminders come from, seeded into the run's first round.
-    let reminderSeeds = [];
     try {
       const result = await buildReminderList();
-      reminderSeeds = result?.hidden ?? [];
       const { formatRemindersForSystem } = await import("./reminderBuilder.js");
       if (typeof formatRemindersForSystem === "function") {
         remindersJson = formatRemindersForSystem(result?.reminders || []);
@@ -783,7 +782,7 @@ async function _executeTask(task, taskHash) {
     // the filter wrote them) as they are. A privacy stop ends the run, and nothing is delivered.
     let loop;
     try {
-      loop = sendChatLoop(PrivacyLoopScope.job(await bundledEngine()), TEXT_READER, reminderSeeds);
+      loop = sendChatLoop(PrivacyLoopScope.job(await bundledEngine()), TEXT_READER);
     } catch (e) {
       log(`[ProActReach] Task ${taskHash} privacy filter unavailable: ${e?.code ?? e}`, "debug");
       return privacyRefusal(e);
@@ -1363,6 +1362,7 @@ export async function sendTestProactiveNudge() {
 
 export const _testExports = {
   _executeTask,
+  _handleTaskEvaluation,
   _deliverTaskResult,
   TASK_EVAL_SYSTEM_PROMPT,
   INTERACTIVE_SYSTEM_PROMPT,

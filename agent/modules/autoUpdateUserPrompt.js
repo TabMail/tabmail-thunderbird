@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { encodedText } from "./storedText.js";
 import { readActionConfig, resolveActionConfig } from "./actionCompactConfig.js";
 import { SETTINGS } from "./config.js";
 import { origKey as actionOrigKey, userPromptKey as actionUserPromptKey } from "./actionCache.js";
@@ -132,8 +133,9 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
             content: "system_prompt_action_refine",
             subject: (header ? await getRealSubject(header) : null) || summary?.subject || "Not Available",
             from_sender: header?.author || summary?.fromSender || "Unknown",
-            summary_blurb: summary?.blurb || "",
-            todos: summary?.todos || "",
+            // Stored AI text, sent with its own entries so its ids are carried.
+            summary_blurb: encodedText(summary?.blurb || "", summary?.values),
+            todos: encodedText(summary?.todos || "", summary?.values),
             original_agent_action: originalAgentAction,
             original_user_action_prompt: originalUserActionPrompt,
             user_manual_tag: action || "",
@@ -144,8 +146,7 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
 
         const messages = [systemMsg];
         // The patch is read with processJSONResponse: its strings are restored after that parse (the fenced reader).
-        // The summary's hidden values, hidden again where its blurb and todos repeat them.
-        const resp = await sendChat(messages, { privacyReader: FENCED_JSON_READER, privacySeeded: summary.hidden ?? [] });
+        const resp = await sendChat(messages, { privacyReader: FENCED_JSON_READER });
         if (!resp?.assistant) {
             log(`[TMDBG AutoPrompt] LLM returned empty patch for ${uniqueKey}`, "warn");
             return;

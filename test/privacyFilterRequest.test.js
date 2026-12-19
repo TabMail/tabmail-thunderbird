@@ -17,32 +17,33 @@ import { jsonReplacing, jsonStrings, PACKED_FIELD_STRUCTURAL_KEYS } from "../age
 import { PrivacyOccurrenceIndex } from "../agent/modules/privacyFilter/occurrenceIndex.js";
 import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { filterParts, filterToolOutputs, partForToolOutput } from "../agent/modules/privacyFilter/parts.js";
-import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
+import { keyedId } from "../agent/modules/privacyFilter/keyedId.js";
+import { idKey, makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
 import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
 import {
-  boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, pad6, sameMap, seeded, timed,
-} from "./helpers/privacyFilter.js";
+  boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, pad6, sameMap, seeded, timed, TEST_KEY, countingContext } from "./helpers/privacyFilter.js";
 
 
 describe("the context", () => {
   const filter = new PrivacyRequestFilter(config);
 
   it("keeps one placeholder for the same original across calls", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const first = filter.filterTexts([code("482193")], context);
     const second = filter.filterTexts(["Again: 482193", code("739104")], context);
     const placeholder = first.written[0];
     expect(second.texts[0]).toBe(`Again: ${placeholderText(placeholder)}`);
     expect(second.written[0]).toEqual(placeholder);
-    // A later call writes a known placeholder it did not issue, and a new one with a tag not issued before.
+    // A later call writes a known placeholder it did not issue, and a new one under its own id.
     expect(second.written.length).toBe(2);
-    expect(new Set(second.written.map((p) => p.tag)).size).toBe(2);
+    expect(new Set(second.written.map((p) => p.id)).size).toBe(2);
     const map = context.snapshot;
-    expect(map.tags.size).toBe(2);
-    expect(new Set([...map.byOriginal.values()].map((p) => p.tag))).toEqual(map.tags);
+    expect(map.ids.size).toBe(2);
+    expect(new Set([...map.byOriginal.values()].map((p) => idKey(p.kind, p.id)))).toEqual(new Set(map.ids.keys()));
+    for (const [original, p] of map.byOriginal) expect(map.ids.get(idKey(p.kind, p.id))).toBe(original);
     // A placeholder the context holds from an earlier call is carried only by a call that writes it, and a call that
     // finds it again only in a scan-only text leaves the entry it found where it was.
     const beforeThird = context.snapshot;
@@ -53,24 +54,34 @@ describe("the context", () => {
     expect(filter.filterTexts(["Again: 482193"], context).texts).toEqual([`Again: ${placeholderText(placeholder)}`]);
   });
 
-  it("tells the drawer every tag issued, in one call and across calls", () => {
-    // The drawer repeats a tag unless it is told it is taken.
-    const draw = (used) => (used.has("q1zzz") ? "q2zzz" : "q1zzz");
-    const together = new PrivacyFilterContext(config);
-    filter.filterTexts([code("482193"), code("739104")], together, { draw });
-    const apart = new PrivacyFilterContext(config);
-    filter.filterTexts([code("482193")], apart, { draw });
-    filter.filterTexts([code("739104")], apart, { draw });
+  it("issues each value the account key's id for it, the same in one call, across calls and across contexts", () => {
+    const together = new PrivacyFilterContext(config, TEST_KEY);
+    filter.filterTexts([code("482193"), code("739104")], together);
+    const apart = new PrivacyFilterContext(config, TEST_KEY);
+    filter.filterTexts([code("482193")], apart);
+    filter.filterTexts([code("739104")], apart);
+    const expected = ["482193", "739104"].map((value) => keyedId(TEST_KEY, "CODE", value, config.id));
     for (const context of [together, apart]) {
-      const map = context.snapshot;
-      expect(new Set([...map.byOriginal.values()].map((p) => p.tag))).toEqual(new Set(["q1zzz", "q2zzz"]));
-      expect(map.tags.size).toBe(2);
+      expect([...context.snapshot.byOriginal.values()].map((p) => p.id)).toEqual(expected);
     }
+    // Another account's key gives the same value another id.
+    const otherKey = TEST_KEY.map((byte) => byte ^ 0xff);
+    const other = new PrivacyFilterContext(config, otherKey);
+    expect(filter.filterTexts([code("482193")], other).written[0].id).not.toBe(expected[0]);
+  });
+
+  it("fails closed when another value already stands under a value's id, and keeps nothing of the call", () => {
+    const context = new PrivacyFilterContext(config, TEST_KEY);
+    filter.filterTexts([code("482193")], context);
+    context.transaction((map) => map.ids.set(idKey("CODE", keyedId(TEST_KEY, "CODE", "615028", config.id)), "999999"));
+    const before = context.snapshot;
+    expect(() => filter.filterTexts([code("739104"), code("615028")], context)).toThrow(expect.objectContaining({ code: "idConflict" }));
+    sameMap(context.snapshot, before);
   });
 
   it("counts originals for the entry bound: two spellings sharing one spread value fail with room for one", () => {
     const bound = boundConfig(1, 1_048_576);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     const before = context.snapshot;
     expectContextBound(() => new PrivacyRequestFilter(bound).filterTexts(["Your code is 482​193", "Your verification code is 482193"], context));
     sameMap(context.snapshot, before);
@@ -79,14 +90,14 @@ describe("the context", () => {
   it("hides a held value's JSON string form with the same placeholder", () => {
     const password = "Qv8\"Tn3\\w2", escaped = "Qv8\\\"Tn3\\\\w2";
     const result = filter.filterTexts([`Password: ${password}`, `{"note":"see ${escaped} later"}`, `Again ${password} here`],
-      new PrivacyFilterContext(config));
+      new PrivacyFilterContext(config, TEST_KEY));
     const placeholder = placeholderText(result.written[0]);
     expect(result.texts[1]).toBe(`{"note":"see ${placeholder} later"}`);
     expect(result.texts[2]).toBe(`Again ${placeholder} here`);
   });
 
   it("keeps a link it hides as read for its spread value, and counts no bytes for it", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const password = "Xk7(mQ2p9", written = "https://example.com/start?p=Xk7\\(mQ2p9", read = "https://example.com/start?p=Xk7(mQ2p9";
     const result = filter.filterTexts([`Password: ${password}`, `[help](${written})`], context);
     const link = result.written[result.written.length - 1];
@@ -111,7 +122,7 @@ describe("the context", () => {
     const detections = filter.prepare([`Password: ${password}`, text], []).detections[1];
     expect(detections.some((d) => d.span.start < occurrence.end && occurrence.start < d.span.end
       && !(d.span.start === occurrence.start && d.span.end === occurrence.end))).toBe(true);
-    const result = filter.filterTexts([`Password: ${password}`, text], new PrivacyFilterContext(config));
+    const result = filter.filterTexts([`Password: ${password}`, text], new PrivacyFilterContext(config, TEST_KEY));
     const filtered = result.texts[1];
     const rest = result.written.reduce((t, p) => t.replaceAll(placeholderText(p), ""), filtered);
     expect(rest).toBe(bare);
@@ -128,14 +139,8 @@ describe("the context", () => {
         + random.pick(["", " now", "\"tail", "/739104", ". Code 615028", " 93", " 9302"]);
       const texts = [`Password: ${password}`, text];
       const prepared = filter.prepare(texts, []);
-      const map = new PrivacyFilterContext(config).snapshot;
-      const rewritten = filter.rewrite(prepared, map, {
-        draw: (used) => {
-          let tag;
-          do tag = `t${random.below(0xffff).toString(16).padStart(4, "0")}`; while (used.has(tag));
-          return tag;
-        },
-      });
+      const map = new PrivacyFilterContext(config, TEST_KEY).snapshot;
+      const rewritten = filter.rewrite(prepared, map);
       const index = new PrivacyOccurrenceIndex([...filter.searchedValues(map).keys()]);
       rewritten.replaced.forEach((spans, position) => {
         const label = `seed ${seed} round ${round} text ${position}: ${texts[position]}`;
@@ -152,7 +157,7 @@ describe("the context", () => {
   it("throws past the bound and keeps no change", () => {
     const bound = boundConfig(2, 1_048_576);
     const bounded = new PrivacyRequestFilter(bound);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     bounded.filterTexts([code("482193")], context);
     const before = context.snapshot;
     expectContextBound(() => bounded.filterTexts([code("739104"), code("615028")], context));
@@ -165,33 +170,33 @@ describe("the context", () => {
   it("counts the searched value once for the byte bound", () => {
     // "482193" is searched for again as 6 bytes; its original does not count: 6 fits, 5 does not.
     const fits = boundConfig(4096, 6);
-    const context = new PrivacyFilterContext(fits);
+    const context = new PrivacyFilterContext(fits, TEST_KEY);
     new PrivacyRequestFilter(fits).filterTexts([code("482193")], context);
     expect(context.snapshot.bytes).toBe(6);
     const tight = boundConfig(4096, 5);
-    expectContextBound(() => new PrivacyRequestFilter(tight).filterTexts([code("482193")], new PrivacyFilterContext(tight)));
+    expectContextBound(() => new PrivacyRequestFilter(tight).filterTexts([code("482193")], new PrivacyFilterContext(tight, TEST_KEY)));
   });
 
   it("keeps an original found only in a scan-only text only when a sent text carries its placeholder", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const unsent = filter.filterTexts(["Nothing to hide here."], context, { scanOnly: [code("482193")] });
     expect(unsent.written).toEqual([]);
     const empty = context.snapshot;
-    expect(empty.byOriginal.size + empty.bySpread.size + empty.tags.size + empty.bytes).toBe(0);
+    expect(empty.byOriginal.size + empty.bySpread.size + empty.ids.size + empty.bytes).toBe(0);
     const sent = filter.filterTexts(["Bring 482193 today."], context, { scanOnly: [code("482193")] });
     const placeholder = sent.written[0];
     expect(sent.texts).toEqual([`Bring ${placeholderText(placeholder)} today.`]);
     const kept = context.snapshot;
     expect(kept.byOriginal.get("482193")).toEqual(placeholder);
     expect(kept.bySpread.get("482193")).toEqual(placeholder);
-    expect([...kept.tags]).toEqual([placeholder.tag]);
+    expect([...kept.ids]).toEqual([[idKey(placeholder.kind, placeholder.id), "482193"]]);
     expect(kept.bytes).toBe(6);
     // A later call reads what the context kept: the value sent before is hidden with no cue of its own.
     expect(filter.filterTexts(["Again: 482193"], context).texts).toEqual([`Again: ${placeholderText(placeholder)}`]);
   });
 
   it("keeps a spread value shared with a scan-only spelling with the sent spelling", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const sent = filter.filterTexts([code("482193")], context, { scanOnly: ["Your code is 482​193"] });
     const placeholder = sent.written[0];
     expect(sent.written.length).toBe(1);
@@ -200,7 +205,7 @@ describe("the context", () => {
     expect(map.byOriginal.get("482193")).toEqual(placeholder);
     expect(map.byOriginal.has("482​193")).toBe(false);
     expect(map.byOriginal.size).toBe(1);
-    expect([...map.tags]).toEqual([placeholder.tag]);
+    expect([...map.ids]).toEqual([[idKey(placeholder.kind, placeholder.id), "482193"]]);
     expect(map.bytes).toBe(6);
     expect(filter.filterTexts(["Again: 482193"], context).texts).toEqual([`Again: ${placeholderText(placeholder)}`]);
   });
@@ -211,9 +216,9 @@ describe("the context", () => {
     const view = new PrivacyReadingView(sent, config.detection.readThroughRanges);
     const wide = makeDetection({ kind: "PASSWORD", span: { start: 3, end: 14 }, evidence: { start: 3, end: 14 }, original: "482193-Kq7z", spread: "482193-Kq7z" });
     const inner = makeDetection({ kind: "CODE", span: { start: 3, end: 9 }, evidence: { start: 3, end: 9 }, original: "482193", spread: "482193" });
-    const prepared = { texts: [text], sent: [sent], views: [view], detections: [[wide, inner]], extents: [[]], placeholders: [[]], scanned: [] };
-    const map = new PrivacyFilterContext(config).snapshot;
-    const result = filter.rewrite(prepared, map, { draw: (used) => (used.has("q1zzz") ? "q2zzz" : "q1zzz") });
+    const prepared = { texts: [text], sent: [sent], views: [view], detections: [[wide, inner]], extents: [[]], placeholders: [[]], scanned: [], entries: [null] };
+    const map = new PrivacyFilterContext(config, TEST_KEY).snapshot;
+    const result = filter.rewrite(prepared, map);
     const written = result.filtered.written;
     expect(written.length).toBe(1);
     expect(result.filtered.texts).toEqual([`ab ${placeholderText(written[0])} cd`]);
@@ -223,7 +228,7 @@ describe("the context", () => {
   });
 
   it("reads the bound's worth of scan-only codes inside the budget and keeps none", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const count = config.context.maximumEntries;
     const sources = [];
     for (let start = 0; start < count; start += 100) {
@@ -240,7 +245,7 @@ describe("the context", () => {
   it("holds the working map's bytes to the bound, both sides", () => {
     const bound = boundConfig(1_000_000, 60);
     const bounded = new PrivacyRequestFilter(bound);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     const codes = bound.context.maximumBytes / 6;
     const within = Array.from({ length: codes }, (_, i) => code(pad6(400_000 + i)));
     expect(bounded.filterTexts(["Nothing to hide here."], context, { scanOnly: within }).texts).toEqual(["Nothing to hide here."]);
@@ -253,25 +258,19 @@ describe("the context", () => {
 
   it("checks the working map before the search is built or a link is hidden", () => {
     const bound = boundConfig(1, 1_048_576);
-    const context = new PrivacyFilterContext(bound);
     const codes = bound.context.maximumEntries + 1;
-    let draws = 0;
+    // The link pass would issue one more id: the call stops at the bound before it.
+    const { context, counter } = countingContext(bound, codes + 1);
     const texts = [...Array.from({ length: codes }, (_, i) => code(pad6(600_000 + i))), "See https://example.com/page?ref=600000 today"];
-    expectContextBound(() => new PrivacyRequestFilter(bound).filterTexts(texts, context, {
-      draw: () => {
-        draws += 1;
-        if (draws > codes) throw new Error("the link pass drew a tag");
-        return `q${draws}zzz`;
-      },
-    }));
-    expect(draws).toBe(codes);
+    expectContextBound(() => new PrivacyRequestFilter(bound).filterTexts(texts, context));
+    expect(counter.issued).toBe(codes);
     expect(context.snapshot.byOriginal.size).toBe(0);
   });
 
   it("holds the working map's entries to the bound, both sides", () => {
     const bound = boundConfig(2, 1_048_576);
     const bounded = new PrivacyRequestFilter(bound);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     const within = Array.from({ length: 2 }, (_, i) => code(pad6(200_000 + i)));
     bounded.filterTexts(["Nothing to hide here."], context, { scanOnly: within });
     const past = Array.from({ length: 3 }, (_, i) => code(pad6(300_000 + i)));
@@ -282,13 +281,13 @@ describe("the context", () => {
   it("drops unsent values, so calls reading nearly the bound do not pile up", () => {
     const bound = boundConfig(24, 1_048_576);
     const bounded = new PrivacyRequestFilter(bound);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     ["739104", "615028"].forEach((other, round) => {
       const links = Array.from({ length: 20 }, (_, i) => `Open https://example.com/track?token=a1b2c3d4e5f6r${round}n${i} now`);
       const result = bounded.filterTexts([code("482193")], context, { scanOnly: [...links, code(other)] });
       expect(result.written.length).toBe(1);
       const map = context.snapshot;
-      expect([map.byOriginal.size, map.bySpread.size, map.tags.size, map.bytes]).toEqual([1, 1, 1, 6]);
+      expect([map.byOriginal.size, map.bySpread.size, map.ids.size, map.bytes]).toEqual([1, 1, 1, 6]);
     });
   });
 
@@ -297,10 +296,10 @@ describe("the context", () => {
     const bounded = new PrivacyRequestFilter(bound);
     const past = bound.context.maximumEntries + 1;
     const links = Array.from({ length: past }, (_, i) => `Open https://example.com/track?token=a1b2c3d4e5f6s${i} now`);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     expect(bounded.filterTexts(["Nothing to hide here."], context, { scanOnly: links }).texts).toEqual(["Nothing to hide here."]);
     const map = context.snapshot;
-    expect(map.byOriginal.size + map.bySpread.size + map.tags.size).toBe(0);
+    expect(map.byOriginal.size + map.bySpread.size + map.ids.size).toBe(0);
     const codes = Array.from({ length: past }, (_, i) => code(pad6(700_000 + i)));
     expectContextBound(() => bounded.filterTexts(["Nothing to hide here."], context, { scanOnly: codes }));
     expect(context.snapshot.byOriginal.size).toBe(0);
@@ -308,14 +307,14 @@ describe("the context", () => {
 
   it("checks the bound when the call ends: a link hidden for a known value adds an entry", () => {
     const bound = boundConfig(1, 1_048_576);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     const before = context.snapshot;
     expectContextBound(() => new PrivacyRequestFilter(bound).filterTexts([code("482193"), "See https://example.com/page?ref=482193 today"], context));
     sameMap(context.snapshot, before);
   });
 
   it("counts UTF-8 bytes", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const word = "café-a1b2c3d4";
     filter.filterTexts([`Open [${word}](https://example.com/start?token=abc123def) now`], context);
     const map = context.snapshot;
@@ -327,7 +326,7 @@ describe("the context", () => {
     const word = "café-a1b2c3d4";
     const bound = boundConfig(4096, 6 + word.length + 1);
     const bounded = new PrivacyRequestFilter(bound);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     const links = Array.from({ length: 50 }, (_, i) => `https://example.com/track?token=${"a1b2c3d4".repeat(40)}${i}`);
     bounded.filterTexts([code("482193"), `Open [${word}](https://example.com/start?token=abc123def) now`, links.join(" ")], context);
     const map = context.snapshot;
@@ -339,7 +338,7 @@ describe("the context", () => {
 
   it("counts the value as read, not as written", () => {
     const bound = boundConfig(4096, 6);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     new PrivacyRequestFilter(bound).filterTexts([code("482​193")], context);
     expect(context.snapshot.byOriginal.has("482​193")).toBe(true);
     expect(context.snapshot.bytes).toBe(6);
@@ -348,15 +347,15 @@ describe("the context", () => {
   it("adds no bytes for a value already held", () => {
     const bound = boundConfig(4096, 6);
     const bounded = new PrivacyRequestFilter(bound);
-    const context = new PrivacyFilterContext(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
     bounded.filterTexts([code("482193")], context);
     bounded.filterTexts([code("482193"), "Again 482193"], context);
     expect(context.snapshot.bytes).toBe(6);
   });
 
   it("sends placeholder-shaped text whole as a TEXT placeholder whose original is the literal, even where it holds a known value whole", () => {
-    const context = new PrivacyFilterContext(config);
-    const held = makePlaceholder("CODE", "q7rst");
+    const context = new PrivacyFilterContext(config, TEST_KEY);
+    const held = makePlaceholder("CODE", "q7rstq7rst");
     context.transaction((map) => {
       map.bySpread.set("a1b2c", held);
       map.byOriginal.set("a1b2c", held);
@@ -371,7 +370,7 @@ describe("the context", () => {
   // A token-shaped literal inside a personalized link stays inside the link's original: one link placeholder, no literal
   // entry of its own, and restore writes the link back exactly (iOS aLiteralInsideAPersonalizedLinkStaysInTheLink).
   it("keeps a literal inside a personalized link in the link's original", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const link = "https://example.com/reset?token=8f3k2j9dq7&next=[CODE_a1b2c]";
     const text = `Reset your password: ${link}`;
     const result = filter.filterTexts([text], context);
@@ -385,18 +384,11 @@ describe("the context", () => {
   });
 
   it("leaves the context unchanged when a call fails", () => {
-    const context = new PrivacyFilterContext(config);
+    const { context, counter } = countingContext(config, 3);
     filter.filterTexts([code("482193")], context);
     const before = context.snapshot;
-    let draws = 0;
-    expect(() => filter.filterTexts([code("739104"), code("615028")], context, {
-      draw: () => {
-        draws += 1;
-        if (draws === 2) throw new Error("tagDrawExhausted");
-        return `q${draws}zzz`;
-      },
-    })).toThrow("tagDrawExhausted");
-    expect(draws).toBe(2);
+    expect(() => filter.filterTexts([code("739104"), code("615028")], context)).toThrow("issue failed");
+    expect(counter.issued).toBe(3);
     sameMap(context.snapshot, before);
   });
 });
@@ -406,7 +398,7 @@ describe("offsets", () => {
 
   it("move through several replacements", () => {
     const text = "Code 482193, again 482193 end";
-    const result = filter.filterTexts(["Your code is 482193", text], new PrivacyFilterContext(config));
+    const result = filter.filterTexts(["Your code is 482193", text], new PrivacyFilterContext(config, TEST_KEY));
     const placeholder = placeholderText(result.written[0]);
     const filtered = result.texts[1];
     expect(filtered).toBe(`Code ${placeholder}, again ${placeholder} end`);
@@ -425,7 +417,7 @@ describe("offsets", () => {
 
   it("move an offset inside a surrogate pair to its start, and one inside a read-through value past its placeholder", () => {
     const text = "\u{1F600} Your code is 482​193.";
-    const result = filter.filterTexts([text], new PrivacyFilterContext(config));
+    const result = filter.filterTexts([text], new PrivacyFilterContext(config, TEST_KEY));
     const placeholder = placeholderText(result.written[0]);
     expect(result.texts[0]).toBe(`\u{1F600} Your code is ${placeholder}.`);
     const map = result.offsets[0];
@@ -438,7 +430,7 @@ describe("offsets", () => {
 
   it("count a lone surrogate the deletion removes as deleted", () => {
     const text = "a\uD800 Your code is 482193.";
-    const result = filter.filterTexts([text], new PrivacyFilterContext(config));
+    const result = filter.filterTexts([text], new PrivacyFilterContext(config, TEST_KEY));
     const placeholder = placeholderText(result.written[0]);
     expect(result.texts[0]).toBe(`a Your code is ${placeholder}.`);
     expect(result.offsets[0].filteredOffset(2)).toBe(1);
@@ -456,7 +448,7 @@ describe("offsets", () => {
       for (let i = 0, n = 1 + random.below(6); i < n; i++) {
         text += random.next() < 0.5 ? `[${draw(inner, 2)}](${draw(inner, 3)})` : draw(loose, 4);
       }
-      const result = filter.filterTexts([code("482193"), text], new PrivacyFilterContext(config));
+      const result = filter.filterTexts([code("482193"), text], new PrivacyFilterContext(config, TEST_KEY));
       const filtered = result.texts[1];
       const map = result.offsets[1];
       let previous = 0;
@@ -542,7 +534,7 @@ describe("the occurrence search", () => {
   it.each(["a/".repeat(50_000), `?${"a=b&".repeat(25_000)}`])("reads a link of thousands of components once (%#)", (tail) => {
     const filter = new PrivacyRequestFilter(config);
     const text = `https://example.com/${tail}`;
-    const { result, elapsed } = timed(() => filter.filterTexts([code("482193"), text], new PrivacyFilterContext(config)).texts);
+    const { result, elapsed } = timed(() => filter.filterTexts([code("482193"), text], new PrivacyFilterContext(config, TEST_KEY)).texts);
     expect(elapsed).toBeLessThan(BUDGET_MS);
     expect(result[1]).toBe(text);
   });
@@ -563,11 +555,11 @@ describe("the occurrence search", () => {
 
   it("never builds the search from held links", () => {
     const filler = "a".repeat(6000);
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     context.transaction((map) => {
       for (let number = 0; number < config.context.maximumEntries - 1; number++) {
         const link = `https://example.com/track?token=${number}-${filler}`.slice(0, 6000);
-        const placeholder = makePlaceholder(config.siteKind, `t${number}`, "example.com");
+        const placeholder = makePlaceholder(config.siteKind, `t${String(number).padStart(9, "0")}`, "example.com");
         map.byOriginal.set(link, placeholder);
         map.bySpread.set(link, placeholder);
       }
@@ -614,7 +606,7 @@ describe("JSON values", () => {
   it("encode a many-key tool output again with sorted keys", () => {
     const filter = new PrivacyRequestFilter(config);
     const output = "{\"h\":\"8\",\"c\":\"3\",\"f\":\"6\",\"a\":\"1\",\"g\":\"7\",\"b\":\"2\",\"e\":\"5\",\"d\":\"4\",\"10\":\"x\",\"9\":\"y\"}";
-    expect(filterToolOutputs(filter, [output], new PrivacyFilterContext(config)).outputs)
+    expect(filterToolOutputs(filter, [output], new PrivacyFilterContext(config, TEST_KEY)).outputs)
       .toEqual(["{\"10\":\"x\",\"9\":\"y\",\"a\":\"1\",\"b\":\"2\",\"c\":\"3\",\"d\":\"4\",\"e\":\"5\",\"f\":\"6\",\"g\":\"7\",\"h\":\"8\"}"]);
   });
 
@@ -624,7 +616,7 @@ describe("JSON values", () => {
     const changed = "{\"b\":\"Your verification code is 482193.\",\"a\":\"x\"}";
     // Parsers differ on which copy of a duplicated key they keep (first or last); every one drops the middle copy.
     const duplicated = "{\"a\":\"x\",\"a\":\"Reminder: 482193 expires soon.\",\"a\":\"x\"}";
-    const result = filterToolOutputs(filter, [untouched, changed, duplicated], new PrivacyFilterContext(config));
+    const result = filterToolOutputs(filter, [untouched, changed, duplicated], new PrivacyFilterContext(config, TEST_KEY));
     const placeholder = placeholderText(result.filtered.written[0]);
     // Slashes are written unescaped (iOS escapes them); the decoded values are the same.
     expect(result.outputs).toEqual([
@@ -655,18 +647,18 @@ describe("an excerpt after an earlier text", () => {
   // An excerpt's source alone cues a value an earlier text sent bare: the value stays, so a chain's check fails its
   // round. With no earlier text it leaves.
   it("keeps a value its source cues when an earlier text sent it", () => {
-    const earlier = new PrivacyFilterContext(config);
+    const earlier = new PrivacyFilterContext(config, TEST_KEY);
     const kept = filterParts(filter, [{ pieces: [piece()] }], earlier, { sentBefore: ["Reminder: 482193 expires soon."] });
     expect(kept.withheld).toEqual([false]);
     expect([...earlier.snapshot.byOriginal.keys()]).toEqual(["482193"]);
-    const none = new PrivacyFilterContext(config);
+    const none = new PrivacyFilterContext(config, TEST_KEY);
     const dropped = filterParts(filter, [{ pieces: [piece()] }], none);
     expect(dropped.withheld).toEqual([false]);
     expect(none.snapshot.byOriginal.size).toBe(0);
   });
 
   it("fails a chain's round that sends such an excerpt", () => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     const chain = new PrivacyFilterChain(filter, context, [{ text: "Hello." }]);
     chain.round(["Reminder: 482193 expires soon."]);
     expect(() => chain.roundParts([{ pieces: [piece()] }])).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
@@ -689,7 +681,7 @@ describe("the working map at the bound", () => {
   const plain = "Nothing to hide here.";
   const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
   const call = (path, load) => {
-    const context = new PrivacyFilterContext(config);
+    const context = new PrivacyFilterContext(config, TEST_KEY);
     if (path === "texts") return () => filter.filterTexts([plain], context, { scanOnly: load }).texts;
     if (path === "chainRound") {
       const chain = new PrivacyFilterChain(filter, context, [{ text: "Hello there." }]);

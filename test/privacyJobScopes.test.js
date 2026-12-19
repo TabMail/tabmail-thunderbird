@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivacyEngine } from '../agent/modules/privacyFilter/exchange.js';
 import { config } from './helpers/privacyFilter.js';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 const h = vi.hoisted(() => {
   globalThis.browser = {
@@ -55,12 +56,12 @@ vi.mock('../chat/modules/persistentChatStore.js', () => ({ loadIdMap: vi.fn(), s
 
 const { SETTINGS } = await import('../agent/modules/config.js');
 const { STRUCTURED_JSON_READER } = await import('../agent/modules/llm.js');
-const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacyToolLoop, _resetPrivacyRefusedJobs, privacyRefusedJobs } = await import('../agent/modules/privacyLoop.js');
+const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacyToolLoop, _resetPrivacyRefusedJobs, privacyRefusal, privacyRefusedJobs } = await import('../agent/modules/privacyLoop.js');
 const { TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
 const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { runComposeEdit } = await import('../compose/modules/edit.js');
 
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 const SHIPPED_PROTOCOL = SETTINGS.protocolVersion;
 const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 /** The scope each recorded send was given, built as sendChat builds it. */
@@ -101,6 +102,20 @@ describe('a reply precompute', () => {
     await cacheReply('synthetic:failed', header, {});
     expect(h.send).toHaveBeenCalledTimes(4);
     expect(Object.keys(h.store)).toEqual([]);
+  });
+
+  it('a reply sent with no account key yet is tried again, and goes once the key exists', async () => {
+    // As sendChat gives it when the key read fails (signed out, or before the background made the key).
+    h.send.mockResolvedValue(privacyRefusal(Object.assign(new Error('no key'), { code: 'noKey' })));
+    await cacheReply('synthetic:keyless', header, {});
+    await cacheReply('synthetic:keyless', header, {});
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(privacyRefusedJobs.has('reply', 'synthetic:keyless')).toBe(false);
+    h.send.mockResolvedValue({ assistant: 'Body:\nThanks.' });
+    SETTINGS.protocolVersion = '1.11.6';
+    await cacheReply('synthetic:keyless', header, {});
+    expect(h.send).toHaveBeenCalledTimes(3);
+    expect(Object.keys(h.store).some((key) => key.endsWith('synthetic:keyless'))).toBe(true);
   });
 
   it("is held by its own stop only: a message's stopped summary and action vote do not hold its reply, nor the reply theirs", async () => {

@@ -12,6 +12,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 globalThis.browser = {
   storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
@@ -32,15 +33,13 @@ const VALUE = '482193';
 const MAIL = `Your verification code is ${VALUE}.`;
 // No cue in the question: the KB update joins it to the answer in one text.
 const QUESTION = 'In the email from example.com, what is the number I need? Answer with just the value.';
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 // The entries the first turn's request leaves in its context (the mail's code): a bound this size holds that turn and no
 // new value after it.
 const BOUND = 1;
 
 let ctx;
 let sends;
-// What buildReminderList returns: the reminder rows and the hidden values of the summaries they come from.
-let reminderList = { reminders: [], hidden: [] };
 let replies;
 let stored;
 let thinking;
@@ -108,13 +107,13 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   filterAndConvertTurns: (...args) => filterAndConvertTurns(...args),
   consumePendingNudge: () => null,
   getUserKBPrompt: async () => '',
-  buildReminderList: async () => reminderList,
+  buildReminderList: async () => ({ reminders: [] }),
   resetToolPaginationSessions: () => {},
   formatTimestampForAgent: () => 'now',
   awaitUserInput: () => {},
   saveMeta: () => {},
 }, {
-  '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader, seeded) => new PrivacyToolLoop(reader, scope, { seeded }) },
+  '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
   '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
   '../../agent/modules/privacyLoop.js': { ...loopModule, bundledSessionContext: async () => { if (sessionFails) throw Object.assign(new Error('unreadable'), { code: 'configUnreadable' }); return new PrivacySessionContext(engine); } },
   '../../agent/modules/utils.js': { log: () => {}, saveChatLog: () => {}, saveToolCallLog: async () => {} },
@@ -165,7 +164,6 @@ beforeEach(() => {
   shown = [];
   optOut = false;
   sessionFails = false;
-  reminderList = { reminders: [], hidden: [] };
   appendTurn.mockClear();
   changeTurns.mockClear();
   saveThinking.mockClear();
@@ -212,7 +210,7 @@ describe("a stored chat answer sent to a later filter context", () => {
   });
 
   it('goes masked when the session\'s context passes its bound before the turn is sent, and the turn is sent once more', async () => {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode, { assistant: 'Done.' });
     await turn(QUESTION, MAIL);
     const used = ctx.privacySession.context;
@@ -235,8 +233,8 @@ describe("a stored chat answer sent to a later filter context", () => {
 
   /** A first turn whose answer is the read code, then, through agentConverse, a question with a new code that takes the
    * session's context past its bound; `reply` answers the try after the renewal. Returns that turn's tries. */
-  async function boundTurnByAgentConverse(reply, bound = BOUND) {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(bound, 393216)));
+  async function boundTurnByAgentConverse(reply) {
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode);
     await turn(QUESTION, MAIL);
     const before = sends.length;
@@ -244,25 +242,6 @@ describe("a stored chat answer sent to a later filter context", () => {
     await converse().agentConverse(`And ${codeText('771234')}`);
     return sends.slice(before);
   }
-
-  it('seeds the reminders\' summary values into the history sent again after the renewal', async () => {
-    reminderList = {
-      reminders: [{ content: 'Bring the card for gym locker 739104', type: 'reminder' }, { content: 'Call back', type: 'reminder' }],
-      hidden: [{ kind: 'CODE', value: '739104' }],
-    };
-    try {
-      // Room for the seed and the new code in the renewed context; the old one, holding the read code too, passes it.
-      const tries = await boundTurnByAgentConverse({ assistant: 'Done.' }, 2);
-      expect(tries).toHaveLength(2);
-      expect(tries[0].sent).toBeUndefined();
-      expect(tries[1].body).not.toContain('739104');
-      expect(tries[1].body).toContain('Call back');
-      expect(tries[1].body).toMatch(CODE);
-    } finally {
-      // The turn wrote the reminders into the shared system message.
-      delete SYSTEM.user_reminders_json;
-    }
-  });
 
   it('sends the history built again by agentConverse with the user\'s message once, the answer masked', async () => {
     const tries = await boundTurnByAgentConverse({ assistant: 'Done.' });
@@ -287,7 +266,7 @@ describe("a stored chat answer sent to a later filter context", () => {
   });
 
   it('stops the turn when the history sent again still passes the bound: nothing goes out, one try more only', async () => {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode, { assistant: 'Done.' });
     await turn(QUESTION, MAIL);
     const before = sends.length;
@@ -307,22 +286,6 @@ describe("a stored chat answer sent to a later filter context", () => {
     const next = await turn('Say it again.');
     expect(next.body).not.toContain(VALUE);
     expect(next.sent.find(isAnswer)).toEqual({ role: 'assistant', content: '[CODE]' });
-  });
-});
-
-describe("a turn whose reminders come from summaries with hidden values", () => {
-  it("seeds them, so a value a reminder repeats goes with this session's placeholder", async () => {
-    reminderList = {
-      reminders: [{ content: 'Bring the card for gym locker 739104', type: 'reminder' }, { content: 'Call back', type: 'reminder' }],
-      hidden: [{ kind: 'CODE', value: '739104' }],
-    };
-    // The turn writes the reminders into its system message: a copy, so later tests' system message stays as it was.
-    ctx.agentConverseMessages = [{ ...SYSTEM }];
-    replies.push({ assistant: 'Done.' });
-    await converse().agentConverse('Which locker is mine?');
-    expect(sends.at(-1).body).not.toContain('739104');
-    expect(sends.at(-1).body).toMatch(CODE);
-    expect(sends.at(-1).body).toContain('Call back');
   });
 });
 
@@ -357,7 +320,7 @@ describe('a stored user message sent to a later filter context', () => {
   });
 
   it('goes masked to the next turn when a tool round of its own turn renewed the session\'s context', async () => {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode);
     await turn(QUESTION, MAIL);
     const used = ctx.privacySession.context;

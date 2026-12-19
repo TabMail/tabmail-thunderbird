@@ -10,6 +10,7 @@ import { attachDeviceSyncTransportListener, setAICacheProbeHandler } from "./mod
 import * as idb from "./modules/idbStorage.js";
 import { handlePromptStoreMessage, initPromptStoreHost } from "./modules/promptStore.js";
 import { ensureSignedIn, handleStoreSessionMessage, initSessionHost, signOut } from "./modules/supabaseAuth.js";
+import { ensurePrivacyKey } from "./modules/privacyKey.js";
 // Indexing disabled – import removed
 import { initContextMenus } from "./modules/contextMenus.js";
 import { isInboxFolder } from "./modules/folderUtils.js";
@@ -44,7 +45,6 @@ import {
   attachThreadTagWatchers,
 } from "./modules/tagHelper.js";
 import { attachThreadTooltipHandlers } from "./modules/threadTooltip.js";
-import { encodedHiddenList } from "./modules/privacyFilter/hiddenValue.js";
 import { log, signalChatTyping } from "./modules/utils.js";
 
 // Thunderbird only primes persistent events registered during background startup.
@@ -84,8 +84,6 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
                     reminderDate: summary.reminder?.date || null,
                     reminderTime: summary.reminder?.time || null,
                     reminderContent: summary.reminder?.content || null,
-                    // The summary's hidden values, as stored (absent when none); a peer on an older release ignores it.
-                    ...(summary.hidden?.length > 0 && { hidden: encodedHiddenList(summary.hidden) }),
                 };
             }
             if (action) {
@@ -100,6 +98,8 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
 });
 // This page is the one place the session is stored, so Device Sync follows every account change (supabaseAuth.js).
 initSessionHost();
+// This page makes the signed-in account's privacy key when it has none; every other page only reads it.
+ensurePrivacyKey().catch((e) => log(`[PrivacyKey] The account key could not be made: ${e?.message ?? e}`, "error"));
 // This page is the one place the knowledge base and the rules are changed (promptStore.js).
 initPromptStoreHost().catch((e) => log(`[PromptStore] Start failed: ${e}`, "error"));
 attachDeviceSyncTransportListener();
@@ -294,10 +294,11 @@ function setupRuntimeMessageListener() {
         // Return a promise for async handling - gets all reminders including disabled ones
         return (async () => {
             try {
-                const { buildReminderList } = await import("./modules/reminderBuilder.js");
+                const { buildReminderList, decodedReminders } = await import("./modules/reminderBuilder.js");
                 const result = await buildReminderList({ includeDisabled: true });
                 log(`Retrieved ${result.reminders.length} reminders (${result.counts.disabled} disabled)`);
-                return { ok: true, reminders: result.reminders, counts: result.counts };
+                // Shown in the Reminders and Tasks tabs: each text decoded from its own entries.
+                return { ok: true, reminders: await decodedReminders(result.reminders), counts: result.counts };
             } catch (e) {
                 log(`Error getting reminders: ${e}`, "error");
                 return { ok: false, error: String(e), reminders: [], counts: {} };

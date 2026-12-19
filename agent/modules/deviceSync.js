@@ -23,6 +23,8 @@
  *    (DS-RECEIVE); one that finds the prompt store busy is applied again shortly, holding nothing.
  * 6. On receive ai_cache_probe: respond with local AI cache hits
  * 7. On receive ai_cache_response: resolve pending probe promises
+ * 8. The account's privacy key (`privacy_key`, privacyKey.js): sent on connect, and a received one is adopted
+ *    or answered once (the oldest key wins). The key is never logged.
  *
  * No data is persisted on the server — pure sync relay.
  *
@@ -943,6 +945,8 @@ async function handleMessage(rawData) {
     switch (parsed.type) {
       case "connected":
         log(`${PFX}Connected as user ${parsed.userId?.substring(0, 8)}...`);
+        // The key first: it waits on nothing, and the peer probe below waits for answers.
+        await sendPrivacyKey(parsed.userId).catch((e) => log(`${PFX}The privacy key was not sent: ${e?.message ?? e}`, "warn"));
         await sendBulletFields();
         // Virgin device (all timestamps epoch-zero): skip the prompt_state broadcast, probe peers instead.
         // Prevents default values from triggering LWW overwrites on established devices.
@@ -999,6 +1003,10 @@ async function handleMessage(rawData) {
         handleAICacheResponse(parsed);
         break;
 
+      case "privacy_key":
+        await enqueueReceive("privacy_key", () => receiveKey(parsed));
+        break;
+
       case "pong":
         break;
 
@@ -1008,6 +1016,34 @@ async function handleMessage(rawData) {
   } catch (e) {
     log(`${PFX}Failed to parse message: ${e}`);
   }
+}
+
+// ─── Privacy key ────────────────────────────────────────────────────────
+
+/** Sends the signed-in account's key on connect, only when that account is the one the relay connected (`userId`) and
+ * the connection did not end while the key was read: an account change ends the connection before it stores the new
+ * session, so no account's key reaches another account's devices. */
+async function sendPrivacyKey(userId) {
+  const connection = receiveConnection;
+  const { currentAccountId, privacyKeyMessage } = await import("./privacyKey.js");
+  const account = await currentAccountId();
+  if (account === null || account !== userId) return;
+  const message = await privacyKeyMessage(account);
+  if (message === null || connection !== receiveConnection) return;
+  await sendTransport(JSON.stringify(message));
+}
+
+/** A received key for the signed-in account: adopted, or answered once with this device's key when it wins. */
+async function receiveKey(message) {
+  const connection = receiveConnection;
+  const { currentAccountId, receivePrivacyKey } = await import("./privacyKey.js");
+  const account = await currentAccountId();
+  // An account change ends the connection before it stores the new session: a read that ran across one names the new
+  // account, which the key was not sent to.
+  if (account === null || connection !== receiveConnection) return;
+  const { outcome, answer } = await receivePrivacyKey(account, message);
+  log(`${PFX}Privacy key received: ${outcome}`);
+  if (answer !== null && connection === receiveConnection) await sendTransport(JSON.stringify(answer));
 }
 
 // ─── Connect / Disconnect ───────────────────────────────────────────────
@@ -1154,7 +1190,11 @@ export async function changeAccount(storeSession, signedIn) {
     accountChange = null;
     settle();
   }
-  if (signedIn) connect().catch((e) => log(`${PFX}Could not connect as the new account: ${e}`, "warn"));
+  if (!signedIn) return;
+  // The new account's key, made when it has none, before the connect that sends it.
+  await import("./privacyKey.js").then(({ ensurePrivacyKey }) => ensurePrivacyKey())
+    .catch((e) => log(`${PFX}The new account's privacy key could not be made: ${e?.message ?? e}`, "error"));
+  connect().catch((e) => log(`${PFX}Could not connect as the new account: ${e}`, "warn"));
 }
 
 /**

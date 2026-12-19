@@ -19,10 +19,11 @@
 import { buildInboxContext } from "./inboxContext.js";
 import { parseTasksFromKB, getTaskHash } from "./kbTaskParser.js";
 import { getKBReminders, parseRemindersFromKB } from "./kbReminderGenerator.js";
+import { readValues } from "./privacyFilter/encoded.js";
 import { readView } from "./promptStore.js";
 import { gcStaleEntries, getDisabledHashes, getDisabledMap, hashReminder, migrateEntries } from "./reminderStateStore.js";
 import { formatGregorianDate } from "./gregorianDate.js";
-import { hiddenList } from "./privacyFilter/hiddenValue.js";
+import { decodedText, encodedText } from "./storedText.js";
 import { getSummaryWithHeaderId } from "./summaryGenerator.js";
 import { log, normalizeUnicode } from "./utils.js";
 
@@ -111,10 +112,10 @@ async function collectMessageReminders() {
           rfc822MessageId: (item.headerMessageId || "").replace(/[<>]/g, ""), // Cross-platform hash key
           subject: item.subject || "Unknown",
           from: item.from || "Unknown",
-          // The summary's hidden values: `buildReminderList` lists them beside the rows, never in a row.
-          hidden: summaryData.hidden || [],
         };
 
+        // Its text is the summary's stored text: its entries go with it.
+        reminderEntries.set(reminder, readValues(summaryData.values));
         messageReminders.push(reminder);
         log(`[ReminderBuilder] Added message reminder: "${reminder.content.slice(0, 80)}..." (dueDate: ${reminder.dueDate || "none"})`, 'debug');
       } catch (e) {
@@ -159,6 +160,43 @@ function sameReminder(shown, row) {
  * @param {boolean} options.includeDisabled - If true, include disabled reminders (default: false)
  * @returns {Promise<Object>} Object with combined reminders array and metadata
  */
+/** Each listed item's own entries (the `values` of the summary or the KB its text was read from; privacyFilter/encoded.js).
+ * They are kept beside the item, never on it: the list is serialized and translated into requests, and a field there
+ * would send the real values. A copy of an item has none, so a screen that misses `decodedReminders` shows ids. */
+const reminderEntries = new WeakMap();
+
+/** `item`'s own entries ([] when it has none, or is a copy). */
+export function reminderValues(item) {
+  return reminderEntries.get(item) ?? [];
+}
+
+/** Copies of `reminders` as a screen shows them or an action matches them: each text decoded from its own entries. */
+export async function decodedReminders(reminders) {
+  return Promise.all((reminders || []).map(async (item) => {
+    const shown = { ...item, content: await decodedText(item.content, reminderValues(item)) };
+    if (typeof item.instruction === "string") shown.instruction = await decodedText(item.instruction, reminderValues(item));
+    return shown;
+  }));
+}
+
+/** The list as a request's `user_reminders_json` tree: `translated` (the items made model-facing, as
+ * `processToolResultTBtoLLM` gives them, in the same order as `reminders`) with each text an encoded text with its own
+ * entries, so its ids are carried. Serialized, it reads as the stored texts. */
+export function remindersForRequest(reminders, translated) {
+  return translated.map((item, i) => {
+    const values = reminderValues(reminders[i]);
+    const sent = { ...item, content: encodedText(item.content, values) };
+    if (typeof item.instruction === "string") sent.instruction = encodedText(item.instruction, values);
+    return sent;
+  });
+}
+
+/** `item` with `from`'s entries. */
+function withEntries(from, item) {
+  reminderEntries.set(item, reminderValues(from));
+  return item;
+}
+
 export async function buildReminderList({ includeDisabled = false } = {}) {
   try {
     log(`[ReminderBuilder] Building complete reminder list (includeDisabled=${includeDisabled})...`, 'debug');
@@ -184,15 +222,30 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
     log(`[ReminderBuilder] Collected ${messageReminders.length} message reminders, ${kbReminders.length} KB reminders, ${taskEntries.length} task entries`, 'debug');
 
     // Add source and type tags to KB reminders
-    const taggedKBReminders = kbReminders.map((r) => ({
-      ...r,
-      type: "reminder",
-      source: "kb",
-      labels: claim((text) => sameReminder(parseRemindersFromKB(`- ${text}`)[0], r)),
-    }));
+    // KB items carry the KB's entries (its view's `values`).
+    const kbValues = readValues(kbView.values);
+    const taggedKBReminders = kbReminders.map((r) => {
+      const item = {
+        ...r,
+        type: "reminder",
+        source: "kb",
+        labels: claim((text) => sameReminder(parseRemindersFromKB(`- ${text}`)[0], r)),
+      };
+      reminderEntries.set(item, kbValues);
+      return item;
+    });
+
+    // Content keys (a KB reminder's hash, a task's) are taken on the decoded text: the key a disabled item is stored
+    // under stays the same when its bullet is rewritten from plain to encoded, and matches the other app's.
+    const kbKeys = new Map(await Promise.all(taggedKBReminders.map(async (r) => [r, hashReminder({ ...r, content: await decodedText(r.content, kbValues) })])));
+    const taskKeys = await Promise.all(taskEntries.map(async (task) => getTaskHash({
+      ...task,
+      instruction: await decodedText(task.instruction, kbValues),
+      rawLine: await decodedText(task.rawLine, kbValues),
+    })));
 
     // Build task items in the unified shape
-    const taskItems = taskEntries.map((task) => ({
+    const taskItems = taskEntries.map((task, i) => ({
       type: "task",
       kind: task.kind,
       content: task.instruction,
@@ -204,18 +257,19 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
       dueDate: null,
       dueTime: null,
       source: "kb",
-      hash: getTaskHash(task),
-      enabled: !disabledHashes.has(getTaskHash(task)),
+      hash: taskKeys[i],
+      enabled: !disabledHashes.has(taskKeys[i]),
       rawLine: task.rawLine,
       labels: claim((text) => text === task.rawLine.replace(/^-\s*/, "")),
     }));
+    for (const item of taskItems) reminderEntries.set(item, kbValues);
 
     // Combine all reminders and add hash + enabled status
     // Also migrate old platform-specific hashes to new shared hashes
     const disabledMap = await getDisabledMap();
     const migrationEntries = {}; // Accumulated migrations to write in one batch
-    const allRemindersRaw = [...messageReminders.map((r) => ({ ...r, type: "reminder" })), ...taggedKBReminders].map((r) => {
-      const hash = hashReminder(r);
+    const allRemindersRaw = [...messageReminders.map((r) => withEntries(r, { ...r, type: "reminder" })), ...taggedKBReminders].map((r) => {
+      const hash = kbKeys.get(r) ?? hashReminder(r);
 
       // Migrate old platform-specific hash → new shared hash
       if (r.source === "message" && r.rfc822MessageId && r.uniqueId) {
@@ -229,11 +283,11 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
         }
       }
 
-      return {
+      return withEntries(r, {
         ...r,
         hash,
         enabled: !disabledHashes.has(hash),
-      };
+      });
     });
 
     // Write all migrations in one atomic batch (avoids async race from calling setEnabled per-item)
@@ -293,9 +347,7 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
     log(`[ReminderBuilder] Built reminder list with ${allReminders.length} total items (${messageCount} message + ${kbCount} KB + ${taskCount} task, ${disabledCount} disabled)`, 'debug');
 
     return {
-      reminders: allReminders.map(({ hidden: _hidden, ...row }) => row),
-      // The hidden values of the summaries these reminders come from: a request that sends them seeds this list.
-      hidden: hiddenList(allReminders.flatMap((row) => row.hidden ?? [])),
+      reminders: allReminders,
       counts: {
         total: allReminders.length,
         message: messageCount,
@@ -309,7 +361,6 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
     log(`[ReminderBuilder] Error building reminder list: ${e}`, "error");
     return {
       reminders: [],
-      hidden: [],
       counts: { total: 0, message: 0, kb: 0, task: 0, disabled: 0 },
       generatedAt: Date.now(),
     };

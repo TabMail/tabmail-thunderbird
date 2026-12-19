@@ -7,6 +7,7 @@
 // sent only aligned with its source and filtered, and is otherwise replaced by the withheld note.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 const helper = vi.hoisted(() => ({ hits: [], turns: [], sources: new Map(), readSources: null, replies: [] }));
 
@@ -72,7 +73,7 @@ const CODE = /\[CODE_[a-z0-9]+\]/;
 
 /** `tool` run on a round of a fresh chain, and its output as the round's filter call sends it. */
 async function sentOutput(tool, args) {
-  const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.single(new PrivacyEngine(config)));
+  const loop = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.single(new PrivacyEngine(config, TEST_KEY)));
   loop.prepare({ messages: [{ role: 'user', content: 'Find it.' }] });
   const recorder = loop.recorder();
   const result = await tool.run(args, { privacyRound: { recorder } });

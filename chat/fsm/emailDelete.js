@@ -9,6 +9,7 @@ import { ctx } from "../modules/context.js";
 import { renderEmailSelectionList, streamText } from "../modules/helpers.js";
 
 import { buildInboxContext } from "../../agent/modules/inboxContext.js";
+import { decodedText } from "../../agent/modules/storedText.js";
 import { getTrashFolderForHeader, log } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
@@ -45,11 +46,13 @@ export async function runStateDeleteListEmails() {
           // Fetch summary if available (cache-only, don't generate)
           let blurb = "";
           let todos = "";
+          let values = [];
           try {
             const { getSummary } = await import("../../agent/modules/summaryGenerator.js");
             const summaryObj = await getSummary(header, false, true); // cache only
             blurb = summaryObj?.blurb || "";
             todos = summaryObj?.todos || "";
+            values = summaryObj?.values || [];
             log(`[TMDBG DeleteList] Override id=${id} summary: blurb=${!!blurb} todos=${!!todos}`);
           } catch (e) {
             log(`[TMDBG DeleteList] Failed to fetch summary for override id=${id}: ${e}`, "warn");
@@ -66,6 +69,7 @@ export async function runStateDeleteListEmails() {
             dateMs,
             blurb: blurb,
             todos: todos,
+            values,
             action: "delete",
           });
         } catch (e) {
@@ -118,15 +122,16 @@ export async function runStateDeleteListEmails() {
     streamText(agentBubble, assistantText);
 
     try {
-      const uiArray = deleteContextArray.map((itm) => ({
+      // Shown: the stored blurb and todos decoded from the summary's own entries.
+      const uiArray = await Promise.all(deleteContextArray.map(async (itm) => ({
         uniqueId: itm.uniqueId,
         messageId: itm.internalId,
         subject: itm.subject,
         from: itm.from,
         dateMs: itm.dateMs,
-        blurb: itm.blurb || "",
-        todos: itm.todos || "",
-      }));
+        blurb: await decodedText(itm.blurb || "", itm.values),
+        todos: await decodedText(itm.todos || "", itm.values),
+      })));
 
       ctx.selectedEmailList = uiArray.map((e) => ({
         uniqueId: e.uniqueId,

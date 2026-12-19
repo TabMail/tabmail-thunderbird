@@ -28,8 +28,8 @@ export class PrivacyDetector {
   constructor(config) {
     this.config = config;
     this.patterns = new PrivacyPlaceholderPatterns(config);
-    // The tag-shaped pattern, global, to read every match left to right (non-overlapping, as NSRegularExpression's).
-    this.tagShapedAll = new RegExp(this.patterns.tagShaped.source, "gu");
+    // The token-shaped pattern, global, to read every match left to right (non-overlapping, as NSRegularExpression's).
+    this.tokenShapedAll = new RegExp(this.patterns.tokenShaped.source, "gu");
     this.links = new PrivacyLinkDetector(config);
     this.codes = new PrivacyCodeDetector(config);
     this.passwords = new PrivacyPasswordDetector(config);
@@ -136,14 +136,14 @@ export class PrivacyDetector {
     return kept;
   }
 
-  /** The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not, in any spelling
+  /** The view ranges of text shaped like a placeholder (`[KIND_id]`, `[LINK_id site]`), issued or not, in any spelling
    * the placeholder grammar accepts once the answer normalizer has read it (`PrivacyLiteralProjection`): each range is the
    * text as written. */
   placeholderRanges(source) {
     const projection = new PrivacyLiteralProjection(source);
     const units = projection.units;
     const ranges = [];
-    for (const match of units.matchAll(this.tagShapedAll)) {
+    for (const match of units.matchAll(this.tokenShapedAll)) {
       let end = match.index + match[0].length;
       if (units[end - 1] === SPACE) {
         let cursor = end;
