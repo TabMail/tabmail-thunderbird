@@ -37,8 +37,8 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   // A server tool's label quotes its query ("Searching the web: <query>"), restored on the device.
   'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line', 'selection', 'label', 'contactDetails', 'tooltipData',
   'trimmed', 'daysStr',
-  // An event's description, and a response or message body.
-  'description', 'desc', 'textDesc', 'verifyDesc', 'savedDesc', 'savedDescProp', 'body',
+  // An event's description, a response or message body, and a time input as given (it can carry a note).
+  'iso', 'description', 'desc', 'textDesc', 'verifyDesc', 'savedDesc', 'savedDescProp', 'body',
   // A tool's error message for the model quotes what it was asked for.
   'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
 // A listed name with a suffix that marks a form of the same text (dueDateClean, subjectPart, selectionData) is that
@@ -409,7 +409,8 @@ describe('tool and memory logs carry no user text', () => {
     // The ICS parser's own wrapper is read as a log call.
     expect(logCalls('safeLog(`x ${line}`, "warn")')).toHaveLength(1);
     // The experiments' own helpers are log calls too; their definitions are not.
-    for (const call of ['tmCalendarDebugLog(`x ${title}`)', 'glodaDebugLog(`q=${query}`)', 'tlog("s", hdr.subject)', 'tlogWarn("s", subject)', 'debugLog(`added ${subject}`)']) {
+    for (const call of ['tmCalendarDebugLog(`x ${title}`)', 'glodaDebugLog(`q=${query}`)', 'tlog("s", hdr.subject)', 'tlogWarn("s", subject)', 'debugLog(`added ${subject}`)',
+      'tmCalendarDebugLog(`parsed \'${iso}\'`)', 'console.warn(`HTTP ${result.status} ${result.body}`)', 'console.warn(`expected ${patch.description}`)']) {
       expect(logCalls(call), call).toHaveLength(1);
       expect(holdsText(logCalls(call)[0].code), call).toBe(true);
     }

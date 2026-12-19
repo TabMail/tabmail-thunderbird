@@ -297,9 +297,7 @@ async function ftsKeysetPaged({ terms = [], phrase = "", text = "", lo, hi, page
 
   if (DEBUG_GLODA_FAST) {
     try {
-      const _tPreview = Array.isArray(terms) && terms.length ? `terms=${terms.length}` : `text='${String(text||'').slice(0,80)}'`;
-      const _pPreview = phrase ? ` phrase='${String(phrase).slice(0,80)}'` : '';
-      glodaDebugLog(`[glodaSearchFast] FTS window init lo=${loDate.toISOString()} hi=${Number.isFinite(cursorHi.getTime()) ? cursorHi.toISOString() : 'n/a'} ${_tPreview}${_pPreview} pageSize=${pageSize} maxTotal=${maxTotal}`);
+      glodaDebugLog(`[glodaSearchFast] FTS window init lo=${loDate.toISOString()} hi=${Number.isFinite(cursorHi.getTime()) ? cursorHi.toISOString() : 'n/a'} terms=${Array.isArray(terms) ? terms.length : 0} text len=${String(text||'').length} phrase len=${String(phrase||'').length} pageSize=${pageSize} maxTotal=${maxTotal}`);
     } catch(_) {}
   }
 

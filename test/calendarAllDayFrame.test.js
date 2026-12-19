@@ -533,6 +533,10 @@ describe('bridge logging', () => {
     // Non-vacuous: with the flag on, the item is logged, with its title's length only.
     expect(loud.lines.join('\n')).toContain(`titleLen=${'Placeholder Review'.length}`);
     expect(loud.lines.join('\n')).not.toContain('Placeholder Review');
+    // Nor the query window's times as given (a time input can carry a note); the trace logs their lengths.
+    expect(loud.lines.join('\n')).toContain(`start len=${`${DAY}T00:00:00`.length}`);
+    expect(loud.lines.join('\n')).not.toContain(`${DAY}T00:00:00`);
+    expect(loud.lines.join('\n')).not.toContain(`${NEXT_DAY}T00:00:00`);
   });
 
   it('reports a failed duration preservation on an edit, and nothing on a normal one', async () => {

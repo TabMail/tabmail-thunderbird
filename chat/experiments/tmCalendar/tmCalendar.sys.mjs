@@ -1206,7 +1206,7 @@ function toCalIDateTime(iso, tzId) {
     // value names one moment (momentNamedBy); `new Date` may skip the note and
     // read the digits as another moment.
     if (/[()]/.test(String(iso))) {
-      tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: '${iso}' has a note in parentheses; not read`);
+      tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: (len=${String(iso).length}) has a note in parentheses; not read`);
       return null;
     }
 
@@ -1229,12 +1229,12 @@ function toCalIDateTime(iso, tzId) {
       if (iso.endsWith('Z') || iso.includes('+00:00') || iso.includes('-00:00')) {
         timezone = tzService.UTC;
         dt.resetTo(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), timezone);
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: UTC datetime '${iso}' -> ${dt.toString()}`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: UTC datetime (len=${String(iso).length}) -> ${dt.toString()}`);
       } else {
         // Use local timezone for offset-aware times (user's input with timezone)
         timezone = overrideTimezone || tzService.defaultTimezone || tzService.UTC;
         dt.resetTo(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), timezone);
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Offset-aware '${iso}' -> ${dt.toString()} in ${timezone.tzid || 'UTC'}`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Offset-aware (len=${String(iso).length}) -> ${dt.toString()} in ${timezone.tzid || 'UTC'}`);
       }
     } else {
       // For naive times (no timezone), use the override if present, else the
@@ -1262,7 +1262,7 @@ function toCalIDateTime(iso, tzId) {
         minutes = Number(m[5] || "0");
         seconds = Number(m[6] || "0");
         dt.resetTo(year, month, day, hours, minutes, seconds, timezone);
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime '${iso}' anchored in '${timezone.tzid}' (override) -> ${dt.toString()}`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime (len=${String(iso).length}) anchored in '${timezone.tzid}' (override) -> ${dt.toString()}`);
       } else {
         // Default behaviour: parse via JS Date (uses TB's local zone) and
         // copy wall-clock components — DST applied by the calendar API.
@@ -1276,7 +1276,7 @@ function toCalIDateTime(iso, tzId) {
         dt.resetTo(year, month, day, hours, minutes, seconds, timezone);
         const offset = localDate.getTimezoneOffset();
         const isDST = offset < (new Date(year, 0, 1).getTimezoneOffset());
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime '${iso}' -> ${dt.toString()} in ${timezone.tzid || 'UTC'} (UTC offset: ${-offset/60}hrs, DST: ${isDST})`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime (len=${String(iso).length}) -> ${dt.toString()} in ${timezone.tzid || 'UTC'} (UTC offset: ${-offset/60}hrs, DST: ${isDST})`);
       }
     }
 
