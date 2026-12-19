@@ -512,8 +512,8 @@ describe('single-digit calendar dates survive the digits contract end to end', (
 });
 
 describe('bridge logging', () => {
-  // Diagnostic logs are off in shipped builds (the query trace carries event titles); a failure
-  // that is otherwise silent stays visible.
+  // Diagnostic logs are off in shipped builds, and carry no event title even when switched on; a
+  // failure that is otherwise silent stays visible.
   const capture = () => {
     const lines = [];
     const record = (...args) => lines.push(args.map(String).join(' '));

@@ -95,6 +95,8 @@ describe('turning debug mode off', () => {
   });
 
   it('keeps nothing that a write already under way would have saved', async () => {
+    // A log kept earlier in the session, which the write reads and would save back with the new event.
+    storageData.debug_event_log = [{ ts: Date.now(), eventType: 'added', subject: message.subject }];
     storageData.debugModeDevProject = true;
     const mod = await import('../agent/modules/eventLogger.js');
     await mod.initEventLogger();

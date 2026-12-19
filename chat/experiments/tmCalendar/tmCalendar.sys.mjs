@@ -1052,7 +1052,7 @@ async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
     const Ci = globalThis.Ci;
     const Cc = globalThis.Cc;
     if (!startIso || !endIso) {
-      console.error("[tmCalendar] queryCalendarItemsInternal: missing start/end ISO", startIso, endIso);
+      console.error(`[tmCalendar] queryCalendarItemsInternal: missing start/end ISO (start len=${String(startIso || "").length}, end len=${String(endIso || "").length})`);
       return [];
     }
     // initial request logging is handled by API layer
@@ -1212,14 +1212,14 @@ function toCalIDateTime(iso, tzId) {
 
     const d = new Date(iso);
     if (isNaN(d.getTime())) {
-      console.warn(`[tmCalendar] toCalIDateTime: Invalid date string '${iso}'`);
+      console.warn(`[tmCalendar] toCalIDateTime: Invalid date string (len=${String(iso).length})`);
       return null;
     }
 
     // Detect timezone format and warn if offset is present (potential DST issue)
     const hasOffset = /[zZ]|[+\-]\d{2}:?\d{2}$/.test(String(iso));
     if (hasOffset && !iso.endsWith('Z') && !/[+\-]00:?00$/.test(iso)) {
-      console.warn(`[tmCalendar] toCalIDateTime: WARNING - ISO string '${iso}' has timezone offset. This may cause DST boundary errors. Use naive format without offset instead.`);
+      console.warn(`[tmCalendar] toCalIDateTime: WARNING - ISO string (len=${String(iso).length}) has timezone offset. This may cause DST boundary errors. Use naive format without offset instead.`);
     }
 
     let timezone;
@@ -2460,7 +2460,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             const s = String(start || "");
             const e = String(end || "");
             const ids = Array.isArray(calendarIds) ? calendarIds.map(String) : [];
-            tmCalendarDebugLog(`[tmCalendar] queryCalendarItems invoked start='${s}' end='${e}' calIds=${JSON.stringify(ids)}`);
+            tmCalendarDebugLog(`[tmCalendar] queryCalendarItems invoked (start len=${s.length}, end len=${e.length}) calIds=${JSON.stringify(ids)}`);
             const res = await queryCalendarItemsInternal(s, e, ids);
             return res;
           } catch (e) {

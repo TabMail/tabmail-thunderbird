@@ -74,13 +74,7 @@ export async function initEventLogger() {
                 if (newValue !== _debugMode) {
                     _debugMode = newValue;
                     console.log(`[EventLogger] Debug mode changed to ${_debugMode ? "ON" : "OFF"}`);
-                    if (!_debugMode) {
-                        if (_persistTimer) {
-                            clearTimeout(_persistTimer);
-                            _persistTimer = null;
-                        }
-                        clearEventLog();
-                    }
+                    if (!_debugMode) clearEventLog();
                 }
             }
         };

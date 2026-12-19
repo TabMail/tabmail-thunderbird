@@ -22,7 +22,8 @@ const root = path.resolve(import.meta.dirname, '..');
 const walk = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
   const child = `${rel}/${entry.name}`;
   if (entry.isDirectory()) return walk(child);
-  return /\.(?:js|mjs)$/.test(entry.name) ? [child] : [];
+  // Modules are .js; the experiments' privileged modules are .mjs (the bundled third-party pdf.js is not read).
+  return entry.name.endsWith('.js') || (child.includes('/experiments/') && entry.name.endsWith('.mjs')) ? [child] : [];
 });
 const FILES = ['agent', 'chat', 'fts'].flatMap(walk);
 
@@ -59,10 +60,13 @@ const holdsText = (code) => {
 // lines) is printed whole, whatever it is called. An error is read as the error lines above are. (The add-on's log
 // helpers print only their first argument; the second is the level.)
 const BARE_NAME = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$/;
-const ERROR_NAME = /^(?:e|err|error|ex|e[A-Z][\w$]*|[\w$]*Err(?:or)?)(?:\.message)?$/;
+const ERROR_NAME = /^(?:e|err|error|ex|e[A-Z][\w$]*|[\w$]*Err(?:or)?)(?:\??\.(?:message|stack))?$/;
 const ID_NAME = /(?:^|\.)(?:id|[\w$]*Id)$/;
-const passesAnObject = (text) => /^console\./.test(text)
-  && topLevelArguments(text).some((arg) => BARE_NAME.test(arg) && !ERROR_NAME.test(arg) && !ID_NAME.test(arg));
+// A count.
+const COUNT_NAME = /\.(?:length|count)$/;
+// The experiments' helpers hand every argument to a console call, so the same holds for them.
+const passesAnObject = (text) => /^(?:console\.|\w*[Dd]ebugLog\(|tlog(?:Warn)?\()/.test(text)
+  && topLevelArguments(text).some((arg) => BARE_NAME.test(arg) && !ERROR_NAME.test(arg) && !ID_NAME.test(arg) && !COUNT_NAME.test(arg));
 
 // Calls that hold one of those shapes but print no text, each found by a piece of its own text, with its reason.
 const ALLOWED = [
@@ -220,9 +224,6 @@ const ALLOWED = [
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'recurrence failed:", re'],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'verify fetch failed:", ve', 2],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'duration preservation failed:", durationResult.error'],
-  // A query window's start and end times.
-  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'missing start/end ISO", startIso, endIso'],
-  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'queryCalendarItems invoked start='],
   // An event's free/busy status, and its recurrence rule (frequency, interval, days, end): values, not text.
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'getCalendarEventDetails: TRANSP=", raw'],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'item TRANSP=", raw'],
@@ -232,6 +233,27 @@ const ALLOWED = [
   // A description's lengths, whether two copies match, and the HTML flag ("true").
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'matches: ${verifyDesc === textDesc}'],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', '"AFTER save (fresh):"'],
+  // The experiments' own states: a folder event's name, listener flags, a window's load state and mode, row
+  // indices and counts, and how many tries a wiring took.
+  ['agent/experiments/tmMsgNotify/tmMsgNotify.sys.mjs', 'debugLog(eventType, ": srcCount="'],
+  ['agent/experiments/tmMsgNotify/tmMsgNotify.sys.mjs', 'Listener registered with flags:", notifyFlags'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'readyState:", win.document?.readyState'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'Window mode:", modeName'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'Selected indices:", selectedIndices'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'Processing index:", index'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'Got header for index", index'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'No header found for index:", index'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'finished - count:", selectionCount'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'called - selectionCount:", selectionCount'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'after", attempts, "attempts'],
+  // Calendar ids, and the start and end times' lengths.
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'calIds=${JSON.stringify(ids)}'],
+  // An event's free/busy status (TRANSP) before and after a write.
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'TRANSP set from", before', 2],
+  // A recurrence rule and its exception dates as stored: frequency, interval, days, end and dates, not text.
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'recurrence applied?", rApplied', 2],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'persisted RRULE=", persisted', 2],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'persisted EXDATE=", exd'],
   // The conversation lookup's options: the message count asked for.
   ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'opts=${JSON.stringify(options || {})}'],
 ];
@@ -299,7 +321,7 @@ function topLevelArguments(text) {
 function logCalls(source) {
   const calls = [];
   // The experiments log through their own switched-off helpers (tmCalendarDebugLog, tlog and the like).
-  for (const start of source.matchAll(/(?:(?<![\w$.])(?:log|safeLog|\w*DebugLog|tlog|tlogWarn)|console\.(?:log|warn|error|info|debug))\(/g)) {
+  for (const start of source.matchAll(/(?:(?<![\w$.])(?:log|safeLog|\w*[Dd]ebugLog|tlog|tlogWarn)|console\.(?:log|warn|error|info|debug))\(/g)) {
     // A call commented out on its line is not run, and a function named log is not a call.
     const lineStart = source.lastIndexOf('\n', start.index) + 1;
     if (/^\s*\/\/|\bfunction\s*$/.test(source.slice(lineStart, start.index))) continue;
@@ -387,10 +409,20 @@ describe('tool and memory logs carry no user text', () => {
     // The ICS parser's own wrapper is read as a log call.
     expect(logCalls('safeLog(`x ${line}`, "warn")')).toHaveLength(1);
     // The experiments' own helpers are log calls too; their definitions are not.
-    for (const call of ['tmCalendarDebugLog(`x ${title}`)', 'glodaDebugLog(`q=${query}`)', 'tlog("s", hdr.subject)', 'tlogWarn("s", subject)']) {
+    for (const call of ['tmCalendarDebugLog(`x ${title}`)', 'glodaDebugLog(`q=${query}`)', 'tlog("s", hdr.subject)', 'tlogWarn("s", subject)', 'debugLog(`added ${subject}`)']) {
       expect(logCalls(call), call).toHaveLength(1);
       expect(holdsText(logCalls(call)[0].code), call).toBe(true);
     }
     expect(logCalls('function tmCalendarDebugLog(...args) {}\nmyDebugLogger(`x ${title}`)\nthis.tlog(`x ${title}`)')).toEqual([]);
+    // They print every argument whole, as a console call does: an object passed on its own is caught; an error, an id
+    // and a count are not.
+    for (const call of ['tlog("Created messageInfo:", messageInfo)', 'tlogWarn("x", hdr)', 'debugLog("msgAdded:", hdr)', 'tmCalendarDebugLog("item", item)']) {
+      expect(passesAnObject(logCalls(call)[0].text), call).toBe(true);
+    }
+    for (const call of ['tlogWarn("Error stack:", e.stack)', 'tlog("count:", items.length)', 'debugLog("msgAdded:", hdr?.messageId)', 'tlog("count:", sel?.count)']) {
+      expect(passesAnObject(logCalls(call)[0].text), call).toBe(false);
+    }
+    // The add-on's own log helper takes the level as its second argument, which it never prints.
+    expect(passesAnObject(logCalls('log("x", hdr)')[0].text)).toBe(false);
   });
 });
