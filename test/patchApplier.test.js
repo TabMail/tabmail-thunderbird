@@ -232,23 +232,25 @@ describe('the logs carry no text of a line or a patch', async () => {
   const logged = () => log.mock.calls.map(([message]) => String(message));
 
   it.each([
-    ['a rule patch matched decoded: a DEL found, a duplicate ADD, a new ADD', () => applyActionPatch(
+    ['a rule patch matched decoded: a DEL found, a duplicate ADD, a new ADD', ['Comparing against [', 'Successfully removed line [', 'Duplicate content detected'], () => applyActionPatch(
       [HEADER('delete'), `- Mail quoting door code ${VALUE}.`, `- Mail quoting gate code ${VALUE}.`].join('\n'),
       'DEL\ndelete\nMail quoting door code [CODE_a1b2c3d4e5].\nADD\ndelete\nMail quoting gate code [CODE_a1b2c3d4e5].\nADD\ndelete\nInvoices quoting code [CODE_a1b2c3d4e5].',
       shown,
     )],
-    ['a rule patch whose DEL matches no rule, close to one', () => applyActionPatch(
+    ['a rule patch whose DEL matches no rule, close to one', ['First difference at pos', 'Content not found for deletion'], () => applyActionPatch(
       [HEADER('delete'), `- Mail quoting door code ${VALUE}.`].join('\n'),
       'DEL\ndelete\nMail quoting door code [CODE_a1b2c3d4e5]!',
       shown,
     )],
-    ['a knowledge-base DEL on decoded lines', () => applyKBPatch(`- Door code ${VALUE}.\n- Gate code ${VALUE}0.`, `DEL\nDoor code ${VALUE}.`)],
-    ['a knowledge-base DEL that matches no line, close to one', () => applyKBPatch(`- Door code ${VALUE}.`, `DEL\nDoor code ${VALUE}0.`)],
-    ['a knowledge-base ADD and its duplicate', () => applyKBPatch(`- Door code ${VALUE}.`, `ADD\nDoor code ${VALUE}.\nADD\nGate code ${VALUE}.`)],
-  ])('%s', (_name, run) => {
+    ['a knowledge-base DEL on decoded lines', ['Comparing against [', 'Successfully removed line ['], () => applyKBPatch(`- Door code ${VALUE}.\n- Gate code ${VALUE}0.`, `DEL\nDoor code ${VALUE}.`)],
+    ['a knowledge-base DEL that matches no line, close to one', ['First difference at pos', 'Content not found for deletion'], () => applyKBPatch(`- Door code ${VALUE}.`, `DEL\nDoor code ${VALUE}0.`)],
+    // The first difference falls inside the value: neither differing character may be logged.
+    ['a knowledge-base DEL that differs from a line inside its value', ['First difference at pos 16', 'Content not found for deletion'], () => applyKBPatch('- Door code 4821\u00a73.', 'DEL\nDoor code 4821\u00b63.')],
+    ['a knowledge-base ADD and its duplicate', ['Duplicate content detected'], () => applyKBPatch(`- Door code ${VALUE}.`, `ADD\nDoor code ${VALUE}.\nADD\nGate code ${VALUE}.`)],
+  ])('%s', (_name, reached, run) => {
     log.mockClear();
     run();
-    expect(logged().length).toBeGreaterThan(0);
-    expect(logged().filter((message) => message.includes(VALUE) || message.includes('CODE_a1b2c3d4e5') || /door|gate|invoices/i.test(message))).toEqual([]);
+    for (const marker of reached) expect(logged().some((message) => message.includes(marker))).toBe(true);
+    expect(logged().filter((message) => message.includes(VALUE) || message.includes('4821') || /[\u00a7\u00b6]/.test(message) || message.includes('CODE_a1b2c3d4e5') || /door|gate|invoices/i.test(message))).toEqual([]);
   });
 });
