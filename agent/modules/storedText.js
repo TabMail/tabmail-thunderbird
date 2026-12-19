@@ -10,7 +10,8 @@
 // The readers fence (test/storedTextReaders.test.js) holds every reader to one of the two. `values` hold real values:
 // a decoded copy never keeps them, and neither is logged.
 
-import { decodeStored } from "./privacyLoop.js";
+import { bundledEngine, decodeStored } from "./privacyLoop.js";
+import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
 
@@ -64,4 +65,20 @@ export function storedArgument(options, name, restored) {
  * model's restored words matches, on lines stored before or after encoding alike. */
 export function decodedLines(lines, values) {
   return Promise.all(lines.map((line) => decodedText(line, values)));
+}
+
+/** The keyed ids a user's search `query` may stand under in stored AI text: the whole query's and each word's, under every
+ * kind, so a search of a value also finds the stored texts that hold it as an id (the search helper ORs them into its
+ * keyword search). Signed out (no key) there are none: the search runs on its words alone. */
+export async function searchIds(query) {
+  let engine;
+  try {
+    engine = await bundledEngine();
+  } catch (e) {
+    if (e?.code === "noKey") return [];
+    throw e;
+  }
+  const whole = query.trim();
+  const values = new Set([whole, ...whole.split(/\s+/)].filter((value) => value !== ""));
+  return [...new Set([...values].flatMap((value) => engine.config.kinds.map((kind) => keyedId(engine.key, kind, value, engine.config.id))))];
 }

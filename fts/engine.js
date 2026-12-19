@@ -336,8 +336,8 @@ function attachCommandInterface() {
             }
             // Memory database commands (separate from email FTS)
             case "memorySearch": {
-              const { q, from, to, limit, ignoreDate, previewChars, marks } = msg;
-              const result = await memorySearch.search(q, { from, to, limit, ignoreDate, previewChars, marks });
+              const { q, ids, from, to, limit, ignoreDate, previewChars, marks } = msg;
+              const result = await memorySearch.search(q, { ids, from, to, limit, ignoreDate, previewChars, marks });
               log(`[FTS Engine] Memory search completed, returning ${Array.isArray(result) ? result.length : 'non-array'} results`);
               sendResponse(result);
               return;
@@ -810,9 +810,9 @@ export const memorySearch = {
   },
 
   async search(query, options = {}) {
-    const { from, to, limit, ignoreDate, previewChars, marks } = options;
+    const { ids, from, to, limit, ignoreDate, previewChars, marks } = options;
     log(`[TMDBG Memory] search called: "${query}" from=${from || '-'} to=${to || '-'}`);
-    return await nativeMemorySearch.search(query, { from, to, limit, ignoreDate, previewChars, marks });
+    return await nativeMemorySearch.search(query, { ids, from, to, limit, ignoreDate, previewChars, marks });
   },
 
   async stats() {

@@ -10,6 +10,8 @@
 // helper; any request can be held.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keyedId } from '../agent/modules/privacyFilter/keyedId.js';
+import { config, TEST_KEY } from './helpers/privacyFilter.js';
 import { sendToBackground } from './support/storedTurnsRoute.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -52,8 +54,10 @@ function fakeHelper(entries) {
         return { docs: stored.length, usedBytes: 1, dbBytes: 1 };
       case 'memorySearch': {
         const words = String(msg.q).toLowerCase().split(/\s+/).filter(Boolean);
+        // A value's keyed ids sent beside the query match as the helper's keyword search ORs them in.
+        const ids = words.length ? (msg.ids ?? []) : [];
         return stored
-          .filter(e => words.length === 0 || words.some(w => e.content.toLowerCase().includes(w)))
+          .filter(e => words.length === 0 || words.some(w => e.content.toLowerCase().includes(w)) || ids.some(id => e.content.includes(`_${id}]`)))
           .sort((a, b) => b.dateMs - a.dateMs)
           .slice(0, msg.limit)
           .map(e => ({ ...e, snippet: words.length ? e.content : null, rank: 0 }));
@@ -999,5 +1003,33 @@ describe('Chat History shows each stored entry decoded from its own entries', ()
   it('and an entry with none (an older helper) as it came', async () => {
     const page = await openPage(fakeHelper([{ ...stored[0], privacyValues: undefined }]));
     expect(replies(page)).toEqual(['It is [CODE_a1b2c3d4e5].']);
+  });
+
+  it('a search of the value finds the entry that holds it as an id, by the ids sent beside the query', async () => {
+    const id = keyedId(TEST_KEY, 'CODE', '482193', config.id);
+    const coded = [{ ...stored[0], content: `[USER]: send it\n\n[AGENT]: It is [CODE_${id}].`, privacyValues: [{ kind: 'CODE', id, value: '482193' }] }];
+    const helper = fakeHelper([...coded, ...entriesOf(2)]);
+    const page = await openPage(helper);
+    await page.history.searchChatHistory('the 482193');
+    expect(replies(page)).toEqual(['It is 482193.']);
+    // The whole query's ids and each word's, under every kind; the listing sends none.
+    const expected = new Set(['the 482193', 'the', '482193'].flatMap(value => config.kinds.map(kind => keyedId(TEST_KEY, kind, value, config.id))));
+    const [search] = helper.sendMessage.mock.calls.map(([msg]) => msg).filter(msg => msg.cmd === 'memorySearch' && msg.q === 'the 482193');
+    expect(new Set(search.ids)).toEqual(expected);
+    expect(search.ids).toHaveLength(expected.size);
+    expect(helper.sendMessage.mock.calls.map(([msg]) => msg).filter(isListing).every(msg => !('ids' in msg))).toBe(true);
+  });
+});
+
+describe('searchIds', () => {
+  it('signed out (no key) gives none, and the search runs on its words', async () => {
+    const { bundledEngine } = await import('../agent/modules/privacyLoop.js');
+    const { PrivacyFilterError } = await import('../agent/modules/privacyFilter/config.js');
+    const { searchIds } = await import('../agent/modules/storedText.js');
+    bundledEngine.mockRejectedValueOnce(new PrivacyFilterError('noKey'));
+    expect(await searchIds('482193')).toEqual([]);
+    // Any other failure is the search's.
+    bundledEngine.mockRejectedValueOnce(new PrivacyFilterError('invalidConfig', 'unreadable'));
+    await expect(searchIds('482193')).rejects.toThrow('invalidConfig');
   });
 });

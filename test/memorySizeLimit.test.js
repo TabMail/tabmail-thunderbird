@@ -213,6 +213,15 @@ describe('native memory search wire', () => {
     expect(whole).toEqual({ q: 'trip', limit: 100, ignoreDate: true });
   });
 
+  it("sends the value's keyed ids beside a user's query when the caller gives some, and no field when not", async () => {
+    const { nativeMemorySearch, port } = await initializedMemory({ capabilities: CURRENT_MEMORY_SEARCH, memoryResults: { memorySearch: [] } });
+    await nativeMemorySearch.search('482193', { limit: 100, ignoreDate: true, ids: ['a1b2c3d4e5', 'f6g7h8j9k0'] });
+    await nativeMemorySearch.search('482193', { limit: 100, ignoreDate: true, ids: [] });
+    const [withIds, none] = port.messages.filter(m => m.method === 'memorySearch').map(m => JSON.parse(JSON.stringify(m.params)));
+    expect(withIds).toEqual({ q: '482193', limit: 100, ignoreDate: true, ids: ['a1b2c3d4e5', 'f6g7h8j9k0'] });
+    expect(none).toEqual({ q: '482193', limit: 100, ignoreDate: true });
+  });
+
   it('asks for the 100 best matches when the caller gives no limit (#150)', async () => {
     const { nativeMemorySearch, port } = await initializedMemory({ memoryResults: { memorySearch: [] } });
     await nativeMemorySearch.search('trip', { ignoreDate: true });

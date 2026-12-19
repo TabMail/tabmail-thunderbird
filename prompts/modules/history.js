@@ -8,7 +8,7 @@
  * each a preview of what was asked and what the agent did, each removable.
  */
 
-import { decodedText } from "../../agent/modules/storedText.js";
+import { decodedText, searchIds } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { showStatus } from "./utils.js";
 import { changeTurns, clearAllThinking, loadTurns } from "../../chat/modules/persistentChatStore.js";
@@ -70,6 +70,8 @@ async function fetchMemoryEntries(q) {
         type: "fts",
         cmd: "memorySearch",
         q,
+        // Stored AI text holds a hidden value as its id: a search of the value also searches its ids.
+        ...(q ? { ids: await searchIds(q) } : {}),
         limit: CHAT_SETTINGS.memorySearchMaxResults,
         ignoreDate: true,
         // One more than shown, so an entry that goes on is told from one that ends there.
