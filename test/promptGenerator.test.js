@@ -100,6 +100,18 @@ describe.each(GETTERS)('the %s getter', (field, getter, text) => {
     expect(JSON.stringify({ field: got })).not.toContain('482193');
   });
 
+  it('gives an empty stored field as an encoded text that sends as an empty string, read or refused', async () => {
+    if (field === 'composition') return;
+    const empty = await getter();
+    expect(empty).toBeInstanceOf(EncodedText);
+    expect(empty.text).toBe('');
+    expect(JSON.stringify({ field: empty })).toBe('{"field":""}');
+    host.text = async () => { throw new Error('synthetic read failure'); };
+    const refused = await getter();
+    expect(refused).toBeInstanceOf(EncodedText);
+    expect(JSON.stringify({ field: refused })).toBe('{"field":""}');
+  });
+
   it('writes nothing: neither the store nor storage', async () => {
     texts[field] = text;
     await getter();
