@@ -40,6 +40,8 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
     'agent/modules/privacyLoop.js': 'export const PRIVACY_REFUSED = "privacy_refused"; export async function decodeStored(text) { return text; }; export async function bundledEngine() { return {}; }; export const PrivacyLoopScope = { job: () => ({}) }; export function privacyRefusal(e) { return { err: String(e), [PRIVACY_REFUSED]: true }; }',
     'agent/modules/privacyFilter/config.js': 'export class PrivacyFilterError extends Error {}',
     'agent/modules/privacyFilter/exchange.js': 'export const TEXT_READER = {}',
+    // storedText.js issues keyed ids for a Chat History search (`searchIds`), which no task run reaches.
+    'agent/modules/privacyFilter/keyedId.js': 'export function keyedId() { return ""; }',
   };
   function load(file) {
     if (modules.has(file) && (file !== 'agent/modules/utils.js' || modules.get(file).status === 'evaluated')) return modules.get(file);

@@ -989,16 +989,18 @@ describe('Chat History lists the newest conversations and removes one', () => {
   it('keeps no removal past the request it could change: what is kept is bounded, however many are removed', async () => {
     const helper = fakeHelper([]);
     const page = await openPage(helper);
-    // Every Set or Map the page keeps a removed id in, to read what it still holds.
+    // Every Set or Map the page keeps a removed id (`cycle<N>`) in, to read what it still holds. The search text itself
+    // (`cycle`, which a search's keyed ids are issued for) is not a removed id.
+    const removedId = (id) => /^cycle\d+$/.test(String(id));
     const holders = [];
     const add = Set.prototype.add;
     const set = Map.prototype.set;
-    const keep = (holder, id) => { if (typeof id === 'string' && id.startsWith('cycle') && !holders.includes(holder)) holders.push(holder); };
+    const keep = (holder, id) => { if (typeof id === 'string' && removedId(id) && !holders.includes(holder)) holders.push(holder); };
     const spies = [
       vi.spyOn(Set.prototype, 'add').mockImplementation(function (id) { keep(this, id); return add.call(this, id); }),
       vi.spyOn(Map.prototype, 'set').mockImplementation(function (id, value) { keep(this, id); return set.call(this, id, value); }),
     ];
-    const held = () => Math.max(0, ...holders.map(holder => [...holder.keys()].filter(id => String(id).startsWith('cycle')).length));
+    const held = () => Math.max(0, ...holders.map(holder => [...holder.keys()].filter(removedId).length));
     try {
       for (let i = 0; i < 30; i++) {
         helper.stored.unshift({ ...entriesOf(1, 10, Date.now(), 'cycle')[0], memId: `cycle${i}` });
