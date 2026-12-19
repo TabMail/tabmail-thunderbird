@@ -165,6 +165,23 @@ describe("the request fields", () => {
       .toEqual({ messages: first.messages, conversation_state: { a: 1 } });
     expect(() => loop.prepare({ messages: [{ role: "user", content: "other" }] })).toThrow(expect.objectContaining({ code: "startedChainChanged" }));
   });
+
+  it("filters a stored text added to a started chain as text, with its own id carried", async () => {
+    const { EncodedText } = await import("../agent/modules/privacyFilter/encoded.js");
+    const { keyedId } = await import("../agent/modules/privacyFilter/keyedId.js");
+    const { config } = await import("./helpers/privacyFilter.js");
+    // An id made under another key: carried only because the stored text holds its entry. The chain's first round sent
+    // the same value bare (CODE_TEXT): one value under two ids is sent, not refused.
+    const id = keyedId(TEST_KEY.map((byte) => byte ^ 0x5a), "CODE", "482193", config.id);
+    const loop = await singleLoop(TEXT_READER);
+    const messages = [{ role: "user", content: CODE_TEXT }];
+    loop.prepare({ messages });
+    const stored = { role: "assistant", content: new EncodedText(`It is [CODE_${id}].`, [{ kind: "CODE", id, value: "482193" }]) };
+    const sent = loop.prepare({ messages: [...messages, stored] }).messages;
+    expect(typeof sent[1].content).toBe("string");
+    expect(sent[1].content).toContain(`[CODE_${id}]`);
+    expect(JSON.stringify(sent)).not.toContain("482193");
+  });
 });
 
 describe("the bundled config", () => {
@@ -1034,6 +1051,74 @@ describe("a chain's scope", () => {
     };
     expect(checked((round) => PrivacyLoopScope.nested(round, engine))).toThrow(expect.objectContaining({ code: "frozenPrefix" }));
     expect(checked((round) => ({ ...PrivacyLoopScope.nested(round, engine), outer: [] }))).not.toThrow();
+  });
+
+  // A search excerpt of stored AI text (a memory row) recorded with the row's entries: its own ids are carried, as an
+  // encoded text's are, while its sources stay plain.
+  describe("an excerpt with its row's entries", () => {
+    const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
+    const otherId = () => keyedIdOf(TEST_KEY.map((byte) => byte ^ 0x5a), "CODE", "482193", config.id);
+    const keyedIdOf = (key, kind, value, idConfig) => keyed.keyedId(key, kind, value, idConfig);
+    let keyed;
+    beforeEach(async () => { keyed = await import("../agent/modules/privacyFilter/keyedId.js"); });
+    /** One round of a single request's chain: `pieces(recorder, id)` written as one output, as the model reads it. */
+    const roundOf = (pieces, first = "Find the code.") => {
+      const loop = loopOn(PrivacyLoopScope.single(engine));
+      loop.prepare({ messages: [user(first)] });
+      const recorder = loop.recorder();
+      return loop.round([pieces(recorder, otherId())], recorder)[0];
+    };
+    const row = (id) => `[USER]: what was it?\n\n[AGENT]: Your code is [CODE_${id}]. Thanks.`;
+
+    it("carries the row's own id, and sends no value", () => {
+      const out = roundOf((r, id) => r.excerpt(`\u2026Your \u0001code\u0002 is [CODE_${id}]. Thanks.`, [row(id)], marks, "(none)",
+        [{ kind: "CODE", id, value: "482193" }]));
+      expect(out).toBe(`\u2026Your code is [CODE_${otherId()}]. Thanks.`);
+    });
+
+    it("sends an id the row holds no entry for as a literal", () => {
+      const out = roundOf((r, id) => r.excerpt(`\u2026Your \u0001code\u0002 is [CODE_${id}]. Thanks.`, [row(id)], marks, "(none)"));
+      expect(out).not.toContain(`[CODE_${otherId()}]`);
+      expect(out).toMatch(/is \[TEXT_[a-z0-9]+\]\. Thanks\.$/);
+    });
+
+    it("drops a token its edge cuts, whole", () => {
+      const out = roundOf((r, id) => r.excerpt(`\u2026Your \u0001code\u0002 is [CODE_${id.slice(0, 4)}\u2026`, [row(id)], marks, "(none)",
+        [{ kind: "CODE", id, value: "482193" }]));
+      expect(out).not.toContain("[CODE_");
+      expect(out).not.toContain(otherId().slice(0, 4));
+      expect(out).not.toContain("482193");
+    });
+
+    it("carries nothing when withheld", () => {
+      const out = roundOf((r, id) => r.excerpt("\u2026a \u0001code\u0002 never written", [row(id)], marks, "(none)",
+        [{ kind: "CODE", id, value: "482193" }]));
+      expect(out).toBe("(none)");
+    });
+
+    it("fails when its entry gives an id the chain holds another value for", () => {
+      // The chain's first request sent 482193 bare, so its own id stands for it; the row says that id is another value.
+      const loop = loopOn(PrivacyLoopScope.single(engine));
+      const first = loop.prepare({ messages: [user(CODE_TEXT)] }).messages;
+      const own = codeOf(first).slice("[CODE_".length, -1);
+      const recorder = loop.recorder();
+      const handle = recorder.excerpt(`\u2026Your \u0001code\u0002 is [CODE_${own}].`, [`Your code is [CODE_${own}].`], marks, "(none)",
+        [{ kind: "CODE", id: own, value: "771234" }]);
+      expect(() => loop.round([handle], recorder)).toThrow(expect.objectContaining({ code: "idConflict" }));
+    });
+
+    it("hides the carried value's bare repeat elsewhere in the call, as an encoded text's", () => {
+      const entries = (id) => [{ kind: "CODE", id, value: "482193" }];
+      const out = roundOf((r, id) => [
+        r.excerpt(`\u2026Your \u0001code\u0002 is [CODE_${id}]. Thanks.`, [row(id)], marks, "(none)", entries(id)),
+        "Elsewhere: 482193 again.",
+      ].join("\n"));
+      const [carried, repeat] = out.split("\n");
+      expect(carried).toBe(`\u2026Your code is [CODE_${otherId()}]. Thanks.`);
+      expect(repeat).toMatch(/^Elsewhere: \[CODE_[a-z0-9]+\] again\.$/);
+      expect(roundOf((r, id) => [r.encoded(`It is [CODE_${id}].`, entries(id)), "Elsewhere: 482193 again."].join("\n")).split("\n")[1])
+        .toBe(repeat);
+    });
   });
 
   it("keeps a session's context when its first round stops for anything but the bound", async () => {

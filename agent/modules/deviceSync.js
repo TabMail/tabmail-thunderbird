@@ -866,9 +866,21 @@ export function probeAndWait(keys, timeoutMs = 2000, fields = undefined) {
  * @returns {Promise<Object|string|null>} Summary object, action string, or null
  */
 export async function probeAICache(headerMessageId, field) {
+  return (await probeAIEntry(headerMessageId, field))?.[field] || null;
+}
+
+/**
+ * The peer's whole answer for one message when it holds `field`, so a field's siblings come with it (a reply's
+ * `replyValues`, the entries of its ids); null otherwise.
+ * @param {string} headerMessageId - Raw headerMessageId (angle brackets will be stripped)
+ * @param {"summary"|"action"|"reply"} field - Which field to probe for
+ * @returns {Promise<Object|null>}
+ */
+export async function probeAIEntry(headerMessageId, field) {
   const probeKey = headerMessageId.replace(/[<>]/g, "");
   const results = await probeAndWait([probeKey], undefined, [field]);
-  return results?.[probeKey]?.[field] || null;
+  const entry = results?.[probeKey];
+  return entry?.[field] ? entry : null;
 }
 
 /**

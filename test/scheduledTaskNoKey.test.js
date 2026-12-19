@@ -19,7 +19,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('../agent/modules/utils.js', async importOriginal => ({ ...(await importOriginal()), log: vi.fn() }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn() }));
-vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => '- [Task] synthetic one\n- [Task] synthetic two' }));
+vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => ({ text: '- [Task] synthetic one\n- [Task] synthetic two', values: [] }) }));
 vi.mock('../agent/modules/kbTaskParser.js', () => ({
   parseTasksFromKB: () => [
     { kind: 'once', instruction: 'Synthetic one', rawLine: '- [Task] synthetic one', timezone: 'UTC' },
@@ -43,7 +43,7 @@ vi.mock('../agent/modules/taskExecutionCache.js', () => ({
   setCachedResult: vi.fn(async () => {}),
   gcOrphanedEntries: vi.fn(async () => {}),
 }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }), remindersForRequest: (reminders, translated) => translated }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: () => ({}), processLLMResponseLLMtoTB: text => text }));
 

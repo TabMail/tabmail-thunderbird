@@ -12,6 +12,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { promptStoreHost } from './support/promptStoreHost.js';
+import { kbAnswer, plain } from './helpers/storedFields.js';
 
 let pairCount = 3;
 const host = promptStoreHost();
@@ -39,8 +40,6 @@ vi.mock('../chat/modules/persistentChatStore.js', () => {
     advanceCursor: (meta, id) => cursor.advanced.push(id),
     saveMeta: () => {},
     indexTurnToFTS: async () => {},
-    // Turns that carried no value: each is sent as it is (`laterText`).
-    laterText: (turn) => turn.content,
   };
 });
 vi.mock('../fts/memoryIndexer.js', () => ({ indexChatSession: vi.fn(async () => {}) }));
@@ -172,9 +171,9 @@ describe('the knowledge base refines', () => {
 
   it.each(Object.keys(refines))('%s writes the backend\'s text against the read it sent, holding nothing during the call', async (name) => {
     sendChat.mockImplementation(async ([request]) => {
-      expect(request.current_user_kb_md).toBe('- Stored fact');
+      expect(plain(request.current_user_kb_md)).toBe('- Stored fact');
       expect(host.holder).toBeNull();
-      return { refined_kb: '- Refined fact' };
+      return kbAnswer('- Refined fact');
     });
 
     await refines[name]();
@@ -182,9 +181,21 @@ describe('the knowledge base refines', () => {
     // One hold to read, one to write.
     expect(host.acquires).toHaveLength(2);
     expect(host.reads).toHaveLength(1);
-    expect(host.writes).toEqual([{ command: 'prompt-store', op: 'write', token: expect.any(String), field: 'kb', captured: host.reads[0], content: '- Refined fact', change: 'change 0' }]);
+    expect(host.writes).toEqual([{ command: 'prompt-store', op: 'write', token: expect.any(String), field: 'kb', captured: host.reads[0], content: '- Refined fact', change: 'change 0', values: [] }]);
     expect(saved()).toHaveLength(1);
     expect(host.holder).toBeNull();
+  });
+
+  it.each(Object.keys(refines))('%s stores the refined text encoded with the entries of its ids, and sends the stored text with its own', async (name) => {
+    // Stored AI text: the refine's encoded answer is written with its entries; the knowledge base it read goes as an
+    // encoded text carrying the entries the read returned.
+    const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+    sendChat.mockImplementation(async ([request]) => {
+      expect(request.current_user_kb_md).toMatchObject({ text: '- Stored fact' });
+      return { refined_kb: '- Code 482193', refined_kb_encoded: { text: '- Code [CODE_a1b2c3d4e5]', values } };
+    });
+    await refines[name]();
+    expect(host.writes).toEqual([expect.objectContaining({ op: 'write', field: 'kb', content: '- Code [CODE_a1b2c3d4e5]', values })]);
   });
 
   it.each(Object.keys(refines))('%s saves nothing when the backend has no refined text', async (name) => {
@@ -198,7 +209,7 @@ describe('the knowledge base refines', () => {
   it.each(Object.keys(refines))('%s is dropped when the knowledge base changes during its backend call', async (name) => {
     sendChat.mockImplementation(async () => {
       host.move();
-      return { refined_kb: '- Refined fact' };
+      return kbAnswer('- Refined fact');
     });
 
     await refines[name]();
@@ -216,7 +227,7 @@ describe('the knowledge base refines', () => {
     };
     sendChat.mockImplementation(async ([request]) => {
       expect(host.holder).toBeNull();
-      return { refined_kb: `${request.current_user_kb_md}\n- Refine ${sendChat.mock.calls.length}` };
+      return kbAnswer(`${plain(request.current_user_kb_md)}\n- Refine ${sendChat.mock.calls.length}`);
     });
 
     await Promise.all([kbCompress(), periodicKbUpdate({ skipTimeGuard: true }), kbUpdate([{ role: 'user', content: 'Synthetic question' }])]);
@@ -231,7 +242,7 @@ describe('the knowledge base refines', () => {
   it('a compress the user started tells them when the knowledge base changed meanwhile', async () => {
     sendChat.mockImplementation(async () => {
       host.move();
-      return { refined_kb: '- Refined fact' };
+      return kbAnswer('- Refined fact');
     });
 
     expect(await kbCompress()).toEqual({ ok: false, error: KB_CHANGED_MEANWHILE });
@@ -240,7 +251,7 @@ describe('the knowledge base refines', () => {
   it('a chat session dropped because the knowledge base changed neither indexes nor marks its sessions remembered', async () => {
     sendChat.mockImplementation(async () => {
       host.move();
-      return { refined_kb: '- Refined fact' };
+      return kbAnswer('- Refined fact');
     });
 
     await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
@@ -252,7 +263,7 @@ describe('the knowledge base refines', () => {
   it('a chat session whose write found the semaphore busy through every try neither indexes nor marks its sessions remembered', async () => {
     sendChat.mockImplementation(async () => {
       host.hold('a stuck writer');
-      return { refined_kb: '- Refined fact' };
+      return kbAnswer('- Refined fact');
     });
 
     await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
@@ -263,7 +274,7 @@ describe('the knowledge base refines', () => {
 
   it('a chat session whose save failed for another reason still marks its sessions remembered', async () => {
     host.writeOutcome = 'unsaved';
-    sendChat.mockResolvedValue({ refined_kb: '- Refined fact' });
+    sendChat.mockResolvedValue(kbAnswer('- Refined fact'));
 
     await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
 
@@ -274,7 +285,7 @@ describe('the knowledge base refines', () => {
     pairCount = 12; // two chunks
     sendChat.mockImplementation(async ([request]) => {
       host.move();
-      return { refined_kb: `${request.current_user_kb_md}\n- From ${request.chat_history.split('\n')[0]}` };
+      return kbAnswer(`${plain(request.current_user_kb_md)}\n- From ${plain(request.chat_history).split('\n')[0]}`);
     });
 
     await periodicKbUpdate({ skipTimeGuard: true });
@@ -287,8 +298,8 @@ describe('the knowledge base refines', () => {
 
   it('the periodic refine reads again for each chunk: a change after one chunk is saved does not drop the next', async () => {
     pairCount = 12;
-    sendChat.mockImplementationOnce(async () => ({ refined_kb: '- First chunk' }));
-    sendChat.mockImplementation(async () => ({ refined_kb: '- Second chunk' }));
+    sendChat.mockImplementationOnce(async () => (kbAnswer('- First chunk')));
+    sendChat.mockImplementation(async () => (kbAnswer('- Second chunk')));
     host.saved = async (message) => {
       savedWrites.add(message);
       if (savedWrites.size === 1) host.move(); // a sync lands between the chunks

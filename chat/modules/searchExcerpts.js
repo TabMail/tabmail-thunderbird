@@ -55,9 +55,10 @@ export async function pageSources(kind, ids, maxUnits) {
 
 /**
  * A hit's excerpt as the tool writes it: recorded on `round` with its `sources` (a handle in its place, which the round's
- * filter call replaces with the aligned, filtered excerpt or the withheld note). An empty excerpt stays empty.
+ * filter call replaces with the aligned, filtered excerpt or the withheld note). An empty excerpt stays empty. An excerpt
+ * of stored AI text (a memory row) gives the row's entries (`values`), so its own ids are carried.
  */
-export function recordedExcerpt(round, excerpt, sources) {
+export function recordedExcerpt(round, excerpt, sources, values = []) {
   if (!excerpt) return "";
-  return round.excerpt(excerpt, sources ?? [], CHAT_SETTINGS.searchExcerptMarks, round.config.toolSources.notes.excerptWithheld);
+  return round.excerpt(excerpt, sources ?? [], CHAT_SETTINGS.searchExcerptMarks, round.config.toolSources.notes.excerptWithheld, values);
 }

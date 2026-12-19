@@ -9,6 +9,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
+import { decodedLines, decodedText, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 const TASK_SCHEDULE_REGEX = /^\[Task\]\s*Schedule\s+([\w,]+)\s+(\d{2}:\d{2})(?:\s+\[([^\]]+)\])?,\s*(.+)$/i;
@@ -21,17 +22,25 @@ export async function run(args = {}, options = {}) {
       return { error: "missing find_text" };
     }
 
+    // Stored AI text: a new instruction is the model's own form of the text, its ids in place, with their entries.
+    const stored = args.text ? storedArgument(options, "text", args.text) : null;
+
     // The KB read, changed and saved in one hold of the prompt store, setting the task it replaces and the new one.
+    // Each is stored (encoded); `entries` decode them: the KB's and the new text's.
     let oldStatement, currentInstruction, newInstruction, newEntry;
-    const refused = await editText("kb", "task_edit", (current) => {
-      // Load current KB and find matching task
+    let entries = [];
+    const refused = await editText("kb", "task_edit", async (current, values) => {
+      entries = [...values, ...(stored?.values ?? [])];
+      // Load current KB and find matching task. The find text (restored words) is matched against each line
+      // decoded; the stored line is what is replaced.
       const lines = current.split("\n");
+      const decoded = await decodedLines(lines, values);
       const findLower = findText.toLowerCase();
       const matches = [];
 
-      for (const line of lines) {
+      for (const [i, line] of lines.entries()) {
         const trimmed = line.trim();
-        if (/^(?:-\s*)?\[Task\]/i.test(trimmed) && normalizeUnicode(trimmed).toLowerCase().includes(findLower)) {
+        if (/^(?:-\s*)?\[Task\]/i.test(trimmed) && normalizeUnicode(decoded[i].trim()).toLowerCase().includes(findLower)) {
           matches.push(trimmed);
         }
       }
@@ -42,7 +51,7 @@ export async function run(args = {}, options = {}) {
       if (matches.length > 1) {
         return {
           error: `Multiple tasks match '${findText}'. Please be more specific.`,
-          matches: matches.map(m => m.replace(/^-\s*/, "").replace(/^\[Task\]\s*/, "")),
+          matches: matches.map(m => storedPiece(options.privacyRound?.recorder, m.replace(/^-\s*/, "").replace(/^\[Task\]\s*/, ""), values)),
         };
       }
 
@@ -73,7 +82,7 @@ export async function run(args = {}, options = {}) {
       }
 
       // Apply updates — only change provided fields
-      newInstruction = args.text ? normalizeUnicode(args.text).trim() : currentInstruction;
+      newInstruction = stored ? normalizeUnicode(stored.text).trim() : currentInstruction;
       const newTime = args.schedule_time || currentTime;
       const newTz = currentTz || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -102,7 +111,7 @@ export async function run(args = {}, options = {}) {
       if (updated == null) {
         return { error: "Failed to add updated task entry." };
       }
-      return { save: updated };
+      return { save: updated, values: entries };
     });
     if (refused) return refused;
 
@@ -123,9 +132,10 @@ export async function run(args = {}, options = {}) {
     try {
       const { getTaskHash } = await import("../../agent/modules/kbTaskParser.js");
       const { clearExecutionState } = await import("../../agent/modules/taskScheduler.js");
-      // Clear for both old and new hash (instruction may have changed)
-      const oldHash = getTaskHash({ instruction: currentInstruction, rawLine: oldStatement });
-      const newHash = getTaskHash({ instruction: newInstruction, rawLine: newEntry });
+      // Clear for both old and new hash (instruction may have changed). Content keys are over the decoded text.
+      const shown = (text) => decodedText(text, entries);
+      const oldHash = getTaskHash({ instruction: await shown(currentInstruction), rawLine: await shown(oldStatement) });
+      const newHash = getTaskHash({ instruction: await shown(newInstruction), rawLine: await shown(newEntry) });
       await clearExecutionState(oldHash);
       if (newHash !== oldHash) await clearExecutionState(newHash);
     } catch (e) {
@@ -133,7 +143,9 @@ export async function run(args = {}, options = {}) {
     }
 
     log(`[TMDBG Tools] task_edit: success — '${oldStatement.slice(0, 60)}' → '${newEntry.slice(0, 60)}'`);
-    return { ok: true, previous: oldStatement, updated: newEntry };
+    // The stored lines, given back with their own entries (their ids carried).
+    const given = (text) => storedPiece(options.privacyRound?.recorder, text, entries);
+    return { ok: true, previous: given(oldStatement), updated: given(newEntry) };
   } catch (e) {
     log(`[TMDBG Tools] task_edit failed: ${e}`, "error");
     return { error: String(e || "unknown error in task_edit") };

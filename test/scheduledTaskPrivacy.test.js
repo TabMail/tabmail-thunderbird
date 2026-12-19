@@ -23,10 +23,10 @@ vi.mock('../agent/modules/supabaseAuth.js', () => ({
 }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn() }));
 vi.mock('../agent/modules/taskScheduler.js', () => ({ getExecutionState: async () => ({}), consumeMissed: async () => {} }));
-vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => '' }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }), formatRemindersForSystem: () => '[]' }));
+vi.mock('../agent/modules/promptGenerator.js', async () => { const { encoded } = await import('./helpers/storedFields.js'); return { getUserKBPrompt: vi.fn(async () => encoded('')) }; });
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
-vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: () => ({ synthetic: 'ids' }), processLLMResponseLLMtoTB: text => text }));
+vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: () => ({ synthetic: 'ids' }), processLLMResponseLLMtoTB: text => text, processToolResultTBtoLLM: items => items }));
 
 globalThis.browser = {
   storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
@@ -38,6 +38,9 @@ const { FLAG_KEY, PRIVACY_REFUSED, bundledEngine } = await import('../agent/modu
 const { executeToolsHeadless } = await import('../chat/tools/core.js');
 const { _testExports } = await import('../agent/modules/proactiveCheckin.js');
 const { _executeTask } = _testExports;
+const { getUserKBPrompt } = await import('../agent/modules/promptGenerator.js');
+const { buildReminderList, remindersForRequest } = await import('../agent/modules/reminderBuilder.js');
+const { encoded } = await import('./helpers/storedFields.js');
 
 const CODE = /\[CODE_[a-z0-9]+\]/g;
 const task = { instruction: 'Remind me that my verification code is 482193.', timezone: 'UTC' };
@@ -63,6 +66,30 @@ beforeEach(() => {
 });
 
 describe('a scheduled task run', () => {
+  it('sends stored AI text (its instruction, the knowledge base, the reminders) with its own ids carried, never a value', async () => {
+    const entry = (id, value) => ({ kind: 'CODE', id, value });
+    const instruction = 'Text the code [CODE_a1b2c3d4e5] to the team.';
+    getUserKBPrompt.mockResolvedValueOnce(encoded(`[Task] Schedule daily 09:00 [UTC], ${instruction}`, [entry('a1b2c3d4e5', '482193')]));
+    const reminders = [{ content: 'Pay invoice [CODE_b2c3d4e5f6].', dueDate: null }];
+    buildReminderList.mockResolvedValueOnce({ reminders });
+    // The list as the reminders module gives a request: each text an encoded text with its own entries.
+    remindersForRequest.mockImplementationOnce((list, translated) => translated.map(item => ({ ...item, content: encoded(item.content, [entry('b2c3d4e5f6', '771234')]) })));
+    stubFetch(json({ assistant: 'Sent [CODE_a1b2c3d4e5]; [CODE_b2c3d4e5f6] is due.' }));
+
+    const result = await _executeTask({ instruction, values: [entry('a1b2c3d4e5', '482193')], timezone: 'UTC' }, 'synthetic-stored');
+
+    // Carried: the answer may name them, and it is stored with their entries (a placeholder never sent is refused).
+    expect(result[PRIVACY_REFUSED]).toBeUndefined();
+    expect((await bundledEngine()).decode(result.content, result.values)).toBe('Sent 482193; 771234 is due.');
+
+    expect(remindersForRequest).toHaveBeenCalledWith(reminders, reminders);
+    const [system, user] = bodies()[0].messages;
+    expect(user.content).toContain('"Text the code [CODE_a1b2c3d4e5] to the team."');
+    expect(JSON.stringify(system.user_kb_content)).toContain('[CODE_a1b2c3d4e5]');
+    expect(JSON.stringify(system.user_reminders_json)).toContain('Pay invoice [CODE_b2c3d4e5f6].');
+    expect(JSON.stringify(bodies())).not.toMatch(/482193|771234/);
+  });
+
   it('is one chain: round one sent the same each round, its records handed back as written, the answer restored', async () => {
     stubFetch(
       async () => json({ assistant: `Searching for ${codesOf(0)[0]}.`, tool_calls: [call('c1', 'email_search', { query: `code ${codesOf(0)[0]}` })] }),
@@ -96,11 +123,11 @@ describe('a scheduled task run', () => {
     // The chain records each text it sent once: round two's scope adds round one's filtered output, and the records
     // handed back are not counted again as new text.
     expect(round2.sent).toEqual([...round1.sent, sent[1].messages[3].content]);
-    expect(result).toEqual({
-      content: 'Your code is 482193; the email said 771234.',
-      masked: 'Your code is [CODE]; the email said [CODE].',
-      sessionId: 'task:synthetic-task',
-    });
+    // The result is kept as stored AI text: encoded, with the entries of its own ids beside it, and no value in the text.
+    expect(result.sessionId).toBe('task:synthetic-task');
+    expect(result.content).not.toMatch(/482193|771234/);
+    expect(result.values.map(({ kind, value }) => [kind, value]).sort()).toEqual([['CODE', '482193'], ['CODE', '771234']]);
+    expect((await bundledEngine()).decode(result.content, result.values)).toBe('Your code is 482193; the email said 771234.');
   });
 
   it('flags every request of a run, even one whose texts hold no value, and refuses a placeholder it never sent', async () => {

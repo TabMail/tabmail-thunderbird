@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { expect } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { SECTION_HEADERS } from '../../agent/modules/bullets.js';
-import { bundledFetch, defaultCatalog } from './bulletDevices.js';
+import { bundledFetch, defaultCatalog, PRIVACY_FILES } from './bulletDevices.js';
 import { createRealm } from './deviceRealm.js';
 
 const ROOT = new URL('../../', import.meta.url);
@@ -40,7 +40,7 @@ export async function openPage(a, { commands = {}, beforeStore = async () => {},
   const sent = [];
   const storage = a.store.api();
   const realm = createRealm({
-    files: ['agent/modules/bullets.js', 'agent/modules/bulletSync.js', 'agent/modules/promptStore.js', 'prompts/modules/storage.js', 'prompts/modules/markdown.js', 'prompts/prompts.js'],
+    files: [...PRIVACY_FILES, 'agent/modules/bullets.js', 'agent/modules/bulletSync.js', 'agent/modules/promptStore.js', 'prompts/modules/storage.js', 'prompts/modules/markdown.js', 'prompts/prompts.js'],
     expose: { 'prompts/prompts.js': ['shown'] },
     stubs: {
       ...a.stubs(),

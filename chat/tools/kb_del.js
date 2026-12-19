@@ -7,6 +7,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
+import { decodedLines } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 function buildDelPatch(statement) {
@@ -27,14 +28,19 @@ export async function run(args = {}, options = {}) {
     log(`[TMDBG Tools] kb_del: starting with statement='${statement.slice(0, 140)}' len=${statement.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "kb_del", (current) => {
+    const refused = await editText("kb", "kb_del", async (current, values) => {
       if (!current) {
         log(`[TMDBG Tools] kb_del: current KB is empty or missing`, "warn");
         return { error: "knowledge base is empty" };
       }
 
-      const patchText = buildDelPatch(statement);
-      const updated = applyKBPatch(current, patchText);
+      // The statement (restored words) is matched against the decoded lines; the stored line it matched is deleted.
+      const lines = current.split("\n");
+      const decoded = await decodedLines(lines, values);
+      const afterDecoded = applyKBPatch(decoded.join("\n"), buildDelPatch(statement));
+      const kept = afterDecoded?.split("\n");
+      const index = kept ? decoded.findIndex((line, i) => kept[i] !== line) : -1;
+      const updated = index === -1 ? null : applyKBPatch(current, buildDelPatch(lines[index].trim().replace(/^-\s*/, "")));
       if (updated == null) {
         log(`[TMDBG Tools] kb_del: applyKBPatch returned null`, "error");
         return { error: "failed to delete from knowledge base (statement not found)" };

@@ -284,6 +284,8 @@ export async function generateSummary(messageHeader, highPriority = false) {
             time: peerSummary.reminderTime || null,
             content: peerSummary.reminderContent || null,
           } : null,
+          // Stored as the peer stored it: its texts' ids in place, with their entries.
+          values: readValues(peerSummary.values),
         };
         await idb.set({ [cacheKey]: cachePayload, [metaKey]: { ts: Date.now() } });
         return {
@@ -292,6 +294,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
           detailed: cachePayload.detailed,
           todos: cachePayload.todos,
           reminder: cachePayload.reminder,
+          values: cachePayload.values,
           body: "",
           subject: messageHeader.subject,
           fromSender: messageHeader.author,
@@ -329,7 +332,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
   let userKBContent = "";
   try {
     const { getUserKBPrompt } = await import("./promptGenerator.js");
-    userKBContent = (await getUserKBPrompt()) || "";
+    userKBContent = await getUserKBPrompt();
   } catch (e) {
     log(`${PFX}Failed to load KB for summary: ${e}`, "warn");
   }
@@ -389,8 +392,11 @@ export async function generateSummary(messageHeader, highPriority = false) {
     return null;
   }
 
-  // From protocol 2.0.0 the backend sends the summary as JSON; below it, the labelled text.
-  const result = structured ? processSummaryJson(resp.assistant) : processSummaryResponse(resp.assistant);
+  // From protocol 2.0.0 the backend sends the summary as JSON; below it, the labelled text. The stored form
+  // (`assistant_encoded`) is read: its ids in place, with the entries of those ids, which the record keeps.
+  const answer = resp.assistant_encoded;
+  const parsed = structured ? processSummaryJson(answer.text) : processSummaryResponse(answer.text);
+  const result = parsed && { ...parsed, values: readValues(answer.values) };
   if (!result) {
     // Not the summary object: cache nothing, so the summary is asked for again later.
     log(`${PFX}LLM summary for ${uniqueKey} is not a readable summary`, "error");

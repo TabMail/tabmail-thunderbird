@@ -14,7 +14,7 @@ import { BulletDevice, BulletRelay, defaultCatalog, DeviceStore, PROMPT_KEYS, st
 
 // The shared conformance vectors and default catalog, byte-identical in TabMail for Thunderbird, iOS and
 // Voice: a change to either is made in all three, and these hashes with it.
-const VECTORS_SHA256 = 'f656a5bfffbec4597a5fb0c97b63d9b4946f13bd67eeebe8f9cf1ddcc304a4a8';
+const VECTORS_SHA256 = '09c68dff27ea405cfa94b06bf91d52456e52ed8797d1134a0b6d37bb67f58247';
 const CATALOG_SHA256 = '1ca6383ba9af86b42e13736b453cc3932297da32141aaf21a08c2055d9339f5f';
 
 const vectorsBytes = readFileSync(new URL('./device-sync-vectors.json', import.meta.url));
@@ -29,6 +29,11 @@ const MAX_DELIVERIES = 100000;
 
 function hex(value) {
   return value.toString(16).padStart(8, '0');
+}
+
+/** Entries { kind, id, value } in order of kind, then id. */
+function sortedEntries(entries) {
+  return [...entries].map(({ kind, id, value }) => ({ kind, id, value })).sort((a, b) => (a.kind === b.kind ? (a.id < b.id ? -1 : 1) : a.kind < b.kind ? -1 : 1));
 }
 
 function sortedJSON(values) {
@@ -105,7 +110,7 @@ class ScenarioRun {
       case 'restart':
         return this.device(step.device).restart();
       case 'add':
-        return this.device(step.device).add(field, step.section, step.text);
+        return this.device(step.device).add(field, step.section, step.text, step.values);
       case 'delete':
         return this.device(step.device).delete(field, step.section, step.text);
       case 'edit': {
@@ -185,7 +190,10 @@ class ScenarioRun {
     const state = await device.state(step.field);
     const what = `${device.id} ${step.field}`;
     const items = state.bullets.map((bullet) => [bullet.section, bullet.text]);
-    if (step.live !== undefined) expect(sortedJSON(state.bullets.map((b) => [b.section, b.text, b.name, b.n])), `${what} live`).toEqual(sortedJSON(step.live));
+    // A live row is [section, text, name, n], and [.., values] when the bullet holds entries (D13): sorted by kind then id.
+    const row = (b) => (b.values === undefined ? [b.section, b.text, b.name, b.n] : [b.section, b.text, b.name, b.n, sortedEntries(b.values)]);
+    const expected = (live) => (live.length === 5 ? [...live.slice(0, 4), sortedEntries(live[4])] : live);
+    if (step.live !== undefined) expect(sortedJSON(state.bullets.map(row)), `${what} live`).toEqual(sortedJSON(step.live.map(expected)));
     if (step.texts !== undefined) expect(sortedJSON(items), `${what} texts`).toEqual(sortedJSON(step.texts));
     for (const item of step.has ?? []) expect(sortedJSON(items), `${what} has`).toContain(JSON.stringify(item));
     for (const item of step.lacks ?? []) expect(sortedJSON(items), `${what} lacks`).not.toContain(JSON.stringify(item));

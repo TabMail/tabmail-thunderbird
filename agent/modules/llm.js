@@ -1828,7 +1828,6 @@ export async function sendChat(
     // parse, each decoded string restored and the tree encoded again for the caller's own reader.
     if (json && typeof json.assistant === "string") {
       json.assistant = normalizeUnicode(json.assistant.trim());
-      if (typeof json.assistant_masked === "string") json.assistant_masked = normalizeUnicode(json.assistant_masked.trim());
       // The form a caller stores (`encodedAnswer`): a JSON answer's model form, a text answer's encoded form, normalized
       // as the answer is.
       if (privacy.reader.kind === "json") json.assistant_encoded = privacy.encodedAnswer(json.assistant);

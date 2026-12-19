@@ -180,7 +180,8 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
       const userName = await getUserName({ fullname: true });
 
       // Get user-defined action guidelines (if present)
-      let userActionPrompt = "";
+      // Stored AI text: an encoded text with its own entries (sent so its ids are carried, kept with them).
+      let userActionPrompt = null;
       try {
         userActionPrompt = await getUserActionPrompt();
       } catch (e) {
@@ -215,7 +216,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
         role: "system",
         content: "system_prompt_action",
         user_name: userName,
-        user_action_prompt: userActionPrompt || "",
+        user_action_prompt: userActionPrompt ?? "",
         body: plainBody,
         subject: (await getRealSubject(messageHeader)) || "Not Available",
         from_sender: messageHeader.author || "Unknown",
@@ -305,7 +306,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
       log(`${PFX}Action distribution for ${uniqueKey}: ${JSON.stringify(actionCounts)}, selected: ${selectedAction}`);
 
       const action = await _finalAction(messageHeader, selectedAction);
-      await setAction(messageHeader, action, { token, meta: { orig: action, userprompt: userActionPrompt || undefined } });
+      await setAction(messageHeader, action, { token, meta: { orig: action, userprompt: userActionPrompt?.text ? { text: userActionPrompt.text, values: userActionPrompt.values } : undefined } });
 
       // Persist full chat exchange for debugging/auditing.
       // Save all responses for debugging purposes

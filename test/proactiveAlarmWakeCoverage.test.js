@@ -6,11 +6,12 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { parse } from 'acorn';
+import { encoded } from './helpers/storedFields.js';
 
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { notifications: {} } }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: r => r.hash, getDisabledHashes: async () => new Set() }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated), reminderValues: vi.fn(() => []) }));
 vi.mock('../chat/modules/helpers.js', () => ({ getUserName: async () => 'Reader' }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn(async () => {}) }));
 // The task cache saves in a hold of the prompt semaphore; its contention is covered by taskCacheSemaphore.
@@ -19,7 +20,7 @@ vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async (body
   field: async () => ({ value: (await browser.storage.local.get('task_execution_cache')).task_execution_cache }),
   saveField: async (field, value) => { await browser.storage.local.set({ task_execution_cache: value }); },
 }) }));
-vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: vi.fn(async () => '') }));
+vi.mock('../agent/modules/promptGenerator.js', async () => { const { encoded } = await import('./helpers/storedFields.js'); return { getUserKBPrompt: vi.fn(async () => encoded('')) }; });
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async s => s }));
 vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => { throw new Error('forbidden live or unexpected LLM call'); }) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn(async () => { throw new Error('forbidden tools'); }) }));
@@ -53,7 +54,7 @@ async function setDueTaskText() {
   const {getUserKBPrompt}=await import('../agent/modules/promptGenerator.js');
   const now=getNowInTimezone('UTC'); const pad=n=>String(n).padStart(2,'0');
   const text=`[Task] Schedule daily ${pad(now.hours===24?0:now.hours)}:${pad(now.minutes)} [UTC], Synthetic daily summary`;
-  getUserKBPrompt.mockResolvedValue(text);
+  getUserKBPrompt.mockResolvedValue(encoded(text));
   const tasks=parseTasksFromKB(text);
   expect(tasks).toHaveLength(1);
   return {hash:getTaskHash(tasks[0]),date:now.dateStr,getExecutionState};
@@ -91,7 +92,7 @@ async function startCompletingBackground() {
 it('unrelated FTS wake cannot start task work; the owned alarm still delivers',async()=>{
  data['notifications.proactive_enabled']=false;data['task.enabled']=true;
  const {hash,date}=await setDueTaskText();
- const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic owned task result'});
+ const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic owned task result', assistant_encoded:{ text: 'Synthetic owned task result', values: [] }});
  const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
  expect(listeners.size).toBe(1);if(listeners.size!==1)return;
  const alarm=[...listeners][0],before=clone(data);
@@ -167,7 +168,7 @@ it('early alarm registration failure still reaches normal startup and delivers',
 it('disabled task wake preserves state and later enabled wake executes',async()=>{
  data['notifications.proactive_enabled']=false;data['task.enabled']=false;
  const {hash,date}=await setDueTaskText();
- const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic enabled task result'});
+ const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic enabled task result', assistant_encoded:{ text: 'Synthetic enabled task result', values: [] }});
  const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
  await [...listeners][0]({name:'tabmail-task-eval'});
  expect(sendChat).not.toHaveBeenCalled();expect(data.task_execution_cache).toBeUndefined();expect(data.task_execution_state).toBeUndefined();expect(data.chat_turns).toBeUndefined();
@@ -175,11 +176,45 @@ it('disabled task wake preserves state and later enabled wake executes',async()=
  expect(sendChat).toHaveBeenCalledTimes(1);expect(data.task_execution_cache[`${hash}_${date}`].content).toBe('Synthetic enabled task result');
  await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
 });
+it('a task result is stored encoded with its values, in the cache and the chat turn, and shown decoded',async()=>{
+ // Stored AI text keeps each value as its keyed id with the entries beside it; only what is shown has the value.
+ data['notifications.proactive_enabled']=false;data['task.enabled']=true;
+ const {hash,date}=await setDueTaskText();
+ const values=[{kind:'CODE',id:'jeb8351j14',value:'482193'}];
+ const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Your code is 482193.',assistant_encoded:{text:'Your code is [CODE_jeb8351j14].',values}});
+ const {isChatWindowOpen}=await import('../chat/modules/chatWindowUtils.js');isChatWindowOpen.mockResolvedValue(true);
+ const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
+ await [...listeners][0]({name:'tabmail-task-eval'});
+ expect(data.task_execution_cache[`${hash}_${date}`]).toMatchObject({content:'Your code is [CODE_jeb8351j14].',values});
+ await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
+ const turn=data.chat_turns.find(t=>t._type==='task_result');
+ expect(turn.content).toContain('Your code is [CODE_jeb8351j14].');expect(turn.content).not.toContain('482193');
+ expect(turn.values).toEqual(values);
+ // The stored snapshot is rendered from the stored text: it holds the id, and the chat shows it decoded (storedSnapshot.js).
+ expect(turn._rendered).toContain('Your code is [CODE_jeb8351j14].');expect(turn._rendered).not.toContain('482193');
+ expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({command:'proactive-checkin-message',isTaskResult:true,message:expect.stringContaining('Your code is 482193.')}));
+ expect(browser.notifications.create).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({message:'Your code is 482193.'}));
+ isChatWindowOpen.mockResolvedValue(false);
+});
+it('a cached task result is delivered with the values cached beside it',async()=>{
+ // Another device's run: the entry arrived through Device Sync with its values, and the turn keeps them.
+ data['notifications.proactive_enabled']=false;data['task.enabled']=true;
+ const {hash,date}=await setDueTaskText();
+ const values=[{kind:'CODE',id:'jeb8351j14',value:'482193'}];
+ data.task_execution_cache={[`${hash}_${date}`]:{content:'Peer code [CODE_jeb8351j14].',values,sessionId:'task:peer',ts:new Date().toISOString()}};
+ const {sendChat}=await import('../agent/modules/llm.js');
+ const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
+ await [...listeners][0]({name:'tabmail-task-eval'});
+ expect(sendChat).not.toHaveBeenCalled();
+ await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
+ const turn=data.chat_turns.find(t=>t._type==='task_result');
+ expect(turn.content).toContain('Peer code [CODE_jeb8351j14].');expect(turn.values).toEqual(values);expect(turn._rendered).toContain('Peer code [CODE_jeb8351j14].');expect(turn._rendered).not.toContain('482193');
+});
 it.each(['reminder','task'])('an owned alarm delivers to an already open chat: %s',async kind=>{
  const {isChatWindowOpen,openOrFocusChatWindow}=await import('../chat/modules/chatWindowUtils.js');
  data['notifications.proactive_enabled']=kind==='reminder';data['task.enabled']=true;
  const {buildReminderList}=await import('../agent/modules/reminderBuilder.js');buildReminderList.mockResolvedValue({reminders:[due(10)]});
- if(kind==='task') {await setDueTaskText();const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic open chat task'});}
+ if(kind==='task') {await setDueTaskText();const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic open chat task', assistant_encoded:{ text: 'Synthetic open chat task', values: [] }});}
  const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
  await mod.initProactiveCheckin();isChatWindowOpen.mockResolvedValue(true);
  await [...listeners][0]({name:kind==='reminder'?'tabmail-proactive-reachout':'tabmail-task-eval'});
@@ -200,7 +235,7 @@ it('quota refusal preserves the existing retry record written by a failed task',
  await alarm({name:'tabmail-task-eval'});
  expect(sendChat).toHaveBeenCalledTimes(2);expect(await getExecutionState(hash)).toEqual(before);
  expect(data.task_execution_cache?.[`${hash}_${date}`]).toBeUndefined();expect(data.chat_turns?.some(t=>t._type==='task_result')).toBeFalsy();
- sendChat.mockResolvedValue({assistant:'Synthetic retry success'});await alarm({name:'tabmail-task-eval'});
+ sendChat.mockResolvedValue({assistant:'Synthetic retry success', assistant_encoded:{ text: 'Synthetic retry success', values: [] }});await alarm({name:'tabmail-task-eval'});
  expect((await getExecutionState(hash)).consecutiveErrors).toBe(0);expect(data.task_execution_cache[`${hash}_${date}`].content).toBe('Synthetic retry success');
  await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result'&&t.content.includes('Synthetic retry success'))).toBe(true));
 });
@@ -208,7 +243,7 @@ it('task tool results feed the next request and a final answer is durably delive
  data['notifications.proactive_enabled']=false;data['task.enabled']=true;
  const {hash,date,getExecutionState}=await setDueTaskText();
  const {sendChat}=await import('../agent/modules/llm.js');const {executeToolsHeadless}=await import('../chat/tools/core.js');
- sendChat.mockResolvedValueOnce({assistant:'',tool_calls:[{id:'synthetic-call',type:'function',function:{name:'email_search',arguments:'{"query":"synthetic"}'}}]}).mockResolvedValueOnce({assistant:'Synthetic tool-derived answer'});
+ sendChat.mockResolvedValueOnce({assistant:'',tool_calls:[{id:'synthetic-call',type:'function',function:{name:'email_search',arguments:'{"query":"synthetic"}'}}]}).mockResolvedValueOnce({assistant:'Synthetic tool-derived answer', assistant_encoded:{ text: 'Synthetic tool-derived answer', values: [] }});
  executeToolsHeadless.mockResolvedValue([{call_id:'synthetic-call',output:'Synthetic tool result'}]);
  const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();await [...listeners][0]({name:'tabmail-task-eval'});
  expect(executeToolsHeadless).toHaveBeenCalledTimes(1);expect(sendChat).toHaveBeenCalledTimes(2);
@@ -270,47 +305,4 @@ it('a task the privacy filter stopped delivers nothing, caches nothing and count
  expect(browser.notifications.create).not.toHaveBeenCalled();
  await alarm({name:'tabmail-task-eval'});
  expect(sendChat).toHaveBeenCalledTimes(1);
-});
-it('a task answer with a value is cached and stored with its masked form beside it, through the alarm',async()=>{
- data['notifications.proactive_enabled']=false;data['task.enabled']=true;
- const {hash,date}=await setDueTaskText();
- const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic code 482193.',assistant_masked:'Synthetic code [CODE].'});
- const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
- await [...listeners][0]({name:'tabmail-task-eval'});
- expect(data.task_execution_cache[`${hash}_${date}`]).toMatchObject({content:'Synthetic code 482193.',masked:'Synthetic code [CODE].'});
- await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
- const turn=data.chat_turns.find(t=>t._type==='task_result');
- expect(turn.content).toMatch(/\n\nSynthetic code 482193\.$/);expect(turn._masked).toBe(turn.content.replace('482193','[CODE]'));
-});
-it('a cached task result is delivered with the masked form cached beside it, with no run',async()=>{
- data['notifications.proactive_enabled']=false;data['task.enabled']=true;
- const {hash,date}=await setDueTaskText();
- data.task_execution_cache={[`${hash}_${date}`]:{content:'Synthetic cached 482193.',masked:'Synthetic cached [CODE].',sessionId:`task:${hash}`,ts:new Date().toISOString()}};
- const {sendChat}=await import('../agent/modules/llm.js');
- const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
- await [...listeners][0]({name:'tabmail-task-eval'});
- expect(sendChat).not.toHaveBeenCalled();
- await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
- const turn=data.chat_turns.find(t=>t._type==='task_result');
- expect(turn.content).toMatch(/\n\nSynthetic cached 482193\.$/);expect(turn._masked).toBe(turn.content.replace('482193','[CODE]'));
-});
-it('a task answer with no value is cached and stored once, marked as sent as it is (no masked copy)',async()=>{
- data['notifications.proactive_enabled']=false;data['task.enabled']=true;
- const {hash,date}=await setDueTaskText();
- const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'Synthetic plain answer.',assistant_masked:'Synthetic plain answer.'});
- const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
- await [...listeners][0]({name:'tabmail-task-eval'});
- expect(data.task_execution_cache[`${hash}_${date}`].masked).toBeNull();
- await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
- expect(data.chat_turns.find(t=>t._type==='task_result')._masked).toBeNull();
-});
-it('an empty final task answer delivers and caches nothing and is retried',async()=>{
- data['notifications.proactive_enabled']=false;data['task.enabled']=true;
- const {hash,date,getExecutionState}=await setDueTaskText();
- const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'',assistant_masked:''});
- const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
- await [...listeners][0]({name:'tabmail-task-eval'});
- expect(sendChat).toHaveBeenCalledTimes(1);
- expect(data.task_execution_cache?.[`${hash}_${date}`]).toBeUndefined();expect(data.chat_turns?.some(t=>t._type==='task_result')).toBeFalsy();
- expect((await getExecutionState(hash)).consecutiveErrors).toBe(1);
 });

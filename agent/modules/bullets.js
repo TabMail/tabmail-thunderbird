@@ -10,8 +10,12 @@
  * storage, writer names and messages are the engine's (bulletSync.js).
  *
  * A field state is { head: string[], tail: string[], bullets: Bullet[], seen: Map<name, n> }, a bullet
- * { section, text, name, n }.
+ * { section, text, name, n, values? }. `values` holds the privacy entries { kind, id, value } of the ids standing in
+ * the bullet's text (stored AI text is kept encoded): it travels and is stored with its bullet, never counts as a
+ * difference (DS-SEND) and is the union of both sides' on a label both hold (D13 section 3).
  */
+
+import { readValues } from "./privacyFilter/encoded.js";
 
 /** The fields in the order every app handles them (upgrade, connect). */
 export const SYNC_FIELDS = ["kb", "composition", "action"];
@@ -155,6 +159,66 @@ function textKey(bullet) {
   return `${bullet.section}\u0000${bullet.text}`;
 }
 
+// ─── Entries (D13) ──────────────────────────────────────────────────────
+
+/** The ids standing in `text`, as `KIND\u0000id` keys (ids read in any case). */
+function idsIn(text) {
+  return new Set([...text.matchAll(/\[([A-Z]+)_([0-9A-Za-z]{10})[\] ]/g)].map(([, kind, id]) => `${kind}\u0000${id.toLowerCase()}`));
+}
+
+/** The entries of `lists` (each a `values` array, or undefined) for ids standing in `text`, each id once, the first
+ * list's entry first; undefined when there is none. */
+export function valuesFor(text, ...lists) {
+  const standing = idsIn(text);
+  const kept = new Map();
+  for (const list of lists) {
+    for (const entry of list ?? []) {
+      const key = `${entry.kind}\u0000${entry.id.toLowerCase()}`;
+      if (standing.has(key) && !kept.has(key)) kept.set(key, entry);
+    }
+  }
+  return kept.size === 0 ? undefined : [...kept.values()];
+}
+
+/** The entries of `bullets` as a message part or the stored state carries them, beside the bullet tuples (a released
+ * app refuses a tuple of another length): `[[name, n, values]]` for each bullet that has any, or undefined. */
+export function labelValues(bullets) {
+  const list = bullets.filter((bullet) => bullet.values !== undefined).map((bullet) => [bullet.name, bullet.n, bullet.values]);
+  return list.length === 0 ? undefined : list;
+}
+
+/** `bullets` each with the entries `raw` (a `labelValues` field) gives its label, kept to the ids standing in its text.
+ * A malformed field or row reads as none and never refuses its bullets (D13 section 2). */
+export function withLabelValues(bullets, raw) {
+  if (!Array.isArray(raw)) return bullets;
+  const byLabel = new Map();
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length !== 3 || typeof row[0] !== "string" || typeof row[1] !== "number") continue;
+    byLabel.set(labelKey({ name: row[0], n: row[1] }), readValues(row[2]));
+  }
+  return bullets.map((bullet) => {
+    const values = byLabel.get(labelKey(bullet));
+    return values === undefined ? bullet : withValues(bullet, valuesFor(bullet.text, bullet.values, values));
+  });
+}
+
+/** Every entry of `bullets`, each id once: what a reader of the field's whole text decodes it with. */
+export function fieldValues(bullets) {
+  const kept = new Map();
+  for (const bullet of bullets) for (const entry of bullet.values ?? []) kept.set(`${entry.kind}\u0000${entry.id.toLowerCase()}`, entry);
+  return [...kept.values()];
+}
+
+function withValues(bullet, values) {
+  const { values: _old, ...rest } = bullet;
+  return values === undefined ? rest : { ...rest, values };
+}
+
+function sameValues(a, b) {
+  const key = (list) => JSON.stringify((list ?? []).map((entry) => [entry.kind, entry.id.toLowerCase(), entry.value]).sort());
+  return key(a) === key(b);
+}
+
 export function isLive(state, item) {
   return state.bullets.some((bullet) => bullet.section === item.section && bullet.text === item.text);
 }
@@ -177,7 +241,11 @@ export function dedup(bullets) {
     if (at === undefined) {
       kept.set(key, result.length);
       result.push(bullet);
-    } else if (compareLabels(bullet, result[at]) < 0) result[at] = bullet;
+    } else {
+      // The same text holds the same ids: the kept label keeps both labels' entries.
+      const values = valuesFor(bullet.text, result[at].values, bullet.values);
+      result[at] = withValues(compareLabels(bullet, result[at]) < 0 ? bullet : result[at], values);
+    }
   }
   return result;
 }
@@ -216,15 +284,20 @@ function cloneState(state) {
 
 function withLabel(state, item, labels) {
   const { name, n } = labels.next();
-  state.bullets.push({ section: item.section, text: item.text, name, n });
+  state.bullets.push(withValues({ section: item.section, text: item.text, name, n }, valuesFor(item.text, item.values)));
   // DS-ORDER: seen in the same commit.
   state.seen.set(name, Math.max(state.seen.get(name) ?? 0, n));
 }
 
-/** DS-ADD: `items` added, each not already live, under fresh labels. */
+/** DS-ADD: `items` added, each not already live, under fresh labels. An item already live adds its entries to the
+ * live bullet's, under its label. */
 export function add(state, items, labels) {
   const next = cloneState(state);
-  for (const item of items) if (!isLive(next, item)) withLabel(next, item, labels);
+  for (const item of items) {
+    const at = next.bullets.findIndex((bullet) => bullet.section === item.section && bullet.text === item.text);
+    if (at === -1) withLabel(next, item, labels);
+    else if (item.values !== undefined) next.bullets[at] = withValues(next.bullets[at], valuesFor(item.text, next.bullets[at].values, item.values));
+  }
   return next;
 }
 
@@ -237,7 +310,8 @@ export function commitCapture(state, captured, result, labels) {
   const capturedTexts = new Set(captured.map(textKey));
   const deleted = new Set(captured.filter((bullet) => !kept.has(textKey(bullet))).map(labelKey));
   const next = { ...cloneState(state), bullets: state.bullets.filter((bullet) => !deleted.has(labelKey(bullet))) };
-  return add(next, result.filter((item) => !capturedTexts.has(textKey(item))), labels);
+  // A kept text keeps its label and gains the result's entries for it.
+  return add(next, result.filter((item) => !capturedTexts.has(textKey(item)) || item.values !== undefined), labels);
 }
 
 /** DS-UPGRADE steps 1-4: `text` parsed; a catalog default under its label, every other bullet under a
@@ -295,11 +369,17 @@ export function merge(local, incoming) {
     if (!incomingByLabel.has(key)) incomingByLabel.set(key, bullet);
   }
   const before = local.seen;
-  // DS-MERGE-2 and -3: a local label the message lacks is dropped when the sender has seen it.
-  const bullets = local.bullets.filter((bullet) => incomingByLabel.has(labelKey(bullet)) || (incoming.seen.get(bullet.name) ?? 0) < bullet.n);
+  // DS-MERGE-2 and -3: a local label the message lacks is dropped when the sender has seen it. A label both hold (same
+  // text) keeps the union of both sides' entries.
+  const bullets = local.bullets
+    .filter((bullet) => incomingByLabel.has(labelKey(bullet)) || (incoming.seen.get(bullet.name) ?? 0) < bullet.n)
+    .map((bullet) => {
+      const other = incomingByLabel.get(labelKey(bullet));
+      return other === undefined ? bullet : withValues(bullet, valuesFor(bullet.text, bullet.values, other.values));
+    });
   // DS-MERGE-1: an incoming label new here is rejected when the map BEFORE this merge has seen it.
   for (const [key, bullet] of incomingByLabel) {
-    if (!localByLabel.has(key) && (before.get(bullet.name) ?? 0) < bullet.n) bullets.push(bullet);
+    if (!localByLabel.has(key) && (before.get(bullet.name) ?? 0) < bullet.n) bullets.push(withValues(bullet, valuesFor(bullet.text, bullet.values)));
   }
   // DS-MERGE-4.
   const seen = new Map(before);
@@ -316,7 +396,7 @@ export function sameState(a, b) {
     a.bullets.length === b.bullets.length &&
     a.bullets.every((bullet, index) => {
       const other = b.bullets[index];
-      return bullet.section === other.section && bullet.text === other.text && sameLabel(bullet, other);
+      return bullet.section === other.section && bullet.text === other.text && sameLabel(bullet, other) && sameValues(bullet.values, other.values);
     }) &&
     a.seen.size === b.seen.size &&
     [...a.seen].every(([name, n]) => b.seen.get(name) === n) &&

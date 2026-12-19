@@ -8,8 +8,9 @@
 // its hold, or a reset at its defaults fetch, while something else happens.
 
 import { describe, expect, it, vi } from 'vitest';
-import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
+import { BulletDevice, BulletRelay, DeviceStore, PRIVACY_FILES, PROMPT_KEYS } from './support/bulletDevices.js';
 import { createRealm } from './support/deviceRealm.js';
+import { kbAnswer, plain, storedTextStub } from './helpers/storedFields.js';
 
 /** Bounds every relay flush: a test that would loop fails instead. */
 const MAX_DELIVERIES = 100;
@@ -208,11 +209,12 @@ describe('a refine whose model answers after a sign-out (DS-DEVICE)', () => {
   function refineOn(a, whileAsking) {
     const counts = { indexed: 0, remembered: 0 };
     const realm = createRealm({
-      files: ['agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js', 'agent/modules/promptStore.js', 'agent/modules/bulletSync.js', 'agent/modules/bullets.js'],
+      files: [...PRIVACY_FILES, 'agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js', 'agent/modules/promptStore.js', 'agent/modules/bulletSync.js', 'agent/modules/bullets.js'],
       stubs: {
         'agent/modules/utils.js': { log() {}, saveChatLog() {}, normalizeUnicode: (t) => t },
         'agent/modules/config.js': { SETTINGS: { promptSemaphore: { acquireWaitMs: 20 }, events: {} } },
-        'agent/modules/llm.js': { sendChat: async () => { await whileAsking(); return { refined_kb: '- Refined note' }; } },
+        'agent/modules/llm.js': { sendChat: async () => { await whileAsking(); return kbAnswer('- Refined note'); } },
+        'agent/modules/storedText.js': storedTextStub(),
         'agent/modules/chatHistoryQueue.js': {
           addChatToQueue: async () => 'session-one',
           getUnrememberedSessions: async () => [{ id: 'session-one', timestamp: Date.now(), messages: [{ role: 'user', content: 'Synthetic question' }] }],

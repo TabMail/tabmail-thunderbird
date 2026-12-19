@@ -212,7 +212,7 @@ async function newerEdit(env, writer) {
   const at = new Date().toISOString();
   await env.saveActionConfig(400, 50000);
   await managerFor(env, writer.context === 'background' ? 'chat window' : 'background').setEnabled('m:newer', false);
-  await env.cache.setCachedResult('t:newer', today(), 'Newer result 482193', 'synthetic-session', 'Newer result [CODE]');
+  await env.cache.setCachedResult('t:newer', today(), 'Newer result', 'synthetic-session');
   return at;
 }
 
@@ -221,7 +221,7 @@ const keptNewerEdit = (env, at, label) => {
   expect(env.store.values[ACTION_TS] >= at, `${label}: the edit's timestamp`).toBe(true);
   expect(map(env.store)['m:newer'], label).toMatchObject({ enabled: false });
   expect(map(env.store)['m:newer'].ts >= at, `${label}: the entry's timestamp`).toBe(true);
-  expect(taskCache(env.store)[`t:newer_${today()}`], label).toMatchObject({ content: 'Newer result 482193', masked: 'Newer result [CODE]' });
+  expect(taskCache(env.store)[`t:newer_${today()}`], label).toMatchObject({ content: 'Newer result' });
   expect(env.store.values[CACHE_TS] >= at, `${label}: the task cache's timestamp`).toBe(true);
 };
 

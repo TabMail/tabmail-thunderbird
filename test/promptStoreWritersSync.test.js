@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { parse as parseModule } from 'acorn';
 import { describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
+import { kbAnswer, plain, textAnswer, storedTextStub } from './helpers/storedFields.js';
 
 const ROOT = new URL('../', import.meta.url);
 
@@ -48,8 +49,8 @@ let rulePatch = RULE_PATCH;
 
 /** The backend: a refine returns the text it was sent plus one fact; an action-rule update adds one rule. */
 async function backend([request]) {
-  if (request.content === 'system_prompt_kb_refine') return { refined_kb: `${request.current_user_kb_md}\n- Refined fact.` };
-  return { assistant: JSON.stringify({ patch: rulePatch }) };
+  if (request.content === 'system_prompt_kb_refine') return kbAnswer(`${plain(request.current_user_kb_md)}\n- Refined fact.`);
+  return textAnswer(JSON.stringify({ patch: rulePatch }));
 }
 
 function writerStubs() {
@@ -85,12 +86,10 @@ function writerStubs() {
       advanceCursor: () => {},
       saveMeta: () => {},
       indexTurnToFTS: async () => {},
-      // Turns that carried no value: each is sent as it is (`laterText`).
-      laterText: (turn) => turn.content,
     },
     'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
-    'agent/modules/storedText.js': { encodedText: (text) => text },
+    'agent/modules/storedText.js': storedTextStub(),
   };
 }
 

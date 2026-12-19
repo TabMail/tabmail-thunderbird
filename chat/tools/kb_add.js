@@ -7,6 +7,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
+import { storedArgument } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 function buildAddPatch(statement) {
@@ -27,14 +28,17 @@ export async function run(args = {}, options = {}) {
     }
 
     log(`[TMDBG Tools] kb_add: starting with statement='${statement.slice(0, 140)}' len=${statement.length}`);
+    // Stored AI text: the model's own form of the statement, its ids in place, with their entries.
+    const stored = storedArgument(options, "statement", statement);
+    const storedStatement = normalizeUnicode(stored.text).trim();
 
     // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "kb_add", (current) => {
+    const refused = await editText("kb", "kb_add", (current, values) => {
       if (!current) {
         log(`[TMDBG Tools] kb_add: current KB is empty or missing`, "warn");
       }
 
-      const patchText = buildAddPatch(statement);
+      const patchText = buildAddPatch(storedStatement);
       const updated = applyKBPatch(current, patchText);
       if (updated == null) {
         log(`[TMDBG Tools] kb_add: applyKBPatch returned null`, "error");
@@ -45,7 +49,7 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] kb_add: no-op (duplicate or unchanged)`);
         return `No change (duplicate or unchanged).`;
       }
-      return { save: updated };
+      return { save: updated, values: [...values, ...stored.values] };
     });
     if (refused) return refused;
 

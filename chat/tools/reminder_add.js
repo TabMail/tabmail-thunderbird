@@ -7,6 +7,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
+import { storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 /**
@@ -64,12 +65,14 @@ export async function run(args = {}, options = {}) {
       }
     }
 
-    // Build the formatted KB entry
-    const entry = formatReminderEntry(text, dueDate, dueTime);
+    // Build the formatted KB entry. Stored AI text: from the model's own form of the text, its ids in place, with
+    // their entries.
+    const stored = storedArgument(options, "text", text);
+    const entry = formatReminderEntry(normalizeUnicode(stored.text).trim(), dueDate, dueTime);
     log(`[TMDBG Tools] reminder_add: formatted entry='${entry.slice(0, 140)}' len=${entry.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "reminder_add", (current) => {
+    const refused = await editText("kb", "reminder_add", (current, values) => {
 
       const patchText = `ADD\n${entry}`;
       const updated = applyKBPatch(current, patchText);
@@ -82,7 +85,7 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] reminder_add: no-op (duplicate)`);
         return `No change (duplicate reminder).`;
       }
-      return { save: updated };
+      return { save: updated, values: [...values, ...stored.values] };
     });
     if (refused) return refused;
 
@@ -105,7 +108,8 @@ export async function run(args = {}, options = {}) {
     }
 
     log(`[TMDBG Tools] reminder_add: success`);
-    return { ok: true, reminder: entry };
+    // The stored entry, given back with its own entries (its ids carried).
+    return { ok: true, reminder: storedPiece(options.privacyRound?.recorder, entry, stored.values) };
   } catch (e) {
     log(`[TMDBG Tools] reminder_add failed: ${e}`, "error");
     return { error: String(e || "unknown error in reminder_add") };

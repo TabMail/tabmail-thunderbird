@@ -11,6 +11,7 @@ import * as idb from "./modules/idbStorage.js";
 import { handlePromptStoreMessage, initPromptStoreHost } from "./modules/promptStore.js";
 import { ensureSignedIn, handleStoreSessionMessage, initSessionHost, signOut } from "./modules/supabaseAuth.js";
 import { ensurePrivacyKey } from "./modules/privacyKey.js";
+import { readValues } from "./modules/privacyFilter/encoded.js";
 // Indexing disabled – import removed
 import { initContextMenus } from "./modules/contextMenus.js";
 import { isInboxFolder } from "./modules/folderUtils.js";
@@ -84,6 +85,8 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
                     reminderDate: summary.reminder?.date || null,
                     reminderTime: summary.reminder?.time || null,
                     reminderContent: summary.reminder?.content || null,
+                    // The entries of the ids in its texts go inside the summary, which the relay copies whole.
+                    values: readValues(summary.values),
                 };
             }
             if (action) {
@@ -91,6 +94,8 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
             }
             if (replyEntry?.reply) {
                 results[probeKey].reply = replyEntry.reply;
+                // The entries of the reply's ids, beside it: the relay copies them with `reply`.
+                results[probeKey].replyValues = readValues(replyEntry.values);
             }
         }
     }

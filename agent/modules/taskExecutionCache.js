@@ -6,6 +6,7 @@
 // Thunderbird 145 MV3
 // Keyed by "{taskHash}_{YYYY-MM-DD}". Stores content, sessionId, and timestamp.
 
+import { readValues } from "./privacyFilter/encoded.js";
 import { log } from "./utils.js";
 
 const STORAGE_KEY = "task_execution_cache";
@@ -72,7 +73,8 @@ function cacheKey(taskHash, dateStr) {
  * Get a cached task execution result.
  * @param {string} taskHash - Task hash (e.g., "t:12345")
  * @param {string} dateStr - Date string "YYYY-MM-DD"
- * @returns {Promise<{content: string, sessionId: string, timestamp: string, masked?: string}|null>}
+ * @returns {Promise<{content: string, values: Array<{kind: string, id: string, value: string}>, sessionId: string, timestamp: string}|null>}
+ * `content` is stored AI text, encoded; `values` holds the entries of its ids (a malformed or absent field reads as none).
  */
 export async function getCachedResult(taskHash, dateStr) {
   const cache = await loadCache();
@@ -81,9 +83,9 @@ export async function getCachedResult(taskHash, dateStr) {
   if (!entry) return null;
   return {
     content: entry.content,
+    values: readValues(entry.values),
     sessionId: entry.sessionId,
     timestamp: entry.ts,
-    masked: entry.masked,
   };
 }
 
@@ -92,21 +94,21 @@ export async function getCachedResult(taskHash, dateStr) {
  * exceeds MAX_ENTRIES_PER_TASK occurrences.
  * @param {string} taskHash - Task hash (e.g., "t:12345")
  * @param {string} dateStr - Date string "YYYY-MM-DD"
- * @param {string} content - Execution result content
+ * @param {string} content - Execution result content, encoded (stored AI text)
  * @param {string} sessionId - Chat session ID
- * @param {string} [masked] - The result's masked form (each carried value its bare kind), when it has one
+ * @param {Array<{kind: string, id: string, value: string}>} values - Entries of the ids standing in `content`, kept in
+ *   the entry, so Device Sync carries them with it
  */
-export async function setCachedResult(taskHash, dateStr, content, sessionId, masked) {
+export async function setCachedResult(taskHash, dateStr, content, sessionId, values) {
   const key = cacheKey(taskHash, dateStr);
   try {
     await changeCache((cache) => {
       cache[key] = {
         content,
+        values,
         sessionId,
         ts: new Date().toISOString(),
       };
-      // The answer as a later filter context is sent it (each value its bare kind), or null when it carried no value.
-      if (typeof masked === "string" || masked === null) cache[key].masked = masked;
 
       // Evict oldest entries if this taskHash has too many
       evictExcessEntries(cache, taskHash);

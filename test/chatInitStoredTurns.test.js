@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const dom = new JSDOM('<div id="chat-container"></div>');
   globalThis.document = dom.window.document;
+  globalThis.NodeFilter = dom.window.NodeFilter;
   globalThis.window = {};
   data = { chat_refs_migration_v1: 1, chat_turns_migration_v1: 1, chat_turns_migration_v2: 1 };
   const pick = keys => {
@@ -82,6 +83,7 @@ afterEach(() => {
   vi.useRealTimers();
   delete globalThis.browser;
   delete globalThis.document;
+  delete globalThis.NodeFilter;
   delete globalThis.window;
 });
 
@@ -110,6 +112,23 @@ async function openWindowWhileATaskStoresItsResult() {
   const { ctx } = await import('../chat/modules/context.js');
   return ctx;
 }
+
+// A stored answer's snapshot holds its ids (stored AI text): the window paints it decoded from the turn's entries,
+// with no id on the first paint.
+it('paints a stored answer decoded from its entries', async () => {
+  const { keyedId } = await import('../agent/modules/privacyFilter/keyedId.js');
+  const { config, TEST_KEY } = await import('./helpers/privacyFilter.js');
+  const id = keyedId(TEST_KEY, 'CODE', '482193', config.id);
+  data.chat_turns = [turn('u1'), { ...turn('a1', 'normal', 'assistant'), content: `It is [CODE_${id}].`, values: [{ kind: 'CODE', id, value: '482193' }], _rendered: `<p>It is <strong>[CODE_${id}]</strong>.</p>` }];
+
+  const { initAndGreetUser } = await import('../chat/modules/init.js');
+  await initAndGreetUser();
+
+  const painted = [...document.querySelectorAll('.agent-message')].map(el => el.textContent);
+  expect(painted).toContain('It is 482193.');
+  expect(document.getElementById('chat-container').innerHTML).not.toContain('[CODE_');
+  expect(data.chat_turns.find(t => t._id === 'a1')._rendered).toContain(`[CODE_${id}]`);
+});
 
 it('removes trailing greetings and extra session breaks by id, keeping a turn stored meanwhile', async () => {
   data.chat_turns = [turn('u1'), turn('a1', 'normal', 'assistant'), turn('break-1', 'session_break', 'assistant', 0),

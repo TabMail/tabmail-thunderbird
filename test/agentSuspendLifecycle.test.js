@@ -17,6 +17,9 @@ vi.mock('../agent/modules/utils.js', () => ({
   log() {},
 }));
 import { registerTabKeyHandlers, cleanupTagActionKeyListeners } from '../agent/modules/tagActionKey.js';
+import { readValues } from '../agent/modules/privacyFilter/encoded.js';
+
+const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
 
 function startAgent({ welcome = false, tabKeyRegistrar, updatedRegistrar, threadTagRegistrar, coverageMessage, syncRegistrar, syncProbeRegistrar, syncIdb } = {}) {
   const source = readFileSync(new URL('../agent/background.js', import.meta.url), 'utf8');
@@ -49,6 +52,7 @@ function startAgent({ welcome = false, tabKeyRegistrar, updatedRegistrar, thread
   globals.signalChatTyping = signalChatTyping;
   globals.isInboxFolder = () => true;
   globals.isActionPayloadKey = key => key.startsWith('action:');
+  globals.readValues = readValues;
   const events = new Map();
   let accounts = [];
   const createdWindows = [];
@@ -113,18 +117,34 @@ describe('agent background startup and canceled suspend', () => {
     const stored = {
       [`summary:ts:${suffix}`]: 99,
       [`reply:ts:${suffix}`]: 99,
-      [`summary:${suffix}`]: { blurb: 'Synthetic summary', todos: 'Synthetic todo', detailed: 'Synthetic detail', reminder: { date: '2026-10-01', time: '09:00', content: 'Synthetic reminder' } },
-      [`reply:${suffix}`]: { reply: 'Synthetic reply' },
+      [`summary:${suffix}`]: { blurb: 'Synthetic summary [CODE_a1b2c3d4e5]', todos: 'Synthetic todo', detailed: 'Synthetic detail', reminder: { date: '2026-10-01', time: '09:00', content: 'Synthetic reminder' }, values: [CODE] },
+      [`reply:${suffix}`]: { reply: 'Synthetic reply [CODE_a1b2c3d4e5]', values: [CODE] },
     };
     startAgent({ syncProbeRegistrar: handler => { responder = handler; }, syncIdb: {
       getAllKeys: async () => Object.keys(stored),
       get: async keys => Object.fromEntries(keys.map(key => [key, stored[key]])),
     } });
+    // Stored AI text goes as stored, with its entries: the summary's inside it, the reply's beside it (`replyValues`).
     expect(await responder(['probe@example.invalid'], ['summary', 'reply'])).toEqual({
-      'probe@example.invalid': { summary: { blurb: 'Synthetic summary', todos: 'Synthetic todo', detailed: 'Synthetic detail', reminderDate: '2026-10-01', reminderTime: '09:00', reminderContent: 'Synthetic reminder' }, reply: 'Synthetic reply' },
+      'probe@example.invalid': { summary: { blurb: 'Synthetic summary [CODE_a1b2c3d4e5]', todos: 'Synthetic todo', detailed: 'Synthetic detail', reminderDate: '2026-10-01', reminderTime: '09:00', reminderContent: 'Synthetic reminder', values: [CODE] }, reply: 'Synthetic reply [CODE_a1b2c3d4e5]', replyValues: [CODE] },
     });
-    expect(await responder(['probe@example.invalid'], ['reply'])).toEqual({ 'probe@example.invalid': { reply: 'Synthetic reply' } });
+    expect(await responder(['probe@example.invalid'], ['reply'])).toEqual({ 'probe@example.invalid': { reply: 'Synthetic reply [CODE_a1b2c3d4e5]', replyValues: [CODE] } });
     expect(await responder(['missing@example.invalid'])).toEqual({});
+  });
+
+  // The shared Device Sync vectors' probe cases (the same file the iOS app reads): what a device answers from its stored
+  // records. Cases with no `stored` record are a receiver's cases only (summaryReplyStoredText.test.js).
+  const PROBE_CASES = JSON.parse(readFileSync(new URL('./device-sync-vectors.json', import.meta.url), 'utf8')).probe.cases;
+  it.each(PROBE_CASES.filter(c => c.stored).map(c => [c.id, c]))('the cache responder answers probe case %s as the vectors say', async (_id, c) => {
+    let responder;
+    const suffix = 'synthetic:/Inbox:vector@example.invalid';
+    const stored = Object.fromEntries(Object.entries(c.stored).map(([field, record]) => [`${field}:${suffix}`, record]));
+    startAgent({ syncProbeRegistrar: handler => { responder = handler; }, syncIdb: {
+      getAllKeys: async () => Object.keys(stored),
+      get: async keys => Object.fromEntries(keys.map(key => [key, stored[key]])),
+    } });
+    const fields = Object.keys(c.stored);
+    expect(await responder(['vector@example.invalid'], fields)).toEqual({ 'vector@example.invalid': c.answer });
   });
 
   it('registers the stock message-update wake listener before async startup', () => {

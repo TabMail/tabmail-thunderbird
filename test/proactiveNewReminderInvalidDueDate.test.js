@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({ reminders: [], store: {} }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { notifications: {} } }));
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: vi.fn((r) => `hash:${r.content}`) }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: h.reminders })) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: h.reminders })), reminderValues: vi.fn(() => []) }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({
   isChatWindowOpen: vi.fn(async () => true),
   openOrFocusChatWindow: vi.fn(async () => {}),

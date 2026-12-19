@@ -13,8 +13,10 @@
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { isChatWindowOpen, openOrFocusChatWindow } from "../../chat/modules/chatWindowUtils.js";
-import { maskedNudge, PRIVACY_REFUSED } from "./privacyLoop.js";
+import { EncodedText } from "./privacyFilter/encoded.js";
+import { decodeStored, PRIVACY_REFUSED } from "./privacyLoop.js";
 import { hashReminder } from "./reminderStateStore.js";
+import { encodedText } from "./storedText.js";
 import { log } from "./utils.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -251,12 +253,12 @@ async function _openChatWindow() {
 // Pending message storage (consumed by chat init)
 // ─────────────────────────────────────────────────────────────
 
-async function _storePendingMessage(message) {
+async function _storePendingMessage(message, values) {
   try {
     await browser.storage.local.set({
       [STORAGE.PENDING_MSG]: {
         message,
-        masked: maskedNudge(message),
+        values,
         timestamp: Date.now(),
         idMapEntries: [], // No LLM call = no isolated idMap needed
       },
@@ -267,14 +269,16 @@ async function _storePendingMessage(message) {
   }
 }
 
-async function _deliverMessage(message) {
+/** Delivers a reach-out: `message` as stored (its reminders' stored texts, ids in place) with their entries `values`;
+ * the chat shows it decoded and stores it as given. */
+async function _deliverMessage(message, values) {
   const chatOpen = await isChatWindowOpen();
   if (chatOpen) {
     try {
       await browser.runtime.sendMessage({
         command: "proactive-checkin-message",
         message,
-        masked: maskedNudge(message),
+        values,
         idMapEntries: [],
       });
       log(`[ProActReach] Injected message directly into open chat`);
@@ -283,7 +287,7 @@ async function _deliverMessage(message) {
       log(`[ProActReach] Direct inject failed, falling back to pending: ${e}`, "warn");
     }
   }
-  await _storePendingMessage(message);
+  await _storePendingMessage(message, values);
   await _openChatWindow();
 }
 
@@ -487,11 +491,14 @@ async function _handleNewReminders(reminders) {
 
   const userName = await _getUserName();
 
+  // The message is stored AI text: each reminder's stored text (ids in place), with the entries the list keeps by its
+  // own objects; the chat shows it decoded.
+  const { reminderValues } = await import("./reminderBuilder.js");
   const message = qualifying.length === 1
     ? _buildNewReminderMessage(userName, qualifying[0])
     : _buildNewRemindersMessage(userName, qualifying);
 
-  await _deliverMessage(message);
+  await _deliverMessage(message, qualifying.flatMap((r) => reminderValues(r)));
   _lastReachoutTime = Date.now();
 
   // Mark all as reached out
@@ -520,7 +527,7 @@ async function _handleAlarmFired() {
   const now = Date.now();
   const windowEnd = now + (advMins + graceMins) * 60_000;
 
-  const { buildReminderList } = await import("./reminderBuilder.js");
+  const { buildReminderList, reminderValues } = await import("./reminderBuilder.js");
   const result = await buildReminderList();
   const reminders = result?.reminders || [];
 
@@ -555,8 +562,9 @@ async function _handleAlarmFired() {
 
     if (!_lastReachoutTime || (Date.now() - _lastReachoutTime) >= DEFAULTS.minIntervalMs) {
       const userName = await _getUserName();
+      // Stored AI text: each reminder's stored text (ids in place), with its entries; the chat shows it decoded.
       const message = _buildDueApproachingMessage(userName, qualifying);
-      await _deliverMessage(message);
+      await _deliverMessage(message, qualifying.flatMap((r) => reminderValues(r)));
       _lastReachoutTime = Date.now();
 
       for (const r of qualifying) {
@@ -595,10 +603,13 @@ async function _handleTaskEvaluation() {
     }
 
     // Parse tasks from KB
+    // The knowledge base is stored AI text: each task keeps the field's entries, its content key is over its decoded
+    // text (as the reminders list keys it), and its run sends it with its own ids carried.
     const { getUserKBPrompt } = await import("./promptGenerator.js");
-    const kbText = (await getUserKBPrompt()) || "";
+    const kb = await getUserKBPrompt();
     const { parseTasksFromKB, getTaskHash } = await import("./kbTaskParser.js");
-    const tasks = parseTasksFromKB(kbText);
+    const { decodedText } = await import("./storedText.js");
+    const tasks = parseTasksFromKB(kb.text).map((task) => ({ ...task, values: kb.values }));
 
     if (tasks.length === 0) return;
 
@@ -607,11 +618,15 @@ async function _handleTaskEvaluation() {
     const { getCachedResult, setCachedResult, gcOrphanedEntries } = await import("./taskExecutionCache.js");
 
     const disabledHashes = await getDisabledHashes();
-    const activeTaskHashes = tasks.map(t => getTaskHash(t));
+    const activeTaskHashes = await Promise.all(tasks.map(async (task) => getTaskHash({
+      ...task,
+      instruction: await decodedText(task.instruction, task.values),
+      rawLine: await decodedText(task.rawLine, task.values),
+    })));
 
     // Evaluate each task
-    for (const task of tasks) {
-      const hash = getTaskHash(task);
+    for (const [index, task] of tasks.entries()) {
+      const hash = activeTaskHashes[index];
       const isEnabled = !disabledHashes.has(hash);
       const execState = await getExecutionState(hash);
 
@@ -636,7 +651,7 @@ async function _handleTaskEvaluation() {
       const cached = await getCachedResult(hash, today);
       if (cached) {
         log(`[ProActReach] Task ${hash} has cached result, delivering`);
-        await _deliverTaskResult(task, hash, cached.content, cached.sessionId, cached.masked);
+        await _deliverTaskResult(task, hash, cached.content, cached.sessionId, cached.values);
         await markFired(hash, true, task.timezone);
         continue;
       }
@@ -651,8 +666,8 @@ async function _handleTaskEvaluation() {
         } else if (typeof result?.content === "string") {
           // Only a run that answered is cached and delivered; any other result (an error, or no account key yet) is
           // tried again on a later pass.
-          await setCachedResult(hash, today, result.content, result.sessionId, result.masked);
-          await _deliverTaskResult(task, hash, result.content, result.sessionId, result.masked);
+          await setCachedResult(hash, today, result.content, result.sessionId, result.values);
+          await _deliverTaskResult(task, hash, result.content, result.sessionId, result.values);
           await markFired(hash, true, task.timezone);
 
           // Broadcast cache via Device Sync
@@ -710,7 +725,12 @@ async function _executeTask(task, taskHash) {
     timeZone: task.timezone || undefined,
   });
 
-  const userMessage = `It is now ${timeStr}, ${dateStr}. I previously scheduled this task to run at this time: "${task.instruction}" Execute and respond.`;
+  // The instruction is stored AI text: sent with its own entries (`task.values`), so its ids are carried.
+  const userMessage = EncodedText.joined([
+    `It is now ${timeStr}, ${dateStr}. I previously scheduled this task to run at this time: "`,
+    encodedText(task.instruction, task.values),
+    `" Execute and respond.`,
+  ]);
 
   // Check for missed fires to include in the message
   const { getExecutionState, consumeMissed } = await import("./taskScheduler.js");
@@ -718,7 +738,7 @@ async function _executeTask(task, taskHash) {
   let messageWithMissed = userMessage;
   if (execState?.lastMissed) {
     const missed = execState.lastMissed;
-    messageWithMissed += `\nNote: A previous run was missed on ${missed} (device was not available). Please include anything that would have been covered.`;
+    messageWithMissed = EncodedText.joined([userMessage, `\nNote: A previous run was missed on ${missed} (device was not available). Please include anything that would have been covered.`]);
     await consumeMissed(taskHash);
   }
 
@@ -735,7 +755,7 @@ async function _executeTask(task, taskHash) {
     const { createIsolatedContext, processLLMResponseLLMtoTB } = await import("../../chat/modules/idTranslator.js");
     const idContext = createIsolatedContext();
     const { getUserKBPrompt } = await import("./promptGenerator.js");
-    const { buildReminderList } = await import("./reminderBuilder.js");
+    const { buildReminderList, remindersForRequest } = await import("./reminderBuilder.js");
 
     // Build the agent system prompt. TASK_EVAL_SYSTEM_PROMPT expands, on the backend, into the SAME
     // full agent system prompt as normal chat init — it aliases the agent expander and shares its
@@ -752,17 +772,15 @@ async function _executeTask(task, taskHash) {
       const stored = await browser.storage.local.get("userName");
       userName = stored?.userName || "";
     } catch { /* ignore */ }
-    const userKBContent = (await getUserKBPrompt()) || "";
+    const userKBContent = await getUserKBPrompt();
+    // The list as a tree whose texts are encoded texts with their own entries (`remindersForRequest`), as chat sends
+    // it; the request filter sends it serialized.
     let remindersJson = "[]";
     try {
-      const result = await buildReminderList();
-      const { formatRemindersForSystem } = await import("./reminderBuilder.js");
-      if (typeof formatRemindersForSystem === "function") {
-        remindersJson = formatRemindersForSystem(result?.reminders || []);
-      } else {
-        remindersJson = JSON.stringify((result?.reminders || []).map(r => ({
-          content: r.content, dueDate: r.dueDate, source: r.source, type: r.type,
-        })));
+      const reminders = (await buildReminderList())?.reminders || [];
+      if (reminders.length > 0) {
+        const { processToolResultTBtoLLM } = await import("../../chat/modules/idTranslator.js");
+        remindersJson = remindersForRequest(reminders, processToolResultTBtoLLM(reminders));
       }
     } catch (e) {
       log(`[ProActReach] Failed to build reminders for task system prompt: ${e}`, "warn");
@@ -791,6 +809,7 @@ async function _executeTask(task, taskHash) {
     // Multi-turn agent loop: send message, handle tool calls, repeat until done
     let messages = [systemMessage, { role: "user", content: messageWithMissed }];
     let finalResponse = null;
+    let finalEncoded = null;
     const maxTurns = 10; // Safety limit
 
     for (let turn = 0; turn < maxTurns; turn++) {
@@ -832,21 +851,16 @@ async function _executeTask(task, taskHash) {
       }
 
       // No tool calls = final response
-      finalResponse = response;
+      finalResponse = response.assistant;
+      finalEncoded = response.assistant_encoded;
       break;
     }
 
-    if (finalResponse?.assistant) {
-      log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.assistant.length} chars)`);
-      // Cache durable references before this task-local ID map disappears. The run's own context restored the answer,
-      // so its masked form (each value its bare kind) is what any later context is sent. Kept only when it differs: an
-      // answer with no value in it is sent as it is (`masked: null`), and the cache (synced whole) does not hold it twice.
-      // An answer with no masked form keeps neither and is never sent to a chat.
-      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId };
-      if (typeof finalResponse.assistant_masked === "string") {
-        result.masked = finalResponse.assistant_masked === finalResponse.assistant ? null : processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
-      }
-      return result;
+    if (finalResponse) {
+      log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.length} chars)`);
+      // Cache durable references before this task-local ID map disappears. The result is kept as stored AI text: the
+      // encoded answer, with the entries of the ids standing in it.
+      return { content: processLLMResponseLLMtoTB(finalEncoded.text, idContext), values: finalEncoded.values, sessionId };
     }
 
     log(`[ProActReach] Task ${taskHash} returned no assistant response`, "warn");
@@ -867,14 +881,18 @@ async function _executeTask(task, taskHash) {
  * Task results must survive across window opens/closes and not be evicted by new nudges.
  * If chat window is open, also renders inline. Always persisted regardless.
  */
-async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
+async function _deliverTaskResult(task, taskHash, content, sessionId, values) {
   let scheduleLabel;
   if (task.kind === "once" && task.scheduleDate) {
     scheduleLabel = `${task.scheduleDate} at ${task.scheduleTime}`;
   } else {
     scheduleLabel = `${task.scheduleDays} at ${task.scheduleTime}`;
   }
+  // `content` is stored AI text: the turn keeps it encoded with its `values`; the bubble and the notification show it
+  // decoded.
   const message = `**Scheduled Task** _(${scheduleLabel})_\n\n${content}`;
+  const shownContent = await decodeStored(content, values);
+  const shown = `**Scheduled Task** _(${scheduleLabel})_\n\n${shownContent}`;
   const taskTurns = [];
 
   log(`[ProActReach] Delivering task result for ${taskHash} (${content.length} chars)`);
@@ -902,6 +920,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
     const taskTurn = {
       role: "assistant",
       content: message,
+      values,
       _id: generateTurnId(),
       _ts: Date.now() + 1,
       _type: "task_result",
@@ -909,13 +928,10 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
       _taskHash: taskHash,
       _sessionId: sessionId,
     };
-    // The task run's context restored the answer: every chat context is a later one, so it is sent the masked form.
-    // `null`: the answer carried no value. A result cached before masked forms has neither and is never sent to a chat.
-    if (typeof masked === "string") taskTurn._masked = `**Scheduled Task** _(${scheduleLabel})_\n\n${masked}`;
-    else if (masked === null) taskTurn._masked = null;
 
     try {
       const { renderMarkdown } = await import("../../chat/modules/markdown.js");
+      // Rendered from the stored text (ids in place), shown decoded from its entries (storedSnapshot.js).
       taskTurn._rendered = await renderMarkdown(message);
     } catch (e) {
       log(`[ProActReach] Failed to render task result markdown: ${e}`, "warn");
@@ -938,7 +954,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
     if (chatOpen) {
       await browser.runtime.sendMessage({
         command: "proactive-checkin-message",
-        message,
+        message: shown,
         idMapEntries: [],
         isTaskResult: true,
         taskTurns,
@@ -957,7 +973,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
     await browser.notifications.create(`task-${taskHash}-${Date.now()}`, {
       type: "basic",
       title: "Scheduled Task",
-      message: content.replace(/\*\*/g, "").replace(/_([^_]+)_/g, "$1").slice(0, 200),
+      message: shownContent.replace(/\*\*/g, "").replace(/_([^_]+)_/g, "$1").slice(0, 200),
       iconUrl: "icons/icon-48.png",
     });
   } catch (e) {
@@ -1374,4 +1390,5 @@ export const _testExports = {
   _buildNewReminderMessage,
   _buildNewRemindersMessage,
   _buildDueApproachingMessage,
+  _handleAlarmFired,
 };

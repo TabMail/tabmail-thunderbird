@@ -344,8 +344,8 @@ export function initComposeHandlers() {
                         await idb.set({ ["activePrecompose:" + tab.id]: precomposeData });
                         log(`Stored cached reply for tab ${tab.id} (key ${formatForLog(uniqueMessageKey)}, directReplace=${directReplace})`);
                     } else {
-                        log(`Info: Unexpected type for reply data for key ${uniqueMessageKey}.`);
-                        console.log(replyData);
+                        // Its shape only: the record holds the reply's text and the values its ids stand for.
+                        log(`Info: Unexpected type for reply data for key ${uniqueMessageKey} (reply: ${typeof reply}, fields: ${Object.keys(replyData ?? {}).join(",")}).`);
                     }
                 } else {
                     log(`Info: Reply for key ${uniqueMessageKey} not found. Triggering reactive, high-priority reply and waiting for completion.`);

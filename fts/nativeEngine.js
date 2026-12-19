@@ -1279,7 +1279,7 @@ export const nativeMemorySearch = {
   // `marks` as for the email search: a helper without `excerptSourcesV1` is not asked, and the memory tool
   // withholds its snippets and previews.
   async search(query, options = {}) {
-    const { from, to, limit = 100, ignoreDate = false, previewChars, marks = false } = options;
+    const { ids, from, to, limit = 100, ignoreDate = false, previewChars, marks = false } = options;
     let outdated = false;
     try {
       const results = await nativeRPC('memorySearch', connectionHostInfo => {
@@ -1290,7 +1290,8 @@ export const nativeMemorySearch = {
           throw new Error(MEMORY_SEARCH_NEEDS_HELPER_UPDATE);
         }
         const marked = marks && capabilities?.excerptSourcesV1 === true;
-        return { q: query, from, to, limit, ignoreDate, previewChars, ...(marked ? { marks: true } : {}) };
+        // `ids`: a user's search of a value also searches the value's keyed ids (an older helper ignores them).
+        return { q: query, from, to, limit, ignoreDate, previewChars, ...(ids?.length ? { ids } : {}), ...(marked ? { marks: true } : {}) };
       });
       return results;
     } catch (error) {

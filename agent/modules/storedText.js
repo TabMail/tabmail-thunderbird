@@ -10,7 +10,8 @@
 // The readers fence (test/storedTextReaders.test.js) holds every reader to one of the two. `values` hold real values:
 // a decoded copy never keeps them, and neither is logged.
 
-import { decodeStored } from "./privacyLoop.js";
+import { bundledEngine, decodeStored } from "./privacyLoop.js";
+import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
 
@@ -45,4 +46,39 @@ export async function decodedSummary(summary) {
     shown.reminder = { ...summary.reminder, content: await decodedText(summary.reminder.content, values) };
   }
   return shown;
+}
+
+/** A tool's argument `name` as it stores it, { text, values }: on a flagged call (`options.forwardedArguments` set), the
+ * model's own form, its ids in place, with the round context's entries for them (`options.privacyRound.values`); on an
+ * unflagged call, `restored` (the call as written: nothing in it was hidden), with no entries. A flagged call without
+ * the model form or its round fails closed (PrivacyFilterError). */
+export function storedArgument(options, name, restored) {
+  const forwarded = options?.forwardedArguments;
+  if (forwarded === undefined) return { text: restored, values: [] };
+  const text = forwarded[name];
+  if (typeof text !== "string") throw new PrivacyFilterError("noModelForm");
+  if (!options.privacyRound) throw new PrivacyFilterError("noRecorder");
+  return { text, values: options.privacyRound.values([text]) };
+}
+
+/** `lines` of a stored text, each decoded with the text's `values`, in order: what a lookup by the user's or the
+ * model's restored words matches, on lines stored before or after encoding alike. */
+export function decodedLines(lines, values) {
+  return Promise.all(lines.map((line) => decodedText(line, values)));
+}
+
+/** The keyed ids a user's search `query` may stand under in stored AI text: the whole query's and each word's, under every
+ * kind, so a search of a value also finds the stored texts that hold it as an id (the search helper ORs them into its
+ * keyword search). Signed out (no key) there are none: the search runs on its words alone. */
+export async function searchIds(query) {
+  let engine;
+  try {
+    engine = await bundledEngine();
+  } catch (e) {
+    if (e?.code === "noKey") return [];
+    throw e;
+  }
+  const whole = query.trim();
+  const values = new Set([whole, ...whole.split(/\s+/)].filter((value) => value !== ""));
+  return [...new Set([...values].flatMap((value) => engine.config.kinds.map((kind) => keyedId(engine.key, kind, value, engine.config.id))))];
 }

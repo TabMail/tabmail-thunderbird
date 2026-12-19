@@ -41,13 +41,16 @@ const streamText = vi.fn(async () => {});
 const saveThinking = vi.fn(async () => {});
 const appendTurn = vi.fn(async () => ({ evictedTurns: [] }));
 
-/** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. */
+/** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. An
+ * answer comes with its stored form as sendChat gives it: an unflagged answer's is the answer with no entries. */
 const sendChat = vi.fn(async (messages, options) => {
   const call = { messages: structuredClone(messages), options };
   sends.push(call);
   call.sent = options.privacyLoop.prepare({ messages }).messages;
   const reply = replies.shift();
-  return typeof reply === 'function' ? reply(call) : reply;
+  const answer = typeof reply === 'function' ? reply(call) : reply;
+  if (typeof answer?.assistant === 'string' && !answer.assistant_encoded) return { ...answer, assistant_encoded: { text: answer.assistant, values: [] } };
+  return answer;
 });
 
 function bubble() {
@@ -65,8 +68,7 @@ function appendSystemBubble() {
 const container = { querySelectorAll: () => [] };
 const window = {};
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage', 'keepUserTurnMasked'], {
-  changeTurns: async () => ({ applied: true }),
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage'], {
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window,
   setTimeout,
@@ -106,6 +108,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
   '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
   './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
+  './storedSnapshot.js': { storedSnapshot: async (text) => `<p>${text}</p>` },
 });
 
 const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), ['_insertSessionBreak'], {
@@ -167,6 +170,41 @@ describe("a chat turn's privacy chain", () => {
     expect(sends[2].options.privacyLoop.context).not.toBe(sends[0].options.privacyLoop.context);
   });
 
+  it('resends a stored answer from an earlier session with its own id carried, and never its entries', async () => {
+    const { keyedId } = await import('../agent/modules/privacyFilter/keyedId.js');
+    const { turnToLLMMessage } = await import('../chat/modules/persistentChatStore.js');
+    // An id made under another key (an earlier device's): carried only because the stored turn holds its entry.
+    const id = keyedId(TEST_KEY.map((byte) => byte ^ 0x5a), 'CODE', '482193', config.id);
+    const storedTurn = { _id: 'old', role: 'assistant', content: `Your code is [CODE_${id}].`, values: [{ kind: 'CODE', id, value: '482193' }] };
+    const { getAgentResponse } = converse();
+    replies.push({ assistant: 'Noted.' });
+    ctx.agentConverseMessages = [{ role: 'system', content: 'system_prompt_agent' }, user('what was it?'), turnToLLMMessage(storedTurn), user('thanks')];
+    await getAgentResponse(ctx.agentConverseMessages);
+    const sent = JSON.stringify(sends[0].sent);
+    expect(sent).toContain(`[CODE_${id}]`);
+    expect(sent).not.toContain('482193');
+    expect(sends[0].sent.some((message) => 'values' in message)).toBe(false);
+  });
+
+  it('sends a stored answer carrying another device\'s id for a value an earlier request of the session sent bare', async () => {
+    const { keyedId } = await import('../agent/modules/privacyFilter/keyedId.js');
+    const { turnToLLMMessage } = await import('../chat/modules/persistentChatStore.js');
+    const id = keyedId(TEST_KEY.map((byte) => byte ^ 0x5a), 'CODE', '482193', config.id);
+    const { getAgentResponse } = converse();
+    replies.push({ assistant: 'Noted.' }, { assistant: 'Again.' });
+    // The session's first request sends the value bare (the user typed it).
+    await getAgentResponse(ctx.agentConverseMessages);
+    // The window rebuilt from storage: a stored answer from another device holds the same value under its own id.
+    const storedTurn = { _id: 'old', role: 'assistant', content: `Your code is [CODE_${id}].`, values: [{ kind: 'CODE', id, value: '482193' }] };
+    ctx.agentConverseMessages = [...ctx.agentConverseMessages, turnToLLMMessage(storedTurn), user('thanks')];
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(2);
+    expect(systemBubbles).toHaveLength(0);
+    const sent = JSON.stringify(sends[1].sent);
+    expect(sent).toContain(`[CODE_${id}]`);
+    expect(sent).not.toContain('482193');
+  });
+
   it('resumes a cut-off turn on its own chain: its messages as sent, a nudge pushed since filtered as new text', async () => {
     const { getAgentResponse, retryLastMessage } = converse();
     replies.push({ connection_lost: true, resume_conversation_state: { round: 2 } }, { assistant: 'Done.' });
@@ -191,10 +229,10 @@ describe("a chat turn's privacy chain", () => {
     await getAgentResponse(ctx.agentConverseMessages);
     const turnLoop = sends[0].options.privacyLoop;
 
-    // A task's answer gives a code bare (its cue was in the task run's own texts): its stored turn has the masked form.
+    // A task's answer gives a code bare (its cue was in the task run's own texts).
     ctx.chatMeta = {};
     const shown = '**Scheduled Task** _(Mondays at 09:00)_\n\n771234';
-    const taskTurn = { role: 'assistant', _id: 'task1', _type: 'task_result', content: shown, _masked: '**Scheduled Task** _(Mondays at 09:00)_\n\n[CODE]' };
+    const taskTurn = { role: 'assistant', _id: 'task1', _type: 'task_result', content: shown };
     await taskResultBubble()(shown, [taskTurn]);
     expect(agentBubbles.at(-1).classList.contains('task-result')).toBe(true);
     expect(streamText).toHaveBeenLastCalledWith(agentBubbles.at(-1), shown);
@@ -203,7 +241,7 @@ describe("a chat turn's privacy chain", () => {
     await retryLastMessage();
     const [first, resumed] = sends;
     // The turn resumes on its own chain with its messages as sent, and the result's real text does not go with it; the
-    // next send rebuilds the history from the stored turns, where the result goes masked.
+    // next send rebuilds the history from the stored turns, where the result is.
     expect(resumed.options.privacyLoop).toBe(turnLoop);
     expect(JSON.stringify(resumed.sent)).not.toContain('771234');
     expect(resumed.sent).toEqual(first.sent);
@@ -259,8 +297,13 @@ describe("a chat turn's privacy chain", () => {
     expect(JSON.stringify(sends[0].sent)).not.toContain(JSON.stringify(original).slice(1, -1));
     expect(streamText.mock.calls.at(-1)[1]).toBe(`Yes, ${original}.`);
     expect(ctx.agentConverseMessages.at(-1)).toMatchObject({ role: 'assistant', content: `Yes, ${original}.`, thinking: `Checked ${original}.` });
+    // The stored turn keeps the answer encoded, the value as its keyed id, with the entry beside it.
     const stored = appendTurn.mock.calls.map(([turn]) => turn).find((turn) => turn.role === 'assistant');
-    expect(stored?.content).toBe(`Yes, ${original}.`);
+    expect(stored?.content).toMatch(/^Yes, \[[A-Z]+_[0-9a-z]{10}( [^\]]+)?\]\.$/);
+    expect(stored.content).not.toContain(original);
+    expect(engine.decode(stored.content, stored.values)).toBe(`Yes, ${original}.`);
+    // Its display snapshot is rendered from the stored text: the id, never the value (shown decoded, storedSnapshot.js).
+    expect(stored._rendered).toBe(`<p>${stored.content}</p>`);
     expect(saveThinking.mock.calls.at(-1)?.[1]).toBe(`Checked ${original}.`);
   });
 

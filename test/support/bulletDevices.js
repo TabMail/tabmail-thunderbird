@@ -11,9 +11,11 @@
 import { readFileSync } from 'node:fs';
 import { parse, render } from '../../agent/modules/bullets.js';
 import { createRealm } from './deviceRealm.js';
+import { storedTextStub } from '../helpers/storedFields.js';
 
 const ROOT = new URL('../../', import.meta.url);
-const FILES = ['agent/modules/bullets.js', 'agent/modules/bulletSync.js', 'agent/modules/promptStore.js', 'agent/modules/deviceSync.js', 'agent/modules/ownServerFetch.js'];
+export const PRIVACY_FILES = ['agent/modules/privacyFilter/cues.js', 'agent/modules/privacyFilter/config.js', 'agent/modules/privacyFilter/placeholder.js', 'agent/modules/privacyFilter/encoded.js'];
+const FILES = [...PRIVACY_FILES, 'agent/modules/bullets.js', 'agent/modules/bulletSync.js', 'agent/modules/promptStore.js', 'agent/modules/deviceSync.js', 'agent/modules/ownServerFetch.js'];
 /** A stored sign-in session: Device Sync connects only while signed in; the prompt store never asks
  * (DS-DEVICE). */
 export const SIGNED_IN = { access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_at: 0 };
@@ -360,6 +362,7 @@ export class BulletDevice {
       'agent/modules/taskExecutionCache.js': { getAllCachedResults: async () => ({}), mergeIncomingCache: async () => {} },
       'agent/modules/templateManager.js': { mergeTemplates: async () => {}, gcDeletedTemplates: async () => {} },
       'agent/modules/reminderStateStore.js': { mergeIncoming: async () => {} },
+      'agent/modules/storedText.js': storedTextStub(),
     };
   }
 
@@ -426,11 +429,11 @@ export class BulletDevice {
   }
 
   /** `field`'s state as the engine reads it (the catalog defaults when nothing is stored yet):
-   * { bullets: [{section, text, name, n}], seen: { name: n } }. */
+   * { bullets: [{section, text, name, n, values?}], seen: { name: n } }. */
   async state(field) {
     const { state } = await this.prompts.engine.read(field, () => true);
     return {
-      bullets: state.bullets.map(({ section, text, name, n }) => ({ section, text, name, n })),
+      bullets: state.bullets.map(({ section, text, name, n, values }) => (values === undefined ? { section, text, name, n } : { section, text, name, n, values })),
       seen: Object.fromEntries(state.seen),
     };
   }
@@ -448,18 +451,19 @@ export class BulletDevice {
    * never refused for the change counter (that is for AI writes, DS-AI). */
   async startEdit(field) {
     const read = await this.prompts.withPromptStore((store) => store.view(field), { label: 'test edit' });
-    const finish = (content) => this.prompts.withPromptStore((store) => store.write(field, read.captured, content), { label: 'test edit' });
+    const finish = (content, values) => this.prompts.withPromptStore((store) => store.write(field, read.captured, content, values), { label: 'test edit' });
     return { ...read, finish };
   }
 
-  async commitRead(field, section, read, texts) {
+  /** `values`: the writer's privacy entries, kept on each bullet whose text holds their ids (D13). */
+  async commitRead(field, section, read, texts, values) {
     const parsed = this.bullets.parse(field, read.content);
     const shown = parsed.bullets.filter((item) => item.section === section).map((item) => item.text);
     const edited = texts(shown);
     const bullets = [...parsed.bullets.filter((item) => item.section !== section), ...edited.map((text) => ({ section, text }))]
       .map((item) => ({ ...item, name: 'default:x', n: 1 }));
     try {
-      return await read.finish(this.bullets.render(field, { ...parsed, bullets }));
+      return await read.finish(this.bullets.render(field, { ...parsed, bullets }), values);
     } catch (e) {
       // The prompts page shows a failed save; the user's edit is not stored.
       if (String(e).includes('could not be saved')) return { outcome: 'unsaved' };
@@ -467,8 +471,8 @@ export class BulletDevice {
     }
   }
 
-  add(field, section, text) {
-    return this.editSection(field, section, (texts) => [...texts, text]);
+  async add(field, section, text, values) {
+    return this.commitRead(field, section, await this.startEdit(field), (texts) => [...texts, text], values);
   }
 
   delete(field, section, text) {

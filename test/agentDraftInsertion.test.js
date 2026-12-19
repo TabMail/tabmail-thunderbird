@@ -101,6 +101,18 @@ it('puts a stored draft in decoded from its own entries, and keeps the stored te
   expect(decode).toHaveBeenCalledWith('Use [CODE_abcdefghjk].', values);
   expect(await sys.read('activePrecompose:41')).toEqual({ content: 'Use [CODE_abcdefghjk].', values, directReplace: false });
 });
+it('puts a reply made on demand in decoded from its own entries, and keeps the stored text and entries', async () => {
+  const values = [{ kind: 'CODE', id: 'abcdefghjk', value: '482193' }];
+  const decode = vi.fn(async (text, entries) => (entries ?? []).reduce((out, e) => out.replaceAll(`[${e.kind}_${e.id}]`, e.value), text));
+  // No cached reply: the tracker has one made, as cacheReply stores it, and copies it to the active precompose.
+  const sys = await producerSystem({}, { reply: 'Use [CODE_abcdefghjk].', values, ts: Date.now() }, decode);
+  await sys.created({ id: 41 });
+  expect(await sys.read('activePrecompose:41')).toEqual({ content: 'Use [CODE_abcdefghjk].', values, directReplace: false });
+  // Not a direct replacement: it is offered as the suggestion, decoded from the record's own entries.
+  const answer = await sys.request(41, { type: 'getSuggestion', context: { userMessage: '' } });
+  expect(answer.suggestion).toBe('Use 482193.');
+  expect(decode).toHaveBeenCalledWith('Use [CODE_abcdefghjk].', values);
+});
 it('a later manual reply must not re-arm an earlier chat draft insertion',async()=>{
  const key='reply:synthetic-account:synthetic-message';
  const sys=await producerSystem({[key]:{reply:'Earlier chat draft.',source:'chat_compose',ts:Date.now(),directReplace:true}});

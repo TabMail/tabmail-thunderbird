@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { ensureMigration, getTemplatesAsPrimedPrompt } from "./templateManager.js";
+import { encodedText } from "./storedText.js";
 import { log, normalizeUnicode } from "./utils.js";
 
 const PFX = "[PromptGen] ";
@@ -113,12 +114,29 @@ export async function getUserCompositionPrompt() {
     }
 }
 
-/** The action rules, through the prompt store; "" when the read was refused. */
-export async function getUserActionPrompt() {
-    return (await _readField("action")) ?? "";
+/** `field` as stored, { text, values }: stored AI text, encoded, with the entries of its ids (D13). Empty when the read
+ * was refused. */
+async function _readStored(field) {
+    try {
+        const { readView } = await import("./promptStore.js");
+        const { content, values } = await readView(field);
+        return { text: normalizeUnicode(content.trim()), values: values ?? [] };
+    } catch (e) {
+        log(`${PFX}${field} not read: ${e}`, "warn");
+        return { text: "", values: [] };
+    }
 }
 
-/** The knowledge base, through the prompt store; "" when the read was refused. */
+/** The action rules as a request sends them: an encoded text (its `text` as stored, its `values` the entries of its
+ * ids), so its ids are carried. Empty when the read was refused. */
+export async function getUserActionPrompt() {
+    const { text, values } = await _readStored("action");
+    return encodedText(text, values);
+}
+
+/** The knowledge base as a request sends it: an encoded text (its `text` as stored, its `values` the entries of its
+ * ids), so its ids are carried. Empty when the read was refused. */
 export async function getUserKBPrompt() {
-    return (await _readField("kb")) ?? "";
+    const { text, values } = await _readStored("kb");
+    return encodedText(text, values);
 }

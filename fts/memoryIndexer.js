@@ -101,18 +101,9 @@ export async function indexChatSession(sessionId, messages, sessionTimestamp = n
  * @param {string} assistantText - Rendered assistant response text
  * @param {string} turnId - Unique turn ID (used as FTS document key)
  * @param {number} dateMs - Timestamp in milliseconds
+ * @param {Array} [values] - The entries of the ids in assistantText (stored AI text), kept with the row
  */
-/** A chat turn's memory row id. Rows indexed before masked forms existed (`turn:`, `chat:`) hold text as it was shown,
- * which may carry a value only its own filter context could see; the memory tools send their text only for rows with
- * this prefix, written from each turn's masked form. */
-export const MASKED_MEMORY_PREFIX = "masked:";
-
-/** Whether a memory row was indexed from masked forms, so its text may go to any request. */
-export function isMaskedMemory(row) {
-  return typeof row?.memId === "string" && row.memId.startsWith(MASKED_MEMORY_PREFIX);
-}
-
-export async function indexChatTurn(userText, assistantText, turnId, dateMs) {
+export async function indexChatTurn(userText, assistantText, turnId, dateMs, values) {
   if ((!userText || !userText.trim()) && (!assistantText || !assistantText.trim())) {
     return { ok: false, reason: "empty" };
   }
@@ -127,13 +118,15 @@ export async function indexChatTurn(userText, assistantText, turnId, dateMs) {
 
   const content = contentParts.join("\n\n");
   const rows = [{
-    memId: `${MASKED_MEMORY_PREFIX}${turnId}`,
+    memId: `turn:${turnId}`,
     role: "session",
     content,
     sessionId: "persistent_chat",
     turnIndex: 0,
     dateMs: dateMs || Date.now(),
   }];
+  // The assistant text's entries (stored AI text), kept on the row by the search helper and returned with it.
+  if (Array.isArray(values) && values.length > 0) rows[0].privacyValues = values;
 
   try {
     // Use runtime message passing (works from chat window context)

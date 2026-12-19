@@ -157,7 +157,10 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
           const indices = piece.sources.map((_, i) => source + i);
           source += piece.sources.length;
           const text = aligned(filter, piece.excerpt, indices, preparedSources, sorted, piece.marks);
-          return { text: text ?? piece.withheld, cut: null, withheld: text === null };
+          // An excerpt of stored AI text keeps its entries (its ids carried); a withheld one is the plain note. The
+          // sources stay plain: each token in them is a protected range either way, so no id is sent half-cut.
+          if (text === null) return { text: piece.withheld, cut: null, withheld: true };
+          return { text: piece.values?.length ? new EncodedText(text, piece.values) : text, cut: null, withheld: false };
         }
       }
     });

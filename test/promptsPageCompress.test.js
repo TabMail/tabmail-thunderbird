@@ -12,6 +12,7 @@ import { parse as parseModule } from 'acorn';
 import { describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
 import { openPage, settleMany } from './support/promptsPage.js';
+import { kbAnswer, plain, storedTextStub } from './helpers/storedFields.js';
 
 const ROOT = new URL('../', import.meta.url);
 const PAGE = readFileSync(new URL('prompts/prompts.js', ROOT), 'utf8');
@@ -36,7 +37,7 @@ async function backend([request]) {
   const during = hooks.duringBackend;
   hooks.duringBackend = async () => {};
   await during();
-  return { refined_kb: request.current_user_kb_md.split('\n').slice(0, -1).join('\n') };
+  return kbAnswer(plain(request.current_user_kb_md).split('\n').slice(0, -1).join('\n'));
 }
 
 function writerStubs() {
@@ -48,6 +49,7 @@ function writerStubs() {
     'chat/modules/persistentChatStore.js': { loadTurns: async () => [], loadMeta: async () => ({}), getTurnsAfterCursor: (all) => all, advanceCursor: () => {}, saveMeta: () => {}, indexTurnToFTS: async () => {} },
     'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
+    'agent/modules/storedText.js': storedTextStub(),
   };
 }
 

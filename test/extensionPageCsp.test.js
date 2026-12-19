@@ -171,6 +171,7 @@ function sinksOf(source) {
 const CENSUS = [
   'chat/modules/helpers.js: createElement(listTag)',
   'chat/modules/helpers.js: createElement(tag)',
+  'chat/modules/storedSnapshot.js: setAttribute("href", sanitizeUrl(address))',
   'config/modules/appearance.js: src = src',
   'welcome/modules/dynamicImages.js: src = "assets/dark-card-view.webp"',
   'welcome/modules/dynamicImages.js: src = "assets/light-card-view.webp"',

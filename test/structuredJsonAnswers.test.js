@@ -11,6 +11,7 @@
 // the summary, precache reply and compose edit objects).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { textAnswer } from './helpers/storedFields.js';
 
 const h = vi.hoisted(() => {
   globalThis.browser = {
@@ -217,37 +218,39 @@ describe('the callers read JSON at protocol 2.0.0', () => {
   const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 
   it('a summary is cached as the labelled reader would have cached it', async () => {
-    h.send.mockResolvedValueOnce({ assistant: summaryAnswer() });
+    h.send.mockResolvedValueOnce(textAnswer(summaryAnswer()));
     const result = await generateSummary(header);
     expect(result.blurb).toBe('The team meets on Friday. Bring the draft.');
     expect(h.store['summary:synthetic@example.com']).toEqual({
       todos: '• Reply to the invite • Book the room',
       blurb: 'The team meets on Friday. Bring the draft.',
       reminder: { dueDate: '2030-01-04', dueTime: '09:30', content: 'Team meeting' },
+      // Its texts' entries (none in an unflagged answer).
+      values: [],
     });
   });
 
   it('an unreadable summary caches nothing', async () => {
-    h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- A\n\nTwo-line summary:\nB' });
+    h.send.mockResolvedValueOnce(textAnswer('Todos:\n- A\n\nTwo-line summary:\nB'));
     expect(await generateSummary(header)).toBeNull();
     expect(Object.keys(h.store)).toEqual([]);
   });
 
   it('a precache reply stores the body, never the JSON', async () => {
-    h.send.mockResolvedValueOnce({ assistant: replyAnswer() });
+    h.send.mockResolvedValueOnce(textAnswer(replyAnswer()));
     await cacheReply('synthetic:key', header, {});
     expect(h.store['reply:synthetic:key'].reply).toBe('Thanks, see you Friday.');
   });
 
   it('an unreadable precache reply stores nothing', async () => {
-    h.send.mockResolvedValueOnce({ assistant: replyAnswer({ body: '' }) });
+    h.send.mockResolvedValueOnce(textAnswer(replyAnswer({ body: '' })));
     await cacheReply('synthetic:key', header, {});
     expect(Object.keys(h.store)).toEqual([]);
   });
 
   it('a compose edit applies the JSON subject, body and recipients, and keeps the raw answer as history', async () => {
     const answer = editAnswer({ subject: 'New plan', body: 'Edited draft.', add_to: [{ name: '', email: 'ann@example.com' }] });
-    h.send.mockResolvedValueOnce({ assistant: answer });
+    h.send.mockResolvedValueOnce(textAnswer(answer));
     const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Add Ann' });
     expect(h.send).toHaveBeenCalledTimes(1);
     expect(result.subject).toBe('New plan');
@@ -258,7 +261,7 @@ describe('the callers read JSON at protocol 2.0.0', () => {
   });
 
   it('a compose edit whose JSON is unreadable retries once, then fails with no body', async () => {
-    h.send.mockResolvedValue({ assistant: editAnswer({ remove_to: ['*', 'a@example.com'] }) });
+    h.send.mockResolvedValue(textAnswer(editAnswer({ remove_to: ['*', 'a@example.com'] })));
     const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Edit' });
     expect(h.send).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ body: '', error: 'empty_edit_body' });
@@ -269,20 +272,20 @@ describe('the callers read labelled text below 2.0.0', () => {
   beforeEach(() => { SETTINGS.protocolVersion = '1.11.6'; });
 
   it('a labelled summary is cached', async () => {
-    h.send.mockResolvedValueOnce({ assistant: 'Todos:\n- Reply\n\nTwo-line summary:\nThe team meets.\n\nReminder due date: none\nReminder content: none' });
+    h.send.mockResolvedValueOnce(textAnswer('Todos:\n- Reply\n\nTwo-line summary:\nThe team meets.\n\nReminder due date: none\nReminder content: none'));
     const result = await generateSummary({ id: 1, headerMessageId: 'old@example.com', subject: 'Plan', author: 'Ann', date: new Date().toISOString() });
     expect(result.blurb).toBe('The team meets.');
     expect(h.store['summary:old@example.com'].blurb).toBe('The team meets.');
   });
 
   it('a labelled precache reply stores its body', async () => {
-    h.send.mockResolvedValueOnce({ assistant: 'Subject: Re: Plan\nBody: Thanks.' });
+    h.send.mockResolvedValueOnce(textAnswer('Subject: Re: Plan\nBody: Thanks.'));
     await cacheReply('synthetic:key', { id: 1, headerMessageId: 'old@example.com' }, {});
     expect(h.store['reply:synthetic:key'].reply).toBe('Thanks.');
   });
 
   it('a labelled compose edit is applied', async () => {
-    h.send.mockResolvedValueOnce({ assistant: 'Subject: New plan\n+To: ann@example.com\nBody: Edited draft.' });
+    h.send.mockResolvedValueOnce(textAnswer('Subject: New plan\n+To: ann@example.com\nBody: Edited draft.'));
     const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Add Ann' });
     expect(result).toMatchObject({ subject: 'New plan', body: 'Edited draft.', toDelta: { adds: [{ name: '', email: 'ann@example.com' }], removes: [] } });
   });

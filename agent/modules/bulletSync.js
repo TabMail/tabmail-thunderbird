@@ -36,6 +36,7 @@ import {
   SYNC_FIELDS,
   trim,
   upgrade,
+  withLabelValues,
 } from "./bullets.js";
 
 function isRecord(value) {
@@ -209,8 +210,11 @@ export class BulletSync {
     };
     if (message.v !== 1) return refuse("version");
     if (!isCount(parts, 1) || !isCount(part, 1) || part > parts) return refuse("part");
-    const bullets = validBullets(field, message.bullets);
-    if (typeof bullets === "string") return refuse(bullets);
+    const valid = validBullets(field, message.bullets);
+    if (typeof valid === "string") return refuse(valid);
+    // The part's privacy entries beside its bullets (D13): a malformed field reads as none, and they are not part of
+    // the check that the parts agree.
+    const bullets = withLabelValues(valid, message.values);
     const seen = validSeen(message.seen);
     if (seen === null) return refuse("seen");
 
@@ -250,17 +254,28 @@ export class BulletSync {
     const tuples = state.bullets.map((bullet) => [bullet.section, bullet.text, bullet.name, bullet.n]);
     const snap = this.options.newID();
     const budget = this.options.budget();
-    const message = (part, parts, bullets) => ({ type: "bullet_state", v: 1, field, sender: this.sender, snap, part, parts, bullets, seen });
+    // Each bullet's entries travel in its own part, beside the tuples (D13).
+    const valuesOf = new Map(state.bullets.map((bullet, index) => [tuples[index], bullet.values === undefined ? undefined : [bullet.name, bullet.n, bullet.values]]));
+    const message = (part, parts, bullets) => {
+      const sent = { type: "bullet_state", v: 1, field, sender: this.sender, snap, part, parts, bullets, seen };
+      const values = bullets.map((tuple) => valuesOf.get(tuple)).filter((row) => row !== undefined);
+      if (values.length > 0) sent.values = values;
+      return sent;
+    };
     const whole = message(1, 1, tuples);
     if (byteLength(JSON.stringify(whole)) <= budget) return { kind: "messages", messages: [whole] };
     // Measured with the largest part number there can be, so a part's number never takes it over.
     const most = Math.max(1, tuples.length);
-    const envelope = byteLength(JSON.stringify(message(most, most, [])));
+    // A part holding any entries also carries the `values` key.
+    const withAnyValues = state.bullets.some((bullet) => bullet.values !== undefined);
+    const envelope = byteLength(JSON.stringify(message(most, most, []))) + (withAnyValues ? byteLength(',"values":[]') : 0);
     const groups = [];
     let group = [];
     let size = envelope;
     for (const tuple of tuples) {
-      const bytes = byteLength(JSON.stringify(tuple));
+      // A bullet with its entries (DS-OVERSIZE counts both).
+      const row = valuesOf.get(tuple);
+      const bytes = byteLength(JSON.stringify(tuple)) + (row === undefined ? 0 : byteLength(JSON.stringify(row)) + 1);
       if (envelope + bytes > budget) {
         this.options.error(`DeviceSync: ${field} not sent: one bullet makes a ${envelope + bytes}-byte message, over the relay's ${budget}`);
         return { kind: "oversize", bytes: envelope + bytes, budget };

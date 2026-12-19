@@ -513,8 +513,11 @@ describe('the three prompt getters while the store stays busy (DS-SEMAPHORE)', (
       ...stubs(),
       'agent/modules/utils.js': { log() {}, normalizeUnicode: (text) => text },
       'agent/modules/templateManager.js': { ensureMigration: async () => {}, getTemplatesAsPrimedPrompt: async () => '' },
+      'agent/modules/storedText.js': { encodedText: (text, values) => ({ text, values }) },
     });
     const page = a.page(['agent/modules/promptGenerator.js']);
+    // The knowledge base and the action rules come as encoded texts (stored AI text), the composition as text.
+    const shown = (value) => (typeof value === 'string' ? value : value.text);
     // Every storage read the page makes itself: a getter reaches the texts only through the prompt store.
     const direct = [];
     const get = page.context.browser.storage.local.get;
@@ -522,13 +525,13 @@ describe('the three prompt getters while the store stays busy (DS-SEMAPHORE)', (
     const getter = page.require('agent/modules/promptGenerator.js')[GETTERS[field]];
     const { open, done } = await holdOn(a, 'a long writer');
     try {
-      expect(await getter()).toBe('');
+      expect(shown(await getter())).toBe('');
       expect(direct).toEqual([]);
     } finally {
       open();
       await done;
     }
-    expect(await getter()).toContain('Synthetic stored user note');
+    expect(shown(await getter())).toContain('Synthetic stored user note');
     expect(direct).toEqual([]);
   });
 });

@@ -234,3 +234,13 @@ describe('a helper installed after startup (#175)', () => {
     expect(requestsFor('search')).toHaveLength(1);
   });
 });
+
+describe("a page's memory search reaches the helper whole", () => {
+  it("with the value's keyed ids sent beside the query", async () => {
+    await engine.initFtsEngine();
+    const { nativeMemorySearch } = await import('../fts/nativeEngine.js');
+    nativeMemorySearch.search.mockClear();
+    await sendFromPage({ type: 'fts', cmd: 'memorySearch', q: '482193', ids: ['a1b2c3d4e5'], limit: 100, ignoreDate: true });
+    expect(nativeMemorySearch.search).toHaveBeenCalledWith('482193', expect.objectContaining({ ids: ['a1b2c3d4e5'], limit: 100, ignoreDate: true }));
+  });
+});

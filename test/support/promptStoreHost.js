@@ -10,7 +10,7 @@
 // (DS-DEVICE). Every op of a hold must carry its token. A write carrying a change other than the current one
 // is answered "changed"; `move()` changes it, as a saved write, a sync apply or a reset does. A write with no
 // change (a user edit, DS-CAPTURE) is never refused for it. `text(field)` is what a read
-// returns, `saved(message)` runs for each write saved; `reads` holds every `captured` handed out, in order;
+// returns (with `values(field)` as its entries when defined), `saved(message)` runs for each write saved; `reads` holds every `captured` handed out, in order;
 // `writes` every write message received; `resets` and `restores` the reset and restore messages saved;
 // `acquires` every acquire message. While `unsaved` is set, an upgrade is unsaved (R22): a read hands out
 // no labels.
@@ -30,6 +30,7 @@ export function promptStoreHost() {
     change: 'change 0',
     holder: null,
     text: async () => '',
+    values: async () => undefined,
     saved: async () => {},
     writeOutcome: 'saved',
     unsaved: false,
@@ -51,10 +52,12 @@ export function promptStoreHost() {
     read: vi.fn(async (message) => {
       requireHolder(message);
       const content = await host.text(message.field);
-      if (host.unsaved) return { content, captured: null, change: host.change };
+      const values = await host.values(message.field);
+      const withValues = values === undefined ? {} : { values };
+      if (host.unsaved) return { content, captured: null, change: host.change, ...withValues };
       const captured = [[message.field, `read ${host.reads.length + 1}`]];
       host.reads.push(captured);
-      return { content, captured, change: host.change };
+      return { content, captured, change: host.change, ...withValues };
     }),
     write: vi.fn(async (message) => {
       requireHolder(message);

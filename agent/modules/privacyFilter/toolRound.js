@@ -20,7 +20,7 @@
 
 import { PrivacyFilterError } from "./config.js";
 import { isJSONObject, sortedKeys } from "./jsonValues.js";
-import { EncodedText } from "./encoded.js";
+import { EncodedText, readValues } from "./encoded.js";
 import { partForToolOutput, Pieces } from "./parts.js";
 
 // The longest index a handle may spell, as iOS reads it (an `Int` holds every 18-digit number).
@@ -65,9 +65,11 @@ export class PrivacyToolRound {
   }
 
   /** Records a search excerpt and its sources, aligned as an excerpt piece is (`withheld` is sent in its place when it
-   * is withheld), and returns the handle to write in its place. */
-  excerpt(snippet, sources, marks, withheld) {
-    return this.record({ excerpt: snippet, sources, marks, withheld });
+   * is withheld), and returns the handle to write in its place. An excerpt of stored AI text (a memory row) gives the
+   * row's entries (`values`): its own ids are carried, as an encoded text's are. */
+  excerpt(snippet, sources, marks, withheld, values = []) {
+    const entries = readValues(values);
+    return this.record({ excerpt: snippet, sources, marks, withheld, ...(entries.length > 0 ? { values: entries } : {}) });
   }
 
   /** Records stored AI text read back with its entries (`values`, as stored beside it), and returns the handle to write

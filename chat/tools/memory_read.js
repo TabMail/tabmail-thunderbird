@@ -6,10 +6,10 @@
 // TB 145, MV3
 
 import { formatGregorianDate } from "../../agent/modules/gregorianDate.js";
+import { storedPiece } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { ftsRequest } from "../../fts/ftsRequest.js";
-import { isMaskedMemory } from "../../fts/memoryIndexer.js";
 
 // Default tolerance: 10 minutes (600,000 ms)
 const DEFAULT_TOLERANCE_MS = 600000;
@@ -172,9 +172,11 @@ export async function run(args = {}, options = {}) {
             })
           : "";
 
-        // Content already contains the full conversation. A row indexed before masked forms is not sent: its text may
-        // hold a value only its own filter context could see.
-        const content = isMaskedMemory(item) ? item.content || "(empty)" : CHAT_SETTINGS.withheldTurnText;
+        // Content already contains the full conversation. It is stored AI text: it goes through the round's privacy
+        // recorder with the row's own entries (`privacyValues`; an older helper sends none), so its ids are carried.
+        const content = item.content
+          ? storedPiece(options.privacyRound?.recorder, item.content, item.privacyValues ?? [])
+          : "(empty)";
         return `--- Conversation from ${date} ---\n${content}`;
       })
       .join("\n\n");

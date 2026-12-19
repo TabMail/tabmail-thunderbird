@@ -1,0 +1,166 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// The knowledge-base chat tools and stored AI text. The knowledge base is kept encoded: each hidden value as its keyed
+// id, with the entries of those ids beside it. A tool that writes a line stores the model's own form of its argument
+// (its ids in place) with the round's entries for them; a tool that finds a line matches the restored words against
+// the lines decoded, and acts on the stored line; content keys are over the decoded text; a stored line a tool gives
+// back goes through the round's recorder. The tools run against the real client side of promptStore.js and a stand-in
+// background (test/support/promptStoreHost.js) that keeps the field as markdown.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { promptStoreHost } from './support/promptStoreHost.js';
+
+const storage = {};
+const host = promptStoreHost();
+const writes = [];
+
+vi.mock('../agent/modules/utils.js', async (importOriginal) => ({ ...(await importOriginal()), log: vi.fn() }));
+vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { events: {}, promptSemaphore: { leaseMs: 15000, acquireWaitMs: 20 } } }));
+vi.mock('../agent/modules/kbReminderGenerator.js', () => ({ generateKBReminders: vi.fn(async () => {}) }));
+vi.mock('../agent/modules/taskScheduler.js', () => ({ clearExecutionState: vi.fn(async () => {}) }));
+vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: vi.fn((r) => `key:${r.content}`) }));
+
+globalThis.browser = {
+  storage: { local: {
+    get: vi.fn(async (keys) => (typeof keys === 'string' ? { [keys]: storage[keys] } : Object.fromEntries(Object.entries(keys).map(([k, d]) => [k, storage[k] ?? d])))),
+    set: vi.fn(async (fields) => { Object.assign(storage, fields); }),
+  } },
+  runtime: { sendMessage: vi.fn(async (message) => host.answer(message)) },
+};
+
+const kbAdd = await import('../chat/tools/kb_add.js');
+const kbDel = await import('../chat/tools/kb_del.js');
+const reminderAdd = await import('../chat/tools/reminder_add.js');
+const reminderDel = await import('../chat/tools/reminder_del.js');
+const taskAdd = await import('../chat/tools/task_add.js');
+const taskEdit = await import('../chat/tools/task_edit.js');
+const taskDel = await import('../chat/tools/task_del.js');
+const { clearExecutionState } = await import('../agent/modules/taskScheduler.js');
+const { hashReminder } = await import('../agent/modules/reminderStateStore.js');
+const { getTaskHash } = await import('../agent/modules/kbTaskParser.js');
+const { decodeStored } = await import('../agent/modules/privacyLoop.js');
+
+const entry = (id, value) => ({ kind: 'CODE', id, value });
+const STORED = entry('a1b2c3d4e5', '482193');
+const FRESH = entry('b2c3d4e5f6', '771234');
+
+/** The knowledge base as stored: `text` with the entries `values`. */
+function storeKB(text, values = []) {
+  host.text = async (field) => (field === 'kb' ? text : '');
+  host.values = async (field) => (field === 'kb' ? values : undefined);
+}
+
+/** A flagged call's options: the model's own form of `forwarded`, and a round whose context holds `context`. */
+function flagged(forwarded, context = [FRESH, STORED]) {
+  const handles = [];
+  return {
+    forwardedArguments: forwarded,
+    privacyRound: {
+      values: (texts) => context.filter((e) => texts.some((t) => t.includes(`[CODE_${e.id}]`))),
+      recorder: { encoded: (text, values) => { handles.push({ text, values }); return `<handle ${handles.length}>`; } },
+    },
+    handles,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  host.clear();
+  writes.length = 0;
+  for (const key of Object.keys(storage)) delete storage[key];
+  host.saved = async (message) => { writes.push(message); };
+  storeKB('');
+});
+
+describe('a tool that writes a knowledge-base line', () => {
+  it('kb_add stores the model\'s form with the round\'s entries, a value made in this turn included', async () => {
+    storeKB('- [Pinned] Old code [CODE_a1b2c3d4e5].', [STORED]);
+    // The id was made in this turn (a fresh value the model passed on): it need never reach the final answer.
+    const result = await kbAdd.run({ statement: 'My code is 771234' }, flagged({ statement: 'My code is [CODE_b2c3d4e5f6]' }));
+    expect(result).toBe('Added to knowledge base.');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toContain('[Pinned] My code is [CODE_b2c3d4e5f6].');
+    expect(writes[0].content).not.toContain('771234');
+    expect(writes[0].values).toEqual([STORED, FRESH]);
+  });
+
+  it('reminder_add and task_add store the model\'s form with its entries and give it back through the recorder', async () => {
+    const reminderOptions = flagged({ text: 'Call about [CODE_b2c3d4e5f6]' });
+    const reminder = await reminderAdd.run({ text: 'Call about 771234' }, reminderOptions);
+    expect(writes.at(-1).content).toContain('[Reminder] Call about [CODE_b2c3d4e5f6]');
+    expect(writes.at(-1).values).toEqual([FRESH]);
+    expect(reminder.reminder).toBe('<handle 1>');
+    expect(reminderOptions.handles).toEqual([{ text: '[Reminder] Call about [CODE_b2c3d4e5f6]', values: [FRESH] }]);
+
+    storeKB('');
+    const taskOptions = flagged({ text: 'Send [CODE_b2c3d4e5f6]' });
+    const task = await taskAdd.run({ text: 'Send 771234', schedule_days: 'daily', schedule_time: '09:00' }, taskOptions);
+    expect(writes.at(-1).content).toMatch(/\[Task\] Schedule daily 09:00 \[[^\]]+\], Send \[CODE_b2c3d4e5f6\]/);
+    expect(writes.at(-1).values).toEqual([FRESH]);
+    expect(task.task).toBe('<handle 1>');
+    // The content key is over the decoded line, as the reminders list keys it.
+    const shown = taskOptions.handles[0].text.replace('[CODE_b2c3d4e5f6]', '771234');
+    expect(clearExecutionState).toHaveBeenCalledWith(getTaskHash({ instruction: 'Send 771234', rawLine: shown }));
+  });
+
+  it('a flagged call without the model\'s form, or without its round, saves nothing', async () => {
+    expect((await kbAdd.run({ statement: 'My code is 771234' }, { forwardedArguments: {} })).error).toMatch(/noModelForm/);
+    expect((await kbAdd.run({ statement: 'My code is 771234' }, { forwardedArguments: { statement: 'My code is [CODE_b2c3d4e5f6]' } })).error).toMatch(/noRecorder/);
+    expect(writes).toEqual([]);
+  });
+
+  it('an unflagged call stores its argument as written, with no entries', async () => {
+    await kbAdd.run({ statement: 'I like tea' }, {});
+    expect(writes[0].content).toContain('[Pinned] I like tea.');
+    expect(writes[0].values).toEqual([]);
+  });
+});
+
+describe('a tool that finds a knowledge-base line', () => {
+  it('kb_del matches the restored words against the decoded line and deletes the stored one', async () => {
+    storeKB('- [Pinned] I like tea.\n- [Pinned] My code is [CODE_a1b2c3d4e5].', [STORED]);
+    expect(await kbDel.run({ statement: '[Pinned] My code is 482193' })).toBe('Removed from knowledge base.');
+    expect(writes[0].content).toBe('- [Pinned] I like tea.');
+  });
+
+  it('reminder_del finds by decoded text, keys the reminder on its decoded content, and gives the line back through the recorder', async () => {
+    storeKB('- [Reminder] Call about [CODE_a1b2c3d4e5]\n- [Reminder] Buy milk', [STORED]);
+    const options = flagged({});
+    const result = await reminderDel.run({ text: 'about 482193' }, options);
+    expect(result).toEqual({ ok: true, removed: '<handle 1>' });
+    expect(options.handles).toEqual([{ text: '[Reminder] Call about [CODE_a1b2c3d4e5]', values: [STORED] }]);
+    expect(writes[0].content).toBe('- [Reminder] Buy milk');
+    expect(hashReminder).toHaveBeenCalledWith({ source: 'kb', content: 'Call about 482193' });
+  });
+
+  it('task_del and task_edit find by decoded text and clear the decoded content keys', async () => {
+    const line = '[Task] Schedule daily 09:00 [UTC], Send [CODE_a1b2c3d4e5]';
+    storeKB(`- ${line}`, [STORED]);
+    const removed = await taskDel.run({ text: 'send 482193' }, flagged({}));
+    expect(removed.ok).toBe(true);
+    expect(writes[0].content).toBe('');
+    const shownLine = '[Task] Schedule daily 09:00 [UTC], Send 482193';
+    expect(clearExecutionState).toHaveBeenCalledWith(getTaskHash({ instruction: 'Send 482193', rawLine: shownLine }));
+
+    storeKB(`- ${line}`, [STORED]);
+    vi.clearAllMocks();
+    const edited = await taskEdit.run({ find_text: 'send 482193', schedule_time: '10:00' }, flagged({}));
+    expect(edited.ok).toBe(true);
+    // The kept instruction is stored as it was (encoded), with its entries.
+    expect(writes.at(-1).content.trim()).toBe('- [Task] Schedule daily 10:00 [UTC], Send [CODE_a1b2c3d4e5].');
+    expect(writes.at(-1).values).toEqual([STORED]);
+    expect(clearExecutionState).toHaveBeenCalledWith(getTaskHash({ instruction: 'Send 482193', rawLine: shownLine }));
+    expect(clearExecutionState).toHaveBeenCalledWith(getTaskHash({ instruction: 'Send 482193', rawLine: '[Task] Schedule daily 10:00 [UTC], Send 482193' }));
+  });
+
+  it('saves nothing when a line cannot be decoded (the config read fails)', async () => {
+    storeKB('- [Pinned] My code is [CODE_a1b2c3d4e5].', [STORED]);
+    decodeStored.mockRejectedValueOnce(new Error('synthetic config failure'));
+    const result = await kbDel.run({ statement: '[Pinned] My code is 482193' });
+    expect(result.error).toBeDefined();
+    expect(writes).toEqual([]);
+    expect(host.holder).toBeNull();
+  });
+});

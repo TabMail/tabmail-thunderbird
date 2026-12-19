@@ -170,6 +170,9 @@ describe.each(KINDS)("a $name value", (row) => {
     ["kb_add", "statement"],
   ];
 
+  // The writing tools' text arguments, which they store in the model's form (the config's modelFormArguments).
+  const FORWARDED_WRITES = [["kb_add", "statement"], ["reminder_add", "text"], ["task_add", "text"], ["task_edit", "text"]];
+
   it("runs each tool that gets restored arguments with the exact value, and refuses a link holding the placeholder without running it", async () => {
     let p = "";
     const fetchMock = stubFetch(
@@ -180,6 +183,8 @@ describe.each(KINDS)("a $name value", (row) => {
           tool_calls: [
             ...RESTORED_TOOLS.map(([name, key], i) => call(`c${i}`, name, { [key]: `About ${p} here` })),
             call("fwd", "template_search", { query: `About ${p} here` }),
+            // The writing tools store their text in the model's form: it is forwarded beside the restored call.
+            ...FORWARDED_WRITES.map(([name, key], i) => call(`w${i}`, name, { [key]: `About ${p} here` })),
             call("url-1", "web_read", { url: `https://example.com/p?q=${p}` }),
             call("url-2", "web_read", { url: p }),
           ],
@@ -199,6 +204,11 @@ describe.each(KINDS)("a $name value", (row) => {
     const forwarding = ran.find((c) => c.function.name === "template_search");
     expect(JSON.parse(forwarding.function.arguments).query).toBe(`About ${original} here`);
     expect(forwarding.forwardedArguments.query).toBe(`About ${p} here`);
+    for (const [name, key] of FORWARDED_WRITES) {
+      const write = ran.filter((c) => c.function.name === name).find((c) => c.id.startsWith("w"));
+      expect(JSON.parse(write.function.arguments)[key], name).toBe(`About ${original} here`);
+      expect(write.forwardedArguments?.[key], name).toBe(`About ${p} here`);
+    }
     expect(ran.some((c) => c.function.name === "web_read")).toBe(false);
     const results = bodies(fetchMock)[1].conversation_state.harmony_messages.filter((m) => m.role === "tool");
     const refusal = "This link is private to the user and cannot be opened.";
@@ -236,17 +246,5 @@ describe("a card-shaped memory timestamp", () => {
     expect(rawBodies(fetchMock).some((body) => body.includes(digits))).toBe(false);
     const read = onToolExecution.mock.calls.flatMap(([calls]) => calls).find((c) => c.function.name === "memory_read");
     expect(JSON.parse(read.function.arguments).timestamp).toBe(digits);
-  });
-});
-
-describe("a chat answer's masked form", () => {
-  const replies = {
-    "an answer": (p) => json(200, { assistant: `  It is ${p}.  ` }),
-    "a streamed answer": (p) => sse([["final", { assistant: `  It is ${p}.  ` }]]),
-  };
-  it.each(Object.keys(replies))("comes back beside %s, normalized as the answer is, with the value as its bare kind", async (name) => {
-    const fetchMock = stubFetch(async () => replies[name](sentPlaceholder(fetchMock)));
-    const resp = await sendChat([{ role: "user", content: "Your verification code is 482193." }]);
-    expect(resp).toMatchObject({ assistant: "It is 482193.", assistant_masked: "It is [CODE]." });
   });
 });

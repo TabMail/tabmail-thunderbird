@@ -651,7 +651,8 @@ window.addEventListener("DOMContentLoaded", async () => {
             log(`[TMDBG Chat] Injected task result bubble into open chat`);
           } else {
             // Regular proactive nudge — replaces welcome-back if present
-            await insertProactiveNudge(displayMessage, message.masked);
+            // A reach-out's text is stored AI text (its reminders' ids in place), with its entries.
+            await insertProactiveNudge(displayMessage, Array.isArray(message.values) ? message.values : []);
             log(`[TMDBG Chat] Injected proactive check-in bubble into open chat`);
           }
         } catch (e) {
