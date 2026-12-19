@@ -38,13 +38,13 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   'value', 'innerHTML', 'textContent', 'blurbPreview', 'todosPreview', 'start_iso', 'startIso', 'timeInput',
   'rawDays', 'rawDate', 'rawTime', 'dueDate', 'dueTime', 'dueDateStr', 'timestamp', 'from_date', 'to_date',
   // A server tool's label quotes its query ("Searching the web: <query>"), restored on the device.
-  'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line', 'selection', 'label', 'contactDetails',
+  'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line', 'selection', 'label', 'contactDetails', 'tooltipData',
   // A tool's error message for the model quotes what it was asked for.
   'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
 // A listed name with a suffix that marks a form of the same text (dueDateClean, subjectPart, selectionData) is that
 // text too.
 const TEXT_SUFFIX = ['Clean', 'Raw', 'Trimmed', 'Str', 'String', 'Text', 'Value', 'Part', 'Data', 'Formatted', 'Preview',
-  'Label'];
+  'Label', 'Attr'];
 const TEXT_NAME = new RegExp(`(?<![\\w$])(?:${TEXT.join('|')})(?:${TEXT_SUFFIX.join('|')})?(?![\\w$])`);
 // A tool's or the server's error text quotes what it was asked for (restored on the device as the answer is).
 const ERROR_FIELD = /\.(?:error|err)\b/;
@@ -222,6 +222,7 @@ describe('tool and memory logs carry no user text', () => {
       'console.log(`selection changed:`, selectionData)',
       'log(`Contact resolved: name="${contactDetails.name}"`)',
       'log(`Match found: label="${match.label}"`)',
+      'log(`Tooltip data attr: ${tooltipDataAttr}`)',
     ]) expect(holdsText(codeOf(call)), call).toBe(true);
     for (const call of [
       'log(`kb_add: statement len=${statement.length}`)',

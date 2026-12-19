@@ -458,7 +458,7 @@ export async function renderMarkdown(mdText) {
     // (contact 1) -> [Contact](1), (email 1) -> [Email](1), (event 1) -> [Event](1)
     src = src.replace(/\((email|contact|event)\s+([^\)]+?)\)/gi, (match, type, id) => {
       const capitalizedType = type.charAt(0).toUpperCase() + type.slice(1).toLowerCase();
-      log(`[TMDBG Markdown] Converting shorthand ${match} to [${capitalizedType}](${id.trim()})`);
+      log(`[TMDBG Markdown] Converting shorthand ${capitalizedType} link (id len=${id.trim().length})`);
       return `[${capitalizedType}](${id.trim()})`;
     });
     
@@ -471,7 +471,7 @@ export async function renderMarkdown(mdText) {
     src = src.replace(/`?\[(Email|Contact|Event|Template)\]\(([^\)]+?)\)`?/g, (match, type, id) => {
       const idx = specialLinkMatches.length;
       specialLinkMatches.push({ type, id, idx });
-      log(`[TMDBG Markdown] Found special link (possibly backtick-wrapped): ${match} -> [${type}](${id})`);
+      log(`[TMDBG Markdown] Found special ${type} link ${idx} (id len=${id.length})`);
       return `@@SPECIAL_LINK_${idx}@@`;
     });
 
@@ -519,7 +519,7 @@ export async function renderMarkdown(mdText) {
           }
           
           if (!displayText) {
-            log(`[TMDBG Markdown] Failed to resolve email: ${id}, hiding item`, "warn");
+            log(`[TMDBG Markdown] Failed to resolve email (id len=${id.length}), hiding item`, "warn");
             // Save failure log with before/after translation
             await saveMarkdownResolutionLog("Email", id, srcBeforeTranslation, srcAfterTranslation, "Failed to resolve email");
             // Hide failed resolutions - LLM mistake we cannot recover from
@@ -540,7 +540,7 @@ export async function renderMarkdown(mdText) {
             if (parts.length === 2) {
               const expectedAddressbookId = parts[0]; // Address book ID
               contactId = parts[1]; // Contact ID
-              log(`[TMDBG Markdown] Extracted from compound ID: addressbook='${expectedAddressbookId}', contact='${contactId}'`);
+              log(`[TMDBG Markdown] Extracted from compound ID (addressbook len=${expectedAddressbookId.length}, contact len=${contactId.length})`);
             }
           }
           
@@ -556,13 +556,13 @@ export async function renderMarkdown(mdText) {
               };
             }
           } catch (e) {
-            log(`[TMDBG Markdown] Failed to resolve contact: ${contactId} (from compound ID: ${id}), error: ${e}`, "warn");
+            log(`[TMDBG Markdown] Failed to resolve contact (id len=${id.length}), error: ${e}`, "warn");
             // Save failure log with before/after translation
             await saveMarkdownResolutionLog("Contact", id, srcBeforeTranslation, srcAfterTranslation, `Failed to resolve contact: ${e}`);
           }
           
           if (!displayText) {
-            log(`[TMDBG Markdown] Failed to resolve contact: ${id}, hiding item`, "warn");
+            log(`[TMDBG Markdown] Failed to resolve contact (id len=${id.length}), hiding item`, "warn");
             // Save failure log with before/after translation
             await saveMarkdownResolutionLog("Contact", id, srcBeforeTranslation, srcAfterTranslation, "Contact resolution returned no data");
             // Hide failed resolutions - LLM mistake we cannot recover from
@@ -612,13 +612,13 @@ export async function renderMarkdown(mdText) {
               };
             }
           } catch (e) {
-            log(`[TMDBG Markdown] Failed to resolve calendar event: ${id}, error: ${e}`, "warn");
+            log(`[TMDBG Markdown] Failed to resolve calendar event (id len=${id.length}), error: ${e}`, "warn");
             // Save failure log with before/after translation
             await saveMarkdownResolutionLog("Event", id, srcBeforeTranslation, srcAfterTranslation, `Failed to resolve event: ${e}`);
           }
           
           if (!displayText) {
-            log(`[TMDBG Markdown] Failed to resolve event: ${id}, hiding item`, "warn");
+            log(`[TMDBG Markdown] Failed to resolve event (id len=${id.length}), hiding item`, "warn");
             // Save failure log with before/after translation
             await saveMarkdownResolutionLog("Event", id, srcBeforeTranslation, srcAfterTranslation, "Event resolution returned no data");
             // Hide failed resolutions - LLM mistake we cannot recover from
@@ -645,7 +645,7 @@ export async function renderMarkdown(mdText) {
               };
             }
           } catch (e) {
-            log(`[TMDBG Markdown] Failed to resolve template: ${id}, error: ${e}`, "warn");
+            log(`[TMDBG Markdown] Failed to resolve template (id len=${id.length}), error: ${e}`, "warn");
           }
 
           if (!displayText) {
@@ -1159,11 +1159,11 @@ export function attachSpecialLinkListeners(container) {
         
         // Show tooltip on click and keep it visible
         const tooltipDataAttr = link.getAttribute('data-tm-tooltip');
-        log(`[TMDBG Markdown] Tooltip data attr: ${tooltipDataAttr}`);
+        log(`[TMDBG Markdown] Tooltip data attr (len=${tooltipDataAttr?.length ?? 0})`);
         if (tooltipDataAttr) {
           try {
             const tooltipData = JSON.parse(tooltipDataAttr);
-            log(`[TMDBG Markdown] Parsed tooltip data:`, tooltipData);
+            log(`[TMDBG Markdown] Parsed tooltip data`);
             showTooltip(link, tooltipData, 'event', true);
           } catch (e) {
             log(`[TMDBG Markdown] Tooltip data parse failed on click: ${e}`, "warn");
@@ -1356,7 +1356,7 @@ function attachTooltipHandler(link, type, id) {
 
 // Show tooltip with data
 function showTooltip(link, data, type, isClickTooltip = false) {
-  log(`[TMDBG Markdown] showTooltip called with type: ${type}, isClickTooltip: ${isClickTooltip}`, data);
+  log(`[TMDBG Markdown] showTooltip called with type: ${type}, isClickTooltip: ${isClickTooltip}`);
   hideTooltip(); // Remove any existing tooltip
   
   globalTooltip = document.createElement('div');
