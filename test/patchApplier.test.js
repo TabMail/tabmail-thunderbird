@@ -220,3 +220,35 @@ describe('applyActionPatch', () => {
     expect(result).not.toContain('- old rule');
   });
 });
+
+// The applier's logs reach a debug log a user can export. Its callers hand it stored AI text read as a person reads it (a
+// rule patch matched decoded, a knowledge-base line a tool decoded to match the model's words), so a log line carries no
+// text of a line or a patch: only operations, positions and lengths.
+describe('the logs carry no text of a line or a patch', async () => {
+  const { log } = await import('../agent/modules/utils.js');
+  const VALUE = '482193';
+  const HEADER = (type) => `# Emails to be marked as \`${type}\` (DO NOT EDIT/DELETE THIS SECTION HEADER)`;
+  const shown = (text) => text.replaceAll('[CODE_a1b2c3d4e5]', VALUE);
+  const logged = () => log.mock.calls.map(([message]) => String(message));
+
+  it.each([
+    ['a rule patch matched decoded: a DEL found, a duplicate ADD, a new ADD', () => applyActionPatch(
+      [HEADER('delete'), `- Mail quoting door code ${VALUE}.`, `- Mail quoting gate code ${VALUE}.`].join('\n'),
+      'DEL\ndelete\nMail quoting door code [CODE_a1b2c3d4e5].\nADD\ndelete\nMail quoting gate code [CODE_a1b2c3d4e5].\nADD\ndelete\nInvoices quoting code [CODE_a1b2c3d4e5].',
+      shown,
+    )],
+    ['a rule patch whose DEL matches no rule, close to one', () => applyActionPatch(
+      [HEADER('delete'), `- Mail quoting door code ${VALUE}.`].join('\n'),
+      'DEL\ndelete\nMail quoting door code [CODE_a1b2c3d4e5]!',
+      shown,
+    )],
+    ['a knowledge-base DEL on decoded lines', () => applyKBPatch(`- Door code ${VALUE}.\n- Gate code ${VALUE}0.`, `DEL\nDoor code ${VALUE}.`)],
+    ['a knowledge-base DEL that matches no line, close to one', () => applyKBPatch(`- Door code ${VALUE}.`, `DEL\nDoor code ${VALUE}0.`)],
+    ['a knowledge-base ADD and its duplicate', () => applyKBPatch(`- Door code ${VALUE}.`, `ADD\nDoor code ${VALUE}.\nADD\nGate code ${VALUE}.`)],
+  ])('%s', (_name, run) => {
+    log.mockClear();
+    run();
+    expect(logged().length).toBeGreaterThan(0);
+    expect(logged().filter((message) => message.includes(VALUE) || message.includes('CODE_a1b2c3d4e5') || /door|gate|invoices/i.test(message))).toEqual([]);
+  });
+});

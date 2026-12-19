@@ -5,6 +5,9 @@
 import { isMarkerText } from "./bullets.js";
 import { log, normalizeUnicode } from "./utils.js";
 
+// The logs reach a debug log a user can export. A caller hands this module stored AI text read as a person reads it (a
+// rule patch matched decoded, a knowledge-base line a tool decoded), so no log line carries a line's or a patch's text:
+// only operations, positions and lengths.
 const PFX = "[PatchApplier] ";
 
 /**
@@ -129,7 +132,7 @@ function applySingleOperation(content, operation, contentText, actionType = null
     try {
         log(`${PFX}applySingleOperation called:`);
         log(`${PFX}  operation: ${JSON.stringify(operation)}`);
-        log(`${PFX}  contentText: ${JSON.stringify(contentText)}`);
+        log(`${PFX}  contentText length: ${contentText?.length ?? 0}`);
         log(`${PFX}  actionType: ${JSON.stringify(actionType)}`);
         log(`${PFX}  content length: ${content.length}`);
         
@@ -160,7 +163,7 @@ function applySingleOperation(content, operation, contentText, actionType = null
         if (operation === 'ADD') {
             // Check for duplicates
             if (isDuplicate(contentLines.map(shown), shownContent)) {
-                log(`${PFX}Duplicate content detected, skipping: ${normalizedContent}`, "warn");
+                log(`${PFX}Duplicate content detected, skipping (len=${normalizedContent.length})`, "warn");
                 return content;
             }
             
@@ -213,9 +216,7 @@ function applySingleOperation(content, operation, contentText, actionType = null
             const normalizedContentForComparison = normalizeUnicode(shownContent).trim().toLowerCase().replace(/\.$/, '');
             
             log(`${PFX}DEL operation details:`);
-            log(`${PFX}  Original content text: ${JSON.stringify(contentText)}`);
-            log(`${PFX}  Normalized content: ${JSON.stringify(normalizedContent)}`);
-            log(`${PFX}  Comparison text: ${JSON.stringify(normalizedContentForComparison)}`);
+            log(`${PFX}  Content length: ${contentText.length}, normalized: ${normalizedContent.length}`);
             log(`${PFX}  Comparison length: ${normalizedContentForComparison.length}`);
             
             for (let i = 0; i < contentLines.length; i++) {
@@ -224,13 +225,12 @@ function applySingleOperation(content, operation, contentText, actionType = null
                 lineForComparison = lineForComparison.replace(/\.$/, '');
                 
                 if (contentLines[i].trim().startsWith('- ')) {
-                    log(`${PFX}  Comparing against [${i}]: ${JSON.stringify(lineForComparison)} (len=${lineForComparison.length})`);
+                    log(`${PFX}  Comparing against [${i}] (len=${lineForComparison.length})`);
                     
                     if (lineForComparison === normalizedContentForComparison) {
-                        const removedLine = contentLines[i];
                         contentLines.splice(i, 1);
                         contentRemoved = true;
-                        log(`${PFX}Successfully removed content: ${removedLine}`);
+                        log(`${PFX}Successfully removed line [${i}]`);
                         break;
                     } else {
                         // Show character-by-character diff for close matches
@@ -241,7 +241,7 @@ function applySingleOperation(content, operation, contentText, actionType = null
                                 const c1 = lineForComparison[j] || 'EOF';
                                 const c2 = normalizedContentForComparison[j] || 'EOF';
                                 if (c1 !== c2) {
-                                    log(`${PFX}    Diff at pos ${j}: '${c1}' (${c1.charCodeAt ? c1.charCodeAt(0) : 'N/A'}) vs '${c2}' (${c2.charCodeAt ? c2.charCodeAt(0) : 'N/A'})`);
+                                    log(`${PFX}    First difference at pos ${j}`);
                                     break;
                                 }
                             }
@@ -251,11 +251,11 @@ function applySingleOperation(content, operation, contentText, actionType = null
             }
             
             if (!contentRemoved) {
-                log(`${PFX}Content not found for deletion: ${normalizedContent}`, "warn");
+                log(`${PFX}Content not found for deletion (len=${normalizedContent.length})`, "warn");
                 log(`${PFX}Available content for comparison:`, "debug");
                 contentLines.forEach((line, i) => {
                     if (line.trim().startsWith('- ')) {
-                        log(`${PFX}  [${i}] ${JSON.stringify(line.trim())} (len=${line.trim().length})`);
+                        log(`${PFX}  [${i}] (len=${line.trim().length})`);
                     }
                 });
                 return null;
@@ -316,7 +316,7 @@ export function applyActionPatch(content, patchText, shown) {
         
         let currentContent = content;
         for (const op of operations) {
-            log(`${PFX}Applying action ${op.operation} for ${op.actionType}: ${op.content.substring(0, 50)}...`);
+            log(`${PFX}Applying action ${op.operation} for ${op.actionType} (len=${op.content.length})`);
             currentContent = applySingleActionOperation(currentContent, op.operation, op.actionType, op.content, shown);
             if (currentContent === null) {
                 log(`${PFX}Failed to apply action ${op.operation} operation`, "error");
@@ -340,12 +340,12 @@ export function applyActionPatch(content, patchText, shown) {
  */
 export function applyKBPatch(content, patchText) {
     try {
-        log(`${PFX}applyKBPatch called with patch: ${JSON.stringify(patchText)}`);
+        log(`${PFX}applyKBPatch called with patch (len=${patchText?.length ?? 0})`);
         const operations = parseMultipleOperations(patchText, "kb");
         
         log(`${PFX}Parsed ${operations.length} operations:`);
         operations.forEach((op, i) => {
-            log(`${PFX}  Op[${i}]: ${op.operation} - ${JSON.stringify(op.content)}`);
+            log(`${PFX}  Op[${i}]: ${op.operation} (len=${op.content.length})`);
         });
         
         if (operations.length === 0) {
@@ -357,7 +357,7 @@ export function applyKBPatch(content, patchText) {
         
         let currentContent = content;
         for (const op of operations) {
-            log(`${PFX}Applying KB ${op.operation}: ${op.content.substring(0, 50)}...`);
+            log(`${PFX}Applying KB ${op.operation} (len=${op.content.length})`);
             currentContent = applySingleKBOperation(currentContent, op.operation, op.content);
             if (currentContent === null) {
                 log(`${PFX}Failed to apply KB ${op.operation} operation`, "error");
