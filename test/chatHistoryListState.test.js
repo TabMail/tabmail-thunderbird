@@ -977,3 +977,27 @@ describe('Chat History Remove button colours come from the theme', () => {
     }
   });
 });
+
+describe('Chat History shows each stored entry decoded from its own entries', () => {
+  // A memory row is stored AI text: its hidden values stand as keyed ids, with the row's entries beside it.
+  const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
+  const stored = [{
+    memId: 'coded0', sessionId: 'persistent_chat', role: 'exchange', dateMs: Date.now() - 60_000,
+    content: '[USER]: what was the planning code?\n\n[AGENT]: It is [CODE_a1b2c3d4e5].',
+    privacyValues: [CODE],
+  }];
+  const replies = page => [...page.d.querySelectorAll('#history-list .history-search-result-reply')].map(el => el.textContent);
+
+  it('in the listing and in a search', async () => {
+    const page = await openPage(fakeHelper(stored));
+    expect(replies(page)).toEqual(['It is 482193.']);
+    await page.history.searchChatHistory('planning');
+    expect(replies(page).join('')).toContain('482193');
+    expect(page.list()).not.toContain('[CODE_');
+  });
+
+  it('and an entry with none (an older helper) as it came', async () => {
+    const page = await openPage(fakeHelper([{ ...stored[0], privacyValues: undefined }]));
+    expect(replies(page)).toEqual(['It is [CODE_a1b2c3d4e5].']);
+  });
+});

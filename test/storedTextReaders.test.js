@@ -108,19 +108,22 @@ const ACCESSORS = {
   readText: /(?<!function |\.)\breadText\(/g,
   getUserKBPrompt: /(?<!function )\bgetUserKBPrompt\(/g,
   getUserActionPrompt: /(?<!function )\bgetUserActionPrompt\(/g,
+  // Memory rows, through the search helper's read and search commands (each row with its `privacyValues`).
+  memoryRows: /["'`]memory(?:Search|Read)["'`]/g,
 };
 
 /** How each file reads stored AI text, by kind; a file that decodes, encodes or records calls that helper:
  * - decode: a screen or an action, decoded from the record's own `values` (decodedText, decodedSummary, decodedReminders);
  * - encode: a request, sent as encoded texts with their entries (encodedText, remindersForRequest);
- * - record: a tool's result, through the round's recorder (storedPiece);
+ * - record: a tool's result, through the round's recorder (storedPiece; a search excerpt with its row's entries,
+ *   recordedExcerpt);
  * - carry: hands the record with its `values` to a reader of one of the kinds above;
  * - none: no text read (a store's own cache, existence checks, key moves, purges, recomputes);
  * The getters `getUserKBPrompt` and `getUserActionPrompt` return encoded texts: a request that sends one encodes. */
 const HELPERS = {
   decode: /\b(decodedText|decodedLines|decodedSummary|decodedReminders|shownSnapshot|shownSnapshots)\(/,
   encode: /\b(encodedText|remindersForRequest|getUserKBPrompt|getUserActionPrompt)\(/,
-  record: /\bstoredPiece\(/,
+  record: /\b(storedPiece|recordedExcerpt)\(/,
 };
 
 const READERS = {
@@ -149,10 +152,16 @@ const READERS = {
   "chat/modules/persistentChatStore.js": { kinds: ["encode"], calls: { loadTurns: 1, turnsToLLMMessages: 3 } },
   "chat/modules/storedSnapshot.js": { kinds: ["decode"], calls: { rendered: 2 } },
   "chat/tools/inbox_read.js": { kinds: ["record"], calls: { buildInboxContext: 1 } },
+  "chat/tools/memory_read.js": { kinds: ["record"], calls: { memoryRows: 2 } },
+  "chat/tools/memory_search.js": { kinds: ["record"], calls: { memoryRows: 1 } },
   "chat/tools/reminder_del.js": { kinds: ["decode", "record"], calls: { buildReminderList: 1, readView: 1 } },
   "compose/background.js": { kinds: ["decode", "encode"], calls: { summaryKey: 1, precomposeKey: 1 } },
   "compose/modules/edit.js": { kinds: ["encode"], calls: { getUserKBPrompt: 1 } },
-  "prompts/modules/history.js": { kinds: ["none"], calls: { loadTurns: 1 } },
+  // The helper's commands, routed: rows are passed on as they came.
+  "fts/engine.js": { kinds: ["none"], calls: { memoryRows: 2 } },
+  "fts/nativeEngine.js": { kinds: ["none"], calls: { memoryRows: 2 } },
+  // The listing and search show rows decoded; the delete-old pass reads ids only.
+  "prompts/modules/history.js": { kinds: ["decode", "none"], calls: { loadTurns: 1, memoryRows: 2 } },
   "prompts/prompts.js": { kinds: ["decode"], calls: { readView: 1 } },
 };
 

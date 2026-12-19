@@ -296,7 +296,8 @@ export async function run(args = {}, options = {}) {
             : "";
           // The snippet of a match, otherwise the helper's cut of the turn (already cut to previewChars, ending with its
           // ellipsis when cut).
-          const text = recordedExcerpt(round, item.snippet || item.content || "", turnSources.get(item.memId));
+          // A memory row is stored AI text: its excerpt goes with the row's own entries (an older helper sends none).
+          const text = recordedExcerpt(round, item.snippet || item.content || "", turnSources.get(item.memId), item.privacyValues ?? []);
           // Return timestamp as the key for memory_read
           return `${globalIdx}. [timestamp: ${timestamp}] ${date}\n${text}`;
         })

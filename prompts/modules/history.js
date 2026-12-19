@@ -8,6 +8,7 @@
  * each a preview of what was asked and what the agent did, each removable.
  */
 
+import { decodedText } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { showStatus } from "./utils.js";
 import { changeTurns, clearAllThinking, loadTurns } from "../../chat/modules/persistentChatStore.js";
@@ -76,7 +77,16 @@ async function fetchMemoryEntries(q) {
     });
     // Anything but a list failed, as an error does: no reply comes while the
     // background starts or reloads. It never shows as none kept or no matches.
-    return Array.isArray(reply) ? { entries: reply } : { error: reply?.error || "no reply from the search helper" };
+    if (!Array.isArray(reply)) return { error: reply?.error || "no reply from the search helper" };
+    // Each entry is stored AI text, shown decoded from its own entries (an
+    // older helper sends none); the copy shown keeps none.
+    // A malformed entry is left as it came, for the listing to fail on.
+    const entries = await Promise.all(reply.map(async (entry) => {
+        if (!entry || typeof entry !== "object") return entry;
+        const { privacyValues, ...shown } = entry;
+        return { ...shown, content: await decodedText(entry.content, privacyValues) };
+    }));
+    return { entries };
 }
 
 /**
