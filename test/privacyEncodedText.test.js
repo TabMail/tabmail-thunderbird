@@ -176,6 +176,8 @@ describe("the encoded answer", () => {
     const again = sendAndAnswer([new EncodedText(encoded.text, encoded.values)]);
     expect(again.result.written).toEqual([literal]);
     expect(restore.restoreText(answer, again.carried)).toBe(`It said [CODE_${STORED_ID}].`);
+    // A literal is never searched for, carried or fresh: the context holds no search form for it.
+    expect(again.context.snapshot.bySpread.size).toBe(0);
   });
 
   it("drops a token cut at the end, as the restored answer does", () => {
