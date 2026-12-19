@@ -945,6 +945,8 @@ async function handleMessage(rawData) {
     switch (parsed.type) {
       case "connected":
         log(`${PFX}Connected as user ${parsed.userId?.substring(0, 8)}...`);
+        // The key first: it waits on nothing, and the peer probe below waits for answers.
+        await sendPrivacyKey(parsed.userId).catch((e) => log(`${PFX}The privacy key was not sent: ${e?.message ?? e}`, "warn"));
         await sendBulletFields();
         // Virgin device (all timestamps epoch-zero): skip the prompt_state broadcast, probe peers instead.
         // Prevents default values from triggering LWW overwrites on established devices.
@@ -960,7 +962,6 @@ async function handleMessage(rawData) {
             });
           }
         }
-        await sendPrivacyKey(parsed.userId).catch((e) => log(`${PFX}The privacy key was not sent: ${e?.message ?? e}`, "warn"));
         break;
 
       case "request_state": {

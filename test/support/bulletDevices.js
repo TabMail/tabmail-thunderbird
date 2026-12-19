@@ -119,6 +119,9 @@ export class BulletRelay {
     this.connected = new Map();
     this.counts = new Map();
     this.bySnap = new Map();
+    /** Every `privacy_key` a device sent, and those not delivered yet, one per receiving device. */
+    this.keySends = [];
+    this.keyPending = [];
   }
 
   /** A send `from` tried while its socket was closed: refused by the parent, recorded here. */
@@ -146,6 +149,11 @@ export class BulletRelay {
 
   send(from, text) {
     const message = JSON.parse(text);
+    if (message.type === 'privacy_key') {
+      this.keySends.push({ from, message });
+      for (const to of this.connected.keys()) if (to !== from) this.keyPending.push({ to, text });
+      return;
+    }
     if (message.type !== 'bullet_state') {
       this.legacy.push({ from, message });
       return;
@@ -178,6 +186,18 @@ export class BulletRelay {
 
   drop(id, to, parts) {
     this.pending = this.pending.filter((entry) => !(entry.snapshot.id === id && (to === undefined || to.includes(entry.to)) && (parts === undefined || parts.includes(entry.part))));
+  }
+
+  /** Delivers every pending `privacy_key`, oldest first, and those sent in answer, until none is left; fails past
+   * `limit` deliveries, so an exchange that never ends is a failure and not a hang. */
+  async deliverKeys(limit = 100) {
+    for (let n = 0; n < limit; n++) {
+      const entry = this.keyPending.shift();
+      if (entry === undefined) return;
+      const deliver = this.connected.get(entry.to);
+      if (deliver !== undefined) await deliver(entry.text);
+    }
+    throw new Error('the key exchange never ended');
   }
 
   /** Delivers the oldest pending part; false when none is. */
@@ -294,6 +314,7 @@ export class BulletDevice {
         fetch: this.fetch(),
         AbortController,
         TextEncoder,
+        atob, btoa,
         setTimeout, clearTimeout, setInterval, clearInterval,
         console: { log() {}, warn() {}, error() {} },
         ...device.options.globals,
@@ -368,6 +389,7 @@ export class BulletDevice {
         crypto: globalThis.crypto,
         fetch: this.fetch(),
         TextEncoder,
+        atob, btoa,
         setTimeout, clearTimeout,
         console: { log() {}, warn() {}, error() {} },
         ...device.options.globals,
@@ -377,10 +399,11 @@ export class BulletDevice {
     });
   }
 
-  async connect() {
+  /** Connects; the relay's `connected` names `userId`, the account the connect pass was for. */
+  async connect(userId = this.options.userId ?? 'synthetic-user') {
     if (this.relay.isConnected(this.id)) return;
     await this.sync.connect();
-    await this.listener()({ type: 'message', data: JSON.stringify({ type: 'connected', userId: 'synthetic-user' }) });
+    await this.listener()({ type: 'message', data: JSON.stringify({ type: 'connected', userId }) });
   }
 
   async disconnect() {
