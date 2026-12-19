@@ -101,8 +101,9 @@ export async function indexChatSession(sessionId, messages, sessionTimestamp = n
  * @param {string} assistantText - Rendered assistant response text
  * @param {string} turnId - Unique turn ID (used as FTS document key)
  * @param {number} dateMs - Timestamp in milliseconds
+ * @param {Array} [values] - The entries of the ids in assistantText (stored AI text), kept with the row
  */
-export async function indexChatTurn(userText, assistantText, turnId, dateMs) {
+export async function indexChatTurn(userText, assistantText, turnId, dateMs, values) {
   if ((!userText || !userText.trim()) && (!assistantText || !assistantText.trim())) {
     return { ok: false, reason: "empty" };
   }
@@ -124,6 +125,8 @@ export async function indexChatTurn(userText, assistantText, turnId, dateMs) {
     turnIndex: 0,
     dateMs: dateMs || Date.now(),
   }];
+  // The assistant text's entries (stored AI text), kept on the row by the search helper and returned with it.
+  if (Array.isArray(values) && values.length > 0) rows[0].privacyValues = values;
 
   try {
     // Use runtime message passing (works from chat window context)

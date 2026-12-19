@@ -70,7 +70,8 @@ function escapeHtml(input) {
     .replaceAll("'", "&#39;");
 }
 
-function sanitizeUrl(rawUrl) {
+/** `rawUrl` when it is an http, https or mailto address, else "#". */
+export function sanitizeUrl(rawUrl) {
   try {
     const trimmed = String(rawUrl || "").trim();
     const lower = trimmed.toLowerCase();
@@ -673,12 +674,15 @@ export async function renderMarkdown(mdText) {
 
     // Regular links [text](url)
     const linkHtml = [];
-    src = src.replace(/\[([^\]]+?)\]\(([^\)\s]+?)\)/g, (_, text, url) => {
+    // A bracketed address (a stored text's hidden address, written as its keyed id) is kept beside an inert href:
+    // the display step decodes it and checks its scheme then (storedSnapshot.js).
+    src = src.replace(/\[([^\]]+?)\]\((\[[^\]\)\n]+\]|[^\)\s]+?)\)/g, (_, text, url) => {
       const idx = linkHtml.length;
       const safeText = escapeHtml(text);
       // Escaped as attribute text, so the address is exactly the one written.
       const safeUrl = escapeHtml(sanitizeUrl(url));
-      linkHtml.push(`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeText}</a>`);
+      const kept = url.startsWith("[") ? ` data-tm-href="${escapeHtml(url)}"` : "";
+      linkHtml.push(`<a href="${safeUrl}"${kept} target="_blank" rel="noopener noreferrer">${safeText}</a>`);
       return `@@LINK_${idx}@@`;
     });
 

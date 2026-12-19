@@ -108,6 +108,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
   '../tools/core.js': { executeToolByName: vi.fn(), getToolActivityLabel: async () => '', isServerSideTool: () => false },
   './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
+  './storedSnapshot.js': { storedSnapshot: async (text) => `<p>${text}</p>` },
 });
 
 const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), ['_insertSessionBreak'], {
@@ -282,6 +283,8 @@ describe("a chat turn's privacy chain", () => {
     expect(stored?.content).toMatch(/^Yes, \[[A-Z]+_[0-9a-z]{10}( [^\]]+)?\]\.$/);
     expect(stored.content).not.toContain(original);
     expect(engine.decode(stored.content, stored.values)).toBe(`Yes, ${original}.`);
+    // Its display snapshot is rendered from the stored text: the id, never the value (shown decoded, storedSnapshot.js).
+    expect(stored._rendered).toBe(`<p>${stored.content}</p>`);
     expect(saveThinking.mock.calls.at(-1)?.[1]).toBe(`Checked ${original}.`);
   });
 

@@ -612,7 +612,7 @@ describe('persistentChatStore', () => {
       const userTurn = { user_message: 'hello', content: 'hello' };
       const assistantTurn = { _id: 'a1', _ts: 100, content: 'hi there' };
       await indexTurnToFTS(userTurn, assistantTurn);
-      expect(indexChatTurn).toHaveBeenCalledWith('hello', 'hi there', 'a1', 100);
+      expect(indexChatTurn).toHaveBeenCalledWith('hello', 'hi there', 'a1', 100, undefined);
     });
 
     it('should skip when both user and assistant content are empty', async () => {
@@ -624,12 +624,16 @@ describe('persistentChatStore', () => {
       expect(indexChatTurn).not.toHaveBeenCalled();
     });
 
-    it('should use _rendered snapshot when available', async () => {
+    it('indexes the stored text with its entries, never the display snapshot', async () => {
+      const { indexChatTurn } = await import('../fts/memoryIndexer.js');
       const { extractPlainTextFromHtml } = await import('../chat/modules/helpers.js');
-      const userTurn = { content: 'q' };
-      const assistantTurn = { _id: 'a3', _ts: 300, content: 'raw', _rendered: '<b>rendered</b>' };
-      await indexTurnToFTS(userTurn, assistantTurn);
-      expect(extractPlainTextFromHtml).toHaveBeenCalledWith('<b>rendered</b>');
+      indexChatTurn.mockClear();
+      extractPlainTextFromHtml.mockClear();
+      const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+      const assistantTurn = { _id: 'a3', _ts: 300, content: 'It is [CODE_a1b2c3d4e5].', values, _rendered: '<p>It is 482193.</p>' };
+      await indexTurnToFTS({ content: 'q' }, assistantTurn);
+      expect(indexChatTurn).toHaveBeenCalledWith('q', 'It is [CODE_a1b2c3d4e5].', 'a3', 300, values);
+      expect(extractPlainTextFromHtml).not.toHaveBeenCalled();
     });
 
     it('should not throw on indexing failure', async () => {

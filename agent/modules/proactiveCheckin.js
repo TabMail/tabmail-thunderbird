@@ -928,7 +928,8 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, values) {
 
     try {
       const { renderMarkdown } = await import("../../chat/modules/markdown.js");
-      taskTurn._rendered = await renderMarkdown(shown);
+      // Rendered from the stored text (ids in place), shown decoded from its entries (storedSnapshot.js).
+      taskTurn._rendered = await renderMarkdown(message);
     } catch (e) {
       log(`[ProActReach] Failed to render task result markdown: ${e}`, "warn");
     }

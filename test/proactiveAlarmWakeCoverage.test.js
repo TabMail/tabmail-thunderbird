@@ -189,7 +189,9 @@ it('a task result is stored encoded with its values, in the cache and the chat t
  await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
  const turn=data.chat_turns.find(t=>t._type==='task_result');
  expect(turn.content).toContain('Your code is [CODE_jeb8351j14].');expect(turn.content).not.toContain('482193');
- expect(turn.values).toEqual(values);expect(turn._rendered).toContain('Your code is 482193.');
+ expect(turn.values).toEqual(values);
+ // The stored snapshot is rendered from the stored text: it holds the id, and the chat shows it decoded (storedSnapshot.js).
+ expect(turn._rendered).toContain('Your code is [CODE_jeb8351j14].');expect(turn._rendered).not.toContain('482193');
  expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({command:'proactive-checkin-message',isTaskResult:true,message:expect.stringContaining('Your code is 482193.')}));
  expect(browser.notifications.create).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({message:'Your code is 482193.'}));
  isChatWindowOpen.mockResolvedValue(false);
@@ -206,7 +208,7 @@ it('a cached task result is delivered with the values cached beside it',async()=
  expect(sendChat).not.toHaveBeenCalled();
  await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
  const turn=data.chat_turns.find(t=>t._type==='task_result');
- expect(turn.content).toContain('Peer code [CODE_jeb8351j14].');expect(turn.values).toEqual(values);expect(turn._rendered).toContain('Peer code 482193.');
+ expect(turn.content).toContain('Peer code [CODE_jeb8351j14].');expect(turn.values).toEqual(values);expect(turn._rendered).toContain('Peer code [CODE_jeb8351j14].');expect(turn._rendered).not.toContain('482193');
 });
 it.each(['reminder','task'])('an owned alarm delivers to an already open chat: %s',async kind=>{
  const {isChatWindowOpen,openOrFocusChatWindow}=await import('../chat/modules/chatWindowUtils.js');

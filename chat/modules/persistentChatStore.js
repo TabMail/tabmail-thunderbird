@@ -444,21 +444,17 @@ export async function indexTurnToFTS(userTurn, assistantTurn) {
 
     if (!userText.trim() && !assistantContent.trim()) return;
 
-    const { renderToPlainText, extractPlainTextFromHtml } = await import("./helpers.js");
+    const { renderToPlainText } = await import("./helpers.js");
 
     // User text: render through markdown pipeline to resolve [Email](N) references
     const cleanUserText = await renderToPlainText(userText);
 
-    // Assistant text: use _rendered snapshot if available (skip renderMarkdown)
-    let cleanAssistantText;
-    if (assistantTurn._rendered) {
-      cleanAssistantText = extractPlainTextFromHtml(assistantTurn._rendered);
-    } else {
-      cleanAssistantText = await renderToPlainText(assistantContent);
-    }
+    // Assistant text: the stored text (encoded, ids in place), never the display snapshot; the row keeps the turn's
+    // entries, so memory reads decode it after the turn itself is gone.
+    const cleanAssistantText = await renderToPlainText(assistantContent);
 
     const { indexChatTurn } = await import("../../fts/memoryIndexer.js");
-    await indexChatTurn(cleanUserText, cleanAssistantText, assistantTurn._id, assistantTurn._ts);
+    await indexChatTurn(cleanUserText, cleanAssistantText, assistantTurn._id, assistantTurn._ts, assistantTurn.values);
     log(`[PersistentChat] Indexed turn ${assistantTurn._id} to FTS`, 'debug');
   } catch (e) {
     log(`[PersistentChat] FTS indexing failed (non-fatal): ${e}`, "warn");

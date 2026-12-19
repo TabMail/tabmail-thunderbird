@@ -34,6 +34,7 @@ import { getPrivacyOptOutAllAiEnabled, PRIVACY_OPT_OUT_ERROR_MESSAGE } from "./p
 import { finalizeToolGroup, isToolCollapseEnabled } from "./toolCollapse.js";
 import { isChatLinkMessage, relayStatusMessage } from "../../chatlink/modules/core.js";
 import { startFsmTimeout, clearFsmTimeout } from "../../chatlink/modules/fsm.js";
+import { storedSnapshot } from "./storedSnapshot.js";
 
 /**
  * Update context usage display for conversation-specific token tracking
@@ -1205,16 +1206,15 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     // NOTE: Cannot use agentBubble.innerHTML — streamText() uses setInterval internally
     // and returns before any streaming steps execute, so the DOM is empty at this point.
     // Generate _rendered directly via renderMarkdown() instead.
+    // The stored turn is stored AI text: the encoded answer, with the entries of its ids beside it. The snapshot is
+    // rendered from it too (ids in place), and shown decoded from those entries (storedSnapshot.js).
+    const stored = resp.assistant_encoded;
     let renderedHtml = "";
     try {
-      const { renderMarkdown } = await import("./markdown.js");
-      renderedHtml = await renderMarkdown(assistantText);
+      renderedHtml = await storedSnapshot(stored.text);
     } catch (e) {
       log(`[CONVERSE] Failed to generate rendered snapshot: ${e}`, "warn");
     }
-    // The stored turn is stored AI text: the encoded answer, with the entries of its ids beside it. The snapshot is the
-    // answer as shown.
-    const stored = resp.assistant_encoded;
     const assistantTurn = {
       role: "assistant",
       content: stored.text,

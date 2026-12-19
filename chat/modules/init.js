@@ -37,6 +37,7 @@ import {
   enforceBudget,
   indexTurnToFTS,
 } from "./persistentChatStore.js";
+import { shownSnapshots } from "./storedSnapshot.js";
 import {
   initIdTranslation,
   mergeIdMapFromHeadless,
@@ -238,9 +239,11 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
   // First pass: render visible viewport turns (last N) synchronously to avoid flash.
   // _renderTurnSync places all elements in the DOM in a single JS frame — browser
   // repaints only after we've scrolled to bottom, so no top-to-bottom flash.
+  // Each stored turn's snapshot holds ids: decoded before anything is painted, so no id shows on first paint.
+  const shown = await shownSnapshots(persistedTurns);
   const viewportTurns = persistedTurns.slice(splitIdx);
   for (const turn of viewportTurns) {
-    _renderTurnSync(turn, chatContainer, null); // null beforeNode = append at end
+    _renderTurnSync(turn, chatContainer, null, shown); // null beforeNode = append at end
   }
 
   // Scroll to bottom before browser repaints
@@ -255,7 +258,7 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
       // Insert older turns before the viewport turns
       const firstViewportElement = chatContainer?.children[1]; // [0] is truncation indicator
       for (const turn of olderTurns) {
-        _renderTurnSync(turn, chatContainer, firstViewportElement);
+        _renderTurnSync(turn, chatContainer, firstViewportElement, shown);
       }
       // Re-apply grey-out after lazy-rendered turns are in the DOM
       _applySessionGreyOut();
@@ -812,9 +815,10 @@ export function consumePendingNudge() {
 
 
 /**
- * Render a turn synchronously, inserting before a reference node (for lazy render).
+ * Render a turn synchronously, inserting before a reference node (for lazy render). `shown`: the turns' snapshots as
+ * shown, by turn (`shownSnapshots`).
  */
-function _renderTurnSync(turn, container, beforeNode) {
+function _renderTurnSync(turn, container, beforeNode, shown) {
   try {
     if (!container) return;
 
@@ -860,8 +864,9 @@ function _renderTurnSync(turn, container, beforeNode) {
       if (turn._type === "task_result") bubble.classList.add("task-result");
 
       if (turn._rendered) {
-        // Fast path: pre-rendered snapshot — non-clickable, no async, instant
-        bubble.innerHTML = turn._rendered;
+        // Fast path: pre-rendered snapshot — non-clickable, no async, instant. Decoded from the turn's entries when
+        // it has any (`shown`, storedSnapshot.js).
+        bubble.innerHTML = shown?.get(turn) ?? turn._rendered;
         bubble.classList.add("history-static");
       } else {
         // Fallback: live render for turns without snapshot (pre-upgrade turns)
