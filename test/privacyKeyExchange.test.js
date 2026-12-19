@@ -51,7 +51,12 @@ describe("the key module", () => {
 
   it("reads a record only with a 32-byte key in padded standard base64 and a whole created above 0", () => {
     expect(readKeyRecord({ key: keyOf(1), created: 5 })).toMatchObject({ key: keyOf(1), created: 5 });
-    for (const record of [{ key: keyOf(1).replace(/=+$/, ""), created: 5 }, { key: keyOf(1), created: 0 }]) {
+    // atob also takes these spellings of the same 32 bytes: unpadded, non-zero spare bits, embedded whitespace.
+    const spareBits = keyOf(1).replace(/E=$/, "F=");
+    expect(atob(spareBits)).toBe(atob(keyOf(1)));
+    expect(atob(`${keyOf(1).slice(0, 20)} ${keyOf(1).slice(20)}`)).toBe(atob(keyOf(1)));
+    for (const record of [{ key: keyOf(1).replace(/=+$/, ""), created: 5 }, { key: spareBits, created: 5 },
+      { key: `${keyOf(1).slice(0, 20)} ${keyOf(1).slice(20)}`, created: 5 }, { key: keyOf(1), created: 0 }]) {
       expect(readKeyRecord(record), JSON.stringify(record)).toBeNull();
     }
     const short = btoa(String.fromCharCode(...new Uint8Array(31)));
