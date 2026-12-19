@@ -162,6 +162,10 @@ export class PrivacyRequestFilter {
     // repeat of it in any text is hidden under the current key's id. A link is not searched for: wherever it stands bare
     // it is a link again, hidden by its own rules. Every other token-shaped run stays a literal (below).
     const carried = new Map();
+    // The current key's placeholder of each carried value (another key's id, a peer's or this device's before it adopted
+    // the account's key, makes it differ from the token's): the token is sent, so its value stays in the context under
+    // this key's id and a later bare repeat is hidden.
+    const carriedCurrent = new Set();
     prepared.entries.forEach((entries, position) => {
       if (entries === null) return;
       const units = prepared.sent[position];
@@ -175,7 +179,8 @@ export class PrivacyRequestFilter {
         map.ids.set(key, token.value);
         carried.set(`${position}:${span.start}`, token.placeholder);
         if (token.placeholder.kind !== siteKind) {
-          placeholder(makeDetection({ kind: token.placeholder.kind, span, evidence: span, original: token.value, spread: token.value }));
+          const current = placeholder(makeDetection({ kind: token.placeholder.kind, span, evidence: span, original: token.value, spread: token.value }));
+          carriedCurrent.add(placeholderKey(current));
         }
       }
     });
@@ -290,7 +295,7 @@ export class PrivacyRequestFilter {
 
     // An original or spread value this call added whose placeholder no sent text carries, written or hidden inside a
     // merged span, leaves the map, unless an earlier round of the chain sent it bare.
-    const kept = new Set([...seen, ...absorbed]);
+    const kept = new Set([...seen, ...absorbed, ...carriedCurrent]);
     const unsent = new Set();
     for (const original of addedOriginals) {
       const issued = map.byOriginal.get(original);

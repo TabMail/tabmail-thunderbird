@@ -12,7 +12,8 @@ import { decodeText, EncodedText, readValues } from "../agent/modules/privacyFil
 import { PrivacyEngine } from "../agent/modules/privacyFilter/exchange.js";
 import { keyedId } from "../agent/modules/privacyFilter/keyedId.js";
 import { filterParts } from "../agent/modules/privacyFilter/parts.js";
-import { placeholderText, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
+import { idKey, placeholderText, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
+import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { PrivacyCarried } from "../agent/modules/privacyFilter/restore.js";
 import { PrivacyToolRound } from "../agent/modules/privacyFilter/toolRound.js";
 import { config, sameMap, TEST_KEY } from "./helpers/privacyFilter.js";
@@ -100,6 +101,32 @@ describe("provenance", () => {
     expect(restore.restoreText(`[CODE_${STORED_ID}] and [CODE_${current}]`, carried)).toBe("482193 and 482193");
   });
 
+  it("keeps a value seen only under another key's id in the context: a later call hides its bare repeat", () => {
+    const later = "Is 482193 still valid?";
+    expect(filter.filterTexts([later], engine.newContext()).texts).toEqual([later]);
+    const context = engine.newContext();
+    expect(filter.filterTexts([new EncodedText(STORED, VALUES)], context).texts).toEqual([STORED]);
+    const second = filter.filterTexts([later], context);
+    const current = idOf("CODE", "482193");
+    expect(second.texts).toEqual([`Is [CODE_${current}] still valid?`]);
+    expect(restore.restoreText(`[CODE_${current}]`, new PrivacyCarried(second.written, context))).toBe("482193");
+  });
+
+  it("keeps a value a tool round carried under another key's id for the chain's later rounds", () => {
+    const later = "Is 482193 still valid?";
+    const control = new PrivacyFilterChain(filter, engine.newContext(), [{ text: "Hello." }]);
+    expect(control.round([later]).outputs).toEqual([later]);
+
+    const context = engine.newContext();
+    const chain = new PrivacyFilterChain(filter, context, [{ text: "Hello." }]);
+    const recorder = new PrivacyToolRound(config);
+    expect(chain.roundParts(recorder.parts([`Stored: ${recorder.encoded(STORED, VALUES)}`])).outputs).toEqual([`Stored: ${STORED}`]);
+    const third = chain.round([later]);
+    const current = idOf("CODE", "482193");
+    expect(third.outputs).toEqual([`Is [CODE_${current}] still valid?`]);
+    expect(restore.restoreText(`[CODE_${current}]`, new PrivacyCarried(third.filtered.written, context))).toBe("482193");
+  });
+
   it("fails closed when two encoded texts give one id different values, and keeps nothing of the call", () => {
     const context = engine.newContext();
     filter.filterTexts(["Your verification code is 615028."], context);
@@ -162,8 +189,12 @@ describe("contexts", () => {
   it("never sends an encoded text's entries: a fresh context holds only what the call carried", () => {
     const context = new PrivacyFilterContext(config, TEST_KEY);
     filter.filterTexts([new EncodedText(`${STORED} [CODE_k2m9qw5r3t]`, [...VALUES, { kind: "CODE", id: "k2m9qw5r3t", value: "777777" }])], context);
-    // Both ids stand in the text, so both are carried; an entry whose id does not stand in the text never joins.
-    expect([...context.snapshot.ids.values()].sort()).toEqual(["482193", "777777"]);
+    // Both ids stand in the text, so both are carried, each value also under the current key's id; an entry whose id
+    // does not stand in the text never joins.
+    expect(new Map(context.snapshot.ids)).toEqual(new Map([
+      [idKey("CODE", STORED_ID), "482193"], [idKey("CODE", idOf("CODE", "482193")), "482193"],
+      [idKey("CODE", "k2m9qw5r3t"), "777777"], [idKey("CODE", idOf("CODE", "777777")), "777777"],
+    ]));
     const unused = new PrivacyFilterContext(config, TEST_KEY);
     filter.filterTexts([new EncodedText("No tokens.", VALUES)], unused);
     expect(unused.snapshot.ids.size).toBe(0);
