@@ -855,8 +855,8 @@ const BROKEN = [
   ],
   [
     "tool call arguments",
-    "\"modelFormArguments\": {\"template_search\": [\"query\", \"category\", \"sort\"]}",
-    "\"modelFormArguments\": {\"template_search\": []}"
+    "\"modelFormArguments\": {\"template_search\": [\"query\", \"category\", \"sort\"]",
+    "\"modelFormArguments\": {\"template_search\": []"
   ],
   [
     "tool call results",
