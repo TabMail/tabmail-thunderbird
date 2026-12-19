@@ -165,6 +165,23 @@ describe("the request fields", () => {
       .toEqual({ messages: first.messages, conversation_state: { a: 1 } });
     expect(() => loop.prepare({ messages: [{ role: "user", content: "other" }] })).toThrow(expect.objectContaining({ code: "startedChainChanged" }));
   });
+
+  it("filters a stored text added to a started chain as text, with its own id carried", async () => {
+    const { EncodedText } = await import("../agent/modules/privacyFilter/encoded.js");
+    const { keyedId } = await import("../agent/modules/privacyFilter/keyedId.js");
+    const { config } = await import("./helpers/privacyFilter.js");
+    // An id made under another key: carried only because the stored text holds its entry. The chain's first round sent
+    // the same value bare (CODE_TEXT): one value under two ids is sent, not refused.
+    const id = keyedId(TEST_KEY.map((byte) => byte ^ 0x5a), "CODE", "482193", config.id);
+    const loop = await singleLoop(TEXT_READER);
+    const messages = [{ role: "user", content: CODE_TEXT }];
+    loop.prepare({ messages });
+    const stored = { role: "assistant", content: new EncodedText(`It is [CODE_${id}].`, [{ kind: "CODE", id, value: "482193" }]) };
+    const sent = loop.prepare({ messages: [...messages, stored] }).messages;
+    expect(typeof sent[1].content).toBe("string");
+    expect(sent[1].content).toContain(`[CODE_${id}]`);
+    expect(JSON.stringify(sent)).not.toContain("482193");
+  });
 });
 
 describe("the bundled config", () => {

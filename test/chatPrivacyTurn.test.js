@@ -186,6 +186,25 @@ describe("a chat turn's privacy chain", () => {
     expect(sends[0].sent.some((message) => 'values' in message)).toBe(false);
   });
 
+  it('sends a stored answer carrying another device\'s id for a value an earlier request of the session sent bare', async () => {
+    const { keyedId } = await import('../agent/modules/privacyFilter/keyedId.js');
+    const { turnToLLMMessage } = await import('../chat/modules/persistentChatStore.js');
+    const id = keyedId(TEST_KEY.map((byte) => byte ^ 0x5a), 'CODE', '482193', config.id);
+    const { getAgentResponse } = converse();
+    replies.push({ assistant: 'Noted.' }, { assistant: 'Again.' });
+    // The session's first request sends the value bare (the user typed it).
+    await getAgentResponse(ctx.agentConverseMessages);
+    // The window rebuilt from storage: a stored answer from another device holds the same value under its own id.
+    const storedTurn = { _id: 'old', role: 'assistant', content: `Your code is [CODE_${id}].`, values: [{ kind: 'CODE', id, value: '482193' }] };
+    ctx.agentConverseMessages = [...ctx.agentConverseMessages, turnToLLMMessage(storedTurn), user('thanks')];
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(2);
+    expect(systemBubbles).toHaveLength(0);
+    const sent = JSON.stringify(sends[1].sent);
+    expect(sent).toContain(`[CODE_${id}]`);
+    expect(sent).not.toContain('482193');
+  });
+
   it('resumes a cut-off turn on its own chain: its messages as sent, a nudge pushed since filtered as new text', async () => {
     const { getAgentResponse, retryLastMessage } = converse();
     replies.push({ connection_lost: true, resume_conversation_state: { round: 2 } }, { assistant: 'Done.' });

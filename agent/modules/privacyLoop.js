@@ -247,7 +247,9 @@ export class PrivacyToolLoop {
     if (newMessages.length > 0) {
       const { slots, parts } = slotsOf(newMessages);
       const result = this.roundOf(parts);
-      const filteredParts = result.outputs.map((output, i) => (typeof parts[i].text === "string" ? { text: output } : { json: JSON.parse(output) }));
+      // A text part (fresh or an `EncodedText` read back from storage) is replaced by its filtered text; a tree part by its
+      // filtered tree.
+      const filteredParts = result.outputs.map((output, i) => (parts[i].json === undefined ? { text: output } : { json: JSON.parse(output) }));
       filtered = messagesWith(newMessages, slots, filteredParts);
     } else {
       this.chain.check();
