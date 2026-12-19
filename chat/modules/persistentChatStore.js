@@ -8,6 +8,7 @@
 // Active buffer holds budgeted turns for conversation context rebuild.
 // FTS holds rendered text for search; evicted turns remain in FTS until the memory size limit removes the oldest.
 
+import { encodedText } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { get as idbGet, set as idbSet, remove as idbRemove, getAllKeys as idbGetAllKeys } from "../../agent/modules/idbStorage.js";
 
@@ -359,10 +360,13 @@ export async function clearAllThinking() {
 export function turnToLLMMessage(turn) {
   const msg = {};
   for (const key of Object.keys(turn)) {
-    if (!key.startsWith("_")) {
+    if (!key.startsWith("_") && key !== "values") {
       msg[key] = turn[key];
     }
   }
+  // A stored turn's text is stored AI text (encoded, its entries in `values`): sent as an encoded text, so its own ids
+  // are carried. The entries themselves are never part of a message.
+  if (typeof turn.content === "string" && turn.values !== undefined) msg.content = encodedText(turn.content, turn.values);
   return msg;
 }
 
@@ -375,12 +379,7 @@ export async function turnsToLLMMessages(turns) {
   const thinkingMap = assistantIds.length > 0 ? await loadThinkingBatch(assistantIds) : {};
 
   return turns.map(turn => {
-    const msg = {};
-    for (const key of Object.keys(turn)) {
-      if (!key.startsWith("_")) {
-        msg[key] = turn[key];
-      }
-    }
+    const msg = turnToLLMMessage(turn);
     if (turn.role === "assistant" && turn._id && thinkingMap[turn._id]) {
       msg.thinking = thinkingMap[turn._id];
     }

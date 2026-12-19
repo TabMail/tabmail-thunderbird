@@ -393,6 +393,21 @@ describe('persistentChatStore', () => {
       expect(await turnsToLLMMessages([])).toEqual([]);
     });
 
+    it('sends a stored turn\'s text as an encoded text with its entries, and never the entries as a field', async () => {
+      const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+      const turns = [
+        { _id: '1', role: 'user', content: 'what is my code?' },
+        { _id: '2', role: 'assistant', content: 'It is [CODE_a1b2c3d4e5].', values },
+      ];
+      const msgs = await turnsToLLMMessages(turns);
+      expect(msgs[0]).toEqual({ role: 'user', content: 'what is my code?' });
+      expect(Object.keys(msgs[1]).sort()).toEqual(['content', 'role']);
+      expect(msgs[1].content.text).toBe('It is [CODE_a1b2c3d4e5].');
+      expect(msgs[1].content.values).toEqual(values);
+      expect(JSON.stringify(msgs)).not.toContain('482193');
+      expect(turnToLLMMessage(turns[1]).values).toBeUndefined();
+    });
+
     it('turnsToLLMMessages output for assistant turns has no thinking field', async () => {
       const turns = [{ _id: '1', role: 'assistant', content: 'Hi' }];
       const msgs = await turnsToLLMMessages(turns);
