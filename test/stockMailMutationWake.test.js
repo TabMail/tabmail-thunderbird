@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
 
@@ -212,4 +213,24 @@ it.each(['onMoved', 'onCopied', 'onDeleted'])('retries a failed %s subscription 
   expect(_testExports._getPendingUpdates().get(expectedKey)?.type).toBe(
     name === 'onMoved' ? 'moved' : name === 'onCopied' ? 'new' : 'deleted',
   );
+});
+
+// A permanently deleted message's subject, sender and recipients are the user's mail: the console gets a count.
+it('logs a permanent deletion without the deleted message\'s subject or sender', async () => {
+  const printed = [];
+  const spies = ['log', 'warn', 'error', 'info', 'debug'].map(level =>
+    vi.spyOn(console, level).mockImplementation((...args) => { printed.push(args.map(arg => inspect(arg, { depth: 5 })).join(' ')); }));
+  try {
+    attachOnMovedListeners({ scheduleSweep: false });
+    const deleted = { ...header(81, '/Trash'), subject: 'quillfeather subject', author: 'Quill <quill@example.com>', recipients: ['quill@example.com'] };
+    await [...events.onDeleted.listeners][0]({ messages: [deleted] });
+    await settle();
+    // Non-vacuous: the deletion was processed and logged.
+    expect(removeSnippet).toHaveBeenCalledWith('synthetic:/Trash:81@example.test');
+    expect(printed.some(line => line.includes('messages.onDeleted: 1 message(s)'))).toBe(true);
+    const logged = [...printed, ...log.mock.calls.map(([message]) => String(message))];
+    expect(logged.filter(line => /quill/i.test(line))).toEqual([]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
 });

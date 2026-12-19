@@ -1119,21 +1119,6 @@
       const boundary = findBoundaryInPlainText(detectionText, { includeForward });
       if (!boundary) {
         console.log("[TabMailQuoteDetection] No quote boundary found in DOM detection text");
-        // Debug helpers for common failure: missing line breaks or unexpected characters.
-        try {
-          const lines = detectionText.split(/\r?\n/);
-          const interesting = [];
-          for (let i = 0; i < lines.length; i++) {
-            const l = String(lines[i] || "");
-            const lt = l.trim();
-            if (!lt) continue;
-            if (/wrote:\s*$/i.test(lt) || /Original Message/i.test(lt) || /^From:\s*/i.test(lt) || /^>/.test(lt)) {
-              interesting.push({ i, text: lt.slice(0, 220) });
-              if (interesting.length >= 8) break;
-            }
-          }
-          console.log("[TabMailQuoteDetection] Interesting lines (first few):", interesting);
-        } catch (_) {}
         return null;
       }
 
@@ -1315,7 +1300,7 @@
       }
 
       try {
-        const line = (detectionText.split(/\r?\n/)[lastSig.lineIndex] || "").slice(0, 180);
+        const line = detectionText.split(/\r?\n/)[lastSig.lineIndex] || "";
         console.log(`[TabMailQuoteDetection] Signature matched at line=${lastSig.lineIndex} char=${lastSig.charIndex} len=${line.length}`);
       } catch (_) {}
 
