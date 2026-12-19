@@ -20,7 +20,8 @@ export const PRIVACY_KEYS = "privacy_keys";
 /** The Device Sync message type that carries a key. */
 export const PRIVACY_KEY_MESSAGE = "privacy_key";
 
-/** `text` (standard base64) as the key's bytes, or null when it is not exactly `KEY_BYTES` bytes. */
+/** `text` (standard base64, padded) as the key's bytes, or null when it is not exactly `KEY_BYTES` bytes or not the one
+ * spelling of them: `atob` also takes unpadded text, which the other apps refuse (the shared Device Sync vectors). */
 function keyBytes(text) {
   if (typeof text !== "string") return null;
   let binary;
@@ -29,7 +30,7 @@ function keyBytes(text) {
   } catch (_) {
     return null;
   }
-  if (binary.length !== KEY_BYTES) return null;
+  if (binary.length !== KEY_BYTES || btoa(binary) !== text) return null;
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
 }
 
@@ -37,12 +38,12 @@ function base64(bytes) {
   return btoa(String.fromCharCode(...bytes));
 }
 
-/** A stored or received record read as `{ key, created, bytes }` (`key` the bytes in standard base64 again, so one key
- * has one spelling), or null when its key is not 32 bytes or `created` is not a non-negative integer. */
+/** A stored or received record read as `{ key, created, bytes }`, or null when its key is not 32 bytes in padded standard
+ * base64 or `created` is not a whole number of milliseconds above 0. */
 export function readKeyRecord(record) {
   if (record === null || typeof record !== "object") return null;
   const bytes = keyBytes(record.key);
-  if (bytes === null || !Number.isSafeInteger(record.created) || record.created < 0) return null;
+  if (bytes === null || !Number.isSafeInteger(record.created) || record.created <= 0) return null;
   return { key: base64(bytes), created: record.created, bytes };
 }
 

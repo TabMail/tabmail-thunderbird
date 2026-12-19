@@ -14,7 +14,7 @@ import { BulletDevice, BulletRelay, defaultCatalog, DeviceStore, PROMPT_KEYS, st
 
 // The shared conformance vectors and default catalog, byte-identical in TabMail for Thunderbird, iOS and
 // Voice: a change to either is made in all three, and these hashes with it.
-const VECTORS_SHA256 = '6c1413a43b1a7153309632e49745daf9ed11cd905e364fd4f1abbe3882368e79';
+const VECTORS_SHA256 = '047794446a1b21ba43f59a09b33fe56c6ab62c6b0ee33dafad15bb136f0819a0';
 const CATALOG_SHA256 = '1ca6383ba9af86b42e13736b453cc3932297da32141aaf21a08c2055d9339f5f';
 
 const vectorsBytes = readFileSync(new URL('./device-sync-vectors.json', import.meta.url));
