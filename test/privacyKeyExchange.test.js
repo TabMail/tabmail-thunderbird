@@ -49,9 +49,16 @@ describe("the key module", () => {
     delete globalThis.__session;
   });
 
-  it("reads a record only with a 32-byte key and a non-negative whole created, in one spelling", () => {
+  it("reads a record only with a 32-byte key in padded standard base64 and a whole created above 0", () => {
     expect(readKeyRecord({ key: keyOf(1), created: 5 })).toMatchObject({ key: keyOf(1), created: 5 });
-    expect(readKeyRecord({ key: keyOf(1).replace(/=+$/, ""), created: 0 })?.key).toBe(keyOf(1));
+    // atob also takes these spellings of the same 32 bytes: unpadded, non-zero spare bits, embedded whitespace.
+    const spareBits = keyOf(1).replace(/E=$/, "F=");
+    expect(atob(spareBits)).toBe(atob(keyOf(1)));
+    expect(atob(`${keyOf(1).slice(0, 20)} ${keyOf(1).slice(20)}`)).toBe(atob(keyOf(1)));
+    for (const record of [{ key: keyOf(1).replace(/=+$/, ""), created: 5 }, { key: spareBits, created: 5 },
+      { key: `${keyOf(1).slice(0, 20)} ${keyOf(1).slice(20)}`, created: 5 }, { key: keyOf(1), created: 0 }]) {
+      expect(readKeyRecord(record), JSON.stringify(record)).toBeNull();
+    }
     const short = btoa(String.fromCharCode(...new Uint8Array(31)));
     const long = btoa(String.fromCharCode(...new Uint8Array(33)));
     for (const record of [null, "x", {}, { key: short, created: 1 }, { key: long, created: 1 }, { key: "%%%", created: 1 },
@@ -399,5 +406,76 @@ describe("the exchange between devices", () => {
     await d.receive({ type: "privacy_key", key: keyOf(5), created: 500 });
     await settle();
     expect(keysOn(d)).toEqual({ "acct-a": { key: keyOf(1), created: 100 }, "acct-b": { key: keyOf(5), created: 500 } });
+  });
+});
+
+// ─── The shared vectors ───────────────────────────────────────────────────
+
+// The `privacyKey` section of the shared Device Sync vectors (test/device-sync-vectors.json, byte-identical in every app):
+// what a received key does, which messages are ignored, and where devices end.
+const PK = JSON.parse(readFileSync(new URL("./device-sync-vectors.json", import.meta.url), "utf8")).privacyKey;
+
+/** Every order of `list`. */
+function orders(list) {
+  if (list.length <= 1) return [list];
+  return list.flatMap((first, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [first, ...rest]));
+}
+
+describe("the shared privacy key vectors", () => {
+  let values;
+  beforeEach(() => {
+    values = {};
+    globalThis.browser = {
+      storage: {
+        local: {
+          get: vi.fn(async (name) => (Object.hasOwn(values, name) ? { [name]: structuredClone(values[name]) } : {})),
+          set: vi.fn(async (more) => Object.assign(values, structuredClone(more))),
+        },
+      },
+    };
+  });
+
+  it("names the key whose SHA-256 is smaller", () => {
+    const other = PK.keys.smallerSha256 === "K1" ? "K2" : "K1";
+    expect(smallerHash(PK.keys[PK.keys.smallerSha256], PK.keys[other])).toBe(PK.keys[PK.keys.smallerSha256]);
+  });
+
+  it.each(PK.receive.map((v) => [v.id, v]))("receive %s", async (_id, v) => {
+    if (v.held !== null) values[PRIVACY_KEYS] = { "acct-a": v.held };
+    const { answer } = await receivePrivacyKey("acct-a", { type: "privacy_key", ...v.received });
+    expect(values[PRIVACY_KEYS]?.["acct-a"]).toEqual(v.store);
+    expect(answer).toEqual(v.reply ? { type: "privacy_key", key: v.held.key, created: v.held.created } : null);
+  });
+
+  it.each(PK.malformed.map((v) => [v.id, v]))("malformed %s is ignored, with or without a key held", async (_id, v) => {
+    for (const held of [null, { key: PK.keys.K2, created: 1767225600000 }]) {
+      values = held === null ? {} : { [PRIVACY_KEYS]: { "acct-a": held } };
+      const before = structuredClone(values);
+      expect(await receivePrivacyKey("acct-a", v.message)).toEqual({ outcome: "ignored", answer: null });
+      expect(values).toEqual(before);
+    }
+  });
+
+  describe("converge", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each(PK.converge.map((v) => [v.id, v]))("%s, in every connect order", async (_id, v) => {
+      for (const order of orders(v.devices.map((_record, i) => i))) {
+        const relay = new BulletRelay();
+        const devices = [];
+        for (const i of order) devices.push(await device(`D${i}`, relay, "acct-a", { "acct-a": v.devices[i] }).start());
+        // Every device connects and sends its key, then every message is delivered until the relay is quiet.
+        for (const d of devices) await connect(d);
+        await exchange(relay);
+        for (const d of devices) expect(keysOn(d)["acct-a"], order.join("")).toEqual(v.final);
+        expect(relay.keySends.length, order.join("")).toBeLessThanOrEqual(v.maxMessages);
+        expect(leaks(devices, Object.values(PK.keys).filter((k) => k.length > 2))).toEqual([]);
+      }
+    });
   });
 });
