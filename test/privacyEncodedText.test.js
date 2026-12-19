@@ -13,6 +13,7 @@ import { PrivacyEngine } from "../agent/modules/privacyFilter/exchange.js";
 import { keyedId } from "../agent/modules/privacyFilter/keyedId.js";
 import { filterParts } from "../agent/modules/privacyFilter/parts.js";
 import { idKey, placeholderText, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
+import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { PrivacyCarried } from "../agent/modules/privacyFilter/restore.js";
 import { PrivacyToolRound } from "../agent/modules/privacyFilter/toolRound.js";
 import { config, sameMap, TEST_KEY } from "./helpers/privacyFilter.js";
@@ -109,6 +110,21 @@ describe("provenance", () => {
     const current = idOf("CODE", "482193");
     expect(second.texts).toEqual([`Is [CODE_${current}] still valid?`]);
     expect(restore.restoreText(`[CODE_${current}]`, new PrivacyCarried(second.written, context))).toBe("482193");
+  });
+
+  it("keeps a value a tool round carried under another key's id for the chain's later rounds", () => {
+    const later = "Is 482193 still valid?";
+    const control = new PrivacyFilterChain(filter, engine.newContext(), [{ text: "Hello." }]);
+    expect(control.round([later]).outputs).toEqual([later]);
+
+    const context = engine.newContext();
+    const chain = new PrivacyFilterChain(filter, context, [{ text: "Hello." }]);
+    const recorder = new PrivacyToolRound(config);
+    expect(chain.roundParts(recorder.parts([`Stored: ${recorder.encoded(STORED, VALUES)}`])).outputs).toEqual([`Stored: ${STORED}`]);
+    const third = chain.round([later]);
+    const current = idOf("CODE", "482193");
+    expect(third.outputs).toEqual([`Is [CODE_${current}] still valid?`]);
+    expect(restore.restoreText(`[CODE_${current}]`, new PrivacyCarried(third.filtered.written, context))).toBe("482193");
   });
 
   it("fails closed when two encoded texts give one id different values, and keeps nothing of the call", () => {
