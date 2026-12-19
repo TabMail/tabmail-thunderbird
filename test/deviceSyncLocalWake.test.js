@@ -97,7 +97,7 @@ async function harness({ enabled = true, connectEarly = true, fullStartup = fals
   // A local edit of the task cache, written by its holder of the prompt store (writeField), which stamps
   // it in the same write and sends it after the broadcast debounce.
   return {sync,stored,sent,evaluate,startupLogs,syncLogs,overrides,bulletCalls,async edit() {
-    const value={'synthetic-key':{result:'Synthetic local edit',masked:'Synthetic [CODE] edit',ts:new Date().toISOString()}};
+    const value={'synthetic-key':{result:'Synthetic local edit',ts:new Date().toISOString()}};
     expect(await sync.writeField('taskCache', value, () => true, { edit: true })).toBe(true);
     await vi.advanceTimersByTimeAsync(500);
     return value;

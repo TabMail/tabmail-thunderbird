@@ -65,8 +65,7 @@ function appendSystemBubble() {
 const container = { querySelectorAll: () => [] };
 const window = {};
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage', 'keepUserTurnMasked'], {
-  changeTurns: async () => ({ applied: true }),
+const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage'], {
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window,
   setTimeout,
@@ -191,10 +190,10 @@ describe("a chat turn's privacy chain", () => {
     await getAgentResponse(ctx.agentConverseMessages);
     const turnLoop = sends[0].options.privacyLoop;
 
-    // A task's answer gives a code bare (its cue was in the task run's own texts): its stored turn has the masked form.
+    // A task's answer gives a code bare (its cue was in the task run's own texts).
     ctx.chatMeta = {};
     const shown = '**Scheduled Task** _(Mondays at 09:00)_\n\n771234';
-    const taskTurn = { role: 'assistant', _id: 'task1', _type: 'task_result', content: shown, _masked: '**Scheduled Task** _(Mondays at 09:00)_\n\n[CODE]' };
+    const taskTurn = { role: 'assistant', _id: 'task1', _type: 'task_result', content: shown };
     await taskResultBubble()(shown, [taskTurn]);
     expect(agentBubbles.at(-1).classList.contains('task-result')).toBe(true);
     expect(streamText).toHaveBeenLastCalledWith(agentBubbles.at(-1), shown);
@@ -203,7 +202,7 @@ describe("a chat turn's privacy chain", () => {
     await retryLastMessage();
     const [first, resumed] = sends;
     // The turn resumes on its own chain with its messages as sent, and the result's real text does not go with it; the
-    // next send rebuilds the history from the stored turns, where the result goes masked.
+    // next send rebuilds the history from the stored turns, where the result is.
     expect(resumed.options.privacyLoop).toBe(turnLoop);
     expect(JSON.stringify(resumed.sent)).not.toContain('771234');
     expect(resumed.sent).toEqual(first.sent);

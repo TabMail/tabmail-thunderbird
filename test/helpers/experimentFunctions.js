@@ -29,10 +29,7 @@ export function experimentFunctions(url, names, globals = {}, imports = {}) {
   visit(ast);
   for (const name of names) if (!found.has(name)) throw new Error(`Missing production function: ${name}`);
   // Extracted scripts are behavioral probes, not original-file coverage evidence.
-  // A test that supplies `__import` serves the functions' dynamic imports itself (a vm script cannot load modules).
-  const body = [...found.values()].join('\n');
-  const code = globals.__import ? body.replace(/\bimport\(/g, '__import(') : body;
-  return runInNewContext(`${code}\n({${names.join(',')}})`, globals, {
+  return runInNewContext(`${[...found.values()].join('\n')}\n({${names.join(',')}})`, globals, {
     filename: `tabmail-extracted-${names.join('-')}.js`,
   });
 }

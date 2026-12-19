@@ -13,7 +13,7 @@
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { isChatWindowOpen, openOrFocusChatWindow } from "../../chat/modules/chatWindowUtils.js";
-import { maskedNudge, PRIVACY_REFUSED } from "./privacyLoop.js";
+import { PRIVACY_REFUSED } from "./privacyLoop.js";
 import { hashReminder } from "./reminderStateStore.js";
 import { log } from "./utils.js";
 
@@ -256,7 +256,6 @@ async function _storePendingMessage(message) {
     await browser.storage.local.set({
       [STORAGE.PENDING_MSG]: {
         message,
-        masked: maskedNudge(message),
         timestamp: Date.now(),
         idMapEntries: [], // No LLM call = no isolated idMap needed
       },
@@ -274,7 +273,6 @@ async function _deliverMessage(message) {
       await browser.runtime.sendMessage({
         command: "proactive-checkin-message",
         message,
-        masked: maskedNudge(message),
         idMapEntries: [],
       });
       log(`[ProActReach] Injected message directly into open chat`);
@@ -636,7 +634,7 @@ async function _handleTaskEvaluation() {
       const cached = await getCachedResult(hash, today);
       if (cached) {
         log(`[ProActReach] Task ${hash} has cached result, delivering`);
-        await _deliverTaskResult(task, hash, cached.content, cached.sessionId, cached.masked);
+        await _deliverTaskResult(task, hash, cached.content, cached.sessionId);
         await markFired(hash, true, task.timezone);
         continue;
       }
@@ -651,8 +649,8 @@ async function _handleTaskEvaluation() {
         } else if (typeof result?.content === "string") {
           // Only a run that answered is cached and delivered; any other result (an error, or no account key yet) is
           // tried again on a later pass.
-          await setCachedResult(hash, today, result.content, result.sessionId, result.masked);
-          await _deliverTaskResult(task, hash, result.content, result.sessionId, result.masked);
+          await setCachedResult(hash, today, result.content, result.sessionId);
+          await _deliverTaskResult(task, hash, result.content, result.sessionId);
           await markFired(hash, true, task.timezone);
 
           // Broadcast cache via Device Sync
@@ -832,21 +830,14 @@ async function _executeTask(task, taskHash) {
       }
 
       // No tool calls = final response
-      finalResponse = response;
+      finalResponse = response.assistant;
       break;
     }
 
-    if (finalResponse?.assistant) {
-      log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.assistant.length} chars)`);
-      // Cache durable references before this task-local ID map disappears. The run's own context restored the answer,
-      // so its masked form (each value its bare kind) is what any later context is sent. Kept only when it differs: an
-      // answer with no value in it is sent as it is (`masked: null`), and the cache (synced whole) does not hold it twice.
-      // An answer with no masked form keeps neither and is never sent to a chat.
-      const result = { content: processLLMResponseLLMtoTB(finalResponse.assistant, idContext), sessionId };
-      if (typeof finalResponse.assistant_masked === "string") {
-        result.masked = finalResponse.assistant_masked === finalResponse.assistant ? null : processLLMResponseLLMtoTB(finalResponse.assistant_masked, idContext);
-      }
-      return result;
+    if (finalResponse) {
+      log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.length} chars)`);
+      // Cache durable references before this task-local ID map disappears.
+      return { content: processLLMResponseLLMtoTB(finalResponse, idContext), sessionId };
     }
 
     log(`[ProActReach] Task ${taskHash} returned no assistant response`, "warn");
@@ -867,7 +858,7 @@ async function _executeTask(task, taskHash) {
  * Task results must survive across window opens/closes and not be evicted by new nudges.
  * If chat window is open, also renders inline. Always persisted regardless.
  */
-async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
+async function _deliverTaskResult(task, taskHash, content, sessionId) {
   let scheduleLabel;
   if (task.kind === "once" && task.scheduleDate) {
     scheduleLabel = `${task.scheduleDate} at ${task.scheduleTime}`;
@@ -909,10 +900,6 @@ async function _deliverTaskResult(task, taskHash, content, sessionId, masked) {
       _taskHash: taskHash,
       _sessionId: sessionId,
     };
-    // The task run's context restored the answer: every chat context is a later one, so it is sent the masked form.
-    // `null`: the answer carried no value. A result cached before masked forms has neither and is never sent to a chat.
-    if (typeof masked === "string") taskTurn._masked = `**Scheduled Task** _(${scheduleLabel})_\n\n${masked}`;
-    else if (masked === null) taskTurn._masked = null;
 
     try {
       const { renderMarkdown } = await import("../../chat/modules/markdown.js");

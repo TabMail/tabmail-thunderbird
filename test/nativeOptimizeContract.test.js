@@ -575,9 +575,9 @@ describe('memory writes from chat', () => {
     const text = 'full fixture content '.repeat(1000);
     const now = Date.now();
     await indexChatTurn(text, 'answer', 'fixture-turn', now);
-    expect([...written.keys()]).toEqual(['masked:fixture-turn']);
-    expect(written.get('masked:fixture-turn').content).toBe(`[USER]: ${text}\n\n[AGENT]: answer`);
-    expect(written.get('masked:fixture-turn').dateMs).toBe(now);
+    expect([...written.keys()]).toEqual(['turn:fixture-turn']);
+    expect(written.get('turn:fixture-turn').content).toBe(`[USER]: ${text}\n\n[AGENT]: answer`);
+    expect(written.get('turn:fixture-turn').dateMs).toBe(now);
   });
 
   it('keeps a whole session sent through the background command when the direct write fails', async () => {

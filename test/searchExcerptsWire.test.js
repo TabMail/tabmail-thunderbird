@@ -132,7 +132,7 @@ describe('search excerpts at the wire', () => {
   it("withholds every excerpt of a helper that reads no sources, with the note, for both tools", async () => {
     helper.readSources = null;
     helper.hits = [hit(1, 'the [harbour] trip')];
-    helper.turns = [{ memId: 'masked:1', dateMs: Date.now() - 1000, content: 'User: the harbour trip', snippet: 'the [harbour] trip' }];
+    helper.turns = [{ memId: 'turn:1', dateMs: Date.now() - 1000, content: 'User: the harbour trip', snippet: 'the [harbour] trip' }];
     const email = await sentOutput(emailSearch, { query: 'harbour' });
     expect(email).toContain(`Note 1 | ${NOTE}`);
     expect(email).not.toContain('harbour');
@@ -142,8 +142,8 @@ describe('search excerpts at the wire', () => {
   });
 
   it("aligns a memory turn's snippet with its turn and filters it", async () => {
-    helper.turns = [{ memId: 'masked:1', dateMs: Date.now() - 1000, content: 'User: my code', snippet: '\u2026verification \u0001code\u0002 is 482193.' }];
-    helper.sources.set('masked:1', { content: 'User: Your verification code is 482193.' });
+    helper.turns = [{ memId: 'turn:1', dateMs: Date.now() - 1000, content: 'User: my code', snippet: '\u2026verification \u0001code\u0002 is 482193.' }];
+    helper.sources.set('turn:1', { content: 'User: Your verification code is 482193.' });
     const sent = await sentOutput(memorySearch, { query: 'code' });
     expect(sent).toMatch(new RegExp(`\u2026verification code is ${CODE.source}\\.`));
     expect(sent).not.toContain('482193');

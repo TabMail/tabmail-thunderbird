@@ -9,7 +9,6 @@
 // FTS holds rendered text for search; evicted turns remain in FTS until the memory size limit removes the oldest.
 
 import { log } from "../../agent/modules/utils.js";
-import { CHAT_SETTINGS } from "./chatConfig.js";
 import { get as idbGet, set as idbSet, remove as idbRemove, getAllKeys as idbGetAllKeys } from "../../agent/modules/idbStorage.js";
 
 // ---------------------------------------------------------------------------
@@ -368,25 +367,11 @@ export function turnToLLMMessage(turn) {
 }
 
 /**
- * A stored turn's text as any context other than its own is sent it: its masked form (`_masked`, each value its bare
- * kind), its own text when it carried no value (`_masked: null`), or undefined for a turn stored before masked forms (no
- * `_masked`), which may hold a value only its own context could see. A session break holds no stored text.
- */
-export function laterText(turn) {
-  if (typeof turn?._masked === "string") return turn._masked;
-  const text = turn?.role === "user" ? (turn.user_message ?? turn.content) : turn?.content;
-  if (turn?._masked === null || turn?._type === "session_break") return text;
-  return undefined;
-}
-
-/**
  * Convert all turns to LLM messages.
  * Async: loads thinking tokens from IDB for assistant turns.
  */
-export async function turnsToLLMMessages(turns, ownTurnIds = new Set()) {
-  // A turn another filter context filtered or restored goes in its masked form (`laterText`), with no thinking: a value
-  // that context knew, or hid on another text's cue, may be one this request's context cannot see.
-  const assistantIds = turns.filter(t => t.role === "assistant" && t._id && ownTurnIds.has(t._id)).map(t => t._id);
+export async function turnsToLLMMessages(turns) {
+  const assistantIds = turns.filter(t => t.role === "assistant" && t._id).map(t => t._id);
   const thinkingMap = assistantIds.length > 0 ? await loadThinkingBatch(assistantIds) : {};
 
   return turns.map(turn => {
@@ -399,8 +384,6 @@ export async function turnsToLLMMessages(turns, ownTurnIds = new Set()) {
     if (turn.role === "assistant" && turn._id && thinkingMap[turn._id]) {
       msg.thinking = thinkingMap[turn._id];
     }
-    // A turn stored before masked forms goes as a note that it is not available, never as stored.
-    if (!ownTurnIds.has(turn._id)) msg[turn.role === "user" && "user_message" in turn ? "user_message" : "content"] = laterText(turn) ?? CHAT_SETTINGS.withheldTurnText;
     return msg;
   });
 }
@@ -413,15 +396,14 @@ export async function turnsToLLMMessages(turns, ownTurnIds = new Set()) {
  * marker, all turns up to and including it are dropped (already distilled
  * into KB).
  *
- * @param {Set<string>} ownTurnIds - the answers the current session's filter context restored (sent with real values)
  * @returns {Promise<Array>} - LLM-format messages (without system message)
  */
-export async function filterAndConvertTurns(ownTurnIds = new Set()) {
+export async function filterAndConvertTurns() {
   const persistedTurns = await loadTurns();
   const { kb_last_summarized_ts } = await browser.storage.local.get("kb_last_summarized_ts");
 
   if (!kb_last_summarized_ts) {
-    return await turnsToLLMMessages(persistedTurns, ownTurnIds);
+    return await turnsToLLMMessages(persistedTurns);
   }
 
   // Walk backward: find the latest session_break whose _ts <= marker
@@ -434,12 +416,12 @@ export async function filterAndConvertTurns(ownTurnIds = new Set()) {
   }
 
   if (cutIdx < 0) {
-    return await turnsToLLMMessages(persistedTurns, ownTurnIds);
+    return await turnsToLLMMessages(persistedTurns);
   }
 
   const kept = persistedTurns.slice(cutIdx + 1);
   log(`[PersistentChat] KB filter: dropped ${cutIdx + 1} summarized turns, keeping ${kept.length}`, 'debug');
-  return await turnsToLLMMessages(kept, ownTurnIds);
+  return await turnsToLLMMessages(kept);
 }
 
 // ---------------------------------------------------------------------------
@@ -458,10 +440,8 @@ export async function filterAndConvertTurns(ownTurnIds = new Set()) {
  */
 export async function indexTurnToFTS(userTurn, assistantTurn) {
   try {
-    // Each turn as any later request is sent it (`laterText`): memory search and read give it to requests whose context
-    // did not filter it. A turn stored before masked forms is not indexed.
-    const userText = (userTurn && laterText(userTurn)) ?? "";
-    const assistantContent = (assistantTurn && laterText(assistantTurn)) ?? "";
+    const userText = userTurn?.user_message || userTurn?.content || "";
+    const assistantContent = assistantTurn?.content || "";
 
     if (!userText.trim() && !assistantContent.trim()) return;
 
@@ -470,15 +450,9 @@ export async function indexTurnToFTS(userTurn, assistantTurn) {
     // User text: render through markdown pipeline to resolve [Email](N) references
     const cleanUserText = await renderToPlainText(userText);
 
-    // Assistant text: the answer's masked form when it has one. Memory search and read give it to any later request, a
-    // filter context that did not restore it and may not see a value its own context knew (a bare code); each value
-    // goes as its bare kind ([CODE]). Otherwise the _rendered snapshot if available (skip renderMarkdown).
-    let cleanAssistantText = "";
-    if (typeof assistantTurn?._masked === "string") {
-      cleanAssistantText = await renderToPlainText(assistantTurn._masked);
-    } else if (!assistantContent) {
-      // Stored before masked forms: not indexed.
-    } else if (assistantTurn._rendered) {
+    // Assistant text: use _rendered snapshot if available (skip renderMarkdown)
+    let cleanAssistantText;
+    if (assistantTurn._rendered) {
       cleanAssistantText = extractPlainTextFromHtml(assistantTurn._rendered);
     } else {
       cleanAssistantText = await renderToPlainText(assistantContent);

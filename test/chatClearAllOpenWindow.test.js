@@ -178,11 +178,11 @@ const storedIds = () => (data.chat_turns || []).map(t => t._id);
 // What the window shows when it is opened again.
 const reopenedIds = async () => (await store.loadTurns()).map(t => t._id);
 
-// One more message, as the chat window persists one (its request carried no value: `_masked: null`).
+// One more message, as the chat window persists one.
 let sent = 0;
 async function send() {
   sent += 1;
-  const turn = { _id: `new-${sent}`, _ts: Date.now(), _type: 'normal', _chars: 5, role: 'user', content: `new ${sent}`, _masked: null };
+  const turn = { _id: `new-${sent}`, _ts: Date.now(), _type: 'normal', _chars: 5, role: 'user', content: `new ${sent}` };
   await store.appendTurn(turn, ctx.persistedTurns);
   return turn;
 }

@@ -61,8 +61,8 @@ globalThis.browser = {
         const day = Date.now() - 86400000;
         const twoDays = Date.now() - 172800000;
         return [
-          { memId: `masked:m${day}`, dateMs: day, content: 'User: what is tabmail?\nAssistant: TabMail is an email client.', snippet: 'tabmail email client' },
-          { memId: `masked:m${twoDays}`, dateMs: twoDays, content: 'User: how do reminders work?\nAssistant: You can set reminders.', snippet: 'reminders work' },
+          { memId: `m${day}`, dateMs: day, content: 'User: what is tabmail?\nAssistant: TabMail is an email client.', snippet: 'tabmail email client' },
+          { memId: `m${twoDays}`, dateMs: twoDays, content: 'User: how do reminders work?\nAssistant: You can set reminders.', snippet: 'reminders work' },
         ];
       }
       // Memory read mock
@@ -71,7 +71,7 @@ globalThis.browser = {
           return { error: 'invalid timestamp' };
         }
         return [
-          { memId: `masked:m${msg.timestampMs}`, dateMs: msg.timestampMs, content: 'User: hello\nAssistant: hi there' },
+          { memId: `m${msg.timestampMs}`, dateMs: msg.timestampMs, content: 'User: hello\nAssistant: hi there' },
         ];
       }
       return undefined;
@@ -726,8 +726,8 @@ describe('search excerpts are recorded with their sources', () => {
   it("memory_search: a match's snippet and a listed turn's preview each recorded with their turn", async () => {
     const now = Date.now();
     const turns = [
-      { memId: 'masked:1', dateMs: now - 1000, content: '[USER]: the budget\u2026', snippet: 'the \u0001budget\u0002' },
-      { memId: 'masked:2', dateMs: now - 2000, content: '[USER]: lunch plans', snippet: null },
+      { memId: 'turn:1', dateMs: now - 1000, content: '[USER]: the budget\u2026', snippet: 'the \u0001budget\u0002' },
+      { memId: 'turn:2', dateMs: now - 2000, content: '[USER]: lunch plans', snippet: null },
     ];
     browser.runtime.sendMessage.mockImplementation(async (msg) => {
       if (msg?.cmd === 'memorySearch') return turns.slice(0, msg.limit);
@@ -736,10 +736,10 @@ describe('search excerpts are recorded with their sources', () => {
     });
     const { round } = await runOnRound(memorySearch.run, { query: 'budget' });
     expect(sent('memorySearch')[0]).toMatchObject({ q: 'budget', marks: true, previewChars: 400 });
-    expect(sent('readSources')).toEqual([{ type: 'fts', cmd: 'readSources', memIds: ['masked:1', 'masked:2'], maxUnits: round.config.toolSources.excerptSourceMaximumUnits }]);
+    expect(sent('readSources')).toEqual([{ type: 'fts', cmd: 'readSources', memIds: ['turn:1', 'turn:2'], maxUnits: round.config.toolSources.excerptSourceMaximumUnits }]);
     expect([...round.pieces.values()].map((p) => [p.excerpt, p.sources])).toEqual([
-      ['the \u0001budget\u0002', ['whole masked:1']],
-      ['[USER]: lunch plans', ['whole masked:2']],
+      ['the \u0001budget\u0002', ['whole turn:1']],
+      ['[USER]: lunch plans', ['whole turn:2']],
     ]);
   });
 
@@ -993,8 +993,8 @@ describe('TB-066: memory_read formats memory entries', () => {
   it('formats entries with date headers', async () => {
     const ts = Date.now() - 86400000;
     const restore = serveWindow([
-      { memId: 'masked:a', dateMs: ts, content: 'User: hello\nAssistant: hi there' },
-      { memId: 'masked:b', dateMs: ts + 1000, content: 'User: how are you?\nAssistant: doing well' },
+      { memId: 'a', dateMs: ts, content: 'User: hello\nAssistant: hi there' },
+      { memId: 'b', dateMs: ts + 1000, content: 'User: how are you?\nAssistant: doing well' },
     ]);
     const result = await memoryRead.run({ timestamp: ts });
     restore();
@@ -1015,7 +1015,7 @@ describe('TB-066: memory_read formats memory entries', () => {
   it('handles max_turns parameter', async () => {
     const ts = Date.now() - 86400000;
     const restore = serveWindow(Array.from({ length: 30 }, (_, i) => ({
-      memId: `masked:t${i}`,
+      memId: `t${i}`,
       dateMs: ts + i * 1000,
       content: `Turn ${i}`,
     })));
@@ -1280,7 +1280,7 @@ describe('TB-069: memory_search handler logic', () => {
   function helperWithConversations(count) {
     const now = Date.now();
     return helperWithRows(Array.from({ length: count }, (_, i) => ({
-      memId: `masked:m${i}`,
+      memId: `m${i}`,
       dateMs: now - (i + 1) * 3 * HOUR,
       content: `[USER]: request ${i}\n\n[AGENT]: answer ${i}`,
       snippet: null,
@@ -1363,7 +1363,7 @@ describe('TB-069: memory_search handler logic', () => {
   it('lists every turn once when several share a millisecond', async () => {
     const now = Date.now();
     const rows = helperWithRows(Array.from({ length: 13 }, (_, i) => ({
-      memId: `masked:m${String(i).padStart(2, '0')}`,
+      memId: `m${String(i).padStart(2, '0')}`,
       dateMs: now - Math.floor(i / 3) * HOUR,
       content: `[USER]: request ${i}`,
       snippet: null,
@@ -1409,7 +1409,7 @@ describe('TB-069: memory_search handler logic', () => {
       { memId: 'noon', dateMs: at(d, 12) },
       { memId: 'end', dateMs: at(d + 1, 0) - 1 },
       { memId: 'after', dateMs: at(d + 1, 0) },
-    ].map((r) => ({ ...r, memId: `masked:${r.memId}`, content: `[USER]: ${r.memId}`, snippet: null })));
+    ].map((r) => ({ ...r, content: `[USER]: ${r.memId}`, snippet: null })));
     const name = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const listed = (await listAll({ from_date: name, to_date: name })).flatMap(shownTimestamps);
     expect(listed).toEqual([rows[3], rows[2], rows[1]].map((r) => r.dateMs));
@@ -1453,7 +1453,7 @@ describe('TB-069: memory_search handler logic', () => {
         { memId: 'inside', dateMs: start.getTime() + 12 * HOUR },
         { memId: 'end', dateMs: next.getTime() - 1 },
         { memId: 'after', dateMs: next.getTime() },
-      ].map((r) => ({ ...r, memId: `masked:${r.memId}`, content: `[USER]: ${r.memId}`, snippet: null })));
+      ].map((r) => ({ ...r, content: `[USER]: ${r.memId}`, snippet: null })));
       const name = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
       const listed = (await listAll({ from_date: name, to_date: name })).flatMap(shownTimestamps);
       expect(listed).toEqual([rows[3], rows[2], rows[1]].map((r) => r.dateMs));
@@ -1521,7 +1521,7 @@ describe('TB-069: memory_search handler logic', () => {
   // topic) are separate sessions: neither answers with the other's rows.
   it('keeps a no-query listing and a query search in one turn apart', async () => {
     const rows = helperWithConversations(7);
-    const found = { memId: 'masked:found', dateMs: Date.now() - 50 * HOUR, content: '[USER]: plan the trip\n\n[AGENT]: done', snippet: 'our [vacation] plans' };
+    const found = { memId: 'found', dateMs: Date.now() - 50 * HOUR, content: '[USER]: plan the trip\n\n[AGENT]: done', snippet: 'our [vacation] plans' };
     const listing = browser.runtime.sendMessage.getMockImplementation();
     browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'memorySearch' && msg.q === 'vacation' ? [found] : listing(msg)));
 
@@ -1544,7 +1544,7 @@ describe('TB-069: memory_search handler logic', () => {
   it('shows the first 400 characters of each conversation listed', async () => {
     const content = `[USER]: ${'q'.repeat(100)}\n\n[AGENT]: ${'a'.repeat(280)}TAIL-START${'z'.repeat(600)}`;
     browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'memorySearch' && msg.q === '' && msg.marks === true
-      ? [{ memId: 'masked:one', dateMs: Date.now() - HOUR, content: `${content.slice(0, msg.previewChars)}\u2026`, snippet: null }] : null));
+      ? [{ memId: 'one', dateMs: Date.now() - HOUR, content: `${content.slice(0, msg.previewChars)}\u2026`, snippet: null }] : null));
     const listed = await runMemorySearch({});
     expect(String(listed.results).split('\n').slice(1).join('\n')).toBe(`${content.slice(0, 400)}\u2026`);
   });
@@ -1553,7 +1553,7 @@ describe('TB-069: memory_search handler logic', () => {
   // to what the tool shows, and pages them from that.
   it('asks once for the best matches of a search, each cut to what is shown', async () => {
     const now = Date.now();
-    const matches = Array.from({ length: 15 }, (_, i) => ({ memId: `masked:s${i}`, dateMs: now - (i + 1) * HOUR, content: `[USER]: trip ${i}`, snippet: `[trip] ${i}` }));
+    const matches = Array.from({ length: 15 }, (_, i) => ({ memId: `s${i}`, dateMs: now - (i + 1) * HOUR, content: `[USER]: trip ${i}`, snippet: `[trip] ${i}` }));
     browser.runtime.sendMessage.mockImplementation(async (msg) => (msg?.cmd === 'memorySearch' ? matches.slice(0, msg.limit) : null));
     const pages = await listAll({ query: 'trip' });
     expect(memorySearchCalls().map(({ q, limit, previewChars }) => ({ q, limit, previewChars }))).toEqual([{ q: 'trip', limit: 15, previewChars: 400 }]);

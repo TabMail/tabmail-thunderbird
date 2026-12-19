@@ -85,8 +85,6 @@ function writerStubs() {
       advanceCursor: () => {},
       saveMeta: () => {},
       indexTurnToFTS: async () => {},
-      // Turns that carried no value: each is sent as it is (`laterText`).
-      laterText: (turn) => turn.content,
     },
     'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },

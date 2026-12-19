@@ -100,9 +100,6 @@ export const CHAT_SETTINGS = {
   // so no reply holds many whole turns (Thunderbird caps one native message at
   // 1 MiB). A helper without previews lists them whole, fewer than it read.
   memoryReadMaxTurns: 50,
-  // What a request is sent in place of a stored turn or memory row kept before masked forms (no `_masked`, a memory id
-  // without the masked prefix): it may hold a value only the filter context that showed it could see.
-  withheldTurnText: "(an earlier message, not available)",
   memoryReadListRows: 20,
   memoryReadListPreviewChars: 1,
   // --- FTS backend readiness retry (chat tools) ---

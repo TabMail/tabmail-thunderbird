@@ -52,8 +52,6 @@ async function writerDevice(kb) {
         advanceCursor() {},
         saveMeta() {},
         indexTurnToFTS: async () => { counts.indexed++; },
-        // Turns that carried no value: each is sent as it is (`laterText`).
-        laterText: (turn) => turn.content,
       },
       'agent/modules/utils.js': { log() {}, normalizeUnicode: (text) => text, saveChatLog() {}, getUniqueMessageKey: async (id) => `message-${id}`, getRealSubject: async () => 'Subject' },
       'agent/modules/actionCache.js': { origKey: (key) => `original:${key}`, userPromptKey: (key) => `original-prompt:${key}` },

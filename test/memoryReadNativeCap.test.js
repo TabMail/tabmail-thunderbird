@@ -31,9 +31,9 @@ afterEach(() => {
   delete globalThis.browser;
 });
 
-// An entry `offsetMs` from `anchorMs` of about `chars` characters, ending in its id, indexed from masked forms.
+// An entry `offsetMs` from `anchorMs` of about `chars` characters, ending in its id.
 function entry(id, anchorMs, offsetMs, chars = 10) {
-  return { memId: `masked:${id}`, sessionId: 'persistent_chat', role: 'exchange', content: `[USER]: ${'u'.repeat(chars)}\n\n[AGENT]: done ${id}`, dateMs: anchorMs + offsetMs };
+  return { memId: id, sessionId: 'persistent_chat', role: 'exchange', content: `[USER]: ${'u'.repeat(chars)}\n\n[AGENT]: done ${id}`, dateMs: anchorMs + offsetMs };
 }
 
 // `shuffleTies`: entries sharing a millisecond come back in a new order each
@@ -100,7 +100,7 @@ describe('TB-194: memory_read and the native-messaging cap', () => {
     // Within ±10 minutes: -10..10; the 20 centered on the timestamp, oldest first.
     expect(shownIds(result)).toEqual(Array.from({ length: 20 }, (_, i) => `k${i - 10}`));
     for (const id of shownIds(result)) {
-      const whole = entries.find(e => e.memId === `masked:${id}`).content;
+      const whole = entries.find(e => e.memId === id).content;
       expect(sectionOf(result, id)).toContain(whole);
     }
     expect(helper.replies.overCap).toBe(0);
@@ -147,8 +147,8 @@ describe('TB-194: memory_read and the native-messaging cap', () => {
     const result = await run({ timestamp: ts, max_turns: 50 });
     const ids = shownIds(result);
     expect(ids).toHaveLength(45);
-    expect(new Set(ids)).toEqual(new Set(entries.map(e => e.memId.replace('masked:', ''))));
-    for (const e of entries) expect(sectionOf(result, e.memId.replace('masked:', ''))).toContain(e.content);
+    expect(new Set(ids)).toEqual(new Set(entries.map(e => e.memId)));
+    for (const e of entries) expect(sectionOf(result, e.memId)).toContain(e.content);
     // The 30 at one millisecond are read in one request.
     expect(helper.replies.calls.filter(m => m.cmd === 'memoryRead' && m.timestampMs === ts)).toHaveLength(1);
     expect(helper.replies.overCap).toBe(0);
@@ -195,7 +195,7 @@ describe('TB-194: memory_read and the native-messaging cap', () => {
     const answer = browser.runtime.sendMessage.getMockImplementation();
     browser.runtime.sendMessage.mockImplementation(async msg => {
       const result = await answer(msg);
-      if (msg.cmd === 'memorySearch') helper.stored.splice(helper.stored.findIndex(e => e.memId === 'masked:b'), 1);
+      if (msg.cmd === 'memorySearch') helper.stored.splice(helper.stored.findIndex(e => e.memId === 'b'), 1);
       return result;
     });
     expect(shownIds(await run({ timestamp: ts }))).toEqual(['a', 'c']);
@@ -244,7 +244,7 @@ describe('TB-194: memory_read and the native-messaging cap', () => {
     expect(shownIds(result)).toEqual(['lower', 'anchor', 'upper']);
     for (const id of ['lower', 'anchor', 'upper']) expect(sectionOf(result, id)).toContain(`[USER]: ${'u'.repeat(10)}`);
     expect(helper.replies.calls.filter(m => m.cmd === 'memoryRead').map(m => m.timestampMs)).toEqual([ts - MINUTE_MS, ts, ts + MINUTE_MS]);
-    expect(helper.stored.map(e => e.memId.replace('masked:', ''))).toEqual(['older', 'lower', 'anchor', 'upper', 'newer']);
+    expect(helper.stored.map(e => e.memId)).toEqual(['older', 'lower', 'anchor', 'upper', 'newer']);
   });
 
   it('reports a failed listing or read', async () => {

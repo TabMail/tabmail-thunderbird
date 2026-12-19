@@ -39,8 +39,6 @@ vi.mock('../chat/modules/persistentChatStore.js', () => {
     advanceCursor: (meta, id) => cursor.advanced.push(id),
     saveMeta: () => {},
     indexTurnToFTS: async () => {},
-    // Turns that carried no value: each is sent as it is (`laterText`).
-    laterText: (turn) => turn.content,
   };
 });
 vi.mock('../fts/memoryIndexer.js', () => ({ indexChatSession: vi.fn(async () => {}) }));

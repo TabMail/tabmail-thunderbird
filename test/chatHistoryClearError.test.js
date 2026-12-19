@@ -164,7 +164,7 @@ describe('Chat History Clear All reports what the helper did (#146)', () => {
     // The chat window stays open and keeps the next exchange.
     await page.indexChatTurn('new request', 'new reply', 'newer', Date.now());
     await page.store.migrateFromSessions();
-    expect(page.helper.memory.has('masked:newer')).toBe(true);
+    expect(page.helper.memory.has('turn:newer')).toBe(true);
   });
 
   // Until the helper answers, nothing is said done: a slow clear (the helper
@@ -213,12 +213,12 @@ describe('Chat History Clear All reports what the helper did (#146)', () => {
       page.helper.clear = failure;
       await page.clearAll();
       expect(page.status()).toBe(FAILED_BECAUSE[failure]);
-      expect(page.helper.memory.has('masked:old')).toBe(true);
+      expect(page.helper.memory.has('turn:old')).toBe(true);
 
       page.helper.clear = 'ok';
       await page.indexChatTurn('new request', 'new reply', 'newer', Date.now());
       await page.store.migrateFromSessions();
-      expect(page.helper.memory.has('masked:newer')).toBe(true);
+      expect(page.helper.memory.has('turn:newer')).toBe(true);
     });
   }
 });

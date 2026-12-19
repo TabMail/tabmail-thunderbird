@@ -98,7 +98,6 @@ describe('a scheduled task run', () => {
     expect(round2.sent).toEqual([...round1.sent, sent[1].messages[3].content]);
     expect(result).toEqual({
       content: 'Your code is 482193; the email said 771234.',
-      masked: 'Your code is [CODE]; the email said [CODE].',
       sessionId: 'task:synthetic-task',
     });
   });
