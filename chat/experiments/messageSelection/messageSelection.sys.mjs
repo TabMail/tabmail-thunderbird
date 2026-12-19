@@ -165,7 +165,7 @@ var messageSelection = class extends ExtensionCommonMS.ExtensionAPIPersistent {
                 const hdr = hdrForRowGeneric(win, view, index);
                 tlog("Got header for index", index, ":", !!hdr);
                 if (hdr) {
-                  tlog("Header details - messageId:", hdr.messageId, "subject:", hdr.subject, "folderUri:", hdr.folder?.URI || "");
+                  tlog("Header details - messageId:", hdr.messageId, "folderUri:", hdr.folder?.URI || "");
                   // // Normalize folder URI to path format to match cache keys
                   // let folderPath = hdr.folder?.URI || "";
                   // tlog("Original folderPath:", folderPath);

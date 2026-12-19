@@ -74,3 +74,54 @@ describe('the event log with debug mode', () => {
     await mod.cleanupEventLogger();
   });
 });
+
+describe('turning debug mode off', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const turnOff = () => {
+    const [listener] = browser.storage.onChanged.addListener.mock.calls.at(-1);
+    storageData.debugModeDevProject = false;
+    listener({ debugModeDevProject: { oldValue: true, newValue: false } }, 'local');
+  };
+
+  it('clears the events kept while it was on', async () => {
+    const mod = await logEachKind(true);
+    // Non-vacuous: the events were kept before the switch.
+    expect(storageData.debug_event_log?.length).toBeGreaterThan(0);
+    turnOff();
+    await settle();
+    expect(storageData).not.toHaveProperty('debug_event_log');
+    expect(await mod.getEventLog()).toEqual([]);
+    await mod.cleanupEventLogger();
+  });
+
+  it('keeps nothing that a write already under way would have saved', async () => {
+    storageData.debugModeDevProject = true;
+    const mod = await import('../agent/modules/eventLogger.js');
+    await mod.initEventLogger();
+    // The write starts at once (no debounce) and reads the stored log first; debug mode goes off during that read.
+    mod.logMessageEvent('added', 'test', { headerMessageId: message.headerMessageId, subject: message.subject });
+    turnOff();
+    await settle();
+    expect(storageData).not.toHaveProperty('debug_event_log');
+    expect(await mod.getEventLog()).toEqual([]);
+    await mod.cleanupEventLogger();
+  });
+
+  it('before a start clears the log left from then', async () => {
+    storageData.debug_event_log = [{ ts: Date.now(), eventType: 'added', subject: message.subject }];
+    storageData.debugModeDevProject = false;
+    const mod = await import('../agent/modules/eventLogger.js');
+    await mod.initEventLogger();
+    expect(storageData).not.toHaveProperty('debug_event_log');
+    await mod.cleanupEventLogger();
+  });
+
+  it('a start with debug mode on keeps the log (control)', async () => {
+    storageData.debug_event_log = [{ ts: Date.now(), eventType: 'added' }];
+    storageData.debugModeDevProject = true;
+    const mod = await import('../agent/modules/eventLogger.js');
+    await mod.initEventLogger();
+    expect(storageData.debug_event_log).toHaveLength(1);
+    await mod.cleanupEventLogger();
+  });
+});

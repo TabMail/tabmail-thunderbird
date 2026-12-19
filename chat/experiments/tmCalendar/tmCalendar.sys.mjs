@@ -1145,7 +1145,7 @@ async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
             if (recurrence) tmCalendarDebugLog("[tmCalendar] item recurrence=", JSON.stringify(recurrence), "id=", resultItem.id);
           } catch (_) {}
           try {
-            tmCalendarDebugLog(`[tmCalendar] item cal=${String(calObj.id || "")} id=${resultItem.id} title='${resultItem.title}' att=${attendeesArr.length} descLen=${desc.length} url=${url ? "yes" : "no"}`);
+            tmCalendarDebugLog(`[tmCalendar] item cal=${String(calObj.id || "")} id=${resultItem.id} titleLen=${(resultItem.title || "").length} att=${attendeesArr.length} descLen=${desc.length} url=${Boolean(url)}`);
           } catch (_) {}
           allResults.push(resultItem);
         }
@@ -3170,7 +3170,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               let textDesc = hasHtml ? stripHtmlToText(patch.description_html) 
                                      : patch.description;
 
-              tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: setting description to: ${textDesc}`);
+              tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: setting description (len=${textDesc.length})`);
               
               try { 
                 // 1) Set both the typed field and the ICS property
@@ -3202,7 +3202,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 const verifyDesc = String(clone.getProperty?.("DESCRIPTION") || "");
                 tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: description verification on clone - length: ${verifyDesc.length}, matches: ${verifyDesc === textDesc}`);
                 if (verifyDesc !== textDesc) {
-                  console.warn(`[tmCalendar] modifyCalendarEvent: description mismatch! Set: "${textDesc.slice(0,50)}..." Got: "${verifyDesc.slice(0,50)}..."`);
+                  console.warn(`[tmCalendar] modifyCalendarEvent: description mismatch (set len=${textDesc.length}, got len=${verifyDesc.length})`);
                 }
               } catch (e) {
                 console.warn("[tmCalendar] modifyCalendarEvent: failed to set description:", e);
@@ -3287,7 +3287,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 const propMatches = savedDescProp === patch.description;
                 tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: descriptionText matches: ${textMatches}, DESCRIPTION matches: ${propMatches}`);
                 if (!textMatches && !propMatches) {
-                  console.warn(`[tmCalendar] modifyCalendarEvent: BOTH DESCRIPTION FIELDS MISMATCH! Expected: "${patch.description.slice(0,50)}..." Got descriptionText: "${savedDescText.slice(0,50)}..." Got DESCRIPTION: "${savedDescProp.slice(0,50)}..."`);
+                  console.warn(`[tmCalendar] modifyCalendarEvent: BOTH DESCRIPTION FIELDS MISMATCH (expected len=${patch.description.length}, descriptionText len=${savedDescText.length}, DESCRIPTION len=${savedDescProp.length})`);
                 }
                 if (savedAltDesc.length > 0) {
                   console.warn(`[tmCalendar] modifyCalendarEvent: X-ALT-DESC still present after text-only update - this may override the UI display!`);

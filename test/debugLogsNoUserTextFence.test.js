@@ -17,12 +17,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-// Every source file of the background, the chat window and the search helper's client: a new log site anywhere in
-// them meets the same rule. Experiment code runs in Thunderbird's own process and is not read here.
+// Every source file of the background, the chat window and the search helper's client, their experiments included: a
+// new log site anywhere in them meets the same rule.
 const walk = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
   const child = `${rel}/${entry.name}`;
-  if (entry.isDirectory()) return entry.name === 'experiments' ? [] : walk(child);
-  return entry.name.endsWith('.js') ? [child] : [];
+  if (entry.isDirectory()) return walk(child);
+  return /\.(?:js|mjs)$/.test(entry.name) ? [child] : [];
 });
 const FILES = ['agent', 'chat', 'fts'].flatMap(walk);
 
@@ -36,6 +36,8 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   // A server tool's label quotes its query ("Searching the web: <query>"), restored on the device.
   'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line', 'selection', 'label', 'contactDetails', 'tooltipData',
   'trimmed', 'daysStr',
+  // An event's description, and a response or message body.
+  'description', 'desc', 'textDesc', 'verifyDesc', 'savedDesc', 'savedDescProp', 'body',
   // A tool's error message for the model quotes what it was asked for.
   'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
 // A listed name with a suffix that marks a form of the same text (dueDateClean, subjectPart, selectionData) is that
@@ -202,6 +204,36 @@ const ALLOWED = [
   ['agent/modules/config.js', 'getDeviceSyncUrl: url=${url}'],
   // How many of the parallel calls chose each action, and the action chosen.
   ['agent/modules/actionGenerator.js', 'JSON.stringify(actionCounts)'],
+  // The experiments' log helpers pass their own arguments on; the calls to them are read here.
+  ['agent/experiments/tmGmailLabels/tmGmailLabels.sys.mjs', 'console.log(...args)'],
+  ['agent/experiments/tmHdr/tmHdr.sys.mjs', 'console.log(...args)'],
+  ['agent/experiments/tmMsgNotify/tmMsgNotify.sys.mjs', 'console.log("[tmMsgNotify]", ...args)'],
+  ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'console.log(...args)'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'console.log(...args)'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'messageSelectionDebugLog("[MessageSelection]", ...args)'],
+  ['chat/experiments/messageSelection/messageSelection.sys.mjs', 'console.warn("[MessageSelection]", ...args)'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'console.log(...args)'],
+  // Errors the experiments caught.
+  ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'GlodaPublic.sys.mjs:", e1'],
+  ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'GlodaConstants.sys.mjs:", e2'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'capping the earlier part failed:", re', 2],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'recurrence failed:", re'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'verify fetch failed:", ve', 2],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'duration preservation failed:", durationResult.error'],
+  // A query window's start and end times.
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'missing start/end ISO", startIso, endIso'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'queryCalendarItems invoked start='],
+  // An event's free/busy status, and its recurrence rule (frequency, interval, days, end): values, not text.
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'getCalendarEventDetails: TRANSP=", raw'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'item TRANSP=", raw'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'applied RRULE=", value'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'RRULE=", recRes.value', 2],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'item recurrence=", JSON.stringify(recurrence)'],
+  // A description's lengths, whether two copies match, and the HTML flag ("true").
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'matches: ${verifyDesc === textDesc}'],
+  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', '"AFTER save (fresh):"'],
+  // The conversation lookup's options: the message count asked for.
+  ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'opts=${JSON.stringify(options || {})}'],
 ];
 
 // The code of a call's arguments: everything but string text (a template's interpolations are code). `start` is the
@@ -266,7 +298,8 @@ function topLevelArguments(text) {
 // Every log call in a file: its line, its whole text and the code of its arguments.
 function logCalls(source) {
   const calls = [];
-  for (const start of source.matchAll(/(?:(?<![\w$.])(?:log|safeLog)|console\.(?:log|warn|error|info|debug))\(/g)) {
+  // The experiments log through their own switched-off helpers (tmCalendarDebugLog, tlog and the like).
+  for (const start of source.matchAll(/(?:(?<![\w$.])(?:log|safeLog|\w*DebugLog|tlog|tlogWarn)|console\.(?:log|warn|error|info|debug))\(/g)) {
     // A call commented out on its line is not run, and a function named log is not a call.
     const lineStart = source.lastIndexOf('\n', start.index) + 1;
     if (/^\s*\/\/|\bfunction\s*$/.test(source.slice(lineStart, start.index))) continue;
@@ -285,7 +318,7 @@ describe('tool and memory logs carry no user text', () => {
   it('reads every log call of every file it checks', () => {
     for (const file of FILES) expect(fs.existsSync(path.join(root, file)), file).toBe(true);
     expect(FILES.length).toBeGreaterThan(190);
-    for (const file of ['agent/background.js', 'agent/modules/deviceSync.js', 'chat/chat.js', 'chat/modules/markdown.js', 'agent/modules/llm.js', 'fts/engine.js', 'chat/tools/web_read.js']) expect(FILES).toContain(file);
+    for (const file of ['agent/background.js', 'agent/modules/deviceSync.js', 'chat/chat.js', 'chat/modules/markdown.js', 'agent/modules/llm.js', 'fts/engine.js', 'chat/tools/web_read.js', 'chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'agent/experiments/tmGmailLabels/tmGmailLabels.sys.mjs']) expect(FILES).toContain(file);
     // Non-vacuous: the scan sees the files' log calls, multi-line ones and ones it must let through among them.
     expect(calls.length).toBeGreaterThan(1000);
     expect(calls.some(({ text }) => text.includes('\n'))).toBe(true);
@@ -353,5 +386,11 @@ describe('tool and memory logs carry no user text', () => {
     expect(logCalls('  // log(`x ${subject}`);\n  log(`y ${subject}`);\nfunction log(...args) {}').map(({ line }) => line)).toEqual([2]);
     // The ICS parser's own wrapper is read as a log call.
     expect(logCalls('safeLog(`x ${line}`, "warn")')).toHaveLength(1);
+    // The experiments' own helpers are log calls too; their definitions are not.
+    for (const call of ['tmCalendarDebugLog(`x ${title}`)', 'glodaDebugLog(`q=${query}`)', 'tlog("s", hdr.subject)', 'tlogWarn("s", subject)']) {
+      expect(logCalls(call), call).toHaveLength(1);
+      expect(holdsText(logCalls(call)[0].code), call).toBe(true);
+    }
+    expect(logCalls('function tmCalendarDebugLog(...args) {}\nmyDebugLogger(`x ${title}`)\nthis.tlog(`x ${title}`)')).toEqual([]);
   });
 });

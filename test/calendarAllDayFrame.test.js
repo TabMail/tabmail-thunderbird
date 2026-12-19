@@ -520,7 +520,7 @@ describe('bridge logging', () => {
     return { lines, console: { log: record, warn: record, error: record } };
   };
 
-  it('logs no event title from a query unless the debug flag is on', async () => {
+  it('logs no event title from a query, with the debug flag off or on', async () => {
     const quiet = capture();
     const { api } = loadCalendarBridge(bridgeUrl, { items: [timedEvent('t', 'Placeholder Review', DAY, 17)], console: quiet.console });
     expect(await api.queryCalendarItems(`${DAY}T00:00:00`, `${NEXT_DAY}T00:00:00`, ['cal1'])).toHaveLength(1);
@@ -530,7 +530,9 @@ describe('bridge logging', () => {
     const { api: debugApi, ctx } = loadCalendarBridge(bridgeUrl, { items: [timedEvent('t', 'Placeholder Review', DAY, 17)], console: loud.console });
     ctx.TM_CALENDAR_DEBUG = true;
     await debugApi.queryCalendarItems(`${DAY}T00:00:00`, `${NEXT_DAY}T00:00:00`, ['cal1']);
-    expect(loud.lines.join('\n')).toContain('Placeholder Review');
+    // Non-vacuous: with the flag on, the item is logged, with its title's length only.
+    expect(loud.lines.join('\n')).toContain(`titleLen=${'Placeholder Review'.length}`);
+    expect(loud.lines.join('\n')).not.toContain('Placeholder Review');
   });
 
   it('reports a failed duration preservation on an edit, and nothing on a normal one', async () => {
