@@ -103,8 +103,10 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
         // Original user action prompt (write-once record)
         const userPromptKey = actionUserPromptKey(uniqueKey);
         const userPromptObj = await idb.get(userPromptKey);
-        const originalUserActionPrompt = (userPromptObj && userPromptObj[userPromptKey]) || "";
-        if (!originalUserActionPrompt) {
+        // Stored AI text, { text, values }: sent with its own entries so its ids are carried.
+        const originalRecord = userPromptObj?.[userPromptKey];
+        const originalUserActionPrompt = encodedText(originalRecord?.text, originalRecord?.values);
+        if (!originalUserActionPrompt.text) {
             log(`[TMDBG AutoPrompt] Original user action prompt missing for ${uniqueKey}; continuing with empty.`);
         }
 
@@ -139,7 +141,7 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
             original_agent_action: originalAgentAction,
             original_user_action_prompt: originalUserActionPrompt,
             user_manual_tag: action || "",
-            current_user_action_md: currentUserActionMd,
+            current_user_action_md: encodedText(currentUserActionMd, read.values),
             action_compact_threshold: actionConfig.compact_threshold,
             action_compact_threshold_chars: actionConfig.compact_threshold_chars,
         };
@@ -152,8 +154,10 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
             return;
         }
 
-        // Parse strict JSON: { patch: "..." }
-        const parsed = processJSONResponse(resp.assistant) || {};
+        // Parse strict JSON: { patch: "..." }. The stored form (`assistant_encoded`): its ids in place, as the stored
+        // rules it is matched against hold them, with their entries saved beside them.
+        const answer = resp.assistant_encoded;
+        const parsed = processJSONResponse(answer.text) || {};
         const patchText = typeof parsed.patch === "string" ? parsed.patch.trim() : "";
         if (!patchText) {
             log(`[TMDBG AutoPrompt] No patch provided for ${uniqueKey}; skipping.`);
@@ -178,7 +182,7 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
         // Saved against the read before the backend call. Dropped, with nothing saved, when the rules
         // changed during the call (an edit, a sync, another refine) or the store stayed busy.
         try {
-            await writeAfterRead("action", read, updated, "autoUpdateUserPromptOnTag");
+            await writeAfterRead("action", read, updated, "autoUpdateUserPromptOnTag", [...(read.values ?? []), ...answer.values]);
             log(`[TMDBG AutoPrompt] user_action.md updated (len ${updated.length}) for ${uniqueKey}.`);
         } catch (e) {
             log(`[TMDBG AutoPrompt] ${e?.changed || e?.busy ? "SKIP" : "Failed to persist updated user_action.md"}: ${e} (${uniqueKey})`, e?.changed || e?.busy ? "info" : "error");
@@ -243,7 +247,8 @@ async function _compactActionRulesNowImpl() {
         original_agent_action: "",
         original_user_action_prompt: "",
         user_manual_tag: "",
-        current_user_action_md: currentUserActionMd,
+        // Stored AI text, sent with its own entries so its ids are carried.
+        current_user_action_md: encodedText(currentUserActionMd, read.values),
         action_compact_threshold: actionConfig.compact_threshold,
         action_compact_threshold_chars: actionConfig.compact_threshold_chars,
         action_compact_only: true,
@@ -255,7 +260,9 @@ async function _compactActionRulesNowImpl() {
         return { ok: false, error: "LLM returned empty response" };
     }
 
-    const parsed = processJSONResponse(resp.assistant) || {};
+    // The stored form (`assistant_encoded`): its ids in place, as the stored rules it is matched against hold them.
+    const answer = resp.assistant_encoded;
+    const parsed = processJSONResponse(answer.text) || {};
     const patchText = typeof parsed.patch === "string" ? parsed.patch.trim() : "";
     if (!patchText) {
         // The backend attaches a machine-readable reason to empty-patch exits
@@ -278,7 +285,7 @@ async function _compactActionRulesNowImpl() {
 
     // Saved against the read before the backend call (DS-AI). Dropped when the rules changed meanwhile.
     try {
-        await writeAfterRead("action", read, updated, "compactActionRulesNow");
+        await writeAfterRead("action", read, updated, "compactActionRulesNow", [...(read.values ?? []), ...answer.values]);
         log(`[TMDBG AutoPrompt] compactActionRulesNow: user_action.md updated (len ${updated.length}).`);
     } catch (e) {
         if (e?.changed) {

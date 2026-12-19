@@ -23,6 +23,7 @@ import { JSDOM } from 'jsdom';
 import { parse } from 'acorn';
 import { experimentFunctions } from './helpers/experimentFunctions.js';
 import { storedTurnsRoute } from './support/storedTurnsRoute.js';
+import { encoded } from './helpers/storedFields.js';
 
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/idbStorage.js', () => ({
@@ -33,7 +34,7 @@ vi.mock('../agent/modules/idbStorage.js', () => ({
 }));
 // The scheduled task's delivery, run for real with these around it.
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: r => r.hash, getDisabledHashes: async () => new Set() }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }), formatRemindersForDisplay: () => '', getRandomReminders: async () => ({ reminders: [] }) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: async () => ({ reminders: [] }), remindersForRequest: (reminders, translated) => translated, formatRemindersForDisplay: () => '', getRandomReminders: async () => ({ reminders: [] }) }));
 vi.mock('../chat/modules/helpers.js', () => ({ getUserName: async () => 'Reader', streamText: vi.fn() }));
 vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: async () => ({ classList: { add() {}, remove() {} } }) }));
 vi.mock('../chat/modules/converse.js', () => ({ awaitUserInput: async () => {} }));
@@ -43,7 +44,7 @@ vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async body 
   field: async () => ({ value: (await browser.storage.local.get('task_execution_cache')).task_execution_cache }),
   saveField: async (field, value) => browser.storage.local.set({ task_execution_cache: value }),
 }) }));
-vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: vi.fn(async () => '') }));
+vi.mock('../agent/modules/promptGenerator.js', async () => { const { encoded } = await import('./helpers/storedFields.js'); return { getUserKBPrompt: vi.fn(async () => encoded('')) }; });
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async s => s }));
 vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => ({ assistant: 'Synthetic scheduled result', assistant_encoded: { text: 'Synthetic scheduled result', values: [] } })) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: async () => { throw new Error('forbidden tools'); } }));
@@ -243,7 +244,7 @@ async function dueTask() {
   const now = getNowInTimezone('UTC');
   const pad = n => String(n).padStart(2, '0');
   const { getUserKBPrompt } = await import('../agent/modules/promptGenerator.js');
-  getUserKBPrompt.mockResolvedValue(`[Task] Schedule daily ${pad(now.hours === 24 ? 0 : now.hours)}:${pad(now.minutes)} [UTC], Synthetic summary`);
+  getUserKBPrompt.mockResolvedValue(encoded(`[Task] Schedule daily ${pad(now.hours === 24 ? 0 : now.hours)}:${pad(now.minutes)} [UTC], Synthetic summary`));
   const proactive = await import('../agent/modules/proactiveCheckin.js');
   proactive.primeProactiveAlarmListener();
   return Promise.all([...alarmListeners].map(fn => fn({ name: 'tabmail-task-eval' })));

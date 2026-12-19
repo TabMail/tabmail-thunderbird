@@ -6,6 +6,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { promptStoreHost } from './support/promptStoreHost.js';
+import { plain } from './helpers/storedFields.js';
+import { EncodedText } from '../agent/modules/privacyFilter/encoded.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -67,6 +69,7 @@ beforeEach(() => {
   for (const key of Object.keys(texts)) delete texts[key];
   for (const key of Object.keys(storageData)) delete storageData[key];
   host.text = async (field) => texts[field] ?? '';
+  host.values = async () => undefined;
 });
 
 const GETTERS = [
@@ -78,10 +81,23 @@ const GETTERS = [
 describe.each(GETTERS)('the %s getter', (field, getter, text) => {
   it('returns the text the prompt store reads, in one hold it releases', async () => {
     texts[field] = text;
-    expect(await getter()).toContain(text.split('\n')[0]);
+    expect(plain(await getter())).toContain(text.split('\n')[0]);
     expect(host.read).toHaveBeenCalledWith(expect.objectContaining({ field }));
     expect(host.release).toHaveBeenCalledTimes(1);
     expect(host.holder).toBe(null);
+  });
+
+  it('gives stored AI text (the knowledge base, the action rules) as an encoded text with the entries the store read', async () => {
+    if (field === 'composition') return;
+    const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+    texts[field] = '- Code [CODE_a1b2c3d4e5]';
+    host.values = async (asked) => (asked === field ? values : undefined);
+    const got = await getter();
+    expect(got).toBeInstanceOf(EncodedText);
+    expect(got.text).toBe('- Code [CODE_a1b2c3d4e5]');
+    expect(got.values).toEqual(values);
+    // Serialized (as a request is), it is the stored text: the value never reaches a JSON string.
+    expect(JSON.stringify({ field: got })).not.toContain('482193');
   });
 
   it('writes nothing: neither the store nor storage', async () => {

@@ -11,7 +11,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
-import { kbAnswer, plain } from './helpers/kbRefineAnswer.js';
+import { kbAnswer, plain, textAnswer } from './helpers/storedFields.js';
 
 const STALE_FACT = 'Result read before the reset';
 const STALE_RULE = 'Daily digests from the old newsletter';
@@ -29,7 +29,7 @@ function gate() {
 async function writerDevice(kb) {
   const stop = gate();
   const counts = { calls: 0, indexed: 0 };
-  const reply = (fact, rule) => (kb ? kbAnswer(`- ${fact}`) : { assistant: JSON.stringify({ patch: `ADD\narchive\n${rule}` }) });
+  const reply = (fact, rule) => (kb ? kbAnswer(`- ${fact}`) : textAnswer(JSON.stringify({ patch: `ADD\narchive\n${rule}` })));
   const d = await new BulletDevice('A', new DeviceStore(), new BulletRelay(), {
     files: ['agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js', 'agent/modules/autoUpdateUserPrompt.js', 'agent/modules/patchApplier.js'],
     stubs: {
@@ -58,7 +58,7 @@ async function writerDevice(kb) {
       'agent/modules/actionCache.js': { origKey: (key) => `original:${key}`, userPromptKey: (key) => `original-prompt:${key}` },
       'agent/modules/idbStorage.js': { get: async (key) => ({ [key]: key.startsWith('summary:') ? { subject: 'Subject', blurb: 'Blurb' } : key.startsWith('original:') ? 'archive' : '' }) },
       'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
-      'agent/modules/storedText.js': { encodedText: (text) => text },
+      'agent/modules/storedText.js': { encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }) },
     },
   }).start();
   d.realm.context.browser.messages = { get: async () => ({ author: 'sender@example.com' }) };

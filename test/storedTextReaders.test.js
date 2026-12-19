@@ -100,6 +100,12 @@ const ACCESSORS = {
   loadTurns: /(?<!function )\bloadTurns\(/g,
   turnsToLLMMessages: /(?<!function )\bturnsToLLMMessages\(/g,
   getCachedResult: /(?<!function )\bgetCachedResult\(/g,
+  // The knowledge base and the action rules, through the prompt store and its getters.
+  readBeforeAI: /(?<!function )\breadBeforeAI\(/g,
+  readView: /(?<!function |\.)\breadView\(/g,
+  readText: /(?<!function |\.)\breadText\(/g,
+  getUserKBPrompt: /(?<!function )\bgetUserKBPrompt\(/g,
+  getUserActionPrompt: /(?<!function )\bgetUserActionPrompt\(/g,
 };
 
 /** How each file reads stored AI text, by kind; a file that decodes, encodes or records calls that helper:
@@ -108,40 +114,45 @@ const ACCESSORS = {
  * - record: a tool's result, through the round's recorder (storedPiece);
  * - carry: hands the record with its `values` to a reader of one of the kinds above;
  * - none: no text read (a store's own cache, existence checks, key moves, purges, recomputes);
- * - turns, tasks: chat turns and scheduled task results, read as stored (their records' `values` are wired with their
- *   writers). */
+ * - turns: chat turns, read as stored (their records' `values` are wired with their writers);
+ * - prompts: the prompts page, shown as stored until its edits are wired with their entries.
+ * The getters `getUserKBPrompt` and `getUserActionPrompt` return encoded texts: a request that sends one encodes. */
 const HELPERS = {
   decode: /\b(decodedText|decodedSummary|decodedReminders)\(/,
-  encode: /\b(encodedText|remindersForRequest)\(/,
+  encode: /\b(encodedText|remindersForRequest|getUserKBPrompt|getUserActionPrompt)\(/,
   record: /\bstoredPiece\(/,
 };
 
 const READERS = {
   "agent/background.js": { kinds: ["decode", "none"], calls: { replyKey: 2, precomposeKey: 1, buildReminderList: 1 } },
-  "agent/modules/actionGenerator.js": { kinds: ["encode"], calls: { getSummary: 1 } },
-  "agent/modules/autoUpdateUserPrompt.js": { kinds: ["encode"], calls: { summaryKey: 1 } },
+  "agent/modules/actionGenerator.js": { kinds: ["encode"], calls: { getSummary: 1, getUserActionPrompt: 1 } },
+  "agent/modules/autoUpdateUserPrompt.js": { kinds: ["encode"], calls: { summaryKey: 1, readBeforeAI: 2 } },
   "agent/modules/composeTracker.js": { kinds: ["carry", "none"], calls: { replyKey: 1, precomposeKey: 3 } },
   "agent/modules/contextMenus.js": { kinds: ["none"], calls: { getSummary: 1 } },
   "agent/modules/inboxContext.js": { kinds: ["carry"], calls: { getSummary: 1 } },
-  "agent/modules/knowledgebase.js": { kinds: ["turns"], calls: { loadTurns: 1 } },
+  "agent/modules/kbReminderGenerator.js": { kinds: ["carry"], calls: { getUserKBPrompt: 1 } },
+  "agent/modules/knowledgebase.js": { kinds: ["encode", "turns"], calls: { loadTurns: 1, readBeforeAI: 3 } },
   "agent/modules/messageProcessor.js": { kinds: ["none"], calls: { getSummary: 2, precomposeKey: 1 } },
   "agent/modules/onMoved.js": { kinds: ["none"], calls: { replyKey: 1 } },
-  "agent/modules/proactiveCheckin.js": { kinds: ["turns", "tasks"], calls: { buildReminderList: 4, loadTurns: 1, getCachedResult: 1 } },
-  "agent/modules/reminderBuilder.js": { kinds: ["carry", "decode", "encode"], calls: { getSummaryWithHeaderId: 1, buildInboxContext: 1, buildReminderList: 2 } },
-  "agent/modules/replyGenerator.js": { kinds: ["none"], calls: { replyKey: 4 } },
+  "agent/modules/proactiveCheckin.js": { kinds: ["decode", "encode", "turns"], calls: { buildReminderList: 4, loadTurns: 1, getCachedResult: 1, getUserKBPrompt: 2 } },
+  "agent/modules/promptGenerator.js": { kinds: ["encode", "none"], calls: { readText: 1, readView: 1 } },
+  "agent/modules/reminderBuilder.js": { kinds: ["carry", "decode", "encode"], calls: { getSummaryWithHeaderId: 1, buildInboxContext: 1, buildReminderList: 2, readView: 1 } },
+  "agent/modules/replyGenerator.js": { kinds: ["encode", "none"], calls: { replyKey: 4, getUserKBPrompt: 1 } },
   "agent/modules/summary.js": { kinds: ["decode"], calls: { getSummary: 2 } },
-  "agent/modules/summaryGenerator.js": { kinds: ["none"], calls: { summaryKey: 4 } },
+  "agent/modules/summaryGenerator.js": { kinds: ["encode", "none"], calls: { summaryKey: 4, getUserKBPrompt: 1 } },
   "agent/modules/threadTooltip.js": { kinds: ["decode"], calls: { getSummaryWithHeaderId: 1 } },
   "chat/fsm/emailArchive.js": { kinds: ["decode"], calls: { getSummary: 1, buildInboxContext: 1 } },
   "chat/fsm/emailCompose.js": { kinds: ["none"], calls: { replyKey: 2, precomposeKey: 1 } },
   "chat/fsm/emailDelete.js": { kinds: ["decode"], calls: { getSummary: 1, buildInboxContext: 1 } },
-  "chat/modules/converse.js": { kinds: ["encode"], calls: { buildReminderList: 1 } },
-  "chat/modules/init.js": { kinds: ["decode", "encode", "none", "turns"], calls: { buildInboxContext: 1, buildReminderList: 1, getRandomReminders: 3, loadTurns: 1, turnsToLLMMessages: 1 } },
+  "chat/modules/converse.js": { kinds: ["encode"], calls: { buildReminderList: 1, getUserKBPrompt: 1 } },
+  "chat/modules/init.js": { kinds: ["decode", "encode", "none", "turns"], calls: { buildInboxContext: 1, buildReminderList: 1, getRandomReminders: 3, loadTurns: 1, turnsToLLMMessages: 1, getUserKBPrompt: 1 } },
   "chat/modules/persistentChatStore.js": { kinds: ["turns"], calls: { loadTurns: 1, turnsToLLMMessages: 3 } },
   "chat/tools/inbox_read.js": { kinds: ["record"], calls: { buildInboxContext: 1 } },
   "chat/tools/reminder_del.js": { kinds: ["decode", "record"], calls: { buildReminderList: 1 } },
   "compose/background.js": { kinds: ["decode", "encode"], calls: { summaryKey: 1, precomposeKey: 1 } },
+  "compose/modules/edit.js": { kinds: ["encode"], calls: { getUserKBPrompt: 1 } },
   "prompts/modules/history.js": { kinds: ["turns"], calls: { loadTurns: 1 } },
+  "prompts/prompts.js": { kinds: ["prompts"], calls: { readView: 1 } },
 };
 
 /** `source` with its comments blanked. */

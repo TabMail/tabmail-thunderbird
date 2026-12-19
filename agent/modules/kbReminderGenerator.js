@@ -116,7 +116,8 @@ async function _kbReminderGenerationImpl(force = false) {
     log(`-- KB Reminder -- Starting KB reminder extraction (force=${force})`);
 
     // Get user KB content
-    const userKBContent = (await getUserKBPrompt()) || "";
+    // Parsed as stored (encoded); the reminders list reads them with the knowledge base's entries.
+    const userKBContent = (await getUserKBPrompt()).text;
 
     // Calculate hash of KB content to detect changes
     const contentHash = simpleHash(userKBContent);

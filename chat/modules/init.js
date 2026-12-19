@@ -479,8 +479,8 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
 async function _buildSystemMessage(userName) {
   let userKBContent = "";
   try {
-    userKBContent = (await getUserKBPrompt()) || "";
-    log(`[TabMail KB] Loaded user KB content (${userKBContent.length} chars) for conversation.`, 'debug');
+    userKBContent = await getUserKBPrompt();
+    log(`[TabMail KB] Loaded user KB content (${userKBContent.text.length} chars) for conversation.`, 'debug');
   } catch (e) {
     log(`[TabMail KB] Failed to load user KB content: ${e}`, "warn");
   }

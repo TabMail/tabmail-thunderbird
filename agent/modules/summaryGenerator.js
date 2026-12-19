@@ -329,7 +329,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
   let userKBContent = "";
   try {
     const { getUserKBPrompt } = await import("./promptGenerator.js");
-    userKBContent = (await getUserKBPrompt()) || "";
+    userKBContent = await getUserKBPrompt();
   } catch (e) {
     log(`${PFX}Failed to load KB for summary: ${e}`, "warn");
   }

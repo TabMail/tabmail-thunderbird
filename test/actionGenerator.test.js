@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EncodedText } from '../agent/modules/privacyFilter/encoded.js';
+import { encoded } from './helpers/storedFields.js';
 
 /** A summary's stored entries (synthetic). */
 const SUMMARY_VALUES = [{ kind: 'CODE', id: 'abcdefghjk', value: '482193' }];
@@ -99,7 +100,7 @@ vi.mock('../chat/modules/helpers.js', () => ({
   getUserName: (...args) => mockGetUserName(...args),
 }));
 
-const mockGetUserActionPrompt = vi.fn().mockResolvedValue('');
+const mockGetUserActionPrompt = vi.fn();
 vi.mock('../agent/modules/promptGenerator.js', () => ({
   getUserActionPrompt: (...args) => mockGetUserActionPrompt(...args),
 }));
@@ -190,7 +191,7 @@ beforeEach(() => {
   mockStripHtml.mockImplementation((html) => html.replace(/<[^>]+>/g, ''));
   mockSafeGetFull.mockResolvedValue({ parts: [] });
   mockGetUserName.mockResolvedValue('Test User');
-  mockGetUserActionPrompt.mockResolvedValue('');
+  mockGetUserActionPrompt.mockResolvedValue(encoded(''));
   mockGetSummary.mockResolvedValue({ blurb: 'Test summary', todos: '' });
   mockAnalyzeEmailForReplyFilter.mockResolvedValue({ isNoReply: false, hasUnsubscribe: false });
   mockIsMessageInInboxByUniqueKey.mockResolvedValue(true);
@@ -457,19 +458,22 @@ describe('getAction', () => {
     expect(idbStore['action:orig:test-unique-key']).toBe('delete');
   });
 
-  it('records user action prompt when present', async () => {
-    mockGetUserActionPrompt.mockResolvedValue('Always archive newsletters');
+  it('records user action prompt when present, as stored AI text with its entries', async () => {
+    const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+    mockGetUserActionPrompt.mockResolvedValue(encoded('Always archive newsletters about [CODE_a1b2c3d4e5]', values));
     mockSendChat.mockResolvedValue({ assistant: '{"action": "archive"}' });
     mockProcessJSONResponse.mockReturnValue({ action: 'archive' });
     browser.messages.get.mockResolvedValue({ tags: [] });
 
     await getAction(makeHeader());
 
-    expect(idbStore['action:userprompt:test-unique-key']).toBe('Always archive newsletters');
+    expect(idbStore['action:userprompt:test-unique-key']).toEqual({ text: 'Always archive newsletters about [CODE_a1b2c3d4e5]', values });
+    // Sent as an encoded text: its ids carried.
+    expect(mockSendChat.mock.calls[0][0][0].user_action_prompt).toMatchObject({ text: 'Always archive newsletters about [CODE_a1b2c3d4e5]', values });
   });
 
   it('does not record user prompt when empty', async () => {
-    mockGetUserActionPrompt.mockResolvedValue('');
+    mockGetUserActionPrompt.mockResolvedValue(encoded(''));
     mockSendChat.mockResolvedValue({ assistant: '{"action": "archive"}' });
     mockProcessJSONResponse.mockReturnValue({ action: 'archive' });
     browser.messages.get.mockResolvedValue({ tags: [] });
@@ -499,7 +503,7 @@ describe('getAction', () => {
   // ── System message construction ──────────────────────────────────────
 
   it('passes correct system message to LLM with all fields', async () => {
-    mockGetUserActionPrompt.mockResolvedValue('Archive spam');
+    mockGetUserActionPrompt.mockResolvedValue(encoded('Archive spam'));
     mockGetSummary.mockResolvedValue({ blurb: 'A meeting invite', todos: 'RSVP', values: SUMMARY_VALUES });
     mockAnalyzeEmailForReplyFilter.mockResolvedValue({ isNoReply: true, hasUnsubscribe: true });
     mockSendChat.mockResolvedValue({ assistant: '{"action": "delete"}' });
@@ -517,7 +521,7 @@ describe('getAction', () => {
     expect(sysMsg.role).toBe('system');
     expect(sysMsg.content).toBe('system_prompt_action');
     expect(sysMsg.user_name).toBe('Test User');
-    expect(sysMsg.user_action_prompt).toBe('Archive spam');
+    expect(sysMsg.user_action_prompt).toMatchObject({ text: 'Archive spam', values: [] });
     expect(sysMsg.subject).toBe('Meeting');
     expect(sysMsg.from_sender).toBe('boss@corp.com');
     // Stored AI text goes as an encoded text with the summary's own entries, so its ids are carried.

@@ -335,10 +335,10 @@ export async function agentConverse(userText) {
 
     // Refresh KB and reminders on every turn (ensures fresh context for all users)
     try {
-      const freshKB = (await getUserKBPrompt()) || "";
-      if (freshKB !== sysMsg.user_kb_content) {
+      const freshKB = await getUserKBPrompt();
+      if (freshKB.text !== sysMsg.user_kb_content?.text) {
         sysMsg.user_kb_content = freshKB;
-        log(`[TMDBG Converse] Refreshed KB content (${freshKB.length} chars)`);
+        log(`[TMDBG Converse] Refreshed KB content (${freshKB.text.length} chars)`);
       }
     } catch (e) {
       log(`[TMDBG Converse] Failed to refresh KB (non-fatal): ${e}`, "warn");

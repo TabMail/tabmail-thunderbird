@@ -65,8 +65,8 @@ export async function buildComposeEditChat({
   // Load user knowledge base content
   let userKBContent = "";
   try {
-    userKBContent = (await getUserKBPrompt()) || "";
-    console.log(`[Compose/edit] Loaded user KB content (${userKBContent.length} chars) for new conversation.`);
+    userKBContent = await getUserKBPrompt();
+    console.log(`[Compose/edit] Loaded user KB content (${userKBContent.text.length} chars) for new conversation.`);
   } catch (e) {
     console.log(`[Compose/edit] Failed to load user KB content: ${e}`, "warn");
     userKBContent = ""; // fallback to empty if loading fails

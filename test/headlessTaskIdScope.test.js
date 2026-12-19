@@ -32,12 +32,12 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
     'chat/modules/helpers.js': 'export function getGenericTimezoneAbbr(){return "UTC"}; export function allDayLastDay(){}',
     'agent/modules/idbStorage.js': 'export async function get(){}; export async function set(){}; export async function remove(){}; export async function getAllKeys(){return []}',
     'agent/modules/taskScheduler.js': 'export async function getExecutionState(){return {}}; export async function consumeMissed(){}',
-    'agent/modules/promptGenerator.js': 'export async function getUserKBPrompt(){return ""}',
-    'agent/modules/reminderBuilder.js': 'export async function buildReminderList(){return {reminders:[]}}; export function formatRemindersForSystem(){return "[]"}',
+    'agent/modules/promptGenerator.js': 'export async function getUserKBPrompt(){return {text:"",values:[]}}',
+    'agent/modules/reminderBuilder.js': 'export async function buildReminderList(){return {reminders:[]}}; export function remindersForRequest(r, translated){return translated}',
     // The run's privacy chain stands in as no filter (test/helpers/taskChainStandIn.js); test/scheduledTaskPrivacy.test.js
     // runs the real one.
     'agent/modules/llm.js': 'export const sendChat = globalThis.sendChat; export function sendChatLoop() { return { handBack: (m) => m }; }; export async function executedToolRound(calls, usage, run) { return run(calls, usage, null); }',
-    'agent/modules/privacyLoop.js': 'export const PRIVACY_REFUSED = "privacy_refused"; export async function bundledEngine() { return {}; }; export const PrivacyLoopScope = { job: () => ({}) }; export function privacyRefusal(e) { return { err: String(e), [PRIVACY_REFUSED]: true }; }',
+    'agent/modules/privacyLoop.js': 'export const PRIVACY_REFUSED = "privacy_refused"; export async function decodeStored(text) { return text; }; export async function bundledEngine() { return {}; }; export const PrivacyLoopScope = { job: () => ({}) }; export function privacyRefusal(e) { return { err: String(e), [PRIVACY_REFUSED]: true }; }',
     'agent/modules/privacyFilter/config.js': 'export class PrivacyFilterError extends Error {}',
     'agent/modules/privacyFilter/exchange.js': 'export const TEXT_READER = {}',
   };
@@ -75,9 +75,13 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
       expect(JSON.parse(messages.at(-1).content).unique_id).toBe(1);
       return { tool_calls: [{ id: 'read', function: { name: 'email_read', arguments: '{"unique_id":1}' } }] };
     }
-    return { assistant: 'See [Email](1).' };
+    return { assistant: 'See [Email](1).', assistant_encoded: { text: 'See [Email](1).', values: [] } };
   };
   await ready('chat/modules/idTranslator.js');
+  // The names the task run takes from its imports (an instruction is sent as an encoded text).
+  await ready('agent/modules/storedText.js');
+  context.EncodedText = load('agent/modules/privacyFilter/encoded.js').namespace.EncodedText;
+  context.encodedText = load('agent/modules/storedText.js').namespace.encodedText;
   const code = declaration('agent/modules/proactiveCheckin.js', '_executeTask');
   new vm.Script(code + '\nthis.executeTask = _executeTask;', {
     filename: 'agent/modules/proactiveCheckin.js', importModuleDynamically: dynamic,

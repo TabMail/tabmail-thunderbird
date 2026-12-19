@@ -10,7 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PRIVACY_FILES, PROMPT_KEYS } from './support/bulletDevices.js';
 import { createRealm } from './support/deviceRealm.js';
-import { kbAnswer, plain } from './helpers/kbRefineAnswer.js';
+import { kbAnswer, plain } from './helpers/storedFields.js';
 
 /** Bounds every relay flush: a test that would loop fails instead. */
 const MAX_DELIVERIES = 100;
@@ -214,7 +214,7 @@ describe('a refine whose model answers after a sign-out (DS-DEVICE)', () => {
         'agent/modules/utils.js': { log() {}, saveChatLog() {}, normalizeUnicode: (t) => t },
         'agent/modules/config.js': { SETTINGS: { promptSemaphore: { acquireWaitMs: 20 }, events: {} } },
         'agent/modules/llm.js': { sendChat: async () => { await whileAsking(); return kbAnswer('- Refined note'); } },
-        'agent/modules/storedText.js': { encodedText: (text) => text },
+        'agent/modules/storedText.js': { encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }) },
         'agent/modules/chatHistoryQueue.js': {
           addChatToQueue: async () => 'session-one',
           getUnrememberedSessions: async () => [{ id: 'session-one', timestamp: Date.now(), messages: [{ role: 'user', content: 'Synthetic question' }] }],

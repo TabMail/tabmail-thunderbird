@@ -6,11 +6,12 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { parse } from 'acorn';
+import { encoded } from './helpers/storedFields.js';
 
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { notifications: {} } }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: r => r.hash, getDisabledHashes: async () => new Set() }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated) }));
 vi.mock('../chat/modules/helpers.js', () => ({ getUserName: async () => 'Reader' }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn(async () => {}) }));
 // The task cache saves in a hold of the prompt semaphore; its contention is covered by taskCacheSemaphore.
@@ -19,7 +20,7 @@ vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async (body
   field: async () => ({ value: (await browser.storage.local.get('task_execution_cache')).task_execution_cache }),
   saveField: async (field, value) => { await browser.storage.local.set({ task_execution_cache: value }); },
 }) }));
-vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: vi.fn(async () => '') }));
+vi.mock('../agent/modules/promptGenerator.js', async () => { const { encoded } = await import('./helpers/storedFields.js'); return { getUserKBPrompt: vi.fn(async () => encoded('')) }; });
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async s => s }));
 vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => { throw new Error('forbidden live or unexpected LLM call'); }) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn(async () => { throw new Error('forbidden tools'); }) }));
@@ -53,7 +54,7 @@ async function setDueTaskText() {
   const {getUserKBPrompt}=await import('../agent/modules/promptGenerator.js');
   const now=getNowInTimezone('UTC'); const pad=n=>String(n).padStart(2,'0');
   const text=`[Task] Schedule daily ${pad(now.hours===24?0:now.hours)}:${pad(now.minutes)} [UTC], Synthetic daily summary`;
-  getUserKBPrompt.mockResolvedValue(text);
+  getUserKBPrompt.mockResolvedValue(encoded(text));
   const tasks=parseTasksFromKB(text);
   expect(tasks).toHaveLength(1);
   return {hash:getTaskHash(tasks[0]),date:now.dateStr,getExecutionState};

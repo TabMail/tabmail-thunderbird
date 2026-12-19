@@ -73,6 +73,7 @@ async function harness({ enabled = true, connectEarly = true, fullStartup = fals
   if (connectEarly) await sync.connect(); // Parent socket may already be open before module reconnect.
   const prompts = fullStartup ? evaluate('agent/modules/promptGenerator.js', {
     normalizeUnicode: text => text,
+    encodedText: (text, values) => ({ text, values }),
     fetch: async () => ({ok:true,text:async () => 'Bundled default KB'}),
   }) : null;
   const reminders = fullStartup ? evaluate('agent/modules/kbReminderGenerator.js', {getUserKBPrompt:prompts.getUserKBPrompt}) : null;

@@ -12,7 +12,7 @@ import { parse as parseModule } from 'acorn';
 import { describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
 import { openPage, settleMany } from './support/promptsPage.js';
-import { kbAnswer, plain } from './helpers/kbRefineAnswer.js';
+import { kbAnswer, plain } from './helpers/storedFields.js';
 
 const ROOT = new URL('../', import.meta.url);
 const PAGE = readFileSync(new URL('prompts/prompts.js', ROOT), 'utf8');
@@ -49,7 +49,7 @@ function writerStubs() {
     'chat/modules/persistentChatStore.js': { loadTurns: async () => [], loadMeta: async () => ({}), getTurnsAfterCursor: (all) => all, advanceCursor: () => {}, saveMeta: () => {}, indexTurnToFTS: async () => {} },
     'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
-    'agent/modules/storedText.js': { encodedText: (text) => text },
+    'agent/modules/storedText.js': { encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }) },
   };
 }
 

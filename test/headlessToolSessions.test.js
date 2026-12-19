@@ -51,7 +51,7 @@ vi.mock('../agent/modules/idbStorage.js', () => ({
 }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({
   getUserCompositionPrompt: vi.fn(async () => ''),
-  getUserKBPrompt: vi.fn(async () => ''),
+  getUserKBPrompt: vi.fn(async () => ({ text: '', values: [] })),
 }));
 vi.mock('../agent/modules/deviceSync.js', () => ({ probeAICache: vi.fn(async () => null) }));
 vi.mock('../agent/modules/taskScheduler.js', () => ({
@@ -60,7 +60,7 @@ vi.mock('../agent/modules/taskScheduler.js', () => ({
 }));
 vi.mock('../agent/modules/reminderBuilder.js', () => ({
   buildReminderList: vi.fn(async () => ({ reminders: [] })),
-  formatRemindersForSystem: vi.fn(() => '[]'),
+  remindersForRequest: vi.fn((reminders, translated) => translated),
 }));
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: vi.fn(() => 'hash') }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({

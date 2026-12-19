@@ -15,7 +15,10 @@ const current = { device: null };
 
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { debugMode: false, getFullDiag: {} } }));
 vi.mock('../agent/modules/utils.js', async (importOriginal) => ({ ...(await importOriginal()), log: vi.fn() }));
-vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => current.device.prompts.readText('kb') }));
+vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => {
+  const { content, values } = await current.device.prompts.readView('kb');
+  return { text: content, values: values ?? [] };
+} }));
 vi.mock('../agent/modules/promptStore.js', () => ({ readView: (field) => current.device.prompts.readView(field) }));
 vi.mock('../agent/modules/inboxContext.js', () => ({ buildInboxContext: async () => '[]' }));
 vi.mock('../agent/modules/summaryGenerator.js', () => ({ getSummaryWithHeaderId: async () => null }));

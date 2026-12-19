@@ -13,8 +13,10 @@
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { isChatWindowOpen, openOrFocusChatWindow } from "../../chat/modules/chatWindowUtils.js";
+import { EncodedText } from "./privacyFilter/encoded.js";
 import { decodeStored, PRIVACY_REFUSED } from "./privacyLoop.js";
 import { hashReminder } from "./reminderStateStore.js";
+import { encodedText } from "./storedText.js";
 import { log } from "./utils.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -593,10 +595,13 @@ async function _handleTaskEvaluation() {
     }
 
     // Parse tasks from KB
+    // The knowledge base is stored AI text: each task keeps the field's entries, its content key is over its decoded
+    // text (as the reminders list keys it), and its run sends it with its own ids carried.
     const { getUserKBPrompt } = await import("./promptGenerator.js");
-    const kbText = (await getUserKBPrompt()) || "";
+    const kb = await getUserKBPrompt();
     const { parseTasksFromKB, getTaskHash } = await import("./kbTaskParser.js");
-    const tasks = parseTasksFromKB(kbText);
+    const { decodedText } = await import("./storedText.js");
+    const tasks = parseTasksFromKB(kb.text).map((task) => ({ ...task, values: kb.values }));
 
     if (tasks.length === 0) return;
 
@@ -605,11 +610,15 @@ async function _handleTaskEvaluation() {
     const { getCachedResult, setCachedResult, gcOrphanedEntries } = await import("./taskExecutionCache.js");
 
     const disabledHashes = await getDisabledHashes();
-    const activeTaskHashes = tasks.map(t => getTaskHash(t));
+    const activeTaskHashes = await Promise.all(tasks.map(async (task) => getTaskHash({
+      ...task,
+      instruction: await decodedText(task.instruction, task.values),
+      rawLine: await decodedText(task.rawLine, task.values),
+    })));
 
     // Evaluate each task
-    for (const task of tasks) {
-      const hash = getTaskHash(task);
+    for (const [index, task] of tasks.entries()) {
+      const hash = activeTaskHashes[index];
       const isEnabled = !disabledHashes.has(hash);
       const execState = await getExecutionState(hash);
 
@@ -708,7 +717,12 @@ async function _executeTask(task, taskHash) {
     timeZone: task.timezone || undefined,
   });
 
-  const userMessage = `It is now ${timeStr}, ${dateStr}. I previously scheduled this task to run at this time: "${task.instruction}" Execute and respond.`;
+  // The instruction is stored AI text: sent with its own entries (`task.values`), so its ids are carried.
+  const userMessage = EncodedText.joined([
+    `It is now ${timeStr}, ${dateStr}. I previously scheduled this task to run at this time: "`,
+    encodedText(task.instruction, task.values),
+    `" Execute and respond.`,
+  ]);
 
   // Check for missed fires to include in the message
   const { getExecutionState, consumeMissed } = await import("./taskScheduler.js");
@@ -716,7 +730,7 @@ async function _executeTask(task, taskHash) {
   let messageWithMissed = userMessage;
   if (execState?.lastMissed) {
     const missed = execState.lastMissed;
-    messageWithMissed += `\nNote: A previous run was missed on ${missed} (device was not available). Please include anything that would have been covered.`;
+    messageWithMissed = EncodedText.joined([userMessage, `\nNote: A previous run was missed on ${missed} (device was not available). Please include anything that would have been covered.`]);
     await consumeMissed(taskHash);
   }
 
@@ -733,7 +747,7 @@ async function _executeTask(task, taskHash) {
     const { createIsolatedContext, processLLMResponseLLMtoTB } = await import("../../chat/modules/idTranslator.js");
     const idContext = createIsolatedContext();
     const { getUserKBPrompt } = await import("./promptGenerator.js");
-    const { buildReminderList } = await import("./reminderBuilder.js");
+    const { buildReminderList, remindersForRequest } = await import("./reminderBuilder.js");
 
     // Build the agent system prompt. TASK_EVAL_SYSTEM_PROMPT expands, on the backend, into the SAME
     // full agent system prompt as normal chat init — it aliases the agent expander and shares its
@@ -750,17 +764,15 @@ async function _executeTask(task, taskHash) {
       const stored = await browser.storage.local.get("userName");
       userName = stored?.userName || "";
     } catch { /* ignore */ }
-    const userKBContent = (await getUserKBPrompt()) || "";
+    const userKBContent = await getUserKBPrompt();
+    // The list as a tree whose texts are encoded texts with their own entries (`remindersForRequest`), as chat sends
+    // it; the request filter sends it serialized.
     let remindersJson = "[]";
     try {
-      const result = await buildReminderList();
-      const { formatRemindersForSystem } = await import("./reminderBuilder.js");
-      if (typeof formatRemindersForSystem === "function") {
-        remindersJson = formatRemindersForSystem(result?.reminders || []);
-      } else {
-        remindersJson = JSON.stringify((result?.reminders || []).map(r => ({
-          content: r.content, dueDate: r.dueDate, source: r.source, type: r.type,
-        })));
+      const reminders = (await buildReminderList())?.reminders || [];
+      if (reminders.length > 0) {
+        const { processToolResultTBtoLLM } = await import("../../chat/modules/idTranslator.js");
+        remindersJson = remindersForRequest(reminders, processToolResultTBtoLLM(reminders));
       }
     } catch (e) {
       log(`[ProActReach] Failed to build reminders for task system prompt: ${e}`, "warn");

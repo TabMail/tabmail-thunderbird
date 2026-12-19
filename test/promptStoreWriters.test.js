@@ -12,7 +12,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { promptStoreHost } from './support/promptStoreHost.js';
-import { kbAnswer, plain } from './helpers/kbRefineAnswer.js';
+import { kbAnswer, plain } from './helpers/storedFields.js';
 
 let pairCount = 3;
 const host = promptStoreHost();

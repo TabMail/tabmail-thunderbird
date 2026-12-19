@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { promptStoreHost } from './support/promptStoreHost.js';
+import { plain, textAnswer } from './helpers/storedFields.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -93,6 +94,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   host.clear();
   host.text = async (field) => (field === 'action' ? actionText() : '');
+  host.values = async () => undefined;
   savedTexts.length = 0;
   host.saved = async (message) => { savedTexts.push(message.content); };
 });
@@ -142,7 +144,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     llm.sendChat.mockImplementationOnce(async () => {
       expect(host.holder).toBeNull();
       host.move(); // an edit or a sync lands during the call
-      return { assistant: '{"patch":"some patch text"}' };
+      return textAnswer('{"patch":"some patch text"}');
     });
     llm.processJSONResponse.mockReturnValueOnce({ patch: 'some patch text' });
     patchApplier.applyActionPatch.mockReturnValueOnce('base v1 updated');
@@ -166,7 +168,7 @@ describe('autoUpdateUserPromptOnTag', () => {
 
     actionText.mockResolvedValue('stable base');
 
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":"some patch text"}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":"some patch text"}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: 'some patch text' });
     patchApplier.applyActionPatch.mockReturnValueOnce('stable base updated');
 
@@ -174,6 +176,36 @@ describe('autoUpdateUserPromptOnTag', () => {
 
     expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('stable base', 'some patch text');
     expect(committed()).toEqual(['stable base updated']);
+  });
+
+  it('sends the stored rules and the rules this action used with their own entries, and stores the encoded patch with them', async () => {
+    const stored = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+    const used = [{ kind: 'CODE', id: 'c3d4e5f6g7', value: '901234' }];
+    const added = [{ kind: 'CODE', id: 'b2c3d4e5f6', value: '771234' }];
+    idb.get.mockImplementation(async (key) => {
+      if (key.startsWith('summary:')) return { [key]: { blurb: 'b', subject: 's', fromSender: 'f', todos: '' } };
+      if (key.startsWith('action:orig:')) return { [key]: 'archive' };
+      if (key.startsWith('action:userprompt:')) return { [key]: { text: 'Rules with [CODE_c3d4e5f6g7]', values: used } };
+      return {};
+    });
+    actionText.mockResolvedValue('Rule [CODE_a1b2c3d4e5]');
+    host.values = async (field) => (field === 'action' ? stored : undefined);
+    // The answer restored (what the caller reads) and its stored form, ids in place.
+    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":"ADD 771234"}', assistant_encoded: { text: '{"patch":"ADD [CODE_b2c3d4e5f6]"}', values: added } });
+    llm.processJSONResponse.mockImplementationOnce((text) => JSON.parse(text));
+    patchApplier.applyActionPatch.mockReturnValueOnce('Rule [CODE_a1b2c3d4e5]\nRule [CODE_b2c3d4e5f6]');
+    const writes = [];
+    host.saved = async (message) => { writes.push(message); };
+
+    await autoUpdateUserPromptOnTag(123, 'reply', { source: 'test' });
+
+    const [request] = llm.sendChat.mock.calls[0][0];
+    expect(request.current_user_action_md).toMatchObject({ text: 'Rule [CODE_a1b2c3d4e5]', values: stored });
+    expect(request.original_user_action_prompt).toMatchObject({ text: 'Rules with [CODE_c3d4e5f6g7]', values: used });
+    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('Rule [CODE_a1b2c3d4e5]', 'ADD [CODE_b2c3d4e5f6]');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toBe('Rule [CODE_a1b2c3d4e5]\nRule [CODE_b2c3d4e5f6]');
+    expect(writes[0].values).toEqual([...stored, ...added]);
   });
 
   // -------------------------------------------------------------------------
@@ -192,7 +224,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     // Storage returns empty (no action_config key) → default threshold 200
     globalThis.browser.storage.local.get.mockResolvedValue({});
     actionText.mockResolvedValue('# My action rules');
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":"ADD\nreply\nSome rule"}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":"ADD\nreply\nSome rule"}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: 'ADD\nreply\nSome rule' });
     patchApplier.applyActionPatch.mockReturnValueOnce('# My action rules updated');
 
@@ -224,7 +256,7 @@ describe('autoUpdateUserPromptOnTag', () => {
       return {};
     });
     actionText.mockResolvedValue('# My action rules');
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":"ADD\nreply\nSome rule"}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":"ADD\nreply\nSome rule"}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: 'ADD\nreply\nSome rule' });
     patchApplier.applyActionPatch.mockReturnValueOnce('# My action rules updated');
 
@@ -254,7 +286,7 @@ describe('autoUpdateUserPromptOnTag', () => {
 
     // Simulate server compaction+refine: 2 DELs of old rules, 2 ADDs of new rules
     const multiOpPatch = 'DEL\ndelete\nOld spam rule\nDEL\narchive\nOld newsletter rule\nADD\ndelete\nNew spam rule v2\nADD\narchive\nNew newsletter rule v2';
-    llm.sendChat.mockResolvedValueOnce({ assistant: `{"patch":${JSON.stringify(multiOpPatch)}}` });
+    llm.sendChat.mockResolvedValueOnce(textAnswer(`{"patch":${JSON.stringify(multiOpPatch)}}`));
     llm.processJSONResponse.mockReturnValueOnce({ patch: multiOpPatch });
 
     // Real patchApplier is mocked — simulate each op being applied in sequence,
@@ -288,7 +320,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     actionText.mockResolvedValue('# base content');
 
     // Backend returns prose instead of JSON
-    llm.sendChat.mockResolvedValueOnce({ assistant: 'I think you should archive emails from newsletters.' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('I think you should archive emails from newsletters.'));
     // processJSONResponse returns null for non-JSON input
     llm.processJSONResponse.mockReturnValueOnce(null);
 
@@ -315,7 +347,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     actionText.mockResolvedValue('# base content');
 
     // Backend returns a well-formed JSON but with an empty patch string
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":""}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: '' });
 
     await expect(autoUpdateUserPromptOnTag(500, 'reply', { source: 'test' })).resolves.not.toThrow();
@@ -347,7 +379,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     actionText.mockResolvedValue('# base content');
 
     const badPatch = 'DEL\ndelete\nRule that does not exist locally';
-    llm.sendChat.mockResolvedValueOnce({ assistant: `{"patch":${JSON.stringify(badPatch)}}` });
+    llm.sendChat.mockResolvedValueOnce(textAnswer(`{"patch":${JSON.stringify(badPatch)}}`));
     llm.processJSONResponse.mockReturnValueOnce({ patch: badPatch });
     // Simulate strict client applier: DEL for non-existent rule → null (whole patch fails)
     patchApplier.applyActionPatch.mockReturnValueOnce(null);
@@ -448,9 +480,7 @@ describe('autoUpdateUserPromptOnTag — integration with real patchApplier', asy
 
     actionText.mockResolvedValue(FIXTURE_DOC);
 
-    llm.sendChat.mockResolvedValueOnce({
-      assistant: JSON.stringify({ patch: COMBINED_PATCH }),
-    });
+    llm.sendChat.mockResolvedValueOnce(textAnswer(JSON.stringify({ patch: COMBINED_PATCH })));
     llm.processJSONResponse.mockReturnValueOnce({ patch: COMBINED_PATCH });
 
     await autoUpdateUserPromptOnTag(700, 'reply', { source: 'test' });
@@ -500,7 +530,7 @@ describe('compactActionRulesNow', () => {
   // (a) sends action_compact_only: true + both thresholds + current md
   it('(a) sends action_compact_only:true, both thresholds and current_user_action_md to backend', async () => {
     actionText.mockResolvedValue(COMPACT_DOC);
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":""}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: '' });
 
     await compactActionRulesNow();
@@ -514,7 +544,7 @@ describe('compactActionRulesNow', () => {
     expect(sysMsg.action_compact_only).toBe(true);
     expect(sysMsg.action_compact_threshold).toBe(200);
     expect(sysMsg.action_compact_threshold_chars).toBe(32000);
-    expect(sysMsg.current_user_action_md).toBe(COMPACT_DOC);
+    expect(plain(sysMsg.current_user_action_md)).toBe(COMPACT_DOC);
   });
 
   // (a) sends custom thresholds when stored in config
@@ -526,7 +556,7 @@ describe('compactActionRulesNow', () => {
       return {};
     });
     actionText.mockResolvedValue(COMPACT_DOC);
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":""}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: '' });
 
     await compactActionRulesNow();
@@ -543,7 +573,7 @@ describe('compactActionRulesNow', () => {
       return {};
     });
     actionText.mockResolvedValue(COMPACT_DOC);
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":""}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: '' });
 
     await compactActionRulesNow();
@@ -557,7 +587,7 @@ describe('compactActionRulesNow', () => {
   // (b) applies returned multi-op patch and persists
   it('(b) applies returned multi-op patch and persists; applied count = number of DEL+ADD ops', async () => {
     actionText.mockResolvedValue(COMPACT_DOC);
-    llm.sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ patch: COMPACT_PATCH }) });
+    llm.sendChat.mockResolvedValueOnce(textAnswer(JSON.stringify({ patch: COMPACT_PATCH })));
     llm.processJSONResponse.mockReturnValueOnce({ patch: COMPACT_PATCH });
     patchApplier.applyActionPatch.mockReturnValueOnce('# updated compact doc');
 
@@ -579,7 +609,7 @@ describe('compactActionRulesNow', () => {
   // (c) empty patch → no write, applied:0
   it('(c) empty patch {"patch":""} → no write to storage, applied:0', async () => {
     actionText.mockResolvedValue(COMPACT_DOC);
-    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}' });
+    llm.sendChat.mockResolvedValueOnce(textAnswer('{"patch":""}'));
     llm.processJSONResponse.mockReturnValueOnce({ patch: '' });
 
     const result = await compactActionRulesNow();
@@ -595,7 +625,7 @@ describe('compactActionRulesNow', () => {
     actionText.mockResolvedValue(COMPACT_DOC);
     llm.sendChat.mockImplementationOnce(async () => {
       host.move();
-      return { assistant: JSON.stringify({ patch: COMPACT_PATCH }) };
+      return textAnswer(JSON.stringify({ patch: COMPACT_PATCH }));
     });
     llm.processJSONResponse.mockReturnValueOnce({ patch: COMPACT_PATCH });
 
@@ -640,7 +670,7 @@ describe('the action rules writers (DS-AI)', () => {
   it.each(Object.keys(writers))('%s saves its patch with the change its read returned, holding nothing during the backend call', async (name) => {
     llm.sendChat.mockImplementation(async () => {
       expect(host.holder).toBeNull();
-      return { assistant: '{"patch":"ADD\\nsomething"}' };
+      return textAnswer('{"patch":"ADD\\nsomething"}');
     });
 
     await writers[name]();
@@ -654,7 +684,7 @@ describe('the action rules writers (DS-AI)', () => {
   it.each(Object.keys(writers))('%s saves nothing when the action rules change during its backend call', async (name) => {
     llm.sendChat.mockImplementation(async () => {
       host.move();
-      return { assistant: '{"patch":"ADD\\nsomething"}' };
+      return textAnswer('{"patch":"ADD\\nsomething"}');
     });
 
     await writers[name]();
@@ -669,7 +699,7 @@ describe('the action rules writers (DS-AI)', () => {
       savedTexts.push(message.content);
       stored = message.content;
     };
-    llm.sendChat.mockResolvedValue({ assistant: '{"patch":"ADD\\nsomething"}' });
+    llm.sendChat.mockResolvedValue(textAnswer('{"patch":"ADD\\nsomething"}'));
 
     await Promise.all([1, 2, 3].map((id) => autoUpdateUserPromptOnTag(id, 'reply', { source: 'context-menu' })));
 
