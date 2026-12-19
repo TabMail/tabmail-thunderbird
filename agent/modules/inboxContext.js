@@ -352,7 +352,7 @@ async function _getRepliedStatusBulk(messages) {
     
     // Log first few results for debugging
     for (let i = 0; i < Math.min(5, results.length); i++) {
-      log(`[InboxContext] Result[${i}]: ${results[i]} (subject: "${messages[i]?.subject}")`, 'debug');
+      log(`[InboxContext] Result[${i}]: ${results[i]} (message ${messages[i]?.id})`, 'debug');
     }
     
     return results;

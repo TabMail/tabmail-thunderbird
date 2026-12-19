@@ -1168,7 +1168,7 @@
       try {
         const lines = detectionText.split(/\r?\n/);
         const line = lines[boundary.lineIndex] || "";
-        console.log(`[TabMailQuoteDetection] Quote boundary matched: type="${boundary.type}" line=${boundary.lineIndex} text="${String(line).slice(0, 180)}"`);
+        console.log(`[TabMailQuoteDetection] Quote boundary matched: type="${boundary.type}" line=${boundary.lineIndex} len=${String(line).length}`);
       } catch (_) {}
 
       // Special-case: if the boundary is a header line (e.g. localized sender), scan BACKWARD
@@ -1316,7 +1316,7 @@
 
       try {
         const line = (detectionText.split(/\r?\n/)[lastSig.lineIndex] || "").slice(0, 180);
-        console.log(`[TabMailQuoteDetection] Signature matched at line=${lastSig.lineIndex} char=${lastSig.charIndex} text="${line}"`);
+        console.log(`[TabMailQuoteDetection] Signature matched at line=${lastSig.lineIndex} char=${lastSig.charIndex} len=${line.length}`);
       } catch (_) {}
 
       const loc = _locateTextNodeAtCharOffset(segments, lastSig.charIndex);

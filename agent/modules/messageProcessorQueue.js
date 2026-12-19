@@ -308,7 +308,7 @@ export async function enqueueProcessMessage(messageHeader, opts = {}) {
     _pending.set(uniqueKey, merged);
 
     log(
-      `[TMDBG PMQ] Enqueued processMessage: key=${uniqueKey} weId=${messageHeader?.id} subject="${(messageHeader?.subject || "").slice(0, 80)}" pending=${_pending.size}`
+      `[TMDBG PMQ] Enqueued processMessage: key=${uniqueKey} weId=${messageHeader?.id} pending=${_pending.size}`
     );
 
     _schedulePersist();

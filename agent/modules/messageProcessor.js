@@ -49,7 +49,7 @@ export async function processMessage(
   const ownsToken = !token;
   token ??= beginAutomaticWork(await getUniqueMessageKey(messageHeader));
   try {
-    log(`[ProcessMessage] Starting processing for message ${messageHeader.id}: "${messageHeader.subject}"`);
+    log(`[ProcessMessage] Starting processing for message ${messageHeader.id}`);
 
     // 0. Check if this is an internal/self-sent message
     // Internal messages get summary + tm_none tag only (no action generation, no reply)
