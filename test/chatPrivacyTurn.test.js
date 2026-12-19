@@ -41,13 +41,16 @@ const streamText = vi.fn(async () => {});
 const saveThinking = vi.fn(async () => {});
 const appendTurn = vi.fn(async () => ({ evictedTurns: [] }));
 
-/** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. */
+/** The send: records each call, what its loop prepares (the request as it would go), and answers the next reply. An
+ * answer comes with its stored form as sendChat gives it: an unflagged answer's is the answer with no entries. */
 const sendChat = vi.fn(async (messages, options) => {
   const call = { messages: structuredClone(messages), options };
   sends.push(call);
   call.sent = options.privacyLoop.prepare({ messages }).messages;
   const reply = replies.shift();
-  return typeof reply === 'function' ? reply(call) : reply;
+  const answer = typeof reply === 'function' ? reply(call) : reply;
+  if (typeof answer?.assistant === 'string' && !answer.assistant_encoded) return { ...answer, assistant_encoded: { text: answer.assistant, values: [] } };
+  return answer;
 });
 
 function bubble() {
@@ -258,8 +261,11 @@ describe("a chat turn's privacy chain", () => {
     expect(JSON.stringify(sends[0].sent)).not.toContain(JSON.stringify(original).slice(1, -1));
     expect(streamText.mock.calls.at(-1)[1]).toBe(`Yes, ${original}.`);
     expect(ctx.agentConverseMessages.at(-1)).toMatchObject({ role: 'assistant', content: `Yes, ${original}.`, thinking: `Checked ${original}.` });
+    // The stored turn keeps the answer encoded, the value as its keyed id, with the entry beside it.
     const stored = appendTurn.mock.calls.map(([turn]) => turn).find((turn) => turn.role === 'assistant');
-    expect(stored?.content).toBe(`Yes, ${original}.`);
+    expect(stored?.content).toMatch(/^Yes, \[[A-Z]+_[0-9a-z]{10}( [^\]]+)?\]\.$/);
+    expect(stored.content).not.toContain(original);
+    expect(engine.decode(stored.content, stored.values)).toBe(`Yes, ${original}.`);
     expect(saveThinking.mock.calls.at(-1)?.[1]).toBe(`Checked ${original}.`);
   });
 

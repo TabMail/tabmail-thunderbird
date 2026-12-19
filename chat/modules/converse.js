@@ -1212,14 +1212,18 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     } catch (e) {
       log(`[CONVERSE] Failed to generate rendered snapshot: ${e}`, "warn");
     }
+    // The stored turn is stored AI text: the encoded answer, with the entries of its ids beside it. The snapshot is the
+    // answer as shown.
+    const stored = resp.assistant_encoded;
     const assistantTurn = {
       role: "assistant",
-      content: assistantText,
+      content: stored.text,
+      values: stored.values,
       _rendered: renderedHtml,
       _id: generateTurnId(),
       _ts: Date.now(),
       _type: "normal",
-      _chars: assistantText.length,
+      _chars: stored.text.length,
     };
     assistantTurn._refs = collectTurnRefs(assistantTurn);
     registerTurnRefs(assistantTurn);

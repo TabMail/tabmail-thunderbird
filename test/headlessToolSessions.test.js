@@ -306,7 +306,7 @@ const RUNNERS = {
         changeMidRun();
         return { tool_calls: [call('inbox_read', { page_index: 2 })] };
       }
-      return { assistant: 'Done.' };
+      return { assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } };
     };
     await _testExports._executeTask({ instruction: 'Synthetic task' }, 'synthetic-task');
     return pages;

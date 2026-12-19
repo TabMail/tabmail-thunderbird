@@ -45,7 +45,7 @@ vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async body 
 }) }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: vi.fn(async () => '') }));
 vi.mock('../chat/modules/markdown.js', () => ({ renderMarkdown: async s => s }));
-vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => ({ assistant: 'Synthetic scheduled result' })) }));
+vi.mock('../agent/modules/llm.js', async () => ({ ...(await import('./helpers/taskChainStandIn.js')), sendChat: vi.fn(async () => ({ assistant: 'Synthetic scheduled result', assistant_encoded: { text: 'Synthetic scheduled result', values: [] } })) }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: async () => { throw new Error('forbidden tools'); } }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => true), openOrFocusChatWindow: vi.fn(async () => {}) }));
 
