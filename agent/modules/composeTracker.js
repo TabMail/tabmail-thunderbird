@@ -337,6 +337,8 @@ export function initComposeHandlers() {
                         // Store in the new format that includes directReplace flag
                         const precomposeData = {
                             content: reply,
+                            // The reply record's own entries go with its stored text.
+                            values: replyData.values,
                             directReplace: directReplace
                         };
                         await idb.set({ ["activePrecompose:" + tab.id]: precomposeData });
@@ -357,6 +359,8 @@ export function initComposeHandlers() {
                             // Store in the new format that includes directReplace flag
                             const precomposeData = {
                                 content: rep,
+                                // The reply record's own entries go with its stored text.
+                                values: replyData.values,
                                 directReplace: directReplace
                             };
                             await idb.set({ ["activePrecompose:" + tab.id]: precomposeData });

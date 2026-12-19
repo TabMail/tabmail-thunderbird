@@ -59,6 +59,7 @@ async function writerDevice(kb) {
       'agent/modules/actionCache.js': { origKey: (key) => `original:${key}`, userPromptKey: (key) => `original-prompt:${key}` },
       'agent/modules/idbStorage.js': { get: async (key) => ({ [key]: key.startsWith('summary:') ? { subject: 'Subject', blurb: 'Blurb' } : key.startsWith('original:') ? 'archive' : '' }) },
       'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
+      'agent/modules/storedText.js': { encodedText: (text) => text },
     },
   }).start();
   d.realm.context.browser.messages = { get: async () => ({ author: 'sender@example.com' }) };

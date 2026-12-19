@@ -90,6 +90,7 @@ function writerStubs() {
     },
     'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
+    'agent/modules/storedText.js': { encodedText: (text) => text },
   };
 }
 

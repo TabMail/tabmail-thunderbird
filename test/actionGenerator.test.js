@@ -9,6 +9,10 @@
 // write-once records).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EncodedText } from '../agent/modules/privacyFilter/encoded.js';
+
+/** A summary's stored entries (synthetic). */
+const SUMMARY_VALUES = [{ kind: 'CODE', id: 'abcdefghjk', value: '482193' }];
 
 // ---------------------------------------------------------------------------
 // Mock stores — maintain state across calls within each test
@@ -496,7 +500,7 @@ describe('getAction', () => {
 
   it('passes correct system message to LLM with all fields', async () => {
     mockGetUserActionPrompt.mockResolvedValue('Archive spam');
-    mockGetSummary.mockResolvedValue({ blurb: 'A meeting invite', todos: 'RSVP' });
+    mockGetSummary.mockResolvedValue({ blurb: 'A meeting invite', todos: 'RSVP', values: SUMMARY_VALUES });
     mockAnalyzeEmailForReplyFilter.mockResolvedValue({ isNoReply: true, hasUnsubscribe: true });
     mockSendChat.mockResolvedValue({ assistant: '{"action": "delete"}' });
     mockProcessJSONResponse.mockReturnValue({ action: 'delete' });
@@ -516,8 +520,13 @@ describe('getAction', () => {
     expect(sysMsg.user_action_prompt).toBe('Archive spam');
     expect(sysMsg.subject).toBe('Meeting');
     expect(sysMsg.from_sender).toBe('boss@corp.com');
-    expect(sysMsg.todo).toBe('RSVP');
-    expect(sysMsg.summary).toBe('A meeting invite');
+    // Stored AI text goes as an encoded text with the summary's own entries, so its ids are carried.
+    expect(sysMsg.todo).toBeInstanceOf(EncodedText);
+    expect(sysMsg.todo.text).toBe('RSVP');
+    expect(sysMsg.todo.values).toEqual(SUMMARY_VALUES);
+    expect(sysMsg.summary).toBeInstanceOf(EncodedText);
+    expect(sysMsg.summary.text).toBe('A meeting invite');
+    expect(sysMsg.summary.values).toEqual(SUMMARY_VALUES);
     expect(sysMsg.is_noreply_address).toBe(true);
     expect(sysMsg.has_unsubscribe_link).toBe(true);
   });

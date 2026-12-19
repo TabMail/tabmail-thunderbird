@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { encodedText } from "./storedText.js";
 import { getUserName } from "../../chat/modules/helpers.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
@@ -218,8 +219,9 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
         body: plainBody,
         subject: (await getRealSubject(messageHeader)) || "Not Available",
         from_sender: messageHeader.author || "Unknown",
-        todo: summaryData?.todos || "Not Available",
-        summary: summaryData?.blurb || "Not Available",
+        // Stored AI text, sent with its own entries so its ids are carried.
+        todo: summaryData?.todos ? encodedText(summaryData.todos, summaryData.values) : "Not Available",
+        summary: summaryData?.blurb ? encodedText(summaryData.blurb, summaryData.values) : "Not Available",
         is_noreply_address: emailFilter.isNoReply,
         has_unsubscribe_link: emailFilter.hasUnsubscribe,
         ...(recipientStatus ? { recipient_status: recipientStatus } : {}),

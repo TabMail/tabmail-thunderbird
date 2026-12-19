@@ -70,7 +70,7 @@ async function producerSystem(rows, generatedReply = null){
  const tracker=createContext({...common,createReply:async()=>{ if (!generatedReply) throw Error('unexpected generator'); await idb.set({'reply:synthetic-account:synthetic-message': generatedReply}); },STORAGE_PREFIX:'reply:',applyPriorityTag:async()=>{},ACTIONS:{},getActionForWeId:async()=>null,getSentFoldersForAccount:async()=>[]});
  loadScript('agent/modules/composeTracker.js',tracker);tracker.initComposeHandlers();
  const created=events.created,removed=events.removed;
- const bg=createContext({...common,generateCorrection:async()=>{throw Error('unexpected LLM call');},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;
+ const bg=createContext({...common,decodedText:async t=>t,encodedText:t=>t,generateCorrection:async()=>{throw Error('unexpected LLM call');},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;
  loadScript('compose/background.js',bg);
  return {idb,read:async key=>(await idb.get(key))[key],created,removed,request:(tabId,message)=>events.message(message,{tab:{id:tabId}})};
 }
