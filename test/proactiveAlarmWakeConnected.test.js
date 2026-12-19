@@ -11,7 +11,7 @@ import { encoded } from './helpers/storedFields.js';
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { notifications: {} } }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: r => r.hash, getDisabledHashes: async () => new Set() }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated), decodedReminders: vi.fn(async (list) => list.map((r) => ({ ...r }))) }));
 vi.mock('../chat/modules/helpers.js', () => ({ getUserName: async () => 'Reader', streamText: vi.fn() }));
 vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ classList: { remove() {}, add() {} } })) }));
 vi.mock('../chat/modules/converse.js', () => ({ awaitUserInput: vi.fn() }));

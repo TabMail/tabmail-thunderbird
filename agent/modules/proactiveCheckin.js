@@ -487,9 +487,13 @@ async function _handleNewReminders(reminders) {
 
   const userName = await _getUserName();
 
-  const message = qualifying.length === 1
-    ? _buildNewReminderMessage(userName, qualifying[0])
-    : _buildNewRemindersMessage(userName, qualifying);
+  // The message shows each reminder decoded (its values, not its ids), from copies of the list's own objects, whose
+  // entries are found by object; the reached-out marks below stay on those objects.
+  const { decodedReminders } = await import("./reminderBuilder.js");
+  const shown = await decodedReminders(qualifying);
+  const message = shown.length === 1
+    ? _buildNewReminderMessage(userName, shown[0])
+    : _buildNewRemindersMessage(userName, shown);
 
   await _deliverMessage(message);
   _lastReachoutTime = Date.now();
@@ -520,7 +524,7 @@ async function _handleAlarmFired() {
   const now = Date.now();
   const windowEnd = now + (advMins + graceMins) * 60_000;
 
-  const { buildReminderList } = await import("./reminderBuilder.js");
+  const { buildReminderList, decodedReminders } = await import("./reminderBuilder.js");
   const result = await buildReminderList();
   const reminders = result?.reminders || [];
 
@@ -555,7 +559,8 @@ async function _handleAlarmFired() {
 
     if (!_lastReachoutTime || (Date.now() - _lastReachoutTime) >= DEFAULTS.minIntervalMs) {
       const userName = await _getUserName();
-      const message = _buildDueApproachingMessage(userName, qualifying);
+      // The message shows each reminder decoded (its values, not its ids); the marks below stay on the list's objects.
+      const message = _buildDueApproachingMessage(userName, await decodedReminders(qualifying));
       await _deliverMessage(message);
       _lastReachoutTime = Date.now();
 
@@ -1381,4 +1386,5 @@ export const _testExports = {
   _buildNewReminderMessage,
   _buildNewRemindersMessage,
   _buildDueApproachingMessage,
+  _handleAlarmFired,
 };
