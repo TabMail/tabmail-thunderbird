@@ -61,7 +61,7 @@ export async function resolveContactDetails(contactId) {
       emails: emails,
     };
   } catch (e) {
-    log(`[EntityResolver] Failed to resolve contact ${contactId}: ${e}`, "warn");
+    log(`[EntityResolver] Failed to resolve contact (id len=${String(contactId).length}): ${e}`, "warn");
     return null;
   }
 }
@@ -86,7 +86,7 @@ export async function resolveEventDetails(eventId) {
     
     const event = await browser.tmCalendar.getCalendarEventDetails(eventId);
     if (!event || !event.ok) {
-      log(`[EntityResolver] Event ${eventId} not found or not ok: ${event ? `ok=${event.ok}` : "null"}`);
+      log(`[EntityResolver] Event (id len=${String(eventId).length}) not found or not ok: ${event ? `ok=${event.ok}` : "null"}`);
       return null;
     }
     
@@ -120,7 +120,7 @@ export async function resolveEventDetails(eventId) {
       ok: true,
     };
   } catch (e) {
-    log(`[EntityResolver] Failed to resolve event ${eventId}: ${e}`, "warn");
+    log(`[EntityResolver] Failed to resolve event (id len=${String(eventId).length}): ${e}`, "warn");
     return null;
   }
 }
@@ -134,7 +134,7 @@ export async function resolveEmailSubject(uniqueId) {
   try {
     const resolved = await resolveUniqueMessageKey(uniqueId);
     if (!resolved) {
-      log(`[EntityResolver] Failed to resolve unique_id to one live message: ${uniqueId}`);
+      log(`[EntityResolver] Failed to resolve unique_id to one live message (len=${String(uniqueId).length})`);
       return null;
     }
     const internalId = resolved.weID;
@@ -151,7 +151,7 @@ export async function resolveEmailSubject(uniqueId) {
       from: header.author || "",
     };
   } catch (e) {
-    log(`[EntityResolver] Failed to resolve email ${uniqueId}: ${e}`, "warn");
+    log(`[EntityResolver] Failed to resolve email (id len=${String(uniqueId).length}): ${e}`, "warn");
     return null;
   }
 }

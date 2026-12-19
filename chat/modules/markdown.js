@@ -55,7 +55,7 @@ async function saveMarkdownResolutionLog(type, id, beforeTranslation, afterTrans
     await browser.downloads.download({ url, filename, saveAs: false });
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     
-    log(`[TMDBG Markdown] Saved resolution failure log: ${filename}`);
+    log(`[TMDBG Markdown] Saved resolution failure log (name len=${filename.length})`);
   } catch (e) {
     log(`[TMDBG Markdown] Failed to save resolution log: ${e}`, "warn");
   }
@@ -207,7 +207,7 @@ async function handleEmailClick(uniqueId) {
 
 async function handleContactClick(contactId) {
   try {
-    log(`[TMDBG Markdown] Opening contact: ${contactId}`);
+    log(`[TMDBG Markdown] Opening contact (id len=${String(contactId).length})`);
     // Try to open the contact in Thunderbird's address book
     try {
       await browser.runtime.sendMessage({
@@ -224,7 +224,7 @@ async function handleContactClick(contactId) {
 
 async function handleEventClick(calendarId, eventId) {
   try {
-    log(`[TMDBG Markdown] Opening calendar event: ${calendarId}:${eventId}`);
+    log(`[TMDBG Markdown] Opening calendar event (calendar id len=${String(calendarId).length}, event id len=${String(eventId).length})`);
     // Try to open the calendar event in Thunderbird's calendar view
     try {
       await browser.runtime.sendMessage({
@@ -582,7 +582,7 @@ export async function renderMarkdown(mdText) {
             const parts = id.split(':');
             if (parts.length === 2) {
               eventId = parts[1]; // Event ID
-              log(`[TMDBG Markdown] Extracted event ID from compound: ${eventId}`);
+              log(`[TMDBG Markdown] Extracted event ID from compound (len=${eventId.length})`);
             }
           }
           
@@ -1115,7 +1115,7 @@ export function attachSpecialLinkListeners(container) {
       link.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        log(`[TMDBG Markdown] Contact link clicked: ${contactId}`);
+        log(`[TMDBG Markdown] Contact link clicked (id len=${contactId.length})`);
         
         // Clear any existing hover timeout to prevent hiding
         const existingTimeout = link._tooltipTimeout;
@@ -1148,7 +1148,7 @@ export function attachSpecialLinkListeners(container) {
       link.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        log(`[TMDBG Markdown] Event link clicked: ${eventId}`);
+        log(`[TMDBG Markdown] Event link clicked (id len=${eventId.length})`);
         
         // Clear any existing hover timeout to prevent hiding
         const existingTimeout = link._tooltipTimeout;

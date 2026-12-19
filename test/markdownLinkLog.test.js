@@ -21,6 +21,8 @@ vi.mock('../chat/modules/entityResolver.js', () => ({
   resolveEventDetails: vi.fn(async () => h.event),
 }));
 vi.mock('../chat/modules/helpers.js', () => ({ getGenericTimezoneAbbr: () => '' }));
+// The template store's read fails, as when the background holding it does not answer.
+vi.mock('../agent/modules/templateManager.js', () => ({ getTemplate: vi.fn(async () => { throw new Error('template store unavailable'); }) }));
 
 const { log } = await import('../agent/modules/utils.js');
 const { renderMarkdown, attachSpecialLinkListeners } = await import('../chat/modules/markdown.js');
@@ -50,11 +52,14 @@ const logged = () => log.mock.calls.map(([message]) => String(message));
 describe('markdown link logs', () => {
   it('log a shorthand link, a link and a failed resolution without the text in its parentheses', async () => {
     h.event = null;
-    const html = await renderMarkdown('Write to (email quill@example.com) about (contact Quill Person) and [Event](quillfeather dinner).');
-    // Non-vacuous: each link was converted, found and tried (none resolves, so none is drawn), and each step was logged.
-    expect(html).not.toContain('tm-link');
+    const html = await renderMarkdown('Write to (email quill@example.com) about (contact Quill Person), (contact quill book:Quill Person), '
+      + '[Event](quillfeather dinner), [Event](Lunch: quillfeather dinner) and [Template](quill template).');
+    // Non-vacuous: each link was converted, found and tried (no email, contact or event resolves, so none of those is
+    // drawn), and each step was logged.
+    expect(html).not.toMatch(/tm-(?:email|contact|event)-link/);
     for (const step of ['Converting shorthand Email link', 'Converting shorthand Contact link', 'Found special Event link',
-      'Failed to resolve email', 'Failed to resolve contact', 'Failed to resolve event']) {
+      'Failed to resolve email', 'Failed to resolve contact', 'Failed to resolve event', 'Extracted from compound ID',
+      'Extracted event ID from compound', 'Failed to resolve template']) {
       expect(logged().some((message) => message.includes(step)), step).toBe(true);
     }
     expect(logged().filter((message) => /quill/i.test(message))).toEqual([]);
@@ -62,7 +67,7 @@ describe('markdown link logs', () => {
 
   it('log an event link\'s click without its tooltip', async () => {
     const container = document.getElementById('chat');
-    container.innerHTML = await renderMarkdown('See [Event](cal-1:evt-1) today.');
+    container.innerHTML = await renderMarkdown('See [Event](quillfeather cal:evt-1) today.');
     attachSpecialLinkListeners(container);
     const link = container.querySelector('.tm-event-link');
     // Non-vacuous: the link carries the event's title, and clicking it draws the tooltip and logs the click.
@@ -70,6 +75,7 @@ describe('markdown link logs', () => {
     link.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     expect(document.querySelector('.tm-tooltip')).not.toBeNull();
     expect(logged().some((message) => message.includes('Tooltip data attr (len='))).toBe(true);
+    expect(logged().some((message) => message.includes('Event link clicked (id len='))).toBe(true);
     expect(logged().filter((message) => /quill/i.test(message))).toEqual([]);
   });
 });
