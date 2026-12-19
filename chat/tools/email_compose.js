@@ -175,7 +175,7 @@ async function _runEmailCompose(args = {}, options = {}) {
       })
       .join(", ");
     log(
-      `[TMDBG Tools] email_compose: CC provided with ${cc.length} recipient(s): ${ccFormatted}`
+      `[TMDBG Tools] email_compose: CC provided with ${cc.length} recipient(s)`
     );
   } else {
     try {
@@ -192,7 +192,7 @@ async function _runEmailCompose(args = {}, options = {}) {
       })
       .join(", ");
     log(
-      `[TMDBG Tools] email_compose: BCC provided with ${bcc.length} recipient(s): ${bccFormatted}`
+      `[TMDBG Tools] email_compose: BCC provided with ${bcc.length} recipient(s)`
     );
   } else {
     try {
@@ -204,7 +204,7 @@ async function _runEmailCompose(args = {}, options = {}) {
   try {
     ctx.composeDraft.request = request.trim();
     log(
-      `[TMDBG Tools] email_compose: Stored composeDraft.request: ${ctx.composeDraft.request}`
+      `[TMDBG Tools] email_compose: Stored composeDraft.request (len=${ctx.composeDraft.request.length})`
     );
   } catch (e) {
     log(

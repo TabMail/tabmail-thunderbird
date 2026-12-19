@@ -233,7 +233,7 @@ async function _runEmailForward(args = {}, options = {}) {
     }
 
     log(
-      `[TMDBG Tools] email_forward: Found target email - Subject: "${emailSubject}"`
+      `[TMDBG Tools] email_forward: Found target email (subject len=${String(emailSubject || "").length})`
     );
 
     // Format recipients for logging and display
@@ -278,7 +278,7 @@ async function _runEmailForward(args = {}, options = {}) {
         })
         .join(", ");
       log(
-        `[TMDBG Tools] email_forward: CC provided with ${cc.length} recipient(s): ${ccFormatted}`
+        `[TMDBG Tools] email_forward: CC provided with ${cc.length} recipient(s)`
       );
     } else {
       try {
@@ -296,7 +296,7 @@ async function _runEmailForward(args = {}, options = {}) {
         })
         .join(", ");
       log(
-        `[TMDBG Tools] email_forward: BCC provided with ${bcc.length} recipient(s): ${bccFormatted}`
+        `[TMDBG Tools] email_forward: BCC provided with ${bcc.length} recipient(s)`
       );
     } else {
       try {
@@ -309,7 +309,7 @@ async function _runEmailForward(args = {}, options = {}) {
     try {
       ctx.composeDraft.request = forwardRequest;
       log(
-        `[TMDBG Tools] email_forward: Stored composeDraft.request: ${ctx.composeDraft.request}`
+        `[TMDBG Tools] email_forward: Stored composeDraft.request (len=${ctx.composeDraft.request.length})`
       );
     } catch (e) {
       log(

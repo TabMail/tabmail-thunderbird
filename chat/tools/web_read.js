@@ -21,9 +21,18 @@ const CONFIG = {
  * @param {number} timeout - Timeout in milliseconds
  * @returns {Promise<{status: number, statusText: string, responseText: string, contentType: string}>}
  */
+// A log line names the host only: a URL's path and query can carry what the user asked about.
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "(not a URL)";
+  }
+}
+
 async function fetchWithPrivileged(url, timeout) {
   try {
-    log(`[TMDBG Tools] web_read: Using tmWebFetch.fetch() for ${url}`);
+    log(`[TMDBG Tools] web_read: Using tmWebFetch.fetch() for host ${hostOf(url)}`);
     const response = await browser.tmWebFetch.fetch(url, { timeout });
     log(`[TMDBG Tools] web_read: tmWebFetch.fetch() returned status ${response.status}`);
     return response;
@@ -90,7 +99,7 @@ export async function run(args = {}, options = {}) {
   try {
     const url = args?.url;
     
-    log(`[TMDBG Tools] web_read: Starting with url='${url}'`);
+    log(`[TMDBG Tools] web_read: Starting with host ${hostOf(url)}`);
     
     // Validate URL
     if (!url || typeof url !== "string") {
@@ -111,7 +120,7 @@ export async function run(args = {}, options = {}) {
     }
     
     // Fetch the content
-    log(`[TMDBG Tools] web_read: Fetching content from ${url}`);
+    log(`[TMDBG Tools] web_read: Fetching content from host ${hostOf(url)}`);
     
     let response;
     try {

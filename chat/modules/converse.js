@@ -716,11 +716,11 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
           if (typeof resultObj.ok === "boolean") {
             ok = resultObj.ok;
             if (!ok && resultObj.error) {
-              log(`[CONVERSE] Tool ${name} returned error: ${resultObj.error}`, "error");
+              log(`[CONVERSE] Tool ${name} returned an error (len=${String(resultObj.error).length})`, "error");
             }
           } else if (resultObj.error) {
             ok = false;
-            log(`[CONVERSE] Tool ${name} returned error (legacy format): ${resultObj.error}`, "error");
+            log(`[CONVERSE] Tool ${name} returned an error (legacy format, len=${String(resultObj.error).length})`, "error");
           }
         }
         

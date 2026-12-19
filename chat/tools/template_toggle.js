@@ -43,7 +43,7 @@ export async function run(args = {}, options = {}) {
       return { error: "Failed to update template." };
     }
 
-    log(`[TMDBG Tools] template_toggle: ${updated.name} → enabled=${enabled}`);
+    log(`[TMDBG Tools] template_toggle: ${updated.id ?? "template"} → enabled=${enabled}`);
     return {
       ok: true,
       result: `Template "${updated.name}" ${enabled ? "enabled" : "disabled"}.`,

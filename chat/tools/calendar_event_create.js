@@ -126,7 +126,7 @@ async function ensureTimes(details) {
       } else {
         end_iso = toIsoNoMs(new Date(new Date(start_iso).getTime() + minutes * MINUTE_MS));
       }
-      log(`[TMDBG Tools] calendar_event_create: default end ${end_iso} (${minutes} min after ${start_iso}${details.timezone ? ` in ${details.timezone}` : ""})`);
+      log(`[TMDBG Tools] calendar_event_create: default end ${minutes} min after the start`);
     }
   } catch (_) {}
   return { ...details, start_iso, end_iso };

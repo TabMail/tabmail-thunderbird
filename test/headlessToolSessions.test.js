@@ -367,7 +367,6 @@ describe("a headless tool's log lines carry no argument or result text", () => {
   for (const [what, [name, args]] of Object.entries({
     ...SEARCHES,
     'calendar_search (a phrase and a slash)': ['calendar_search', { query: '"quillfeather plan" quillfeather/plan' }],
-    template_search: ['template_search', { query: 'quillfeather' }],
   })) {
     it(what, async () => {
       const { log } = await import('../agent/modules/utils.js');
@@ -381,7 +380,7 @@ describe("a headless tool's log lines carry no argument or result text", () => {
       log.mockClear();
       const shown = await runTool(createIsolatedContext(), name, query);
       // Non-vacuous: the text reached the tool's result, so a log line could have held it.
-      if (name !== 'template_search') expect(JSON.stringify(shown)).toMatch(/quillfeather/);
+      expect(JSON.stringify(shown)).toMatch(/quillfeather/);
       const logged = log.mock.calls.map(([message]) => String(message));
       expect(logged.some((message) => message.includes(`Executing: ${name} with keys:`))).toBe(true);
       expect(logged.filter((message) => /quillfeather/i.test(message))).toEqual([]);

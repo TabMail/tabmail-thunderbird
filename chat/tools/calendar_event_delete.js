@@ -137,7 +137,7 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
   if (details?.ok) {
     log(`[TMDBG Tools] calendar_event_delete: pre-fetched event details for id=${norm.event_id}`);
   } else {
-    log(`[TMDBG Tools] calendar_event_delete: event details not confirmed pre-list: ${details?.error || "unknown"}`, "warn");
+    log(`[TMDBG Tools] calendar_event_delete: event details not confirmed pre-list (error len=${String(details?.error || "").length})`, "warn");
   }
 
   if (!details?.ok) {

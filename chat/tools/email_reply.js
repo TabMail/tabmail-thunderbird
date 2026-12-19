@@ -253,7 +253,7 @@ async function _runEmailReply(args = {}, options = {}) {
   }
 
   log(
-    `[TMDBG Tools] email_reply: Found target email - Subject: "${emailSubject}"`
+    `[TMDBG Tools] email_reply: Found target email (subject len=${String(emailSubject || "").length})`
   );
 
   let agentBubble = options.agentBubble;
@@ -344,7 +344,7 @@ async function _runEmailReply(args = {}, options = {}) {
       })
       .join(", ");
   log(
-    `[TMDBG Tools] email_reply: final recipients → to=${fmt(ctx.composeDraft.recipients)} | cc=${fmt(ctx.composeDraft.cc)} | bcc=${fmt(ctx.composeDraft.bcc)} (deltas applied: ${anyDelta})`
+    `[TMDBG Tools] email_reply: final recipients → to=${(ctx.composeDraft.recipients || []).length} | cc=${(ctx.composeDraft.cc || []).length} | bcc=${(ctx.composeDraft.bcc || []).length} (deltas applied: ${anyDelta})`
   );
 
   if (requestProvided) {
@@ -352,7 +352,7 @@ async function _runEmailReply(args = {}, options = {}) {
       const replyRequest = `Reply to email with subject "${emailSubject}" with request: ${request.trim()}`;
       ctx.composeDraft.request = replyRequest;
       log(
-        `[TMDBG Tools] email_reply: Stored composeDraft.request: ${ctx.composeDraft.request}`
+        `[TMDBG Tools] email_reply: Stored composeDraft.request (len=${ctx.composeDraft.request.length})`
       );
     } catch (e) {
       log(

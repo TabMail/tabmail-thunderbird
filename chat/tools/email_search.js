@@ -202,7 +202,7 @@ export async function run(args = {}, options = {}) {
         
         // Check if FTS backend returned an error object instead of array
         if (hits && typeof hits === 'object' && hits.error) {
-          log(`[TMDBG Tools] email_search: FTS backend returned error: ${hits.error}`, "error");
+          log(`[TMDBG Tools] email_search: FTS backend returned an error (len=${String(hits.error).length})`, "error");
           return { error: `fts search failed: ${hits.error}` };
         }
         

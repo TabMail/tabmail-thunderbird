@@ -36,12 +36,12 @@ function normalizeTimeInput(timeInput, userTz = null) {
     } else if (timeInput instanceof Date) {
       date = new Date(timeInput.getTime());
     } else {
-      log(`[TMDBG TimeNorm] Invalid time input: ${timeInput}`, "error");
+      log(`[TMDBG TimeNorm] Invalid time input (${typeof timeInput})`, "error");
       return new Date();
     }
     
     if (isNaN(date.getTime())) {
-      log(`[TMDBG TimeNorm] Invalid date created from: ${timeInput}`, "error");
+      log(`[TMDBG TimeNorm] Invalid date created from a ${typeof timeInput}`, "error");
       return new Date();
     }
     
@@ -49,10 +49,10 @@ function normalizeTimeInput(timeInput, userTz = null) {
     // but adjusted for display/calculation in the user's timezone
     const normalized = new Date(date.toLocaleString("en-US", { timeZone: tz }));
     
-    log(`[TMDBG TimeNorm] Normalized ${timeInput} (${typeof timeInput}) -> ${normalized.toISOString()} in tz=${tz}`);
+    log(`[TMDBG TimeNorm] Normalized a ${typeof timeInput} -> ${normalized.toISOString()} in tz=${tz}`);
     return normalized;
   } catch (e) {
-    log(`[TMDBG TimeNorm] Error normalizing time input ${timeInput}: ${e}`, "error");
+    log(`[TMDBG TimeNorm] Error normalizing a ${typeof timeInput} time input: ${e}`, "error");
     return new Date();
   }
 }

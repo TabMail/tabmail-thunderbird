@@ -88,15 +88,7 @@ export async function runStateArchiveListEmails() {
       log(`[TMDBG ArchiveList] buildInboxContext returned ${fullContextArray.length} total items`);
       if (fullContextArray.length > 0) {
         log(`[TMDBG ArchiveList] First item from buildInboxContext:`, "info");
-        log(JSON.stringify({
-          uniqueId: fullContextArray[0].uniqueId,
-          subject: fullContextArray[0].subject,
-          action: fullContextArray[0].action,
-          hasBlurb: !!fullContextArray[0].blurb,
-          hasTodos: !!fullContextArray[0].todos,
-          blurbPreview: fullContextArray[0].blurb?.substring(0, 50),
-          todosPreview: fullContextArray[0].todos?.substring(0, 50)
-        }, null, 2), "info");
+        log(`[TMDBG ArchiveList] uniqueId=${fullContextArray[0].uniqueId} action=${fullContextArray[0].action} hasBlurb=${!!fullContextArray[0].blurb} hasTodos=${!!fullContextArray[0].todos}`, "info");
       }
       archiveContextArray = fullContextArray.filter(
         (e) => e.action === "archive"
@@ -106,12 +98,7 @@ export async function runStateArchiveListEmails() {
       );
       if (archiveContextArray.length > 0) {
         log(`[TMDBG ArchiveList] First ARCHIVED item:`, "info");
-        log(JSON.stringify({
-          uniqueId: archiveContextArray[0].uniqueId,
-          subject: archiveContextArray[0].subject,
-          hasBlurb: !!archiveContextArray[0].blurb,
-          hasTodos: !!archiveContextArray[0].todos
-        }, null, 2), "info");
+        log(`[TMDBG ArchiveList] uniqueId=${archiveContextArray[0].uniqueId} hasBlurb=${!!archiveContextArray[0].blurb} hasTodos=${!!archiveContextArray[0].todos}`, "info");
       }
     }
   } catch (e) {
@@ -161,16 +148,7 @@ export async function runStateArchiveListEmails() {
       // Diagnostic: Log first item to verify data integrity
       if (uiArray.length > 0) {
         log(`[TMDBG ArchiveList] First UI item for tooltip diagnostic:`, "info");
-        log(JSON.stringify({
-          subject: uiArray[0].subject,
-          uniqueId: uiArray[0].uniqueId,
-          hasBlurb: !!uiArray[0].blurb,
-          blurbLength: uiArray[0].blurb?.length || 0,
-          hasTodos: !!uiArray[0].todos,
-          todosLength: uiArray[0].todos?.length || 0,
-          blurbPreview: uiArray[0].blurb?.substring(0, 50),
-          todosPreview: uiArray[0].todos?.substring(0, 50)
-        }, null, 2), "info");
+        log(`[TMDBG ArchiveList] uniqueId=${uiArray[0].uniqueId} blurbLength=${uiArray[0].blurb?.length || 0} todosLength=${uiArray[0].todos?.length || 0}`, "info");
       }
       
       ctx.selectedEmailList = uiArray.map((e) => ({

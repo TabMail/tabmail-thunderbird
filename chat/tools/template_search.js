@@ -101,7 +101,7 @@ export async function run(args = {}, options = {}) {
         params.set("limit", "10");
 
         const url = `${baseUrl}/list?${params.toString()}`;
-        log(`[TMDBG Tools] template_search: fetching ${url}`);
+        log(`[TMDBG Tools] template_search: fetching the marketplace search`);
 
         const controller = new AbortController();
         const searchTimeout = setTimeout(() => controller.abort(), 15000);

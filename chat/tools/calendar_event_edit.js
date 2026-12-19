@@ -377,7 +377,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
       try { const pid = ctx.activePid || ctx.activeToolCallId || 0; if (pid) ctx.fsmSessions[pid].editEventDetails = details; } catch (_) {}
       log(`[TMDBG Tools] calendar_event_edit: pre-fetched event details for id=${norm.event_id}`);
     } else {
-      log(`[TMDBG Tools] calendar_event_edit: event details not confirmed pre-list: ${(details && details.error) || "unknown"}`, "warn");
+      log(`[TMDBG Tools] calendar_event_edit: event details not confirmed pre-list (error len=${String((details && details.error) || "").length})`, "warn");
     }
   } catch (e) {
     log(`[TMDBG Tools] calendar_event_edit: failed to prefetch details: ${e}`, "warn");

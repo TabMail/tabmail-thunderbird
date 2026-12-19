@@ -32,7 +32,7 @@ export async function queryContacts(searchString, timeoutMs) {
     const elapsedMs = Date.now() - startedAt;
     try {
       log(
-        `[TMDBG Contacts] contacts.query('${searchString}') returned ${Array.isArray(result) ? result.length : 0} in ${elapsedMs}ms${didTimeout ? " (timeout)" : ""}`
+        `[TMDBG Contacts] contacts.query (len=${String(searchString || "").length}) returned ${Array.isArray(result) ? result.length : 0} in ${elapsedMs}ms${didTimeout ? " (timeout)" : ""}`
       );
     } catch (_) {}
     return { rows: Array.isArray(result) ? result : [], didTimeout, elapsedMs };
