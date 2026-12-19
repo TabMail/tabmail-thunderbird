@@ -179,7 +179,11 @@ export class PrivacyRequestFilter {
         map.ids.set(key, token.value);
         carried.set(`${position}:${span.start}`, token.placeholder);
         if (token.placeholder.kind !== siteKind) {
-          const current = placeholder(makeDetection({ kind: token.placeholder.kind, span, evidence: span, original: token.value, spread: token.value }));
+          // Searched for as a detection's value is: read through (a stored value keeps the characters it was written
+          // with). A literal is never searched for.
+          const spread = token.placeholder.kind === this.config.literalKind ? null
+            : new PrivacyReadingView(token.value, this.config.detection.readThroughRanges).text;
+          const current = placeholder(makeDetection({ kind: token.placeholder.kind, span, evidence: span, original: token.value, spread }));
           carriedCurrent.add(placeholderKey(current));
         }
       }
@@ -345,7 +349,8 @@ export class PrivacyRequestFilter {
     const [token] = this.patterns.tokens(slice);
     if (token === undefined) return null;
     const value = entries.get(idKey(token.kind, token.id));
-    if (value === undefined) return null;
+    // An entry with no value vouches for nothing: its token is a literal.
+    if (value === undefined || value === "") return null;
     return { placeholder: makePlaceholder(token.kind, token.id, token.site), value };
   }
 

@@ -104,7 +104,17 @@ export class PrivacyRestore {
    * end trim) and the entries of every carried id standing in it, values from the context. `restoreText` or
    * `restoreDecoded` has checked it. A `TEXT` id stands for its literal, so a literal decodes as the literal. */
   encode(answer, carried) {
-    const text = this.trimCutToken(answer, carried.placeholders);
+    const trimmed = this.trimCutToken(answer, carried.placeholders);
+    // Each carried token is stored with its id in lower case, as its entry holds it (the shared stored form).
+    let text = "";
+    let copied = 0;
+    for (const { range } of PrivacyAnswerCheck.exactMatches(trimmed, carried.placeholders)) {
+      const spelling = trimmed.slice(range.start, range.end);
+      const idStart = spelling.indexOf("_");
+      text += trimmed.slice(copied, range.start) + spelling.slice(0, idStart) + spelling.slice(idStart).replace(/[A-Z]/g, (c) => c.toLowerCase());
+      copied = range.end;
+    }
+    text += trimmed.slice(copied);
     return { text, values: this.valuesFor([text], carried) };
   }
 
