@@ -32,7 +32,8 @@ export class PrivacyToolCall {
   /** Prepares `tool`'s call, whose arguments the model wrote as the JSON text `argumentsText`, against the placeholders
    * the request chain carried (a `PrivacyCarried`). Gives `{ run: { arguments, forwarded } }`, where `arguments` holds
    * every argument with its string values restored (what the tool uses on the device) and `forwarded` this tool's
-   * free-text arguments that leave the device for a third party, as the model wrote them; or `{ refused }`, one of
+   * model-form arguments (the config's `modelFormArguments`: free text a third party gets, a text the tool stores, a
+   * search's ids), as the model wrote them; or `{ refused }`, one of
    * `TOOL_CALL_REFUSALS`. */
   prepare(tool, argumentsText, carried) {
     let modelForm;

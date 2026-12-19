@@ -44,7 +44,7 @@ const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filt
 const VECTORS_PATH = path.join(HERE, "fixtures/privacy-filter-vectors.json");
 // The iOS keyed-ids branch's files at the time of the copy. A changed copy fails here first: update both files from iOS together.
 const CONFIG_SHA256 = "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c";
-const VECTORS_SHA256 = "9402c69b168e719f35514b35a198fcf4665db9dc031de4fd70e472eb81864595";
+const VECTORS_SHA256 = "31eefd109b49383bdfb175a4918008832c6cca9218f31b7d8e134f5010ac14b2";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));

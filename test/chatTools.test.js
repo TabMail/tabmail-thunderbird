@@ -743,18 +743,28 @@ describe('search excerpts are recorded with their sources', () => {
     ]);
   });
 
-  it('memory_search: searches the query as the model wrote it, with its ids', async () => {
+  it('memory_search: a flagged call searches its restored words and the ids of its model form; an unflagged call its words alone', async () => {
     browser.runtime.sendMessage.mockImplementation(async (msg) => {
       if (msg?.cmd === 'memorySearch') return [];
       if (msg?.cmd === 'readSources') return { ok: true, next: null, results: [] };
       return undefined;
     });
-    const modelForm = 'the code [CODE_h318hm4q7z]';
-    await runOnRound(memorySearch.run, { query: 'the code 482193' }, { forwardedArguments: { query: modelForm } });
-    expect(sent('memorySearch').map((m) => m.q)).toEqual([modelForm]);
-    // Control: an unflagged call (nothing hidden, nothing forwarded) searches its own words.
+    const day = (offset) => {
+      const d = new Date(Date.now() + offset * 86_400_000);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    // The model may write an id in upper case; the ids searched are lower case, each once, and the dates still bound it.
+    const args = { query: 'the code 482193 or 482193', from_date: day(-30), to_date: day(-1) };
+    const modelForm = 'the code [CODE_H318HM4Q7Z] or [CODE_h318hm4q7z]';
+    await runOnRound(memorySearch.run, args, { forwardedArguments: { query: modelForm } });
+    const [flagged] = sent('memorySearch');
+    expect(flagged).toMatchObject({ q: 'the code 482193 or 482193', ids: ['h318hm4q7z'], ignoreDate: false });
+    expect(typeof flagged.from === 'number' && typeof flagged.to === 'number' && flagged.from < flagged.to).toBe(true);
+    // Control: an unflagged call (nothing hidden, nothing forwarded) searches its own words with no ids.
     await runOnRound(memorySearch.run, { query: 'the weekly sync' });
-    expect(sent('memorySearch').map((m) => m.q)).toEqual([modelForm, 'the weekly sync']);
+    const unflagged = sent('memorySearch')[1];
+    expect(unflagged.q).toBe('the weekly sync');
+    expect('ids' in unflagged).toBe(false);
   });
 
   it.each([['email_search', () => emailSearch, 'search'], ['memory_search', () => memorySearch, 'memorySearch']])(

@@ -522,7 +522,7 @@ const WITHHELD_ERROR = "the error text was withheld";
  * One tool round's results as the model reads them. Each call is prepared first (`privacy.preparedCall`): a refused call
  * is not run and gets its fixed result; the others run through `onToolExecution` with the round's scope (`roundScope`:
  * its recorder, and the context and sent texts a request the tool makes filters with), which every call gets on its
- * `options` (`privacyRound`), and a call's model-form arguments for a third party on its
+ * `options` (`privacyRound`), and a call's model-form arguments (`modelFormArguments`) on its
  * `forwardedArguments`, passed on as `options.forwardedArguments`. Every output, after the executor's ID translation, is then filtered in
  * one call (`privacy.round`). Throws a `PrivacyFilterError` when the round's filter fails: nothing of it is sent.
  *

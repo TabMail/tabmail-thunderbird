@@ -7,6 +7,7 @@
 
 import { formatGregorianDate } from "../../agent/modules/gregorianDate.js";
 import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
+import { modelFormIds } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { ftsRequest } from "../../fts/ftsRequest.js";
@@ -84,7 +85,7 @@ function previewChars() {
  * race); a real result, an empty
  * array or an `{error}` object ends the wait. Returns `{ hits }` or `{ error }`.
  */
-async function requestMemory({ q, from, to, limit }) {
+async function requestMemory({ q, ids = [], from, to, limit }) {
   const ignoreDate = from === null && to === null;
   log(
     `[TMDBG Tools] memory_search: QUERY raw='${String(q || "").slice(0, 80)}' from=${from ?? "-"} to=${to ?? "-"} ignoreDate=${ignoreDate} limit=${limit}`
@@ -106,7 +107,7 @@ async function requestMemory({ q, from, to, limit }) {
     // message it sends would never reach its own FTS handler. There a failed
     // search answers { error }, as the handler answers a page, instead of
     // throwing into the not-ready retry below.
-    const fields = { q, from: from ?? "", to: to ?? "", limit, ignoreDate, previewChars: previewChars(), marks: true };
+    const fields = { q, ...(ids.length > 0 ? { ids } : {}), from: from ?? "", to: to ?? "", limit, ignoreDate, previewChars: previewChars(), marks: true };
     const search = async ({ memorySearch }) => {
       try {
         return await memorySearch.search(fields.q, fields);
@@ -194,10 +195,11 @@ export async function run(args = {}, options = {}) {
   if (!round) throw new PrivacyFilterError("noRecorder");
   try {
     const searchSessions = sessions.of(options.headlessRun);
-    // The query is searched as the model wrote it (`options.forwardedArguments`, set when the privacy filter restored the
-    // call): stored turns hold a hidden value as its id, so the id is what matches them.
-    const forwarded = options.forwardedArguments;
-    const norm = normalizeArgs(typeof forwarded?.query === "string" ? { ...args, query: forwarded.query } : args);
+    const norm = normalizeArgs(args);
+    // A flagged call (`options.forwardedArguments`, set when the privacy filter restored it) also searches the ids its
+    // model form holds: a stored turn holds a hidden value as its id, or plain where the user typed it.
+    const forwarded = options.forwardedArguments?.query;
+    const ids = typeof forwarded === "string" ? await modelFormIds(forwarded) : [];
     // An empty query lists the most recent conversations, newest first (the
     // helper's memorySearch does that for an empty q): "what have we discussed".
     const rawQuery = norm.query;
@@ -205,17 +207,17 @@ export async function run(args = {}, options = {}) {
     const fromMs = dateBoundMs(norm.from_date, false);
     const toMs = dateBoundMs(norm.to_date, true);
 
-    const sKey = sessionKey({
+    const sKey = JSON.stringify([sessionKey({
       query: norm.query,
       from_date: norm.from_date,
       to_date: norm.to_date,
-    });
+    }), ids]);
 
     if (!searchSessions[sKey]) {
       log(`[TMDBG Tools] memory_search: using memory FTS backend (new session)`);
       if (rawQuery) {
         const fetchLimit = searchMax();
-        const result = await requestMemory({ q: rawQuery, from: fromMs, to: toMs, limit: fetchLimit });
+        const result = await requestMemory({ q: rawQuery, ids, from: fromMs, to: toMs, limit: fetchLimit });
         if (result.error) return { error: result.error };
         // Memory results come ranked by the native host, best first
         let hits = result.hits;

@@ -16172,6 +16172,17 @@
    "forwarded": "{\"sort\": \"{1}\"}"
   },
   {
+   "name": "memory_search forwards its query as written and runs with it restored",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "memory_search",
+   "arguments": "{\"query\": \"code {1}\", \"page_index\": 2}",
+   "outcome": "run",
+   "restored": "{\"query\": \"code 482193\", \"page_index\": 2}",
+   "forwarded": "{\"query\": \"code {1}\"}"
+  },
+  {
    "name": "template_share runs with its free text restored, for the user to confirm",
    "texts": [
     "Your verification code is 482193."
