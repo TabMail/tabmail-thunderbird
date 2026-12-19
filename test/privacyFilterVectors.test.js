@@ -16,13 +16,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeConfig } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
+import { keyedId } from "../agent/modules/privacyFilter/keyedId.js";
 import { PrivacyAnswerCheck } from "../agent/modules/privacyFilter/answerCheck.js";
 import { safeCut } from "../agent/modules/privacyFilter/cuts.js";
 import { PrivacyDetector } from "../agent/modules/privacyFilter/detector.js";
 import { alignedExcerpt } from "../agent/modules/privacyFilter/excerpts.js";
 import { jsonReplacing, jsonStrings } from "../agent/modules/privacyFilter/jsonValues.js";
 import { filterParts, partForToolOutput, partStrings, Pieces } from "../agent/modules/privacyFilter/parts.js";
-import { makePlaceholder, placeholderKey, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
+import { makePlaceholder, placeholderKey, placeholderText, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
 import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
@@ -42,12 +43,15 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json");
 const VECTORS_PATH = path.join(HERE, "fixtures/privacy-filter-vectors.json");
 // iOS main's files at the time of the copy. A changed copy fails here first: update both files from iOS together.
-const CONFIG_SHA256 = "59f712a45ef42505f0c84d0fe42bba36753daf17926a37b2b417cac395e49b55";
+const CONFIG_SHA256 = "d44303b6671daee6d16515dbd83234ddcbc30b0dfde1524b68fa00ab7ef3eeda";
 const VECTORS_SHA256 = "6ef4685718080efbe4b30fa59f0d9bfc2b86309eeba84722bd135970c82ed11d";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
 const config = decodeConfig(fs.readFileSync(CONFIG_PATH, "utf8")).config;
+const bytesOfHex = (hex) => Uint8Array.from(hex.match(/../g), (pair) => parseInt(pair, 16));
+// Every request-side vector numbers its placeholders, so any key gives the same result; the keyed-id vectors' key.
+const TEST_KEY = bytesOfHex(vectors.keyedIds.key);
 
 describe("shared privacy filter vectors", () => {
   it("are the recorded copies, made for exactly this config", () => {
@@ -72,10 +76,29 @@ describe("shared privacy filter vectors", () => {
     }
   });
 
+  // The id a value stands under, from the vectors' fixed key: HMAC-SHA256 over the kind, a 0x00 byte and the value's
+  // UTF-16LE code units, its first 50 bits written in the config's id alphabet.
+  it("keyed ids", () => {
+    expect(vectors.keyedIds.cases.length).toBeGreaterThan(0);
+    for (const vector of vectors.keyedIds.cases) {
+      expect(keyedId(TEST_KEY, vector.kind, vector.value, config.id), vector.name).toBe(vector.id);
+    }
+  });
+
+  // Each text as written: the tokens it holds, and whether it holds a token-shaped run.
+  it("id grammar", () => {
+    const patterns = new PrivacyPlaceholderPatterns(config);
+    expect(vectors.idGrammar.length).toBeGreaterThan(0);
+    for (const vector of vectors.idGrammar) {
+      expect(patterns.tokens(vector.text), vector.name).toEqual(vector.tokens);
+      expect(patterns.tokenShaped.test(vector.text), vector.name).toBe(vector.shaped);
+    }
+  });
+
   it("placeholder spelling", () => {
     expect(vectors.placeholders.length).toBeGreaterThan(0);
     for (const vector of vectors.placeholders) {
-      expect(placeholderText(makePlaceholder(vector.kind, vector.tag, vector.site ?? null))).toBe(vector.text);
+      expect(placeholderText(makePlaceholder(vector.kind, vector.id, vector.site ?? null))).toBe(vector.text);
     }
   });
 
@@ -128,7 +151,7 @@ describe("shared privacy filter vectors", () => {
       const sent = stripHtml(html);
       const written = "\\[CODE\\_a1b2c\\]";
       expect(sent).toContain(written);
-      const context = new PrivacyFilterContext(config);
+      const context = new PrivacyFilterContext(config, TEST_KEY);
       const result = new PrivacyRequestFilter(config).filterTexts([sent], context);
       const literal = result.written.find((placeholder) => placeholder.kind === config.literalKind);
       const code = result.written.find((placeholder) => placeholder.kind === config.detection.code.kind);
@@ -142,7 +165,7 @@ describe("shared privacy filter vectors", () => {
   });
 
   // The request side. Placeholders are numbered `{n}` in first-written order across every call of a vector, so a
-  // vector names them without knowing their random tags.
+  // vector names them without knowing their ids.
   describe("request filter", () => {
     const filter = new PrivacyRequestFilter(config);
     const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
@@ -203,7 +226,7 @@ describe("shared privacy filter vectors", () => {
       return value;
     };
     const withContext = (contextTexts) => {
-      const context = new PrivacyFilterContext(config);
+      const context = new PrivacyFilterContext(config, TEST_KEY);
       if (contextTexts.length > 0) filter.filterTexts(contextTexts, context);
       return context;
     };
@@ -211,7 +234,7 @@ describe("shared privacy filter vectors", () => {
     it("requestFilter", () => {
       expect(vectors.requestFilter.length).toBeGreaterThan(0);
       for (const vector of vectors.requestFilter) {
-        const context = new PrivacyFilterContext(config);
+        const context = new PrivacyFilterContext(config, TEST_KEY);
         const result = filter.filterTexts(vector.texts, context, { scanOnly: vector.scanOnly });
         const originals = new Map([...context.snapshot.byOriginal].map(([original, placeholder]) => [placeholderKey(placeholder), original]));
         const numbering = new Numbering();
@@ -232,7 +255,7 @@ describe("shared privacy filter vectors", () => {
     it("requestParts", () => {
       expect(vectors.requestParts.length).toBeGreaterThan(0);
       for (const vector of vectors.requestParts) {
-        const result = filterParts(filter, vector.parts.map(part), new PrivacyFilterContext(config), { scanOnly: vector.scanOnly });
+        const result = filterParts(filter, vector.parts.map(part), new PrivacyFilterContext(config, TEST_KEY), { scanOnly: vector.scanOnly });
         const numbering = new Numbering();
         numbering.add(result.filtered.written);
         expect(result.parts.map((p) => numbering.spellPart(p)), vector.name).toEqual(vector.filtered.map(normalized));
@@ -243,7 +266,7 @@ describe("shared privacy filter vectors", () => {
       expect(vectors.chain.length).toBeGreaterThan(0);
       for (const vector of vectors.chain) {
         const numbering = new Numbering();
-        const chain = new PrivacyFilterChain(filter, new PrivacyFilterContext(config), vector.parts.map(part), { scanOnly: vector.scanOnly });
+        const chain = new PrivacyFilterChain(filter, new PrivacyFilterContext(config, TEST_KEY), vector.parts.map(part), { scanOnly: vector.scanOnly });
         numbering.add(chain.first.filtered.written);
         expect(chain.first.parts.map((p) => numbering.spellPart(p)), vector.name).toEqual(vector.first.map(normalized));
         for (const round of vector.rounds) {
@@ -335,7 +358,7 @@ describe("shared privacy filter vectors", () => {
   });
 
   describe("answers and restore", () => {
-    const placeholderOf = (vector) => makePlaceholder(vector.kind, vector.tag, vector.site ?? null);
+    const placeholderOf = (vector) => makePlaceholder(vector.kind, vector.id, vector.site ?? null);
 
     it("answers", () => {
       const check = new PrivacyAnswerCheck(config);
@@ -344,7 +367,7 @@ describe("shared privacy filter vectors", () => {
         const carried = vector.carried.map(placeholderOf);
         const exact = PrivacyAnswerCheck.exactMatches(vector.answer, carried).map((m) => [m.range.start, m.range.end]);
         expect(exact, vector.name).toEqual(vector.exact);
-        expect(check.isUnresolved(vector.answer, carried, new Set(vector.issuedTags)), vector.name).toBe(vector.unresolved);
+        expect(check.isUnresolved(vector.answer, carried, new Set(vector.issuedIds)), vector.name).toBe(vector.unresolved);
       }
     });
 
@@ -355,7 +378,7 @@ describe("shared privacy filter vectors", () => {
       const restore = new PrivacyRestore(config);
       expect(vectors.restore.length).toBeGreaterThan(0);
       for (const vector of vectors.restore) {
-        const context = new PrivacyFilterContext(config);
+        const context = new PrivacyFilterContext(config, TEST_KEY);
         const { written } = filter.filterTexts(vector.texts, context, { scanOnly: vector.scanOnly ?? [] });
         const answer = spell(vector.answer, written);
         const carried = new PrivacyCarried(written, context);
@@ -385,7 +408,7 @@ describe("shared privacy filter vectors", () => {
       const calls = new PrivacyToolCall(config);
       expect(vectors.toolCalls.length).toBeGreaterThanOrEqual(20);
       for (const vector of vectors.toolCalls) {
-        const context = new PrivacyFilterContext(config);
+        const context = new PrivacyFilterContext(config, TEST_KEY);
         const { written } = filter.filterTexts(vector.texts, context);
         const carried = new PrivacyCarried(written, context);
         const outcome = calls.prepare(vector.tool, spell(vector.arguments, written), carried);
@@ -406,9 +429,9 @@ function spell(answer, written) {
     const placeholder = written[Number(digits) - 1];
     if (placeholder === undefined) throw new Error(`${answer}: no placeholder ${digits}`);
     if (form === "") return placeholderText(placeholder);
-    if (form === "-") return `[${placeholder.kind}_${placeholder.tag}]`;
+    if (form === "-") return `[${placeholder.kind}_${placeholder.id}]`;
     if (form.startsWith(":")) return placeholderText(placeholder).slice(0, Number(form.slice(1)));
-    if (form.startsWith("@")) return `[${placeholder.kind}_${placeholder.tag} ${form.slice(1)}]`;
+    if (form.startsWith("@")) return `[${placeholder.kind}_${placeholder.id} ${form.slice(1)}]`;
     throw new Error(`${answer}: unknown form ${form}`);
   });
 }
