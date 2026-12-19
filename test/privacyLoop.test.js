@@ -223,6 +223,12 @@ describe("the bundled config", () => {
       expect(() => loop.restored({ assistant: "See \u3010CODE_zz9zzzz9zz\u3011." })).toThrow(expect.objectContaining({ code: "unresolvedAnswer" }));
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
+      // A stored text's decoder, from the same config read and needing no key: each id with an entry read as its value.
+      keys = {};
+      const shown = await actual.storedDecoder([{ kind: "CODE", id: "a1b2c3d4e5", value: "482193" }]);
+      expect(shown("Door code [CODE_a1b2c3d4e5], gate [CODE_b2c3d4e5f6].")).toBe("Door code 482193, gate [CODE_b2c3d4e5f6].");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
       vi.resetModules();
       const broken = await vi.importActual("../agent/modules/privacyLoop.js");
       stubFetch(new Response("{}"));

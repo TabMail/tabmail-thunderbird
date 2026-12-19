@@ -122,9 +122,10 @@ function isDuplicate(contentLines, normalizedContent) {
  * @param {string} operation - ADD or DEL
  * @param {string} contentText - Content text to add/remove
  * @param {string|null} actionType - delete, archive, reply, none, or null for KB operations
+ * @param {(text: string) => string} [shown] - A line as a person reads it (stored AI text decoded); matches compare these
  * @returns {string|null} Updated content or null if failed
  */
-function applySingleOperation(content, operation, contentText, actionType = null) {
+function applySingleOperation(content, operation, contentText, actionType = null, shown = (text) => text) {
     try {
         log(`${PFX}applySingleOperation called:`);
         log(`${PFX}  operation: ${JSON.stringify(operation)}`);
@@ -153,10 +154,12 @@ function applySingleOperation(content, operation, contentText, actionType = null
         
         const normalizedContent = normalizeContent(contentText);
         const contentLines = content.split('\n');
+        // Lines are compared as a person reads them; the text itself is kept as written.
+        const shownContent = shown(normalizedContent);
         
         if (operation === 'ADD') {
             // Check for duplicates
-            if (isDuplicate(contentLines, normalizedContent)) {
+            if (isDuplicate(contentLines.map(shown), shownContent)) {
                 log(`${PFX}Duplicate content detected, skipping: ${normalizedContent}`, "warn");
                 return content;
             }
@@ -207,7 +210,7 @@ function applySingleOperation(content, operation, contentText, actionType = null
             // since KB entries may or may not have periods
             let contentRemoved = false;
             // Both sides normalized: the stored line keeps the punctuation it was typed with.
-            const normalizedContentForComparison = normalizeUnicode(normalizedContent).trim().toLowerCase().replace(/\.$/, '');
+            const normalizedContentForComparison = normalizeUnicode(shownContent).trim().toLowerCase().replace(/\.$/, '');
             
             log(`${PFX}DEL operation details:`);
             log(`${PFX}  Original content text: ${JSON.stringify(contentText)}`);
@@ -216,7 +219,7 @@ function applySingleOperation(content, operation, contentText, actionType = null
             log(`${PFX}  Comparison length: ${normalizedContentForComparison.length}`);
             
             for (let i = 0; i < contentLines.length; i++) {
-                let lineForComparison = normalizeUnicode(contentLines[i]).trim().toLowerCase();
+                let lineForComparison = normalizeUnicode(shown(contentLines[i])).trim().toLowerCase();
                 // Strip trailing period for consistent comparison
                 lineForComparison = lineForComparison.replace(/\.$/, '');
                 
@@ -276,8 +279,8 @@ function applySingleOperation(content, operation, contentText, actionType = null
  * @param {string} ruleText - Rule text content
  * @returns {string|null} Updated content or null if failed
  */
-function applySingleActionOperation(content, operation, actionType, ruleText) {
-    return applySingleOperation(content, operation, ruleText, actionType);
+function applySingleActionOperation(content, operation, actionType, ruleText, shown) {
+    return applySingleOperation(content, operation, ruleText, actionType, shown);
 }
 
 /**
@@ -295,9 +298,12 @@ function applySingleKBOperation(content, operation, knowledgeText) {
  * Apply action rules patch with multiple operations
  * @param {string} content - Current user_action.md content
  * @param {string} patchText - Patch text with ADD/DEL operations
+ * @param {(text: string) => string} [shown] - A line as a person reads it: the rules and the patch are stored AI text, so a
+ *   DEL, or a duplicate ADD, naming a value by its id finds the rule holding the value written out (stored before values
+ *   were kept as ids, or typed by hand), and the other way round. ADD lines are inserted as the patch wrote them.
  * @returns {string|null} Updated content or null if failed
  */
-export function applyActionPatch(content, patchText) {
+export function applyActionPatch(content, patchText, shown) {
     try {
         const operations = parseMultipleOperations(patchText, "action");
         
@@ -311,7 +317,7 @@ export function applyActionPatch(content, patchText) {
         let currentContent = content;
         for (const op of operations) {
             log(`${PFX}Applying action ${op.operation} for ${op.actionType}: ${op.content.substring(0, 50)}...`);
-            currentContent = applySingleActionOperation(currentContent, op.operation, op.actionType, op.content);
+            currentContent = applySingleActionOperation(currentContent, op.operation, op.actionType, op.content, shown);
             if (currentContent === null) {
                 log(`${PFX}Failed to apply action ${op.operation} operation`, "error");
                 return null;

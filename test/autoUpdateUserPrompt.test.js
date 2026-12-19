@@ -174,7 +174,7 @@ describe('autoUpdateUserPromptOnTag', () => {
 
     await autoUpdateUserPromptOnTag(123, 'reply', { source: 'test' });
 
-    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('stable base', 'some patch text');
+    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('stable base', 'some patch text', expect.any(Function));
     expect(committed()).toEqual(['stable base updated']);
   });
 
@@ -202,7 +202,7 @@ describe('autoUpdateUserPromptOnTag', () => {
     const [request] = llm.sendChat.mock.calls[0][0];
     expect(request.current_user_action_md).toMatchObject({ text: 'Rule [CODE_a1b2c3d4e5]', values: stored });
     expect(request.original_user_action_prompt).toMatchObject({ text: 'Rules with [CODE_c3d4e5f6g7]', values: used });
-    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('Rule [CODE_a1b2c3d4e5]', 'ADD [CODE_b2c3d4e5f6]');
+    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('Rule [CODE_a1b2c3d4e5]', 'ADD [CODE_b2c3d4e5f6]', expect.any(Function));
     expect(writes).toHaveLength(1);
     expect(writes[0].content).toBe('Rule [CODE_a1b2c3d4e5]\nRule [CODE_b2c3d4e5f6]');
     expect(writes[0].values).toEqual([...stored, ...added]);
@@ -316,7 +316,7 @@ describe('autoUpdateUserPromptOnTag', () => {
 
     // applyActionPatch called once with the full multi-op patch text
     expect(patchApplier.applyActionPatch).toHaveBeenCalledTimes(1);
-    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('# base content', multiOpPatch);
+    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith('# base content', multiOpPatch, expect.any(Function));
     // Result persisted
     expect(committed()).toEqual(['# fully updated content after all 4 ops']);
   });
@@ -505,7 +505,7 @@ describe('autoUpdateUserPromptOnTag — integration with real patchApplier', asy
 
     // The real applier must have been called and succeeded (not null).
     expect(patchApplier.applyActionPatch).toHaveBeenCalledTimes(1);
-    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith(FIXTURE_DOC, COMBINED_PATCH);
+    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith(FIXTURE_DOC, COMBINED_PATCH, expect.any(Function));
 
     // The persisted doc must equal the exact expected post-patch document.
     expect(committed()).toEqual([EXPECTED_DOC]);
@@ -611,7 +611,7 @@ describe('compactActionRulesNow', () => {
 
     const result = await compactActionRulesNow();
 
-    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith(COMPACT_DOC, COMPACT_PATCH);
+    expect(patchApplier.applyActionPatch).toHaveBeenCalledWith(COMPACT_DOC, COMPACT_PATCH, expect.any(Function));
     expect(committed()).toEqual(['# updated compact doc']);
     expect(result).toEqual({ ok: true, applied: 3 }); // 2 DEL + 1 ADD = 3 ops
 
@@ -722,5 +722,79 @@ describe('the action rules writers (DS-AI)', () => {
     await Promise.all([1, 2, 3].map((id) => autoUpdateUserPromptOnTag(id, 'reply', { source: 'context-menu' })));
 
     expect(committed()).toEqual([`${RULES}\n- Patched`, `${RULES}\n- Patched\n- Patched`, `${RULES}\n- Patched\n- Patched\n- Patched`]);
+  });
+});
+
+// Stored action rules and the model's encoded patch. The rules are sent with their own entries, so a value in a rule
+// stored with the value written out (before values were kept as ids, or typed by hand) reaches the model as an id, and
+// the patch names it so. A patch line matches a rule as a person reads it: a DEL, or a duplicate ADD, naming a value by
+// its id finds the rule holding the value written out, and the other way round.
+describe('an action patch matches each rule as a person reads it', async () => {
+  const { applyActionPatch: realApplyActionPatch } = await vi.importActual('../agent/modules/patchApplier.js');
+  const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
+  const HEADER = (type) => `# Emails to be marked as \`${type}\` (DO NOT EDIT/DELETE THIS SECTION HEADER)`;
+  const rules = (...lines) => [HEADER('delete'), ...lines, '', HEADER('archive'), '- Reports from system@example.com.'].join('\n');
+  const writers = {
+    'a tag update': () => autoUpdateUserPromptOnTag(123, 'reply', { source: 'test' }),
+    'a Compact': () => compactActionRulesNow(),
+  };
+
+  /** The model's answer: `patch` in its stored form (ids in place) with the entries of its ids. */
+  function answers(patch, values = [CODE]) {
+    const text = JSON.stringify({ patch });
+    llm.sendChat.mockResolvedValueOnce({ assistant: text, assistant_encoded: { text, values } });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    patchApplier.applyActionPatch.mockImplementation(realApplyActionPatch);
+    llm.processJSONResponse.mockImplementation((text) => JSON.parse(text));
+    idb.get.mockImplementation(async (key) => {
+      if (key.startsWith('summary:')) return { [key]: { blurb: 'b', subject: 's', fromSender: 'f', todos: '' } };
+      if (key.startsWith('action:orig:')) return { [key]: 'archive' };
+      if (key.startsWith('action:userprompt:')) return { [key]: '' };
+      return {};
+    });
+    globalThis.browser.storage.local.get.mockResolvedValue({});
+  });
+
+  it.each(Object.keys(writers))('%s removes a rule stored with its value written out when the patch names the value by its id', async (name) => {
+    actionText.mockResolvedValue(rules('- Mail quoting door code 482193.', '- Promos from store.example.com.'));
+    host.values = async () => [];
+    answers('DEL\ndelete\nMail quoting door code [CODE_a1b2c3d4e5].');
+
+    await writers[name]();
+
+    expect(committed()).toEqual([rules('- Promos from store.example.com.')]);
+  });
+
+  it.each(Object.keys(writers))('%s removes a rule stored with its id when the patch writes the value out', async (name) => {
+    actionText.mockResolvedValue(rules('- Mail quoting door code [CODE_a1b2c3d4e5].', '- Promos from store.example.com.'));
+    host.values = async (field) => (field === 'action' ? [CODE] : undefined);
+    answers('DEL\ndelete\nMail quoting door code 482193.', []);
+
+    await writers[name]();
+
+    expect(committed()).toEqual([rules('- Promos from store.example.com.')]);
+  });
+
+  it.each(Object.keys(writers))('%s adds no second copy of a rule stored with its value written out when the patch adds it by its id', async (name) => {
+    actionText.mockResolvedValue(rules('- Mail quoting door code 482193.'));
+    host.values = async () => [];
+    answers('ADD\ndelete\nMail quoting door code [CODE_a1b2c3d4e5].\nADD\narchive\nInvoices from billing.example.com.');
+
+    await writers[name]();
+
+    expect(committed()).toEqual([[HEADER('delete'), '- Mail quoting door code 482193.', '', HEADER('archive'), '- Reports from system@example.com.', '- Invoices from billing.example.com.'].join('\n')]);
+  });
+
+  it.each(Object.keys(writers))('%s still finds no rule for a DEL whose value no rule holds, and saves nothing (control)', async (name) => {
+    actionText.mockResolvedValue(rules('- Mail quoting door code 771234.'));
+    host.values = async () => [];
+    answers('DEL\ndelete\nMail quoting door code [CODE_a1b2c3d4e5].');
+
+    await writers[name]();
+
+    expect(committed()).toEqual([]);
   });
 });

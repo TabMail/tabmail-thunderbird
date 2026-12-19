@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { encodedText } from "./storedText.js";
+import { decoderFor, encodedText } from "./storedText.js";
 import { readActionConfig, resolveActionConfig } from "./actionCompactConfig.js";
 import { SETTINGS } from "./config.js";
 import { origKey as actionOrigKey, userPromptKey as actionUserPromptKey } from "./actionCache.js";
@@ -169,8 +169,9 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
             return;
         }
 
-        // Apply action patch
-        const updated = applyActionPatch(currentUserActionMd, patchText);
+        // Apply action patch, matching each line as a person reads it (the rules' and the answer's entries decoded).
+        const values = [...(read.values ?? []), ...answer.values];
+        const updated = applyActionPatch(currentUserActionMd, patchText, await decoderFor(values));
         if (updated == null) {
             log(`[TMDBG AutoPrompt] Failed to apply action patch for ${uniqueKey}; leaving guideline unchanged.`, "warn");
             saveChatLog("tabmail_action_update", uniqueKey, messages, resp.assistant);
@@ -185,7 +186,7 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
         // Saved against the read before the backend call. Dropped, with nothing saved, when the rules
         // changed during the call (an edit, a sync, another refine) or the store stayed busy.
         try {
-            await writeAfterRead("action", read, updated, "autoUpdateUserPromptOnTag", [...(read.values ?? []), ...answer.values]);
+            await writeAfterRead("action", read, updated, "autoUpdateUserPromptOnTag", values);
             log(`[TMDBG AutoPrompt] user_action.md updated (len ${updated.length}) for ${uniqueKey}.`);
         } catch (e) {
             log(`[TMDBG AutoPrompt] ${e?.changed || e?.busy ? "SKIP" : "Failed to persist updated user_action.md"}: ${e} (${uniqueKey})`, e?.changed || e?.busy ? "info" : "error");
@@ -276,7 +277,9 @@ async function _compactActionRulesNowImpl() {
         return { ok: true, applied: 0, reason };
     }
 
-    const updated = applyActionPatch(currentUserActionMd, patchText);
+    // Each line matched as a person reads it (the rules' and the answer's entries decoded).
+    const values = [...(read.values ?? []), ...answer.values];
+    const updated = applyActionPatch(currentUserActionMd, patchText, await decoderFor(values));
     if (updated == null) {
         log("[TMDBG AutoPrompt] compactActionRulesNow: applyActionPatch failed (null).", "warn");
         return { ok: false, error: "patch apply failed" };
@@ -288,7 +291,7 @@ async function _compactActionRulesNowImpl() {
 
     // Saved against the read before the backend call (DS-AI). Dropped when the rules changed meanwhile.
     try {
-        await writeAfterRead("action", read, updated, "compactActionRulesNow", [...(read.values ?? []), ...answer.values]);
+        await writeAfterRead("action", read, updated, "compactActionRulesNow", values);
         log(`[TMDBG AutoPrompt] compactActionRulesNow: user_action.md updated (len ${updated.length}).`);
     } catch (e) {
         if (e?.changed) {
