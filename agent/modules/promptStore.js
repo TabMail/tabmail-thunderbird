@@ -21,8 +21,9 @@
  */
 
 import { BulletSync } from "./bulletSync.js";
-import { displayedSections, isMarkerText, parse, render, SYNC_FIELDS } from "./bullets.js";
+import { displayedSections, fieldValues, isMarkerText, labelValues, parse, render, SYNC_FIELDS, withLabelValues } from "./bullets.js";
 import { SETTINGS } from "./config.js";
+import { readValues } from "./privacyFilter/encoded.js";
 import { log } from "./utils.js";
 
 const PFX = "[PromptStore] ";
@@ -64,13 +65,19 @@ export const SECTION_MARKER_REFUSAL = "A line can't contain \"DO NOT EDIT/DELETE
 
 // ─── Stored form ────────────────────────────────────────────────────────
 
+/** A write's privacy entries as its caller sent them: none when absent, a malformed list read as none (D13). */
+const readValuesOrNone = (raw) => (raw === undefined ? undefined : readValues(raw));
+
 function toStored(state) {
-  return {
+  const stored = {
     head: [...state.head],
     tail: [...state.tail],
     bullets: state.bullets.map((bullet) => [bullet.section, bullet.text, bullet.name, bullet.n]),
     seen: Object.fromEntries(state.seen),
   };
+  const values = labelValues(state.bullets);
+  if (values !== undefined) stored.values = values;
+  return stored;
 }
 
 /** A stored bullet state, or null when it is absent or unreadable (DS-UNREADABLE: DS-UPGRADE then runs
@@ -92,7 +99,7 @@ function fromStored(value) {
   return {
     head: [...value.head],
     tail: [...value.tail],
-    bullets: value.bullets.map(([section, text, name, n]) => ({ section, text, name, n })),
+    bullets: withLabelValues(value.bullets.map(([section, text, name, n]) => ({ section, text, name, n })), value.values),
     seen: new Map(Object.entries(value.seen)),
   };
 }
@@ -308,21 +315,24 @@ async function hostRead(token, field) {
   const holds = holding(token);
   const { state, captured } = await engine.capture(field, displayedSections(field), holds);
   if (!holds()) throw changedError("the prompts");
-  return { content: render(field, state), captured: captured === null ? null : toTuples(captured), change };
+  // The text is stored AI text: `values` holds the entries of the ids standing in its bullets.
+  return { content: render(field, state), values: fieldValues(state.bullets), captured: captured === null ? null : toTuples(captured), change };
 }
 
 /** A DS-CAPTURE commit of `content` as `field`'s new text against `captured`, the labels its read showed.
  * `seen`, for an AI write only, is the change counter its read returned (DS-AI). */
-async function hostWrite(token, field, captured, content, seen) {
+async function hostWrite(token, field, captured, content, seen, values) {
   if (captured === null) return { outcome: "unsaved" };
   const parsed = parse(field, content);
   const shown = displayedSections(field);
   // R23: a line that would be a bullet holding a section marker refuses the whole edit.
   if (parsed.bullets.some((item) => shown.includes(item.section) && isMarkerText(field, item.text))) return { outcome: "refused" };
-  const edit = { field, captured: fromTuples(captured), result: parsed.bullets.filter((item) => shown.includes(item.section)) };
+  // Each bullet of the new text keeps the entries of `values` (the writer's) for the ids standing in it.
+  const result = parsed.bullets.filter((item) => shown.includes(item.section)).map((item) => (values === undefined ? item : { ...item, values }));
+  const edit = { field, captured: fromTuples(captured), result };
   if (field !== "kb") edit.skeleton = { head: parsed.head, tail: parsed.tail };
-  const result = await engine.commitCapture([edit], holding(token, seen));
-  return { outcome: result.outcome === "stale" ? "changed" : result.outcome };
+  const committed = await engine.commitCapture([edit], holding(token, seen));
+  return { outcome: committed.outcome === "stale" ? "changed" : committed.outcome };
 }
 
 /** DS-ADD of `items` ({ section, text }) to `field`. */
@@ -457,8 +467,8 @@ const OPERATIONS = {
  * sends what it changed before it returns. */
 const HELD = {
   read: (message) => hostRead(message.token, message.field),
-  write: (message) => hostWrite(message.token, message.field, message.captured, message.content, message.change),
-  add: (message) => hostAdd(message.token, message.field, message.items),
+  write: (message) => hostWrite(message.token, message.field, message.captured, message.content, message.change, readValuesOrNone(message.values)),
+  add: (message) => hostAdd(message.token, message.field, (message.items ?? []).map((item) => ({ ...item, values: readValuesOrNone(item.values) }))),
   reset: (message) => hostReset(message.token, message.fields),
   restore: (message) => hostRestore(message.token, message.entry),
   resetField: (message) => hostResetField(message.token, message.field, message.value),
@@ -550,14 +560,14 @@ class PromptStoreHold {
   async read(field) {
     const response = await this.#call("read", { field });
     if (response.captured === null) throw new Error(`${field} could not be saved`);
-    return { content: response.content, captured: response.captured, change: response.change };
+    return { content: response.content, values: response.values, captured: response.captured, change: response.change };
   }
 
   /** What a screen shows of `field` (DS-DISPLAYED): { content, captured }, the text and the labels it shows,
    * read together; `captured` is null while an upgrade is unsaved (show only, DS-UNSAVED-UPGRADE). */
   async view(field) {
     const response = await this.#call("read", { field });
-    return { content: response.content, captured: response.captured };
+    return { content: response.content, values: response.values, captured: response.captured };
   }
 
   /** `field`'s text as the app shows it: what is stored, or the catalog defaults when nothing is. */
@@ -568,8 +578,8 @@ class PromptStoreHold {
   /** DS-CAPTURE: saves `content` as `field`'s new text against `captured`, the labels its read showed.
    * Throws when the hold ended, when it couldn't be saved, and when a line holds a marker (R23). Returns
    * { outcome: "saved" | "unchanged" }. */
-  async write(field, captured, content) {
-    return this.#written(field, await this.#call("write", { field, captured, content }));
+  async write(field, captured, content, values) {
+    return this.#written(field, await this.#call("write", { field, captured, content, values }));
   }
 
   /** DS-DISPLAYED for one shown knowledge-base item: deletes exactly `labels`, the labels a screen showed for
@@ -582,9 +592,9 @@ class PromptStoreHold {
 
   /** DS-AI: saves an AI result `content` as `field`'s new text against `read` (from a `read` in an earlier
    * hold). Throws a `changed` error, with nothing saved, when the change counter moved since that read. */
-  async writeAI(field, read, content) {
+  async writeAI(field, read, content, values) {
     if (typeof read?.change !== "string") throw new Error("an AI write needs the change counter its read returned");
-    return this.#written(field, await this.#call("write", { field, captured: read.captured, content, change: read.change }));
+    return this.#written(field, await this.#call("write", { field, captured: read.captured, content, change: read.change, values }));
   }
 
   #written(field, response) {
@@ -737,8 +747,8 @@ export function readBeforeAI(field, label) {
 /** DS-AI, second half: `content` saved as `field`'s text against `read` (from `readBeforeAI`), in a new hold.
  * Throws a `changed` error, with nothing saved, when the change counter moved since that read (the result is
  * dropped), and a `busy` one when the semaphore stayed held. Returns { outcome: "saved" | "unchanged" }. */
-export function writeAfterRead(field, read, content, label) {
-  return withPromptStore((store) => store.writeAI(field, read, content), { label });
+export function writeAfterRead(field, read, content, label, values) {
+  return withPromptStore((store) => store.writeAI(field, read, content, values), { label });
 }
 
 /** `field`'s text as the app shows it: what is stored, or the catalog defaults when nothing is. */
@@ -754,8 +764,9 @@ export function readView(field) {
 /** What a removal of a shown item answers when none of its labels is live any more (DS-DISPLAYED). */
 export const ALREADY_REMOVED = "That item was already removed.";
 
-/** A chat tool's edit of `field`, in one hold: its text read and `edit(text)` run on it. `edit` returns
- * { save: newText } to save, or the tool's result to stop with nothing saved. Returns null when saved,
+/** A chat tool's edit of `field`, in one hold: its text read and `edit(text)` run on it. The text is stored AI text,
+ * encoded, as the model sees it. `edit` returns { save: newText, values? } to save (`values`: the entries of the ids
+ * the tool wrote, from its round), or the tool's result to stop with nothing saved. Returns null when saved,
  * `edit`'s result, or an error result (KB_BUSY_ERROR while the store stays busy). */
 export async function editText(field, label, edit) {
   try {
