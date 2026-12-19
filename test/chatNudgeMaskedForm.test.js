@@ -47,6 +47,7 @@ const init = () => experimentFunctions(resolve('chat/modules/init.js'),
     _nudgeInProgress: false, _currentNudgeDOMRow: null, _pendingNudgeTurn: null, IDLE_THRESHOLD_MS: 1000,
     LAZY_RENDER_VIEWPORT_TURNS: 10,
     SETTINGS: settings,
+    decodedReminders: async list => list,
     getRandomReminders: async count => { reminderCounts.push(count); if (remindersFail) throw new Error('reminders unavailable'); return { reminders }; },
     __import: async path => {
       if (path.endsWith('proactiveCheckin.js')) return { consumePendingProactiveMessage: async () => pendingProactive?.() ?? null };

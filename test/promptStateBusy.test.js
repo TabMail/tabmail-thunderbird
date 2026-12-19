@@ -224,7 +224,7 @@ describe('a reminder or settings change refused because the prompt store stayed 
     const before = structuredClone(store.values[MAP_KEY]);
     const tool = d.page([REMINDERS, 'chat/tools/reminder_del.js'], { 'agent/modules/patchApplier.js': { applyKBPatch() {} } }, {}, { 'chat/tools/reminder_del.js': ['snoozeEmailReminder'] }).require('chat/tools/reminder_del.js');
     const release = await holdSemaphore(d);
-    const result = await tool.snoozeEmailReminder({ hash: 'm:new', content: 'Reply about the synthetic invoice' });
+    const result = await tool.snoozeEmailReminder({ hash: 'm:new', content: 'Reply about the synthetic invoice' }, (r) => r.content);
     await release();
     expect(result.error).toBe(reminders.REMINDERS_BUSY_ERROR);
     expect(store.values[MAP_KEY]).toEqual(before);
@@ -268,7 +268,7 @@ describe('a reminder or settings change refused because the prompt store stayed 
     const { d, store, reminders } = await device();
     expect(await registrar(reminders)({ command: 'disable-reminder', hash: 'm:background' })).toMatchObject({ ok: true });
     const tool = d.page([REMINDERS, 'chat/tools/reminder_del.js'], { 'agent/modules/patchApplier.js': { applyKBPatch() {} } }, {}, { 'chat/tools/reminder_del.js': ['snoozeEmailReminder'] }).require('chat/tools/reminder_del.js');
-    expect(await tool.snoozeEmailReminder({ hash: 'm:chat', content: 'Reply about the synthetic invoice' })).toMatchObject({ ok: true });
+    expect(await tool.snoozeEmailReminder({ hash: 'm:chat', content: 'Reply about the synthetic invoice' }, (r) => r.content)).toMatchObject({ ok: true });
     const { tab, statuses } = promptsTab(d, 'prompts/modules/tasks.js', 'handleTaskToggle');
     await tab.handleTaskToggle('m:own', true);
     expect(statuses[0]).toEqual(['Task enabled', false]);

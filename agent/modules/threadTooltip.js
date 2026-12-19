@@ -4,6 +4,7 @@
 
 import { SETTINGS } from "./config.js";
 import { resolveWeFolderFromXulUri } from "./folderResolver.js";
+import { decodedSummary } from "./storedText.js";
 import { getSummaryWithHeaderId } from "./summaryGenerator.js";
 import { log } from "./utils.js";
 
@@ -95,7 +96,8 @@ export function attachThreadTooltipHandlers() {
             log(`[ThreadTT] onHover: failed to generate unique key for ${headerId}`, 'warn');
             return;
           }
-          const summaryRes = await getSummaryWithHeaderId(fullHeaderId);
+          // Shown: decoded from the summary's own entries.
+          const summaryRes = await decodedSummary(await getSummaryWithHeaderId(fullHeaderId));
           if (!summaryRes) {
             log(`[ThreadTT] onHover: no summary found for ${fullHeaderId}`, 'warn');
             return;

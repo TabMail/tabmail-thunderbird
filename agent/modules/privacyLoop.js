@@ -478,6 +478,19 @@ function slotsOf(messages) {
       if (key === "role" || key === "content" || STRUCTURAL_KEYS.has(key)) continue;
       const value = message[key];
       if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") continue;
+      // Stored text read back with its entries, in a field of its own: a text slot, replaced by its filtered text.
+      if (value instanceof EncodedText) {
+        slots.push({ message: index, key });
+        parts.push({ text: value });
+        continue;
+      }
+      // A packed field a builder gives as its tree (so stored text in it can stand as encoded texts) is filtered as the
+      // tree and sent serialized, as a packed string is.
+      if (Object.hasOwn(PACKED_FIELDS, key) && (Array.isArray(value) || isJSONObject(value))) {
+        slots.push({ message: index, key });
+        parts.push({ json: value, structural: PACKED_FIELDS[key] });
+        continue;
+      }
       if (Array.isArray(value) || isJSONObject(value)) {
         slots.push({ message: index, key, tree: true });
         parts.push({ json: value, structural: [] });

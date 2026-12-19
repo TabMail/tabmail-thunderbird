@@ -29,7 +29,7 @@ import {
 import { cleanupEvictedIds, collectTurnRefs, registerTurnRefs, unregisterTurnRefs, processToolResultTBtoLLM } from "./idTranslator.js";
 import { consumePendingNudge } from "./init.js";
 import { getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
-import { buildReminderList } from "../../agent/modules/reminderBuilder.js";
+import { buildReminderList, remindersForRequest } from "../../agent/modules/reminderBuilder.js";
 import { getPrivacyOptOutAllAiEnabled, PRIVACY_OPT_OUT_ERROR_MESSAGE } from "./privacySettings.js";
 import { finalizeToolGroup, isToolCollapseEnabled } from "./toolCollapse.js";
 import { isChatLinkMessage, relayStatusMessage } from "../../chatlink/modules/core.js";
@@ -351,9 +351,10 @@ export async function agentConverse(userText) {
         try {
           translatedReminders = processToolResultTBtoLLM(reminders);
         } catch (_) {}
-        const freshRemindersJson = JSON.stringify(translatedReminders);
-        if (freshRemindersJson !== sysMsg.user_reminders_json) {
-          sysMsg.user_reminders_json = freshRemindersJson;
+        // A tree of encoded texts with their own entries; serialized (each text as stored) only to compare.
+        const freshReminders = remindersForRequest(reminders, translatedReminders);
+        if (JSON.stringify(freshReminders) !== JSON.stringify(sysMsg.user_reminders_json)) {
+          sysMsg.user_reminders_json = freshReminders;
           log(`[TMDBG Converse] Refreshed reminders (${reminders.length} items)`);
         }
       } else if (sysMsg.user_reminders_json) {

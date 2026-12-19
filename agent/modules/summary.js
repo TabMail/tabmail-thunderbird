@@ -9,6 +9,7 @@ import { isInboxFolder } from "./folderUtils.js";
 import { isAutoEnabled } from "./deviceSync.js";
 import { isInternalSender } from "./senderFilter.js";
 import { getShowAiSummariesEnabled } from "./summaryDisplaySettings.js";
+import { decodedSummary } from "./storedText.js";
 import { getSummary } from "./summaryGenerator.js";
 import { getAccessToken } from "./supabaseAuth.js";
 import { runThreadAggregation } from "./tagHelper.js";
@@ -222,7 +223,8 @@ async function processVisibleMessages(tab, messages) {
     try {
       const tCacheStart = Date.now();
       const firstMessage = messages[0];
-      const cached = await getSummary(firstMessage, false, true); // cache only
+      // Shown: decoded from the summary's own entries.
+      const cached = await decodedSummary(await getSummary(firstMessage, false, true)); // cache only
       log(`[TMDBG Banner] cacheOnly getSummary done tab=${tab.id} dt=${Date.now() - tCacheStart}ms`);
       const hasCachedContent =
         !!cached &&
@@ -328,7 +330,8 @@ async function processVisibleMessages(tab, messages) {
     if (shouldShowBanner) {
       const firstMessage = messages[0];
       const firstMessageKey = await getUniqueMessageKey(firstMessage);
-      const summaryForBanner = summaries.find((s) => s.id === firstMessageKey);
+      // Shown: decoded from the summary's own entries.
+      const summaryForBanner = await decodedSummary(summaries.find((s) => s.id === firstMessageKey));
 
       if (summaryForBanner) {
         if (_bannerDisplayedFromCache) {

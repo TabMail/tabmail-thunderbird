@@ -168,6 +168,8 @@ vi.mock('../agent/modules/knowledgebase.js', () => ({}));
 // Mock reminderBuilder.js
 vi.mock('../agent/modules/reminderBuilder.js', () => ({
   buildReminderList: vi.fn(async () => ({ reminders: [] })),
+  decodedReminders: async (reminders) => reminders,
+  reminderValues: () => [],
 }));
 
 // Mock chatConfig.js

@@ -5,6 +5,7 @@
 // inbox_read.js – returns formatted inbox context (blurbs only)
 
 import { buildInboxContext } from "../../agent/modules/inboxContext.js";
+import { storedPiece } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { formatMailList } from "../modules/helpers.js";
@@ -73,8 +74,9 @@ export async function run(args = {}, options = {}) {
         subject: itm?.subject || "(No subject)",
         from: itm?.from || "",
         date: itm?.date || "",
-        blurb: itm?.blurb || "",
-        todos: itm?.todos || "",
+        // Stored AI text goes through the round's recorder with its own entries.
+        blurb: storedPiece(options.privacyRound?.recorder, itm?.blurb || "", itm?.values),
+        todos: storedPiece(options.privacyRound?.recorder, itm?.todos || "", itm?.values),
         action: itm?.action || "",
         hasAttachments: itm?.hasAttachments,
         replied: itm?.replied || false,

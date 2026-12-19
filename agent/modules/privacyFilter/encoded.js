@@ -55,6 +55,11 @@ export class EncodedText {
     Object.freeze(this);
   }
 
+  /** Serialized, an encoded text is its text: its entries (real values) never reach a JSON string. */
+  toJSON() {
+    return this.text;
+  }
+
   /** `segments` (strings and encoded texts) joined: an encoded text whose regions are its encoded segments', or the plain
    * string when none of them has entries. */
   static joined(segments) {

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { readValues } from "./privacyFilter/encoded.js";
 import * as idb from "./idbStorage.js";
 import { processSummaryJson, processSummaryResponse, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
 import { PRIVACY_REFUSED, privacyRefusedJobs } from "./privacyLoop.js";
@@ -173,6 +174,8 @@ export async function getSummary(
         detailed: cachedEntry.detailed || "",
         todos: cachedEntry.todos || "",
         reminder: cachedEntry.reminder || null, // Object or null
+        // The stored text's own entries: a screen decodes from them, a request sends the text with them (storedText.js).
+        values: readValues(cachedEntry.values),
         body: "", // Not needed when we return from cache
         subject: messageHeader.subject,
         fromSender: messageHeader.author,
@@ -192,6 +195,7 @@ export async function getSummary(
       detailed: "",
       todos: "",
       reminder: null, // Object or null
+      values: [],
       body: "",
       subject: messageHeader.subject,
       fromSender: messageHeader.author,
@@ -236,6 +240,8 @@ export async function generateSummary(messageHeader, highPriority = false) {
         detailed: cachedEntry.detailed || "",
         todos: cachedEntry.todos || "",
         reminder: cachedEntry.reminder || null, // Object or null
+        // The stored text's own entries: a screen decodes from them, a request sends the text with them (storedText.js).
+        values: readValues(cachedEntry.values),
         body: "", // Not needed when we return from cache
         subject: messageHeader.subject,
         fromSender: messageHeader.author,

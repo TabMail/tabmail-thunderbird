@@ -13,27 +13,31 @@ import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 /** What the KB edit returns when no KB reminder matches: the email reminders are searched next. */
 const NO_KB_MATCH = Symbol("no KB match");
 
-/** Snoozes the one email reminder matching `text`, or says why none was. */
-async function deleteEmailReminder(text) {
+/** Snoozes the one email reminder matching `text`, or says why none was. A reminder's text is matched decoded (as the
+ * user and the model read it) and given back stored, through the round's recorder (`recorder`) with its own entries. */
+async function deleteEmailReminder(text, recorder) {
   const textLower = text.toLowerCase();
   // No KB match — search email-reminders (message-based) and snooze if found
   log(`[TMDBG Tools] reminder_del: no KB match, searching email-reminders...`);
   try {
-    const { buildReminderList } = await import("../../agent/modules/reminderBuilder.js");
+    const { buildReminderList, decodedReminders, reminderValues } = await import("../../agent/modules/reminderBuilder.js");
+    const { storedPiece } = await import("../../agent/modules/storedText.js");
     const { reminders } = await buildReminderList({ includeDisabled: false });
+    const shown = await decodedReminders(reminders);
 
     const messageMatches = reminders.filter(
-      r => r.source === "message" && (r.content || "").toLowerCase().includes(textLower)
+      (r, i) => r.source === "message" && (shown[i].content || "").toLowerCase().includes(textLower)
     );
+    const given = (r) => storedPiece(recorder, r.content, reminderValues(r));
 
     if (messageMatches.length === 1) {
-      return await snoozeEmailReminder(messageMatches[0]);
+      return await snoozeEmailReminder(messageMatches[0], given);
     }
     if (messageMatches.length > 1) {
       log(`[TMDBG Tools] reminder_del: ${messageMatches.length} matching email-reminders found`);
       return {
         error: `Multiple email reminders match '${text}'. Please be more specific.`,
-        matches: messageMatches.map(m => m.content),
+        matches: messageMatches.map(given),
       };
     }
   } catch (e) {
@@ -108,7 +112,7 @@ export async function run(args = {}, options = {}) {
       }
       return { save: updated };
     });
-    if (refused === NO_KB_MATCH) return await deleteEmailReminder(text);
+    if (refused === NO_KB_MATCH) return await deleteEmailReminder(text, options.privacyRound?.recorder);
     if (refused) return refused;
 
     // Notify listeners
@@ -165,7 +169,9 @@ export async function run(args = {}, options = {}) {
  * Snooze (disable) an email-reminder via the reminder state store.
  * Same mechanism as the GUI "don't show again" button.
  */
-async function snoozeEmailReminder(reminder) {
+async function snoozeEmailReminder(reminder, given) {
+  // The text it gives back, made first: a refused piece snoozes nothing.
+  const snoozed = given(reminder);
   log(`[TMDBG Tools] reminder_del: found email-reminder, snoozing: '${reminder.content.slice(0, 140)}'`);
 
   try {
@@ -178,5 +184,5 @@ async function snoozeEmailReminder(reminder) {
   }
 
   log(`[TMDBG Tools] reminder_del: success (email-reminder snoozed)`);
-  return { ok: true, snoozed: reminder.content, source: "email" };
+  return { ok: true, snoozed, source: "email" };
 }

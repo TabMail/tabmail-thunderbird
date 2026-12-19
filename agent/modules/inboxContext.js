@@ -230,8 +230,11 @@ async function _createContextEntry(msgHeader) {
     let detailed = "";
     let blurb = "";
     let todos = "";
+    let values = [];
     try {
       const summaryObj = await getSummary(msgHeader, false, true); // cache only
+      // The summary's own entries: a list decodes from them, a tool records the text with them (storedText.js).
+      values = summaryObj?.values || [];
       detailed = summaryObj?.detailed || "";
       blurb = summaryObj?.blurb || "";
       // Only include todos for emails marked as "reply"
@@ -263,6 +266,7 @@ async function _createContextEntry(msgHeader) {
       detailed,
       blurb,
       todos,
+      values,
       action,
       date: dateStr,
       dateMs,
