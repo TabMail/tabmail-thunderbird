@@ -136,7 +136,7 @@ const READERS = {
   "chat/fsm/emailCompose.js": { kinds: ["none"], calls: { replyKey: 2, precomposeKey: 1 } },
   "chat/fsm/emailDelete.js": { kinds: ["decode"], calls: { getSummary: 1, buildInboxContext: 1 } },
   "chat/modules/converse.js": { kinds: ["encode"], calls: { buildReminderList: 1 } },
-  "chat/modules/init.js": { kinds: ["decode", "encode", "none", "turns"], calls: { buildInboxContext: 1, buildReminderList: 1, getRandomReminders: 2, loadTurns: 1, turnsToLLMMessages: 1 } },
+  "chat/modules/init.js": { kinds: ["decode", "encode", "none", "turns"], calls: { buildInboxContext: 1, buildReminderList: 1, getRandomReminders: 3, loadTurns: 1, turnsToLLMMessages: 1 } },
   "chat/modules/persistentChatStore.js": { kinds: ["turns"], calls: { loadTurns: 1, turnsToLLMMessages: 3 } },
   "chat/tools/inbox_read.js": { kinds: ["record"], calls: { buildInboxContext: 1 } },
   "chat/tools/reminder_del.js": { kinds: ["decode", "record"], calls: { buildReminderList: 1 } },
