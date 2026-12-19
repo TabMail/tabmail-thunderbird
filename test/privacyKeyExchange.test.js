@@ -7,6 +7,8 @@
 // key with a bounded exchange. Unit cases on the module, then simulated devices on a relay (support/bulletDevices.js)
 // running the real deviceSync.js.
 
+import { readFileSync } from "node:fs";
+import { parse } from "acorn";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "../agent/modules/privacyFilter/keyedId.js";
 import { BulletDevice, BulletRelay, DeviceStore, SIGNED_IN } from "./support/bulletDevices.js";
@@ -80,7 +82,10 @@ describe("the key module", () => {
     globalThis.__session = { account: "acct-a" };
     values[PRIVACY_KEYS] = { "acct-b": { key: keyOf(9), created: 1 } };
     const before = Date.now();
+    browser.storage.local.set.mockClear();
     await Promise.all([ensurePrivacyKey(), ensurePrivacyKey(), ensurePrivacyKey()]);
+    // One key, written once: concurrent calls run one after another, so the later ones find it.
+    expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
     const made = values[PRIVACY_KEYS]["acct-a"];
     expect(bytesOf(made.key).length).toBe(32);
     expect(made.created).toBeGreaterThanOrEqual(before);
@@ -88,6 +93,27 @@ describe("the key module", () => {
     expect(await privacyKey()).toEqual(bytesOf(made.key));
     await ensurePrivacyKey();
     expect(values[PRIVACY_KEYS]["acct-a"]).toEqual(made);
+  });
+
+  it("keeps a key received while the account's own is being made: the older key, never overwritten", async () => {
+    const received = { key: keyOf(4), created: 5 };
+    await Promise.all([ensurePrivacyKey(), receivePrivacyKey("acct-a", { type: "privacy_key", ...received })]);
+    expect(values[PRIVACY_KEYS]["acct-a"]).toEqual(received);
+    values = {};
+    await Promise.all([receivePrivacyKey("acct-a", { type: "privacy_key", ...received }), ensurePrivacyKey()]);
+    expect(values[PRIVACY_KEYS]["acct-a"]).toEqual(received);
+  });
+
+  it("is made by the background page when it loads", () => {
+    const source = readFileSync(new URL("../agent/background.js", import.meta.url), "utf8");
+    const body = parse(source, { ecmaVersion: "latest", sourceType: "module" }).body;
+    const imported = body.find((n) => n.type === "ImportDeclaration" && n.source.value === "./modules/privacyKey.js");
+    expect(imported?.specifiers.map((s) => s.imported.name)).toContain("ensurePrivacyKey");
+    // A top-level call, its failure caught: `ensurePrivacyKey().catch(...)`.
+    const calls = body.filter((n) => n.type === "ExpressionStatement" && n.expression.type === "CallExpression"
+      && n.expression.callee.type === "MemberExpression" && n.expression.callee.object.type === "CallExpression"
+      && n.expression.callee.object.callee.name === "ensurePrivacyKey");
+    expect(calls).toHaveLength(1);
   });
 
   it("refuses a request's key read without a readable key for the signed-in account", async () => {
@@ -155,7 +181,11 @@ function device(id, relay, account, keys = {}) {
     stubs: {
       "agent/modules/supabaseAuth.js": {
         getAccessToken: async () => "synthetic-token",
-        getSession: async () => store.values.supabaseSession ?? null,
+        // A test can hold a session read where it lands (`store.beforeSession`), to change the account under it.
+        getSession: async () => {
+          if (store.beforeSession) await store.beforeSession();
+          return store.values.supabaseSession ?? null;
+        },
         accountOf: (session) => session.account ?? null,
       },
     },
@@ -303,6 +333,63 @@ describe("the exchange between devices", () => {
     await first;
     await settle();
     expect(relay.keySends.map((s) => s.message)).toEqual([{ type: "privacy_key", ...keys["acct-a"] }]);
+  });
+
+  /** Holds `d`'s next read of `what` ("session" or the keys) until `release()`; `reached` settles when it is held. */
+  function holdNext(d, what) {
+    let release = null;
+    let reach;
+    const reached = new Promise((resolve) => { reach = resolve; });
+    const hold = () => new Promise((resolve) => { release = resolve; reach(); });
+    if (what === "session") {
+      d.store.beforeSession = async () => {
+        if (release === null) await hold();
+      };
+    } else {
+      d.store.beforeGet = async (asked) => {
+        const names = typeof asked === "string" ? [asked] : Array.isArray(asked) ? asked : Object.keys(asked ?? {});
+        if (release === null && names.includes(PRIVACY_KEYS)) await hold();
+      };
+    }
+    return { reached, release: () => release() };
+  }
+
+  it("sends no answer to a key whose connection ended while it was read: the next connection only sends its own", async () => {
+    const relay = new BulletRelay();
+    const own = { key: keyOf(1), created: 100 };
+    const d = await device("D", relay, "acct-a", { "acct-a": own }).start();
+    await connect(d, "acct-a");
+    expect(relay.keySends.length).toBe(1);
+    // A newer key arrives; this device's own wins and would be answered, but the connection ends while it is read.
+    const held = holdNext(d, "keys");
+    const received = d.receive({ type: "privacy_key", key: keyOf(2), created: 200 });
+    await held.reached;
+    await d.disconnect();
+    await connect(d, "acct-a");
+    held.release();
+    await received;
+    await settle();
+    // The connect's own send on each connection, and no answer.
+    expect(relay.keySends.map((s) => s.message)).toEqual([{ type: "privacy_key", ...own }, { type: "privacy_key", ...own }]);
+    expect(keysOn(d)).toEqual({ "acct-a": own });
+  });
+
+  it("stores nothing from a key whose account changed while the account was read", async () => {
+    const relay = new BulletRelay();
+    const d = await device("D", relay, "acct-a", { "acct-a": { key: keyOf(1), created: 100 } }).start();
+    await connect(d, "acct-a");
+    // An older key of account A arrives; while the account is read, the user switches to account B (no key yet).
+    const held = holdNext(d, "session");
+    const received = d.receive({ type: "privacy_key", key: keyOf(3), created: 1 });
+    await held.reached;
+    await d.sync.changeAccount(async () => { d.store.values.supabaseSession = sessionOf("acct-b"); }, true);
+    held.release();
+    await received;
+    await settle();
+    // A's key stays A's, and B has only the key it made itself.
+    expect(keysOn(d)["acct-a"]).toEqual({ key: keyOf(1), created: 100 });
+    expect(Object.values(keysOn(d)).map((r) => r.key)).not.toContain(keyOf(3));
+    expect(readKeyRecord(keysOn(d)["acct-b"])).not.toBeNull();
   });
 
   it("stores a received key under the signed-in account only", async () => {

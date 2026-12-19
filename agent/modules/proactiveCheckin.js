@@ -648,7 +648,9 @@ async function _handleTaskEvaluation() {
           // The privacy filter stopped the run: nothing is delivered, and it counts as fired, so it is not run again
           // before its next scheduled time.
           await markFired(hash, true, task.timezone);
-        } else if (result) {
+        } else if (typeof result?.content === "string") {
+          // Only a run that answered is cached and delivered; any other result (an error, or no account key yet) is
+          // tried again on a later pass.
           await setCachedResult(hash, today, result.content, result.sessionId, result.masked);
           await _deliverTaskResult(task, hash, result.content, result.sessionId, result.masked);
           await markFired(hash, true, task.timezone);
@@ -1360,6 +1362,7 @@ export async function sendTestProactiveNudge() {
 
 export const _testExports = {
   _executeTask,
+  _handleTaskEvaluation,
   _deliverTaskResult,
   TASK_EVAL_SYSTEM_PROMPT,
   INTERACTIVE_SYSTEM_PROMPT,

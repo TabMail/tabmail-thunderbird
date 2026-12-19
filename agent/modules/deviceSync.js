@@ -1038,7 +1038,9 @@ async function receiveKey(message) {
   const connection = receiveConnection;
   const { currentAccountId, receivePrivacyKey } = await import("./privacyKey.js");
   const account = await currentAccountId();
-  if (account === null) return;
+  // An account change ends the connection before it stores the new session: a read that ran across one names the new
+  // account, which the key was not sent to.
+  if (account === null || connection !== receiveConnection) return;
   const { outcome, answer } = await receivePrivacyKey(account, message);
   log(`${PFX}Privacy key received: ${outcome}`);
   if (answer !== null && connection === receiveConnection) await sendTransport(JSON.stringify(answer));
