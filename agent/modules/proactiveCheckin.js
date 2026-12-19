@@ -253,11 +253,12 @@ async function _openChatWindow() {
 // Pending message storage (consumed by chat init)
 // ─────────────────────────────────────────────────────────────
 
-async function _storePendingMessage(message) {
+async function _storePendingMessage(message, values) {
   try {
     await browser.storage.local.set({
       [STORAGE.PENDING_MSG]: {
         message,
+        values,
         timestamp: Date.now(),
         idMapEntries: [], // No LLM call = no isolated idMap needed
       },
@@ -268,13 +269,16 @@ async function _storePendingMessage(message) {
   }
 }
 
-async function _deliverMessage(message) {
+/** Delivers a reach-out: `message` as stored (its reminders' stored texts, ids in place) with their entries `values`;
+ * the chat shows it decoded and stores it as given. */
+async function _deliverMessage(message, values) {
   const chatOpen = await isChatWindowOpen();
   if (chatOpen) {
     try {
       await browser.runtime.sendMessage({
         command: "proactive-checkin-message",
         message,
+        values,
         idMapEntries: [],
       });
       log(`[ProActReach] Injected message directly into open chat`);
@@ -283,7 +287,7 @@ async function _deliverMessage(message) {
       log(`[ProActReach] Direct inject failed, falling back to pending: ${e}`, "warn");
     }
   }
-  await _storePendingMessage(message);
+  await _storePendingMessage(message, values);
   await _openChatWindow();
 }
 
@@ -487,15 +491,14 @@ async function _handleNewReminders(reminders) {
 
   const userName = await _getUserName();
 
-  // The message shows each reminder decoded (its values, not its ids), from copies of the list's own objects, whose
-  // entries are found by object; the reached-out marks below stay on those objects.
-  const { decodedReminders } = await import("./reminderBuilder.js");
-  const shown = await decodedReminders(qualifying);
-  const message = shown.length === 1
-    ? _buildNewReminderMessage(userName, shown[0])
-    : _buildNewRemindersMessage(userName, shown);
+  // The message is stored AI text: each reminder's stored text (ids in place), with the entries the list keeps by its
+  // own objects; the chat shows it decoded.
+  const { reminderValues } = await import("./reminderBuilder.js");
+  const message = qualifying.length === 1
+    ? _buildNewReminderMessage(userName, qualifying[0])
+    : _buildNewRemindersMessage(userName, qualifying);
 
-  await _deliverMessage(message);
+  await _deliverMessage(message, qualifying.flatMap((r) => reminderValues(r)));
   _lastReachoutTime = Date.now();
 
   // Mark all as reached out
@@ -524,7 +527,7 @@ async function _handleAlarmFired() {
   const now = Date.now();
   const windowEnd = now + (advMins + graceMins) * 60_000;
 
-  const { buildReminderList, decodedReminders } = await import("./reminderBuilder.js");
+  const { buildReminderList, reminderValues } = await import("./reminderBuilder.js");
   const result = await buildReminderList();
   const reminders = result?.reminders || [];
 
@@ -559,9 +562,9 @@ async function _handleAlarmFired() {
 
     if (!_lastReachoutTime || (Date.now() - _lastReachoutTime) >= DEFAULTS.minIntervalMs) {
       const userName = await _getUserName();
-      // The message shows each reminder decoded (its values, not its ids); the marks below stay on the list's objects.
-      const message = _buildDueApproachingMessage(userName, await decodedReminders(qualifying));
-      await _deliverMessage(message);
+      // Stored AI text: each reminder's stored text (ids in place), with its entries; the chat shows it decoded.
+      const message = _buildDueApproachingMessage(userName, qualifying);
+      await _deliverMessage(message, qualifying.flatMap((r) => reminderValues(r)));
       _lastReachoutTime = Date.now();
 
       for (const r of qualifying) {

@@ -11,9 +11,9 @@ import {
 } from "../../agent/modules/promptGenerator.js";
 import {
   buildReminderList,
-  decodedReminders,
   formatRemindersForDisplay,
   getRandomReminders,
+  reminderValues,
   remindersForRequest,
 } from "../../agent/modules/reminderBuilder.js";
 import { ctx } from "./context.js";
@@ -37,7 +37,8 @@ import {
   enforceBudget,
   indexTurnToFTS,
 } from "./persistentChatStore.js";
-import { shownSnapshots } from "./storedSnapshot.js";
+import { shownSnapshots, storedSnapshot } from "./storedSnapshot.js";
+import { decodedText } from "../../agent/modules/storedText.js";
 import {
   initIdTranslation,
   mergeIdMapFromHeadless,
@@ -278,6 +279,7 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
 
   // Check for pending proactive message (arrives regardless of idle state)
   let proactiveText = null;
+  let proactiveValues = [];
   try {
     const { consumePendingProactiveMessage } = await import("../../agent/modules/proactiveCheckin.js");
     const proactiveData = await consumePendingProactiveMessage();
@@ -292,6 +294,7 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
         }
       }
       proactiveText = text;
+      proactiveValues = proactiveData.values ?? [];
       log(`[TMDBG Init] Pending proactive message found (${proactiveText.length} chars)`);
     }
   } catch (e) {
@@ -315,27 +318,10 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
   if (lastTurnIsTask) {
     log(`[TMDBG Init] Skipping welcome-back — last turn is task_result`);
   } else if (proactiveText) {
-    await _insertNudge(meta, proactiveText, "proactive");
+    await _insertNudge(meta, proactiveText, "proactive", proactiveValues);
   } else {
-    // Build welcome-back text with reminders
-    const parts = [`Welcome back ${userName}`];
-    if (SETTINGS.reminderGeneration?.showInChat) {
-      try {
-        const reminderData = await getRandomReminders(3);
-        if (reminderData?.reminders?.length > 0) {
-          const formatted = formatRemindersForDisplay(await decodedReminders(reminderData.reminders));
-          parts.push(`, a few reminders:\n\n${formatted}\n\n`);
-        } else {
-          parts.push("!\n\n");
-        }
-      } catch (e) {
-        parts.push("!\n\n");
-      }
-    } else {
-      parts.push("!\n\n");
-    }
-    parts.push("What would you like to do?");
-    await _insertNudge(meta, parts.join(""), "welcome_back");
+    const welcome = await _welcomeBackText(userName);
+    await _insertNudge(meta, welcome.text, "welcome_back", welcome.values);
   }
 
   const idleMs = Date.now() - (meta.lastActivityTs || 0);
@@ -351,6 +337,7 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
 
   // Check for pending proactive check-in message
   let proactiveMessage = null;
+  let proactiveValues = [];
   try {
     const { consumePendingProactiveMessage } = await import("../../agent/modules/proactiveCheckin.js");
     const proactiveData = await consumePendingProactiveMessage();
@@ -366,17 +353,21 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
         }
       }
       proactiveMessage = proactiveData.message;
+      proactiveValues = proactiveData.values ?? [];
       log(`[TMDBG Init] Pending proactive message found (${proactiveMessage.length} chars)`);
     }
   } catch (e) {
     log(`[TMDBG Init] Failed to check proactive message: ${e}`, "warn");
   }
 
+  // `displayText` is the greeting as stored: a reminder in it is its stored text (ids in place), with `greetingValues`.
   let displayText = "";
+  let greetingValues = [];
   let isProactiveBubble = false;
 
   if (proactiveMessage) {
     displayText = proactiveMessage;
+    greetingValues = Array.isArray(proactiveValues) ? proactiveValues : [];
     isProactiveBubble = true;
     ctx.greetedUser = true;
   } else if (!ctx.greetedUser) {
@@ -397,8 +388,9 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
 
         const reminderData = await getRandomReminders(maxReminders);
         if (reminderData?.reminders?.length > 0) {
-          const formattedReminders = formatRemindersForDisplay(await decodedReminders(reminderData.reminders));
-          greetingParts.push(formattedReminders);
+          const listed = _storedReminderLines(reminderData.reminders);
+          greetingValues = listed.values;
+          greetingParts.push(listed.text);
           log(`[TMDBG Init] Showing ${reminderData.reminders.length} reminders`);
         }
       } catch (e) {
@@ -419,31 +411,32 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
   if (isProactiveBubble) {
     agentBubble.classList.add("proactive-message");
   }
-  streamText(agentBubble, displayText);
+  const shownText = await decodedText(displayText, greetingValues);
+  streamText(agentBubble, shownText);
 
   // Initialize agentConverseMessages with system prompt + greeting
   ctx.agentConverseMessages = [systemMessage];
   if (displayText && ctx.greetedUser) {
     ctx.agentConverseMessages.push({
       role: "assistant",
-      content: displayText,
+      content: shownText,
     });
   }
 
-  // Persist greeting as first turn
+  // Persist greeting as first turn: stored as built, with its entries
   const greetingTurn = {
     role: "assistant",
     content: displayText,
+    ...(greetingValues.length > 0 ? { values: greetingValues } : {}),
     _id: generateTurnId(),
     _ts: Date.now(),
     _type: isProactiveBubble ? "proactive" : "greeting",
     _chars: displayText.length,
   };
 
-  // Generate rendered HTML snapshot for persistence
+  // Generate rendered HTML snapshot for persistence, from the stored text: shown decoded (storedSnapshot.js)
   try {
-    const { renderMarkdown } = await import("./markdown.js");
-    greetingTurn._rendered = await renderMarkdown(displayText);
+    greetingTurn._rendered = await storedSnapshot(displayText);
   } catch (e) {
     log(`[TMDBG Init] Failed to generate greeting snapshot: ${e}`, "warn");
   }
@@ -649,7 +642,7 @@ function _applySessionGreyOut() {
 let _nudgeInProgress = false;
 let _currentNudgeDOMRow = null; // Track current nudge's DOM element for replacement
 let _pendingNudgeTurn = null; // Nudge turn waiting to be persisted on next user message
-async function _insertNudge(meta, text, type) {
+async function _insertNudge(meta, text, type, values = []) {
   if (_nudgeInProgress) {
     log(`[TMDBG Init] Skipping ${type} nudge (another nudge already in progress)`);
     return;
@@ -670,11 +663,17 @@ async function _insertNudge(meta, text, type) {
       log(`[TMDBG Init] Replaced previous in-session nudge`);
     }
 
+    // `text` is stored AI text when it lists reminders: their stored texts (ids in place), with `values`. The turn
+    // stores it so; the bubble, the window's messages and a relay get it decoded (`shown`).
+    const entries = Array.isArray(values) ? values : [];
+    const shown = await decodedText(text, entries);
+
     // Build the nudge turn object (not yet persisted — will be persisted when user
     // sends their next message, via consumePendingNudge())
     _pendingNudgeTurn = {
       role: "assistant",
       content: text,
+      ...(entries.length > 0 ? { values: entries } : {}),
       _id: generateTurnId(),
       _ts: Date.now(),
       _type: type,
@@ -682,10 +681,9 @@ async function _insertNudge(meta, text, type) {
     };
 
     // Generate rendered HTML snapshot for persistence (streamText is fire-and-forget,
-    // so we generate _rendered via renderMarkdown directly)
+    // so we generate _rendered directly), from the stored text: shown decoded (storedSnapshot.js)
     try {
-      const { renderMarkdown } = await import("./markdown.js");
-      _pendingNudgeTurn._rendered = await renderMarkdown(text);
+      _pendingNudgeTurn._rendered = await storedSnapshot(text);
     } catch (e) {
       log(`[TMDBG Init] Failed to generate nudge snapshot: ${e}`, "warn");
     }
@@ -693,7 +691,7 @@ async function _insertNudge(meta, text, type) {
     // Add to agentConverseMessages
     ctx.agentConverseMessages.push({
       role: "assistant",
-      content: text,
+      content: shown,
     });
 
     // Render bubble
@@ -701,7 +699,7 @@ async function _insertNudge(meta, text, type) {
     agentBubble.classList.remove("loading");
     if (type === "welcome_back") agentBubble.classList.add("welcome-back");
     if (type === "proactive") agentBubble.classList.add("proactive-message");
-    streamText(agentBubble, text);
+    streamText(agentBubble, shown);
 
     // Track the DOM row for future replacement
     _currentNudgeDOMRow = agentBubble.closest(".message-row") || agentBubble;
@@ -720,7 +718,7 @@ async function _insertNudge(meta, text, type) {
     if (type === "proactive") {
       try {
         const { relayProactiveMessage } = await import("../../chatlink/modules/core.js");
-        const relayed = await relayProactiveMessage(text);
+        const relayed = await relayProactiveMessage(shown);
         if (relayed) {
           log(`[TMDBG Init] Proactive nudge relayed to ChatLink`);
         }
@@ -788,13 +786,13 @@ export async function insertTaskResultBubble(text, taskTurns) {
   log(`[TMDBG Init] Task result bubble inserted (${text.length} chars)`);
 }
 
-export async function insertProactiveNudge(text) {
+export async function insertProactiveNudge(text, values = []) {
   const meta = ctx.chatMeta;
   if (!meta) {
     log(`[TMDBG Init] Cannot insert proactive nudge: no chatMeta`, "warn");
     return;
   }
-  await _insertNudge(meta, text, "proactive");
+  await _insertNudge(meta, text, "proactive", values);
 }
 
 /**
@@ -906,13 +904,22 @@ export async function checkAndInsertWelcomeBack() {
   await _insertSessionBreak(meta);
 
   const userName = await getUserName();
+  const welcome = await _welcomeBackText(userName);
+  await _insertNudge(meta, welcome.text, "welcome_back", welcome.values);
+}
+
+/** The welcome-back text with a few reminders, as stored: the reminders' stored texts (ids in place), with their
+ * entries (`values`). The nudge shows it decoded. */
+async function _welcomeBackText(userName) {
   const parts = [`Welcome back ${userName}`];
+  let values = [];
   if (SETTINGS.reminderGeneration?.showInChat) {
     try {
       const reminderData = await getRandomReminders(3);
       if (reminderData?.reminders?.length > 0) {
-        const formatted = formatRemindersForDisplay(await decodedReminders(reminderData.reminders));
-        parts.push(`, a few reminders:\n\n${formatted}\n\n`);
+        const listed = _storedReminderLines(reminderData.reminders);
+        values = listed.values;
+        parts.push(`, a few reminders:\n\n${listed.text}\n\n`);
       } else {
         parts.push("!\n\n");
       }
@@ -923,7 +930,13 @@ export async function checkAndInsertWelcomeBack() {
     parts.push("!\n\n");
   }
   parts.push("What would you like to do?");
-  await _insertNudge(meta, parts.join(""), "welcome_back");
+  return { text: parts.join(""), values };
+}
+
+/** `reminders` listed as a chat turn stores them: from their stored texts (ids in place), with the entries of each
+ * (`reminderValues`, found by the list's own objects). */
+function _storedReminderLines(reminders) {
+  return { text: formatRemindersForDisplay(reminders), values: reminders.flatMap((reminder) => reminderValues(reminder)) };
 }
 
 

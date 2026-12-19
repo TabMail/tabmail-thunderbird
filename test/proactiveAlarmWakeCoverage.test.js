@@ -11,7 +11,7 @@ import { encoded } from './helpers/storedFields.js';
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { notifications: {} } }));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: r => r.hash, getDisabledHashes: async () => new Set() }));
-vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated), decodedReminders: vi.fn(async (list) => list.map((r) => ({ ...r }))) }));
+vi.mock('../agent/modules/reminderBuilder.js', () => ({ buildReminderList: vi.fn(async () => ({ reminders: [] })), remindersForRequest: vi.fn((reminders, translated) => translated), reminderValues: vi.fn(() => []) }));
 vi.mock('../chat/modules/helpers.js', () => ({ getUserName: async () => 'Reader' }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn(async () => {}) }));
 // The task cache saves in a hold of the prompt semaphore; its contention is covered by taskCacheSemaphore.

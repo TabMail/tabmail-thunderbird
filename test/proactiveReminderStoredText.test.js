@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// A reach-out about reminders shows each reminder decoded: the values, never their keyed ids. A reminder's stored text
-// holds its hidden values as ids, and its entries are found by the list's own object (reminderBuilder.js keeps them
-// by object), so the message is built from the decoded copies of the list's objects, and the reached-out marks stay
-// keyed as before.
+// A reach-out about reminders is stored AI text: each reminder's stored text (its hidden values as keyed ids), with
+// the entries of those ids, found by the list's own objects (reminderBuilder.js keeps them by object). It is delivered
+// in that form with its entries; the chat stores it so and shows it decoded (chat/modules/init.js). The reached-out
+// marks stay keyed as before.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,10 +17,7 @@ vi.mock('../agent/modules/reminderStateStore.js', () => ({ hashReminder: vi.fn((
 // Entries by object, as reminderBuilder.js keeps them: a copy has none.
 vi.mock('../agent/modules/reminderBuilder.js', () => ({
   buildReminderList: vi.fn(async () => ({ reminders: h.reminders })),
-  decodedReminders: vi.fn(async (list) => list.map((r) => ({
-    ...r,
-    content: (h.entries.get(r) ?? []).reduce((text, e) => text.replaceAll(`[${e.kind}_${e.id}]`, e.value), r.content),
-  }))),
+  reminderValues: vi.fn((r) => h.entries.get(r) ?? []),
 }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({
   isChatWindowOpen: vi.fn(async () => true),
@@ -47,8 +44,13 @@ function reminder(fields, entries) {
   return r;
 }
 
+/** Each reach-out delivered: its message as stored, and that message decoded from the entries sent with it. */
 function sent() {
-  return browser.runtime.sendMessage.mock.calls.filter(([m]) => m?.command === 'proactive-checkin-message').map(([m]) => m.message);
+  return browser.runtime.sendMessage.mock.calls.filter(([m]) => m?.command === 'proactive-checkin-message').map(([m]) => ({
+    stored: m.message,
+    values: m.values,
+    shown: (m.values ?? []).reduce((text, e) => text.replaceAll(`[${e.kind}_${e.id}]`, e.value), m.message),
+  }));
 }
 
 beforeEach(async () => {
@@ -80,12 +82,25 @@ afterEach(() => {
 });
 
 describe('a reach-out about reminders', () => {
+  it('kept for a chat that is closed holds the stored text with its entries', async () => {
+    const { isChatWindowOpen } = await import('../chat/modules/chatWindowUtils.js');
+    isChatWindowOpen.mockResolvedValueOnce(false);
+    h.reminders = [reminder({ source: 'kb', content: 'Call about order [CODE_a1b2c3d4e5]', hash: 'r-closed', ...inMinutes(5) }, [CODE])];
+    await _testExports._handleAlarmFired();
+    const pending = h.store.proactiveCheckin_pendingMessage;
+    expect(pending.message).toContain('[CODE_a1b2c3d4e5]');
+    expect(pending.message).not.toContain('482193');
+    expect(pending.values).toEqual([CODE]);
+  });
+
   it('a due reminder with entries is delivered decoded, and marked reached out by its own key', async () => {
     h.reminders = [reminder({ source: 'kb', content: 'Call about order [CODE_a1b2c3d4e5]', hash: 'r-due', ...inMinutes(5) }, [CODE])];
     await _testExports._handleAlarmFired();
     const [message] = sent();
-    expect(message).toContain('Call about order 482193');
-    expect(message).not.toContain('[CODE_');
+    expect(message.stored).toContain('Call about order [CODE_a1b2c3d4e5]');
+    expect(message.stored).not.toContain('482193');
+    expect(message.values).toEqual([CODE]);
+    expect(message.shown).toContain('Call about order 482193');
     expect(h.store['notifications.reached_out_ids']?.['r-due']?.trigger).toBe('due_approaching');
   });
 
@@ -97,9 +112,10 @@ describe('a reach-out about reminders', () => {
     ];
     await _testExports._handleAlarmFired();
     const [message] = sent();
-    expect(message).toContain('Call about 482193');
-    expect(message).toContain('Pay 771234');
-    expect(message).not.toContain('[CODE_');
+    expect(message.values).toEqual([CODE, OTHER]);
+    expect(message.shown).toContain('Call about 482193');
+    expect(message.shown).toContain('Pay 771234');
+    expect(message.shown).not.toContain('[CODE_');
   });
 
   it('a new message reminder with entries is delivered decoded', async () => {
@@ -112,8 +128,9 @@ describe('a reach-out about reminders', () => {
       if (!failed && !h.store['notifications.last_reachout']) throw new Error('nudge still pending');
     });
     const [message] = sent();
-    expect(message).toContain('Confirm code 482193');
-    expect(message).not.toContain('[CODE_');
+    expect(message.stored).toContain('Confirm code [CODE_a1b2c3d4e5]');
+    expect(message.values).toEqual([CODE]);
+    expect(message.shown).toContain('Confirm code 482193');
     expect(h.store['notifications.reached_out_ids']?.['r-new']?.trigger).toBe('new_reminder');
   });
 });
