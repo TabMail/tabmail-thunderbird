@@ -288,8 +288,7 @@ export class PrivacyToolLoop {
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
    * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
-   * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent, and as
-   * `assistant_encoded` (`encodedAnswer`), the form stored; `refined_kb` also comes as `refined_kb_encoded`. The texts no
+   * comes as `assistant_encoded` (`encodedAnswer`), the form stored; `refined_kb` also comes as `refined_kb_encoded`. The texts no
    * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
@@ -304,7 +303,6 @@ export class PrivacyToolLoop {
           throw new PrivacyFilterError("correctionChanged");
         }
         out.assistant = restore.restoreText(data.assistant, this.carried, this.projection);
-        out.assistant_masked = restore.maskText(data.assistant, this.carried);
         out.assistant_encoded = restore.encode(data.assistant, this.carried);
       }
     }
