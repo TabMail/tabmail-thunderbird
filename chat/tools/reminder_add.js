@@ -69,7 +69,7 @@ export async function run(args = {}, options = {}) {
     // their entries.
     const stored = storedArgument(options, "text", text);
     const entry = formatReminderEntry(normalizeUnicode(stored.text).trim(), dueDate, dueTime);
-    log(`[TMDBG Tools] reminder_add: formatted entry='${entry.slice(0, 140)}' len=${entry.length}`);
+    log(`[TMDBG Tools] reminder_add: formatted entry len=${entry.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
     const refused = await editText("kb", "reminder_add", (current, values) => {

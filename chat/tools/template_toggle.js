@@ -9,7 +9,7 @@ import { getTemplate, updateTemplate } from "../../agent/modules/templateManager
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_toggle: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_toggle: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     const templateId = typeof args?.template_id === "string" ? args.template_id
       : typeof args?.template_id === "number" ? String(args.template_id) : "";

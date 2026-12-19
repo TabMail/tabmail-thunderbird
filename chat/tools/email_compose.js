@@ -17,9 +17,7 @@ import { initialiseEmailCompose } from "../modules/helpers.js";
 export async function run(args = {}, options = {}) {
   try {
     log(
-      `[TMDBG Tools] email_compose: Tool called with args: ${JSON.stringify(
-        args
-      )}`
+      `[TMDBG Tools] email_compose: Tool called with keys: ${Object.keys(args || {}).join(",")}`
     );
     try {
       requestAnimationFrame(() => {
@@ -143,7 +141,7 @@ async function _runEmailCompose(args = {}, options = {}) {
   log(
     `[TMDBG Tools] email_compose: Validation passed - Starting compose workflow with ${
       recipients.length
-    } recipient(s) and request: "${request.substring(0, 100)}..."`
+    } recipient(s) and a request (len=${request.length})`
   );
 
   const ccProvided = Array.isArray(args?.cc);

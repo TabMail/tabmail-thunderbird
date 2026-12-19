@@ -46,7 +46,7 @@ async function normalizeArgs(args = {}) {
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] email_move_to_inbox: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] email_move_to_inbox: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Normalize and resolve internal IDs
     const norm = await normalizeArgs(args);

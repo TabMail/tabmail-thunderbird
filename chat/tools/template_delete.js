@@ -15,7 +15,7 @@ import { getTemplate } from "../../agent/modules/templateManager.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_delete: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_delete: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     try {
       requestAnimationFrame(() => {

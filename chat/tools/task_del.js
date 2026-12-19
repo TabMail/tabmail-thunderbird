@@ -19,7 +19,7 @@ export async function run(args = {}, options = {}) {
       return { error: "missing text" };
     }
 
-    log(`[TMDBG Tools] task_del: searching for task matching '${text.slice(0, 140)}'`);
+    log(`[TMDBG Tools] task_del: searching for a matching task (len=${text.length})`);
 
     // `statement` is the task it deletes. From the Tasks tab, `options.labels` are the labels it
     // showed for it: exactly those are deleted (DS-DISPLAYED), never re-found by text. Otherwise the KB is
@@ -70,7 +70,7 @@ export async function run(args = {}, options = {}) {
       }
 
       if (matches.length === 0) {
-        log(`[TMDBG Tools] task_del: no matching task found for '${text}'`, "warn");
+        log(`[TMDBG Tools] task_del: no matching task found (len=${text.length})`, "warn");
         return { error: `No scheduled task found matching '${text}'.` };
       }
 
@@ -84,7 +84,7 @@ export async function run(args = {}, options = {}) {
 
       // Exactly one match — delete it
       statement = matches[0];
-      log(`[TMDBG Tools] task_del: found match, deleting: '${statement.slice(0, 140)}'`);
+      log(`[TMDBG Tools] task_del: found match, deleting (len=${statement.length})`);
 
       const patchText = `DEL\n${statement}`;
       const updated = applyKBPatch(current, patchText);

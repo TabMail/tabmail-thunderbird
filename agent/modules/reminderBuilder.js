@@ -70,7 +70,7 @@ async function collectMessageReminders() {
       try {
         // Skip messages that have already been replied to
         if (item.replied === true) {
-          log(`[ReminderBuilder] Skipping message (already replied): "${item.subject?.slice(0, 60)}..."`, 'debug');
+          log(`[ReminderBuilder] Skipping message ${item.uniqueId ?? ""} (already replied)`, 'debug');
           skippedReplied++;
           continue;
         }
@@ -82,12 +82,12 @@ async function collectMessageReminders() {
 
         const summaryData = await getSummaryWithHeaderId(uniqueId);
         if (!summaryData) {
-          log(`[ReminderBuilder] No summary data for message ${uniqueId} (${item.subject?.slice(0, 40)}...)`, 'debug');
+          log(`[ReminderBuilder] No summary data for message ${uniqueId}`, 'debug');
           continue;
         }
         
         if (!summaryData.reminder) {
-          log(`[ReminderBuilder] No reminder field in summary for message ${uniqueId} (${item.subject?.slice(0, 40)}...)`, 'debug');
+          log(`[ReminderBuilder] No reminder field in summary for message ${uniqueId}`, 'debug');
           continue;
         }
 
@@ -117,7 +117,7 @@ async function collectMessageReminders() {
         // Its text is the summary's stored text: its entries go with it.
         reminderEntries.set(reminder, readValues(summaryData.values));
         messageReminders.push(reminder);
-        log(`[ReminderBuilder] Added message reminder: "${reminder.content.slice(0, 80)}..." (dueDate: ${reminder.dueDate || "none"})`, 'debug');
+        log(`[ReminderBuilder] Added message reminder (len=${reminder.content.length}, dueDate: ${reminder.dueDate || "none"})`, 'debug');
       } catch (e) {
         log(`[ReminderBuilder] Error processing reminder for message ${item.uniqueId || item.internalId}: ${e}`, "warn");
         continue;
@@ -470,7 +470,7 @@ export async function getRandomReminders(count = 2) {
             urgentReminders.push(reminder);
             const status = dueDateTimestamp < todayTimestamp ? "overdue" : 
                           dueDateTimestamp === todayTimestamp ? "today" : "tomorrow";
-            log(`[ReminderBuilder] Urgent reminder found (${status}): "${reminder.content.slice(0, 60)}..." due ${reminder.dueDate}`, 'debug');
+            log(`[ReminderBuilder] Urgent reminder found (${status}, len=${reminder.content.length}) due ${reminder.dueDate}`, 'debug');
             continue;
           }
         } catch (e) {

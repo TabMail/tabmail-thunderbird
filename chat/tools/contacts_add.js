@@ -91,7 +91,7 @@ export async function run(args = {}, options = {}) {
 
     const vCard = buildVCardFromFields(norm);
     log(
-      `[TMDBG Tools] contacts_add: creating contact in addressbookId='${parentId}' with fields name='${norm.name || ""}' email='${norm.email || ""}' second='${norm.second_email || ""}' first='${norm.first_name || ""}' last='${norm.last_name || ""}' nick='${norm.nickname || ""}'`
+      `[TMDBG Tools] contacts_add: creating contact in addressbookId='${parentId}' with fields ${Object.keys(norm).filter((k) => norm[k]).join(",")}`
     );
     const id = await browser.addressBooks.contacts.create(parentId, vCard);
     log(`[TMDBG Tools] contacts_add: created contact id='${id}'`);

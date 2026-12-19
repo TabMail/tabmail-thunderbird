@@ -360,3 +360,31 @@ describe('a reply hands its tools the round recorder', () => {
     expect(otherTool.run.mock.calls[0][1].privacyRound).toBe(recorder);
   });
 });
+
+// A tool runs with its arguments restored on the device, and its results hold titles and subjects. Its log lines can
+// reach a debug log a user exports for support, so they name the tool, its argument names, ids and lengths only.
+describe("a headless tool's log lines carry no argument or result text", () => {
+  for (const [what, [name, args]] of Object.entries({
+    ...SEARCHES,
+    'calendar_search (a phrase and a slash)': ['calendar_search', { query: '"quillfeather plan" quillfeather/plan' }],
+    template_search: ['template_search', { query: 'quillfeather' }],
+  })) {
+    it(what, async () => {
+      const { log } = await import('../agent/modules/utils.js');
+      // The marker goes in what a person wrote (titles, subjects, a turn's text), never in an id: ids may be logged.
+      addEverywhere('logcheck');
+      world.memory.at(-1).content = '[USER]: the quillfeather plan';
+      world.mail.at(-1).subject = 'quillfeather plan';
+      world.inbox[0].subject = 'quillfeather plan';
+      world.events.at(-1).title = 'quillfeather plan';
+      const query = args.query === undefined || args.query === '' ? args : { ...args, query: args.query.includes('quillfeather') ? args.query : `quillfeather ${args.query}` };
+      log.mockClear();
+      const shown = await runTool(createIsolatedContext(), name, query);
+      // Non-vacuous: the text reached the tool's result, so a log line could have held it.
+      if (name !== 'template_search') expect(JSON.stringify(shown)).toMatch(/quillfeather/);
+      const logged = log.mock.calls.map(([message]) => String(message));
+      expect(logged.some((message) => message.includes(`Executing: ${name} with keys:`))).toBe(true);
+      expect(logged.filter((message) => /quillfeather/i.test(message))).toEqual([]);
+    });
+  }
+});

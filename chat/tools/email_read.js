@@ -126,7 +126,7 @@ export async function run(args = {}, options = {}) {
     try {
       const subject = header?.subject || ftsResult?.subject || "";
       const author = header?.author || ftsResult?.from_ || "";
-      log(`[TMDBG Tools] email_read: resolved - weID=${internalId} headerKey='${headerKey}' subject='${subject}' from='${author}'`);
+      log(`[TMDBG Tools] email_read: resolved - weID=${internalId} headerKey='${headerKey}'`);
     } catch (_) {}
 
     // No longer getting summary fields as our model has now enough context.

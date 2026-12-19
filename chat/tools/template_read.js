@@ -12,7 +12,7 @@ import { ownServerFetch } from "../../agent/modules/ownServerFetch.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_read: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_read: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // template_id is already resolved by idTranslator from numeric to real UUID
     const templateId = typeof args?.template_id === "string" ? args.template_id

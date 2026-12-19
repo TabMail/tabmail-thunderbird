@@ -158,7 +158,7 @@ export async function getToolActivityLabel(name, args = {}) {
         try {
           const eventDetails = await resolveEventDetails(eventId);
           if (eventDetails && eventDetails.ok && eventDetails.title && eventDetails.title !== "(No title)") {
-            log(`[TMDBG Tools] calendar_event_read activity: resolved title="${eventDetails.title}" for event_id=${eventId}`);
+            log(`[TMDBG Tools] calendar_event_read activity: resolved the title for event_id=${eventId}`);
             return `Reading event: ${eventDetails.title}`;
           }
         } catch (e) {
@@ -345,7 +345,7 @@ export async function executeToolsHeadless(toolCalls, tokenUsage, idContext, rou
     const name = func.name;
     const argsJson = func.arguments || "{}";
     
-    log(`[Tools Headless] Tool call: name=${name}, callId=${callId}, argsJson=${argsJson}`);
+    log(`[Tools Headless] Tool call: name=${name}, callId=${callId}, argsLen=${argsJson.length}`);
     
     // Parse arguments from JSON string
     let args = {};
@@ -379,7 +379,7 @@ export async function executeToolsHeadless(toolCalls, tokenUsage, idContext, rou
       log(`[Tools Headless] ID translation failed, using original args: ${e}`, "warn");
     }
     
-    log(`[Tools Headless] Executing: ${name} with args: ${JSON.stringify(processedArgs)}`);
+    log(`[Tools Headless] Executing: ${name} with keys: ${Object.keys(processedArgs || {}).join(",")}`);
     const startTime = Date.now();
     
     try {

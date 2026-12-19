@@ -14,7 +14,7 @@ import { ctx, initFsmSession } from "../modules/context.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_create: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_create: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Schedule actual routine to next frame to let WS set up the waiter
     try {

@@ -25,7 +25,7 @@ export async function run(args = {}, options = {}) {
       return { error: "missing statement" };
     }
 
-    log(`[TMDBG Tools] kb_del: starting with statement='${statement.slice(0, 140)}' len=${statement.length}`);
+    log(`[TMDBG Tools] kb_del: starting with statement len=${statement.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
     const refused = await editText("kb", "kb_del", async (current, values) => {

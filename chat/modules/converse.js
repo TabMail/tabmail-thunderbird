@@ -137,7 +137,7 @@ export async function retryLastMessage() {
       return;
     }
 
-    log(`[TMDBG Converse] Retrying last message: "${lastMessage}"`);
+    log(`[TMDBG Converse] Retrying last message (len=${lastMessage.length})`);
 
     // Remove the last system error bubble (the one with retry link)
     const container = document.getElementById("chat-container");
@@ -370,7 +370,7 @@ export async function agentConverse(userText) {
     ctx.lastUserMessage = userText;
     ctx.canRetry = false; // Reset retry state at start of new message
     ctx.resumeState = null; // A fresh send abandons any interrupted-turn resume
-    log(`[TMDBG Converse] Tracked last user message for retry: "${userText.substring(0, 50)}..."`);
+    log(`[TMDBG Converse] Tracked last user message for retry (len=${userText.length})`);
 
     // Reset tool pagination sessions at the start of each converse turn
     try {

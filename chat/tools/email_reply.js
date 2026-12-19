@@ -17,9 +17,7 @@ import { initialiseEmailCompose } from "../modules/helpers.js";
 export async function run(args = {}, options = {}) {
   try {
     log(
-      `[TMDBG Tools] email_reply: Tool called with args: ${JSON.stringify(
-        args
-      )}`
+      `[TMDBG Tools] email_reply: Tool called with keys: ${Object.keys(args || {}).join(",")}`
     );
     try {
       requestAnimationFrame(() => {

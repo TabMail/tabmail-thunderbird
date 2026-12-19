@@ -139,7 +139,7 @@ export async function run(args = {}, options = {}) {
         const t0 = Date.now();
         
         log(
-          `[TMDBG Tools] email_search: FTS QUERY raw='${String(rawQuery||"").slice(0,80)}'`
+          `[TMDBG Tools] email_search: FTS QUERY len=${String(rawQuery||"").length}`
         );
         log(
           `[TMDBG Tools] email_search: effective dates from_date='${norm.from_date}' to_date='${norm.to_date}' → fromIso='${fromIso || "-"}' toIso='${toIso || "-"}' ignoreDate=${ignoreDate} limit=${fetchLimit} sort=${sort}`

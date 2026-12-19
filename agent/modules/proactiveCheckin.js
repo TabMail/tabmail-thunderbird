@@ -744,7 +744,7 @@ async function _executeTask(task, taskHash) {
 
   const sessionId = `task:${taskHash}`;
 
-  log(`[ProActReach] Executing task ${taskHash}: "${task.instruction.slice(0, 80)}..."`);
+  log(`[ProActReach] Executing task ${taskHash} (instruction len=${task.instruction.length})`);
 
   try {
     const { executedToolRound, sendChat, sendChatLoop } = await import("./llm.js");

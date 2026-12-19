@@ -134,7 +134,7 @@ async function ensureTimes(details) {
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] calendar_event_create: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] calendar_event_create: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Immediately schedule the actual routine to the next frame to let WS set up the waiter
     try {
@@ -289,7 +289,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
         const targetCalendar = calendarInfo.calendars.find(cal => cal.id === norm.calendar_id);
         if (targetCalendar?.organizer_email) {
           norm.organizer_email = targetCalendar.organizer_email;
-          log(`[TMDBG Tools] calendar_event_create: auto-extracted organizer email: ${norm.organizer_email}`);
+          log(`[TMDBG Tools] calendar_event_create: auto-extracted the organizer email`);
         }
       }
     } catch (e) {

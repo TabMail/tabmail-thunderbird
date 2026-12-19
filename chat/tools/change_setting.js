@@ -93,7 +93,7 @@ export async function run(args = {}) {
     } else if (def.type === "number") {
       const num = Number(value);
       if (isNaN(num) || !Number.isInteger(num)) {
-        log(`[TMDBG Tools] change_setting: expected integer for '${settingKey}', got ${value}`, "error");
+        log(`[TMDBG Tools] change_setting: expected integer for '${settingKey}', got ${typeof value}`, "error");
         return { error: `Setting '${settingKey}' requires an integer value.` };
       }
       if (num < def.min || num > def.max) {

@@ -12,7 +12,7 @@ import { ownServerFetch } from "../../agent/modules/ownServerFetch.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_search: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_search: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     const query = typeof args?.query === "string" ? args.query.trim() : "";
     const category = typeof args?.category === "string" ? args.category.trim() : "";

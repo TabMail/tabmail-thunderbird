@@ -162,7 +162,7 @@ export async function run(args = {}, options = {}) {
     const stored = storedArgument(options, "text", text);
     const entry = formatTaskEntry(normalizeUnicode(stored.text).trim(), { scheduleDays, scheduleDate, scheduleTime });
     const shownEntry = formatTaskEntry(text, { scheduleDays, scheduleDate, scheduleTime });
-    log(`[TMDBG Tools] task_add: formatted entry='${entry.slice(0, 140)}' len=${entry.length}`);
+    log(`[TMDBG Tools] task_add: formatted entry len=${entry.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
     const refused = await editText("kb", "task_add", (current, values) => {

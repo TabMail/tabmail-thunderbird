@@ -88,7 +88,7 @@ function previewChars() {
 async function requestMemory({ q, ids = [], from, to, limit }) {
   const ignoreDate = from === null && to === null;
   log(
-    `[TMDBG Tools] memory_search: QUERY raw='${String(q || "").slice(0, 80)}' from=${from ?? "-"} to=${to ?? "-"} ignoreDate=${ignoreDate} limit=${limit}`
+    `[TMDBG Tools] memory_search: QUERY len=${String(q || "").length} from=${from ?? "-"} to=${to ?? "-"} ignoreDate=${ignoreDate} limit=${limit}`
   );
   const t0 = Date.now();
   let hits;

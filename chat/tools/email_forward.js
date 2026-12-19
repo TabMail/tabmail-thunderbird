@@ -17,7 +17,7 @@ import { initialiseEmailCompose } from "../modules/helpers.js";
 export async function run(args = {}, options = {}) {
   try {
     log(
-      `[TMDBG Tools] email_forward: Tool called with args: ${JSON.stringify(args)}`
+      `[TMDBG Tools] email_forward: Tool called with keys: ${Object.keys(args || {}).join(",")}`
     );
     try {
       requestAnimationFrame(() => {
@@ -180,7 +180,7 @@ async function _runEmailForward(args = {}, options = {}) {
     log(
       `[TMDBG Tools] email_forward: Validation passed - Starting forward workflow for email with ${
         recipients.length
-      } recipient(s) and request: "${request.substring(0, 100)}..."`
+      } recipient(s) and a request (len=${request.length})`
     );
 
     // Verify the email exists and get basic info

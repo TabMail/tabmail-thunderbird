@@ -45,7 +45,7 @@ async function deleteEmailReminder(text, recorder) {
     log(`[TMDBG Tools] reminder_del: error searching email-reminders: ${e}`, "warn");
   }
 
-  log(`[TMDBG Tools] reminder_del: no matching reminder found for '${text}'`, "warn");
+  log(`[TMDBG Tools] reminder_del: no matching reminder found (len=${text.length})`, "warn");
   return { error: `No reminder found matching '${text}'.` };
 }
 
@@ -58,7 +58,7 @@ export async function run(args = {}, options = {}) {
       return { error: "missing text" };
     }
 
-    log(`[TMDBG Tools] reminder_del: searching for reminder matching '${text.slice(0, 140)}'`);
+    log(`[TMDBG Tools] reminder_del: searching for a matching reminder (len=${text.length})`);
 
     // `statement` is the reminder it deletes. From the Reminders tab, `options.labels` are the labels it
     // showed for it: exactly those are deleted (DS-DISPLAYED), never re-found by text. Otherwise the KB is
@@ -111,7 +111,7 @@ export async function run(args = {}, options = {}) {
 
       // Exactly one match — delete it
       statement = matches[0];
-      log(`[TMDBG Tools] reminder_del: found match, deleting: '${statement.slice(0, 140)}'`);
+      log(`[TMDBG Tools] reminder_del: found match, deleting (len=${statement.length})`);
 
       const patchText = `DEL\n${statement}`;
       const updated = applyKBPatch(current, patchText);
@@ -183,7 +183,7 @@ export async function run(args = {}, options = {}) {
 async function snoozeEmailReminder(reminder, given) {
   // The text it gives back, made first: a refused piece snoozes nothing.
   const snoozed = given(reminder);
-  log(`[TMDBG Tools] reminder_del: found email-reminder, snoozing: '${reminder.content.slice(0, 140)}'`);
+  log(`[TMDBG Tools] reminder_del: found email-reminder, snoozing (len=${reminder.content.length})`);
 
   try {
     const { setEnabled } = await import("../../agent/modules/reminderStateStore.js");

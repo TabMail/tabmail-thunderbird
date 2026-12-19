@@ -114,9 +114,7 @@ async function findContactIdByExactEmailInDefault(defaultParentId, email) {
 export async function run(args = {}, options = {}) {
   try {
     log(
-      `[TMDBG Tools] contacts_delete: Tool called with args: ${JSON.stringify(
-        args
-      )}`
+      `[TMDBG Tools] contacts_delete: Tool called with keys: ${Object.keys(args || {}).join(",")}`
     );
     try {
       requestAnimationFrame(() => {

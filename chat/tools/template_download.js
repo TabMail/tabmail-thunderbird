@@ -14,7 +14,7 @@ import { ctx, initFsmSession } from "../modules/context.js";
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] template_download: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] template_download: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     try {
       requestAnimationFrame(() => {

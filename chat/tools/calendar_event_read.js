@@ -120,7 +120,7 @@ export async function run(args = {}, options = {}) {
             ? `list_len=${it.attendeeList.length}`
             : `type=${typeof it.attendees}`;
           const descMeta = typeof it.description === "string" ? `len=${it.description.length}` : `type=${typeof it.description}`;
-          log(`[TMDBG CalendarEntry] match calId=${it.calendarId || "unknown"} itemId=${it.id || ""} title='${it.title || ""}' startMs=${it.startMs} endMs=${it.endMs} attendees=${attendeesMeta} description=${descMeta} keys=${keys.join(",")}`);
+          log(`[TMDBG CalendarEntry] match calId=${it.calendarId || "unknown"} itemId=${it.id || ""} titleLen=${(it.title || "").length} startMs=${it.startMs} endMs=${it.endMs} attendees=${attendeesMeta} description=${descMeta} keys=${keys.join(",")}`);
         } catch (_) {}
         
         // Find the calendar object for this item
@@ -134,7 +134,7 @@ export async function run(args = {}, options = {}) {
     if (matches.length === 0) {
       try {
         const calIds = targetCalendars.map(c => c.id).join(",");
-        log(`[TMDBG CalendarEntry] no-match calIds=[${calIds}] start_iso='${startIso}' tolMs=${tol} window=[${windowStart.toISOString()}..${windowEnd.toISOString()}] titleFilter='${titleFilter}' itemsQueried=${allItems.length}`);
+        log(`[TMDBG CalendarEntry] no-match calIds=[${calIds}] start_iso='${startIso}' tolMs=${tol} window=[${windowStart.toISOString()}..${windowEnd.toISOString()}] titleFilterLen=${(titleFilter || "").length} itemsQueried=${allItems.length}`);
       } catch (_) {}
       return { ok: true, results: "No entries matched." };
     }

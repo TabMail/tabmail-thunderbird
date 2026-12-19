@@ -54,7 +54,7 @@ function normalizeArgs(args = {}) {
 
 export async function run(args = {}, options = {}) {
   try {
-    log(`[TMDBG Tools] calendar_event_delete: Tool called with args: ${JSON.stringify(args)}`);
+    log(`[TMDBG Tools] calendar_event_delete: Tool called with keys: ${Object.keys(args || {}).join(",")}`);
 
     // Immediately schedule the actual routine to the next frame to let WS set up the waiter
     try {

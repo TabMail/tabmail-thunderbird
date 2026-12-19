@@ -80,9 +80,7 @@ export const _testExports = { normalizeArgs };
 export async function run(args = {}, options = {}) {
   try {
     log(
-      `[TMDBG Tools] email_delete: Tool called with args: ${JSON.stringify(
-        args
-      )}`
+      `[TMDBG Tools] email_delete: Tool called with keys: ${Object.keys(args || {}).join(",")}`
     );
 
     // Immediately schedule the actual routine to the next frame to let WS set up the waiter
