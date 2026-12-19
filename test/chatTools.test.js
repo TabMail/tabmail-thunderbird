@@ -767,6 +767,20 @@ describe('search excerpts are recorded with their sources', () => {
     expect('ids' in unflagged).toBe(false);
   });
 
+  it('memory_search: the same words with other ids is a new search, not the earlier page', async () => {
+    browser.runtime.sendMessage.mockImplementation(async (msg) => {
+      if (msg?.cmd === 'memorySearch') return [];
+      if (msg?.cmd === 'readSources') return { ok: true, next: null, results: [] };
+      return undefined;
+    });
+    await runOnRound(memorySearch.run, { query: 'code 482193' });
+    await runOnRound(memorySearch.run, { query: 'code 482193' }, { forwardedArguments: { query: 'code [CODE_h318hm4q7z]' } });
+    const searches = sent('memorySearch');
+    expect(searches).toHaveLength(2);
+    expect('ids' in searches[0]).toBe(false);
+    expect(searches[1].ids).toEqual(['h318hm4q7z']);
+  });
+
   it.each([['email_search', () => emailSearch, 'search'], ['memory_search', () => memorySearch, 'memorySearch']])(
     '%s fails closed with no recorder, before any search', async (_name, tool, cmd) => {
       await expect(tool().run({ query: 'budget' })).rejects.toMatchObject({ code: 'noRecorder' });
