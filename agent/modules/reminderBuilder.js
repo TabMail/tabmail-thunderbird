@@ -235,8 +235,17 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
       return item;
     });
 
+    // Content keys (a KB reminder's hash, a task's) are taken on the decoded text: the key a disabled item is stored
+    // under stays the same when its bullet is rewritten from plain to encoded, and matches the other app's.
+    const kbKeys = new Map(await Promise.all(taggedKBReminders.map(async (r) => [r, hashReminder({ ...r, content: await decodedText(r.content, kbValues) })])));
+    const taskKeys = await Promise.all(taskEntries.map(async (task) => getTaskHash({
+      ...task,
+      instruction: await decodedText(task.instruction, kbValues),
+      rawLine: await decodedText(task.rawLine, kbValues),
+    })));
+
     // Build task items in the unified shape
-    const taskItems = taskEntries.map((task) => ({
+    const taskItems = taskEntries.map((task, i) => ({
       type: "task",
       kind: task.kind,
       content: task.instruction,
@@ -248,8 +257,8 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
       dueDate: null,
       dueTime: null,
       source: "kb",
-      hash: getTaskHash(task),
-      enabled: !disabledHashes.has(getTaskHash(task)),
+      hash: taskKeys[i],
+      enabled: !disabledHashes.has(taskKeys[i]),
       rawLine: task.rawLine,
       labels: claim((text) => text === task.rawLine.replace(/^-\s*/, "")),
     }));
@@ -260,7 +269,7 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
     const disabledMap = await getDisabledMap();
     const migrationEntries = {}; // Accumulated migrations to write in one batch
     const allRemindersRaw = [...messageReminders.map((r) => withEntries(r, { ...r, type: "reminder" })), ...taggedKBReminders].map((r) => {
-      const hash = hashReminder(r);
+      const hash = kbKeys.get(r) ?? hashReminder(r);
 
       // Migrate old platform-specific hash → new shared hash
       if (r.source === "message" && r.rfc822MessageId && r.uniqueId) {

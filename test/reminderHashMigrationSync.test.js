@@ -38,7 +38,7 @@ function buildReminderList(reminders) {
     collectMessageReminders: async () => [{ source: 'message', uniqueId: 'synthetic-local-id', rfc822MessageId: 'synthetic-message@example.com', content: 'Synthetic reminder' }],
     getKBReminders: async () => [], readView: async () => ({ content: '', captured: [] }),
     parseTasksFromKB: () => [], labelClaimer: () => () => [],
-    reminderEntries: new WeakMap(), withEntries: (_, item) => item, readValues: () => [],
+    reminderEntries: new WeakMap(), withEntries: (_, item) => item, readValues: () => [], decodedText: async (text) => text,
   });
   vm.runInContext(source.slice(node.start, node.end), context);
   return context.buildReminderList;
