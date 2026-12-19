@@ -20,13 +20,25 @@ import { PrivacyToolCall } from "./toolCall.js";
 export const TEXT_READER = Object.freeze({ kind: "text" });
 export const jsonReader = (read) => Object.freeze({ kind: "json", read });
 
-/** The filter and restore built once from a config, shared by every exchange. */
+/** The filter and restore built once from a config, shared by every exchange, with the account key the contexts it makes
+ * issue ids with (`withKey`). */
 export class PrivacyEngine {
-  constructor(config) {
+  constructor(config, key = null) {
     this.config = config;
+    this.key = key;
     this.filter = new PrivacyRequestFilter(config);
     this.restore = new PrivacyRestore(config);
     this.toolCalls = new PrivacyToolCall(config);
+  }
+
+  /** This engine's filter and restore with `key`: the account key read for one operation. */
+  withKey(key) {
+    return Object.freeze(Object.assign(Object.create(PrivacyEngine.prototype), this, { key }));
+  }
+
+  /** A fresh context on this engine's key; with no key, `noKey`, and nothing is sent. */
+  newContext() {
+    return new PrivacyFilterContext(this.config, this.key);
   }
 }
 
@@ -43,7 +55,7 @@ export class PrivacyExchange {
     this.reader = reader;
     this.engine = engine;
     this.scanOnly = scanOnly;
-    this.context = new PrivacyFilterContext(engine.config);
+    this.context = engine.newContext();
   }
 
   /** Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all, with

@@ -13,9 +13,9 @@ import { makeDetection } from "./detection.js";
 import { PrivacyDetector } from "./detector.js";
 import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
 import { PrivacyOffsetMap } from "./offsetMap.js";
-import { makePlaceholder, placeholderKey, placeholderText } from "./placeholder.js";
+import { keyedId } from "./keyedId.js";
+import { idKey, makePlaceholder, placeholderKey, placeholderText } from "./placeholder.js";
 import { PrivacyReadingView } from "./readingView.js";
-import { drawTag } from "./tagDrawer.js";
 import { deleteFrom } from "./textDeletion.js";
 import { parseURL, percentDecodedLeniently } from "./urlParts.js";
 
@@ -44,8 +44,6 @@ export class PrivacyRequestFilter {
   constructor(config) {
     this.config = config;
     this.detector = new PrivacyDetector(config);
-    /** Issues a tag not in the given set (the scope's tags); tests pass their own `draw` to a call instead. */
-    this.defaultDraw = (used) => drawTag(config.tag, used);
   }
 
   /** Whether a value the context holds is searched for again in every text. A link is not: wherever it appears it is a
@@ -75,12 +73,12 @@ export class PrivacyRequestFilter {
 
   /** Filters a request's texts in one call: `{ texts, written, offsets }`, the sent texts filtered in the order given,
    * the placeholders written into them (each once, in first-written order: the tokens this request carries), and per
-   * text a `PrivacyOffsetMap` from the caller's text to the filtered one. `draw` issues a tag not in the given set. */
-  filterTexts(texts, context, { scanOnly = [], draw = this.defaultDraw } = {}) {
+   * text a `PrivacyOffsetMap` from the caller's text to the filtered one. */
+  filterTexts(texts, context, { scanOnly = [] } = {}) {
     // Detection reads no map, so it runs before the transaction; everything after it (the placeholders, the search and
     // the rewrite) runs in it.
     const prepared = this.prepare(texts, this.scanned(scanOnly));
-    return context.transaction((map) => this.rewrite(prepared, map, { draw }).filtered);
+    return context.transaction((map) => this.rewrite(prepared, map).filtered);
   }
 
   /** The detections of scan-only texts, as `prepare` reads them. */
@@ -114,7 +112,7 @@ export class PrivacyRequestFilter {
    * fails the round and a retry hides the value from its first round. The filter runs this on the context's map in a
    * transaction, which checks the bound on the map kept; a cut's dry run runs it on a copy it keeps nothing of. Either
    * way the values the call's search is built from are held to the bound (`checkWorkingMap`). */
-  rewrite(prepared, map, { sentBefore = [], draw = this.defaultDraw } = {}) {
+  rewrite(prepared, map, { sentBefore = [] } = {}) {
     const { siteKind } = this.config;
     // The originals and spread values this call adds, which stay only when a sent text carries their placeholder.
     const addedOriginals = [];
@@ -122,9 +120,13 @@ export class PrivacyRequestFilter {
     const placeholder = (detection) => {
       let issued = map.byOriginal.get(detection.original);
       if (issued === undefined) {
-        const tag = draw(map.tags);
-        map.tags.add(tag);
-        issued = makePlaceholder(detection.kind, tag, detection.kind === siteKind ? detection.site : null);
+        // The keyed id of the original as written under its kind. Another original already under that id in this scope
+        // is a collision (about N^2/2^51 for N values): the call fails closed rather than give one id two values.
+        const id = keyedId(map.key, detection.kind, detection.original, this.config.id);
+        const holder = map.ids.get(idKey(detection.kind, id));
+        if (holder !== undefined && holder !== detection.original) throw new PrivacyFilterError("idConflict");
+        map.ids.set(idKey(detection.kind, id), detection.original);
+        issued = makePlaceholder(detection.kind, id, detection.kind === siteKind ? detection.site : null);
         map.byOriginal.set(detection.original, issued);
         addedOriginals.push(detection.original);
       }
@@ -275,7 +277,7 @@ export class PrivacyRequestFilter {
       const issued = map.byOriginal.get(original);
       if (issued === undefined || kept.has(placeholderKey(issued))) continue;
       map.byOriginal.delete(original);
-      map.tags.delete(issued.tag);
+      map.ids.delete(idKey(issued.kind, issued.id));
     }
     for (const spread of addedSpreads) {
       const issued = map.bySpread.get(spread);

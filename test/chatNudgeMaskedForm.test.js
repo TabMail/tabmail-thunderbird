@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'acorn';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 globalThis.browser = {
   storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
@@ -29,7 +30,7 @@ const REMINDER = `- Use ${VALUE} to finish signing in at example.com`;
 const PROACTIVE = `Hey Reader, you have a reminder coming up soon:\n\n**Today**: ${REMINDER.slice(2)}`;
 const SYSTEM = { role: 'system', content: 'system_prompt_agent' };
 const COUNTS = { total: 3, countArchive: 1, countDelete: 1, countReply: 1 };
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 
 let ctx;
 let stored;

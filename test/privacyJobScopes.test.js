@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivacyEngine } from '../agent/modules/privacyFilter/exchange.js';
 import { config } from './helpers/privacyFilter.js';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 const h = vi.hoisted(() => {
   globalThis.browser = {
@@ -60,7 +61,7 @@ const { TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js
 const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { runComposeEdit } = await import('../compose/modules/edit.js');
 
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 const SHIPPED_PROTOCOL = SETTINGS.protocolVersion;
 const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 /** The scope each recorded send was given, built as sendChat builds it. */

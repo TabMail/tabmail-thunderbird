@@ -4,29 +4,37 @@
 
 // context.js - one scope's map between the values the filter hid and their placeholders.
 // Follows iOS Shared/AI/PrivacyFilter/PrivacyFilterContext.swift. A chat session, a reply or edit job, or one request.
-// It lives in memory only and is never stored, logged, synced or sent. Each filter call runs as one synchronous
-// transaction on it, so no other code runs between its read and its write.
+// It lives in memory only and is never stored, logged, synced or sent, and neither is the account key it issues ids
+// with. Each filter call runs as one synchronous transaction on it, so no other code runs between its read and its write.
 
 import { PrivacyFilterError } from "./config.js";
+
+/** The length of an account key, in bytes: 256 random bits. */
+export const KEY_BYTES = 32;
 
 /** An empty map. Keys are JS strings, which are UTF-16: two spellings that only render alike are two keys.
  * - `byOriginal`: the original as written to its placeholder; the same original always gets the same placeholder.
  * - `bySpread`: a value as read (a detection's `spread`) to the placeholder that hides its other whole occurrences.
- * - `tags`: every tag the scope issued, so no tag is issued twice.
- * - `bytes`: UTF-8 bytes of the spread values the occurrence search is built from, for the bound. */
-function emptyMap() {
-  return { byOriginal: new Map(), bySpread: new Map(), tags: new Set(), bytes: 0 };
+ * - `ids`: each id the scope issued, by kind (`idKey`), to the one original it stands for. A second original under the
+ *   same id fails the call (`idConflict`), so restore can never fill one value's placeholder with another.
+ * - `bytes`: UTF-8 bytes of the spread values the occurrence search is built from, for the bound.
+ * - `key`: the account key ids are issued with (`keyedId`). */
+function emptyMap(key) {
+  return { byOriginal: new Map(), bySpread: new Map(), ids: new Map(), bytes: 0, key };
 }
 
 /** A copy of `map` a caller may change without touching the original. */
 export function copyMap(map) {
-  return { byOriginal: new Map(map.byOriginal), bySpread: new Map(map.bySpread), tags: new Set(map.tags), bytes: map.bytes };
+  return { byOriginal: new Map(map.byOriginal), bySpread: new Map(map.bySpread), ids: new Map(map.ids), bytes: map.bytes, key: map.key };
 }
 
 export class PrivacyFilterContext {
-  constructor(config) {
+  /** `key` is the TabMail account's key (a Uint8Array of `KEY_BYTES`); with none there is nothing to issue ids with, and
+   * the request is not sent. */
+  constructor(config, key) {
+    if (!(key instanceof Uint8Array) || key.length !== KEY_BYTES) throw new PrivacyFilterError("noKey");
     this.bound = config.context;
-    this.map = emptyMap();
+    this.map = emptyMap(key);
   }
 
   /** Runs `change` on a copy of the map and keeps the copy only if `change` returns and the copy is within the bound, so

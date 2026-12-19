@@ -12,6 +12,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 globalThis.browser = {
   storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
@@ -32,7 +33,7 @@ const VALUE = '482193';
 const MAIL = `Your verification code is ${VALUE}.`;
 // No cue in the question: the KB update joins it to the answer in one text.
 const QUESTION = 'In the email from example.com, what is the number I need? Answer with just the value.';
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 // The entries the first turn's request leaves in its context (the mail's code): a bound this size holds that turn and no
 // new value after it.
 const BOUND = 1;
@@ -209,7 +210,7 @@ describe("a stored chat answer sent to a later filter context", () => {
   });
 
   it('goes masked when the session\'s context passes its bound before the turn is sent, and the turn is sent once more', async () => {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode, { assistant: 'Done.' });
     await turn(QUESTION, MAIL);
     const used = ctx.privacySession.context;
@@ -233,7 +234,7 @@ describe("a stored chat answer sent to a later filter context", () => {
   /** A first turn whose answer is the read code, then, through agentConverse, a question with a new code that takes the
    * session's context past its bound; `reply` answers the try after the renewal. Returns that turn's tries. */
   async function boundTurnByAgentConverse(reply) {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode);
     await turn(QUESTION, MAIL);
     const before = sends.length;
@@ -265,7 +266,7 @@ describe("a stored chat answer sent to a later filter context", () => {
   });
 
   it('stops the turn when the history sent again still passes the bound: nothing goes out, one try more only', async () => {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode, { assistant: 'Done.' });
     await turn(QUESTION, MAIL);
     const before = sends.length;
@@ -319,7 +320,7 @@ describe('a stored user message sent to a later filter context', () => {
   });
 
   it('goes masked to the next turn when a tool round of its own turn renewed the session\'s context', async () => {
-    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216)));
+    ctx.privacySession = new PrivacySessionContext(new PrivacyEngine(boundConfig(BOUND, 393216), TEST_KEY));
     replies.push(answerWithCode);
     await turn(QUESTION, MAIL);
     const used = ctx.privacySession.context;

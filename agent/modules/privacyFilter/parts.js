@@ -81,9 +81,8 @@ export function partStrings(part) {
  *   away is still hidden.
  * A call whose read pieces are all texts reads its texts before the transaction, as `filterTexts` does. Any failure
  * throws and leaves the context as it was. `sentBefore` is what a request chain sent in earlier rounds: a value found only
- * in this call's scan-only texts stays in the context when it stands bare there (`rewrite`). `draw` issues a tag not in
- * the given set. */
-export function filterParts(filter, parts, context, { scanOnly = [], sentBefore = [], draw = filter.defaultDraw } = {}) {
+ * in this call's scan-only texts stays in the context when it stands bare there (`rewrite`). */
+export function filterParts(filter, parts, context, { scanOnly = [], sentBefore = [] } = {}) {
   // Each assembled text's pieces, in the order the parts hold them, and whether the filter reads it: a `Pieces` value
   // under a structural key is assembled plainly and never read, as no structural value is.
   const groups = parts.flatMap((part) => {
@@ -124,7 +123,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
     });
     const resolved = assembling(parts, assembled);
     const prepared = filter.prepare(resolved.flatMap(partStrings), callerScanned);
-    const filtered = context.transaction((map) => filter.rewrite(prepared, map, { sentBefore, draw }).filtered);
+    const filtered = context.transaction((map) => filter.rewrite(prepared, map, { sentBefore }).filtered);
     return rebuilding(resolved, filtered, cuts, withheld);
   }
 
@@ -162,7 +161,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
     });
     const texts = assembling(parts, assembled).flatMap(partStrings);
     const prepared = filter.prepare(texts, [...callerScanned, ...sourceScanned, ...uncutScanned]);
-    const filtered = filter.rewrite(prepared, map, { sentBefore, draw }).filtered;
+    const filtered = filter.rewrite(prepared, map, { sentBefore }).filtered;
     return { assembled, cuts, withheld, filtered };
   });
   return rebuilding(assembling(parts, result.assembled), result.filtered, result.cuts, result.withheld);

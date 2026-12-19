@@ -11,7 +11,8 @@
 import { folded } from "./cues.js";
 
 /** A filter step that cannot complete: the request it belongs to is not sent (fail closed), and no retry resends it.
- * `code` is one of the iOS `PrivacyFilterError` cases: invalidConfig (with `detail`), tagDrawExhausted, contextBound,
+ * `code` is one of the iOS `PrivacyFilterError` cases: invalidConfig (with `detail`), noKey (no account key to issue
+ * ids with), idConflict (two values with one id in a context), contextBound,
  * unresolvedAnswer, frozenPrefix, toolRoundHandles, packedField, noRecorder; and the add-on's own send path's
  * unfilteredField (a request value that is neither text nor a plain value), startedChainChanged (a started chain
  * given other messages than its first round's), correctionChanged (an autocomplete correction that does not keep the
@@ -43,7 +44,7 @@ const SHAPE = {
   kinds: STRINGS,
   siteKind: STRING,
   literalKind: STRING,
-  tag: { length: INT, firstAlphabet: STRING, alphabet: STRING, digits: STRING, minimumDigits: INT, maximumDraws: INT },
+  id: { length: INT, alphabet: STRING, shapedAlphabet: STRING },
   site: { characters: STRING, maximumLabelLength: INT, countrySecondLevel: STRINGS },
   context: { maximumEntries: INT, maximumBytes: INT },
   toolRound: { handleOpen: STRING, handleClose: STRING, nonceLength: INT, nonceAlphabet: STRING },
@@ -227,6 +228,9 @@ export function unheldEndLookAhead(config) {
 
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
 const DIGITS = "0123456789";
+// Crockford base32 in lower case: the digits and the letters without i, l, o and u.
+const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
+const ID_LENGTH = 10;
 const INT32_MAX = 2147483647;
 
 // Each config "set" string is compared as a Swift Set of Characters, and counted in Characters. Every set compared
@@ -240,18 +244,15 @@ const beyondBMP = (text) => codePoints(text).some((c) => c.codePointAt(0) > 0xff
 const isUnitPair = (pair) => codePoints(pair).length === 2 && pair.length === 2;
 const allAToZ = (kind) => codePoints(kind).every((c) => c >= "A" && c <= "Z");
 
-/** The first fixed point of the placeholder format this config breaks, or null. The tag is at least five characters,
- * starts with a lower-case letter and holds a digit, from lower-case letters and digits only: the guess space and the
- * unresolved rules rely on all of it, so a longer tag is allowed and nothing narrower is. */
+/** The first fixed point of the placeholder format this config breaks, or null. An id is exactly 10 characters of
+ * Crockford base32 in lower case, in that order: each character is 5 bits of the keyed id (`keyedId.js`), every app and
+ * the backend read exactly 10, and the order is the encoding. Token-shaped runs (the literal rule and the answer check)
+ * are runs of exactly the lower-case letters and digits. */
 export function configProblem(config) {
-  const { tag, site, context, toolSources, kinds, siteKind, literalKind, deletion, detection } = config;
-  if (tag.length < 5) return "tag length";
-  if (!sameSet(setOf(tag.firstAlphabet), setOf(LOWER)) || codePoints(tag.firstAlphabet).length !== LOWER.length) return "tag first alphabet";
-  if (!sameSet(setOf(tag.alphabet), setOf(LOWER + DIGITS)) || codePoints(tag.alphabet).length !== LOWER.length + DIGITS.length) return "tag alphabet";
-  if (!sameSet(setOf(tag.digits), setOf(DIGITS)) || codePoints(tag.digits).length !== DIGITS.length) return "tag digits";
-  // Exactly one: a higher minimum removes tags from the space, which only a longer tag may grow.
-  if (tag.minimumDigits !== 1) return "tag minimum digits";
-  if (tag.maximumDraws < 1) return "tag maximum draws";
+  const { id, site, context, toolSources, kinds, siteKind, literalKind, deletion, detection } = config;
+  if (id.length !== ID_LENGTH) return "id length";
+  if (id.alphabet !== CROCKFORD) return "id alphabet";
+  if (!sameSet(setOf(id.shapedAlphabet), setOf(LOWER + DIGITS)) || codePoints(id.shapedAlphabet).length !== LOWER.length + DIGITS.length) return "id shaped alphabet";
   if (context.maximumEntries < 1 || context.maximumBytes < 1) return "context bound";
   const toolRound = toolRoundProblem(config);
   if (toolRound) return toolRound;

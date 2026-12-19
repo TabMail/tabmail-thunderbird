@@ -16,25 +16,25 @@ import { PrivacyAnswerCheck } from "../agent/modules/privacyFilter/answerCheck.j
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { placeholderSafeCut } from "../agent/modules/privacyFilter/cuts.js";
 import { jsonReader, PrivacyEngine, PrivacyExchange, TEXT_READER } from "../agent/modules/privacyFilter/exchange.js";
-import { makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
+import { idKey, makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { PrivacyToolCall, TOOL_CALL_REFUSALS } from "../agent/modules/privacyFilter/toolCall.js";
-import { BUDGET_MS, config, timed } from "./helpers/privacyFilter.js";
+import { BUDGET_MS, config, timed, TEST_KEY } from "./helpers/privacyFilter.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const code = makePlaceholder("CODE", "h318h");
-const other = makePlaceholder("CODE", "k2m9q");
-const link = makePlaceholder("LINK", "k2m9q", "example.com");
+const code = makePlaceholder("CODE", "h318hm4q7z");
+const other = makePlaceholder("CODE", "k2m9qw5r3t");
+const link = makePlaceholder("LINK", "k2m9qw5r3t", "example.com");
 const restore = new PrivacyRestore(config);
 const expectUnresolved = (run) => expect(run).toThrow(expect.objectContaining({ code: "unresolvedAnswer" }));
 
 /** A context holding `originals` (original to placeholder), as the filter would leave it. */
 function contextHolding(originals) {
-  const context = new PrivacyFilterContext(config);
+  const context = new PrivacyFilterContext(config, TEST_KEY);
   context.transaction((map) => {
     for (const [original, placeholder] of originals) {
       map.byOriginal.set(original, placeholder);
-      map.tags.add(placeholder.tag);
+      map.ids.set(idKey(placeholder.kind, placeholder.id), original);
     }
   });
   return context;
@@ -55,12 +55,12 @@ describe("restore", () => {
   it("refuses an answer whose projection holds what the answer does not", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
     expect(restore.restoreText(`Code ${placeholderText(code)}`, carried, (text) => text)).toBe("Code 482193");
-    expectUnresolved(() => restore.restoreText(`Code ${placeholderText(code)}`, carried, (text) => `${text} [CODE_zz9zz]`));
+    expectUnresolved(() => restore.restoreText(`Code ${placeholderText(code)}`, carried, (text) => `${text} [CODE_zz9zzzz9zz]`));
   });
 
   it("projects the trimmed answer", () => {
     const carried = new PrivacyCarried([link], contextHolding([["https://example.com/start?token=abc123", link]]));
-    expect(restore.restoreText("Open [LINK_k2m9q exa", carried, (text) => text)).toBe("Open ");
+    expect(restore.restoreText("Open [LINK_k2m9qw5r3t exa", carried, (text) => text)).toBe("Open ");
   });
 
   it("returns an answer that was blank before any trim, and refuses one a trim leaves blank", () => {
@@ -77,24 +77,24 @@ describe("restore", () => {
   });
 
   it("restores an original holding a placeholder shape on every path", () => {
-    const original = "pw[CODE_zz9zz]x";
+    const original = "pw[CODE_zz9zzzz9zz]x";
     const carried = new PrivacyCarried([code], contextHolding([[original, code]]));
     expect(restore.restoreText(`Value: ${placeholderText(code)}`, carried)).toBe(`Value: ${original}`);
-    const raw = '{"summary": "Value: [CODE_h318h]"}';
+    const raw = '{"summary": "Value: [CODE_h318hm4q7z]"}';
     expect(restore.restoreDecoded(`Value: ${placeholderText(code)}`, raw, carried)).toBe(`Value: ${original}`);
     expect(restore.restoreJSON(JSON.parse(raw), raw, carried)).toEqual({ summary: `Value: ${original}` });
   });
 
   it("checks a decoded string and its raw answer each on their own", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
-    expectUnresolved(() => restore.restoreDecoded("[CODE_zz9zz]", '{"summary": "\\u005bCODE_zz9zz]"}', carried));
-    expectUnresolved(() => restore.restoreDecoded("ok", '{"summary": "ok", "note": "[CODE_zz9zz]"}', carried));
-    expect(restore.restoreDecoded(`Code ${placeholderText(code)}`, '{"summary": "Code [CODE_h318h]"}', carried)).toBe("Code 482193");
+    expectUnresolved(() => restore.restoreDecoded("[CODE_zz9zzzz9zz]", '{"summary": "\\u005bCODE_zz9zz]"}', carried));
+    expectUnresolved(() => restore.restoreDecoded("ok", '{"summary": "ok", "note": "[CODE_zz9zzzz9zz]"}', carried));
+    expect(restore.restoreDecoded(`Code ${placeholderText(code)}`, '{"summary": "Code [CODE_h318hm4q7z]"}', carried)).toBe("Code 482193");
   });
 
   it("checks a tree's raw answer", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
-    const raw = '{"summary": "Code [CODE_h318h\\u005d"}';
+    const raw = '{"summary": "Code [CODE_h318hm4q7z\\u005d"}';
     const tree = JSON.parse(raw);
     expect(tree).toEqual({ summary: `Code ${placeholderText(code)}` });
     expectUnresolved(() => restore.restoreJSON(tree, raw, carried));
@@ -104,13 +104,13 @@ describe("restore", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
     expect(restore.restoreJSON({ summary: [`Code ${placeholderText(code)}`] }, "", carried)).toEqual({ summary: ["Code 482193"] });
     expectUnresolved(() => restore.restoreJSON({ [placeholderText(code)]: 1 }, "", carried));
-    expectUnresolved(() => restore.restoreJSON({ "[CODE_zz9zz]": 1 }, "", carried));
+    expectUnresolved(() => restore.restoreJSON({ "[CODE_zz9zzzz9zz]": 1 }, "", carried));
   });
 
-  it("refuses a tag the scope issued but this request did not carry", () => {
+  it("refuses an id the scope issued but this request did not carry", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code], ["551234", other]]));
-    expectUnresolved(() => restore.restoreText(`Code ${placeholderText(code)}, see ${other.tag}`, carried));
-    expectUnresolved(() => restore.restoreJSON({ [code.tag]: 1 }, "", carried));
+    expectUnresolved(() => restore.restoreText(`Code ${placeholderText(code)}, see ${other.id}`, carried));
+    expectUnresolved(() => restore.restoreJSON({ [code.id]: 1 }, "", carried));
   });
 
   it("trims only a carried token's start at the last bracket", () => {
@@ -124,7 +124,7 @@ describe("restore", () => {
   // JS passes trees by reference where Swift copies them: the restored tree is a new one.
   it("leaves the given tree unchanged and keeps a __proto__ key as a key", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
-    const tree = JSON.parse('{"__proto__": "Code [CODE_h318h]", "list": ["[CODE_h318h]"], "n": 2, "none": null}');
+    const tree = JSON.parse('{"__proto__": "Code [CODE_h318hm4q7z]", "list": ["[CODE_h318hm4q7z]"], "n": 2, "none": null}');
     const before = structuredClone(tree);
     const restored = restore.restoreJSON(tree, "", carried);
     expect(tree).toEqual(before);
@@ -138,7 +138,7 @@ describe("the answer check", () => {
   const check = new PrivacyAnswerCheck(config);
 
   it("names the placeholder each exact match spells, the site-less link spelling included", () => {
-    const matches = PrivacyAnswerCheck.exactMatches("[LINK_k2m9q] [CODE_h318h] [LINK_k2m9q example.com]", [code, link]);
+    const matches = PrivacyAnswerCheck.exactMatches("[LINK_k2m9qw5r3t] [CODE_h318hm4q7z] [LINK_k2m9qw5r3t example.com]", [code, link]);
     expect(matches.map((m) => m.placeholder)).toEqual([link, code, link]);
   });
 
@@ -148,15 +148,15 @@ describe("the answer check", () => {
     const answer = `\u00e9${"[".repeat(1_000_000)}\u4e00`;
     const { elapsed } = timed(() => {
       PrivacyAnswerCheck.exactMatches(answer, [code]);
-      check.isUnresolved(answer, [code], new Set([code.tag]));
+      check.isUnresolved(answer, [code], new Set([code.id]));
     });
     expect(elapsed).toBeLessThan(BUDGET_MS);
   });
 
-  // Swift reads the answer's units as a String first, so a lone surrogate is U+FFFD there: either way it joins no tag run.
-  it("reads a lone surrogate beside a tag as a boundary", () => {
-    expect(check.isUnresolved(`\uD800${code.tag}\uDC00`, [], new Set([code.tag]))).toBe(true);
-    expect(check.isUnresolved(`x${code.tag}`, [], new Set([code.tag]))).toBe(false);
+  // Swift reads the answer's units as a String first, so a lone surrogate is U+FFFD there: either way it joins no id run.
+  it("reads a lone surrogate beside an id as a boundary", () => {
+    expect(check.isUnresolved(`\uD800${code.id}\uDC00`, [], new Set([code.id]))).toBe(true);
+    expect(check.isUnresolved(`x${code.id}`, [], new Set([code.id]))).toBe(false);
   });
 });
 
@@ -171,7 +171,7 @@ describe("tool calls", () => {
   });
 
   it("refuse arguments that are not a JSON object", () => {
-    const carried = new PrivacyCarried([], new PrivacyFilterContext(config));
+    const carried = new PrivacyCarried([], new PrivacyFilterContext(config, TEST_KEY));
     for (const text of ["not json", "[1]", '"text"', "null", "3"]) {
       expect(calls.prepare("email_compose", text, carried), text).toEqual({ refused: "undecodable" });
     }
@@ -180,7 +180,7 @@ describe("tool calls", () => {
   it("list nothing for a tool named like an object property", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
     for (const tool of ["constructor", "toString", "__proto__"]) {
-      expect(calls.prepare(tool, '{"url": "[CODE_h318h]"}', carried), tool).toEqual({ run: { arguments: { url: "482193" }, forwarded: {} } });
+      expect(calls.prepare(tool, '{"url": "[CODE_h318hm4q7z]"}', carried), tool).toEqual({ run: { arguments: { url: "482193" }, forwarded: {} } });
     }
   });
 
@@ -198,8 +198,8 @@ describe("tool calls", () => {
 
   it("check the raw argument text, not only what it decodes to", () => {
     const carried = new PrivacyCarried([code], contextHolding([["482193", code]]));
-    expect(calls.prepare("email_compose", '{"body": "Use [CODE_h318h\\u005d"}', carried)).toEqual({ refused: "unavailable" });
-    expect(calls.prepare("email_compose", '{"body": "Use [CODE_h318h]"}', carried))
+    expect(calls.prepare("email_compose", '{"body": "Use [CODE_h318hm4q7z\\u005d"}', carried)).toEqual({ refused: "unavailable" });
+    expect(calls.prepare("email_compose", '{"body": "Use [CODE_h318hm4q7z]"}', carried))
       .toEqual({ run: { arguments: { body: "Use 482193" }, forwarded: {} } });
   });
 
@@ -232,7 +232,7 @@ describe("the placeholder-safe cut", () => {
   it("leaves a text within the limit unchanged, carrying its placeholders in the order given", () => {
     const text = `Open ${codeText} and ${linkText} now`;
     expect(cut(text, 1000, [link, code])).toEqual({ text, kept: [link, code] });
-    expect(cut(text, 1000, [makePlaceholder("CODE", "z7z7z")]).kept).toEqual([]);
+    expect(cut(text, 1000, [makePlaceholder("CODE", "z7z7z7z7z7")]).kept).toEqual([]);
   });
 
   it("keeps or drops a placeholder after a stray bracket whole", () => {
@@ -267,7 +267,7 @@ describe("the placeholder-safe cut", () => {
   // 4096 written placeholders (the context's bound) against about 100,000 units of placeholders, open brackets or one
   // long bracketed run: each cut is one pass and finishes inside the budget.
   it.each([0, 1, 2])("stays inside the budget on hostile shape %i", (shape) => {
-    const many = Array.from({ length: 4096 }, (_, i) => makePlaceholder("CODE", `t${String(i).padStart(4, "0")}`));
+    const many = Array.from({ length: 4096 }, (_, i) => makePlaceholder("CODE", `t${String(i).padStart(9, "0")}`));
     const text = shape === 0 ? many.map(placeholderText).join(" ").repeat(2)
       : shape === 1 ? "[".repeat(100_000) : `[${"a".repeat(100_000)}]`;
     const { result, elapsed } = timed(() => cut(text, 20_000, many));
@@ -286,7 +286,7 @@ describe("the placeholder-safe cut", () => {
 });
 
 describe("the exchange", () => {
-  const engine = new PrivacyEngine(config);
+  const engine = new PrivacyEngine(config, TEST_KEY);
 
   it("filters a request and restores its answer against what it carried", () => {
     const exchange = new PrivacyExchange(TEXT_READER, engine);
@@ -295,7 +295,7 @@ describe("the exchange", () => {
     expect(sent.flagged).toBe(true);
     const placeholder = sent.carried.placeholders[0];
     expect(exchange.restoreAnswer(`Use ${placeholderText(placeholder)}.`, sent)).toBe("Use 482193.");
-    expectUnresolved(() => exchange.restoreText("Use [CODE_zz9zz].", sent));
+    expectUnresolved(() => exchange.restoreText("Use [CODE_zz9zzzz9zz].", sent));
   });
 
   it("flags nothing when nothing was hidden", () => {
@@ -322,10 +322,10 @@ describe("the exchange", () => {
     const { sent } = json.filter(["Your verification code is 482193."]);
     const token = placeholderText(sent.carried.placeholders[0]);
     expect(json.restoreAnswer(JSON.stringify([`Use ${token}`]), sent)).toBe('["Use 482193"]');
-    expectUnresolved(() => json.restoreAnswer('["[CODE_zz9zz]"]', sent));
+    expectUnresolved(() => json.restoreAnswer('["[CODE_zz9zzzz9zz]"]', sent));
     const text = new PrivacyExchange(TEXT_READER, engine);
     const textSent = text.filter(["Your verification code is 482193."]).sent;
-    expectUnresolved(() => text.restoreAnswer("Use [CODE_zz9zz].", textSent));
+    expectUnresolved(() => text.restoreAnswer("Use [CODE_zz9zzzz9zz].", textSent));
   });
 
   it("gives no answer when the caller's reader decodes no tree", () => {

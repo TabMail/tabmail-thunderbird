@@ -4,7 +4,8 @@
 
 // Every test's send path filters with the bundled privacy config. The add-on reads it with a fetch of its own
 // resource, which each test's fetch mock would answer, so tests are given the engine read from the file on disk
-// instead. Only the loader is replaced; test/privacyLoop.test.js covers the real one through vi.importActual.
+// instead, on a fixed account key (the real loader reads the signed-in account's). Only the loader is replaced;
+// test/privacyLoop.test.js covers the real one through vi.importActual.
 
 import { readFileSync } from "node:fs";
 import { vi } from "vitest";
@@ -14,7 +15,8 @@ vi.mock("../../agent/modules/privacyLoop.js", async (importOriginal) => {
   const { decodeConfig } = await import("../../agent/modules/privacyFilter/config.js");
   const { PrivacyEngine } = await import("../../agent/modules/privacyFilter/exchange.js");
   const text = readFileSync(new URL("../../agent/modules/privacyFilter/privacy-filter-config.json", import.meta.url), "utf8");
-  const engine = new PrivacyEngine(decodeConfig(text).config);
+  const { TEST_KEY } = await import("../helpers/privacyFilter.js");
+  const engine = new PrivacyEngine(decodeConfig(text).config, TEST_KEY);
   // A mock function, so a test can make the config read fail where a job's scope is made.
   const bundledEngine = vi.fn(async () => engine);
   return {

@@ -19,84 +19,54 @@ const configText = () => fs.readFileSync(CONFIG_PATH, "utf8");
 // [problem, original text, edited text]: each edit breaks exactly the field its problem names.
 const BROKEN = [
   [
-    "tag length",
-    "\"length\": 5",
-    "\"length\": 4"
+    "id length",
+    "\"length\": 10",
+    "\"length\": 11"
   ],
   [
-    "tag alphabet",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyzABC0123456789\""
+    "id length",
+    "\"length\": 10",
+    "\"length\": 9"
   ],
   [
-    "tag alphabet",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz012345678\""
+    "id alphabet",
+    "\"alphabet\": \"0123456789abcdefghjkmnpqrstvwxyz\"",
+    "\"alphabet\": \"0123456789abcdefghijkmnpqrstvwxyz\""
   ],
   [
-    "tag alphabet",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
-    "\"alphabet\": \"aabcdefghijklmnopqrstuvwxyz0123456789\""
+    "id alphabet",
+    "\"alphabet\": \"0123456789abcdefghjkmnpqrstvwxyz\"",
+    "\"alphabet\": \"0123456789abcdefghjkmnpqrstvwxy\""
   ],
   [
-    "tag first alphabet",
-    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz\"",
-    "\"firstAlphabet\": \"aabcdefghijklmnopqrstuvwxyz\""
+    "id alphabet",
+    "\"alphabet\": \"0123456789abcdefghjkmnpqrstvwxyz\"",
+    "\"alphabet\": \"0123456789ABCDEFGHJKMNPQRSTVWXYZ\""
   ],
   [
-    "tag digits",
-    "\"digits\": \"0123456789\",\n    \"minimumDigits\"",
-    "\"digits\": \"00123456789\",\n    \"minimumDigits\""
+    "id alphabet",
+    "\"alphabet\": \"0123456789abcdefghjkmnpqrstvwxyz\"",
+    "\"alphabet\": \"1023456789abcdefghjkmnpqrstvwxyz\""
   ],
   [
-    "tag minimum digits",
-    "\"minimumDigits\": 1",
-    "\"minimumDigits\": 5"
+    "id shaped alphabet",
+    "\"shapedAlphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"shapedAlphabet\": \"abcdefghijklmnopqrstuvwxyz012345678\""
   ],
   [
-    "tag first alphabet",
-    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz\"",
-    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz0\""
+    "id shaped alphabet",
+    "\"shapedAlphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"shapedAlphabet\": \"aabcdefghijklmnopqrstuvwxyz0123456789\""
   ],
   [
-    "tag digits",
-    "\"digits\": \"0123456789\",\n    \"minimumDigits\"",
-    "\"digits\": \"012345678\",\n    \"minimumDigits\""
-  ],
-  [
-    "tag minimum digits",
-    "\"minimumDigits\": 1",
-    "\"minimumDigits\": 0"
-  ],
-  [
-    "tag minimum digits",
-    "\"minimumDigits\": 1",
-    "\"minimumDigits\": 2"
-  ],
-  [
-    "tag first alphabet",
-    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxyz\"",
-    "\"firstAlphabet\": \"abcdefghijklmnopqrstuvwxy0\""
-  ],
-  [
-    "tag alphabet",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
-    "\"alphabet\": \"abcdefghijklmnopqrstuvwxyz012345678A\""
-  ],
-  [
-    "tag digits",
-    "\"digits\": \"0123456789\",\n    \"minimumDigits\"",
-    "\"digits\": \"012345678a\",\n    \"minimumDigits\""
+    "id shaped alphabet",
+    "\"shapedAlphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+    "\"shapedAlphabet\": \"abcdefghijklmnopqrstuvwxyz0123456789A\""
   ],
   [
     "site characters",
     "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789-\"",
     "\"characters\": \"abcdefghijklmnopqrstuvwxyz0123456789_\""
-  ],
-  [
-    "tag maximum draws",
-    "\"maximumDraws\": 64",
-    "\"maximumDraws\": 0"
   ],
   [
     "context bound",
@@ -1097,15 +1067,14 @@ describe("privacy filter config", () => {
       result.config.detection.recovery.window));
   });
 
-  it("keeps a tag space of at least 26 x (36^4 - 26^4)", () => {
-    const { tag } = decodeConfig(configText()).config;
-    const all = tag.alphabet.length, letters = all - tag.digits.length, rest = tag.length - 1;
-    expect(tag.minimumDigits).toBe(1);
-    expect(tag.firstAlphabet.length * (all ** rest - letters ** rest)).toBeGreaterThanOrEqual(26 * (36 ** 4 - 26 ** 4));
+  it("writes ids of 50 bits: 10 characters of 5 bits each", () => {
+    const { id } = decodeConfig(configText()).config;
+    expect(id.alphabet.length).toBe(32);
+    expect(id.length * Math.log2(id.alphabet.length)).toBe(50);
   });
 
   it("holds every iOS broken-config row", () => {
-    expect(BROKEN.length).toBe(213);
+    expect(BROKEN.length).toBe(207);
   });
 
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {
@@ -1116,14 +1085,6 @@ describe("privacy filter config", () => {
     expect(result.ok).toBe(false);
     expect(result.error.code).toBe("invalidConfig");
     expect(result.error.detail).toBe(problem);
-  });
-
-  it("loads a longer tag, which only grows the space", () => {
-    const text = configText();
-    expect(text).toContain('"length": 5');
-    const result = decodeConfig(text.replace('"length": 5', '"length": 6'));
-    expect(result.ok).toBe(true);
-    expect(result.config.tag.length).toBe(6);
   });
 
   // iOS PrivacyToolRoundTests.theHandleFormatIsChecked, row for row.

@@ -76,7 +76,7 @@ export function handleStoreSessionMessage(message) {
 }
 
 /** The account a session's access token was issued to (its subject), or null when it cannot be read. */
-function accountOf(session) {
+export function accountOf(session) {
   try {
     const part = session.access_token.split(".")[1];
     const json = atob(part.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (part.length % 4)) % 4));

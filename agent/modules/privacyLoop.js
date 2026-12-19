@@ -9,9 +9,9 @@
 // The context lives in memory only: never stored, logged or sent.
 
 import { PRIVACY_STORAGE_KEYS } from "../../chat/modules/privacySettings.js";
+import { privacyKey } from "./privacyKey.js";
 import { CONFIG_RESOURCE, decodeConfig, PrivacyFilterError } from "./privacyFilter/config.js";
 import { PrivacyFilterChain } from "./privacyFilter/chain.js";
-import { PrivacyFilterContext } from "./privacyFilter/context.js";
 import { PrivacyEngine, PrivacyExchange } from "./privacyFilter/exchange.js";
 import { isJSONObject } from "./privacyFilter/jsonValues.js";
 import { PrivacyAnswerCheck } from "./privacyFilter/answerCheck.js";
@@ -103,7 +103,7 @@ export function _resetPrivacyRefusedJobs() {
 let bundled = null;
 
 /** The engine on the bundled config, read once. A config that cannot be read fails every request. */
-export function bundledEngine() {
+function configEngine() {
   bundled ??= (async () => {
     const response = await fetch(browser.runtime.getURL(`agent/modules/privacyFilter/${CONFIG_RESOURCE}`));
     const decoded = decodeConfig(await response.text());
@@ -111,6 +111,13 @@ export function bundledEngine() {
     return new PrivacyEngine(decoded.config);
   })();
   return bundled;
+}
+
+/** The bundled engine with the signed-in account's key, read now: every context it makes issues that account's ids. With
+ * no key (signed out, or the background has not made it yet) it throws `noKey` and the request is not sent. */
+export async function bundledEngine() {
+  const engine = await configEngine();
+  return engine.withKey(await privacyKey());
 }
 
 /** A chat session's filter context: every turn of the session filters with it, so a value keeps one placeholder across
@@ -122,13 +129,13 @@ export function bundledEngine() {
 export class PrivacySessionContext {
   constructor(engine) {
     this.engine = engine;
-    this.context = new PrivacyFilterContext(engine.config);
+    this.context = engine.newContext();
     this.turnIds = new Set();
   }
 
   /** Replaces the context with a fresh one and returns it. */
   renew() {
-    this.context = new PrivacyFilterContext(this.engine.config);
+    this.context = this.engine.newContext();
     this.turnIds = new Set();
     return this.context;
   }
@@ -152,9 +159,9 @@ export async function bundledSessionContext() {
  * that continues (a chat session, a reply or compose edit job, a scheduled task run) flags every request; a single
  * request (a summary, an action vote, the BYOK check) only one that carries a placeholder. */
 export const PrivacyLoopScope = Object.freeze({
-  single: (engine) => scope(engine, new PrivacyFilterContext(engine.config), { flagsEveryRequest: false }),
+  single: (engine) => scope(engine, engine.newContext(), { flagsEveryRequest: false }),
   /** A job's own fresh context: a reply job, a scheduled task run, or a compose edit no tool round starts. */
-  job: (engine) => scope(engine, new PrivacyFilterContext(engine.config)),
+  job: (engine) => scope(engine, engine.newContext()),
   /** A chat session's turn, on the session's context. */
   session: (session) => scope(session.engine, session.context, { session }),
   /** A request a tool starts inside a round (a compose edit, the FSM planner): the round's context and what its chain

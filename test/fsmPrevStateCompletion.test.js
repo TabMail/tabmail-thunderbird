@@ -121,6 +121,7 @@ vi.mock('../chat/fsm/templateDownload.js', () => ({
 import { ctx, initFsmSession } from '../chat/modules/context.js';
 import { sendChat, processJSONResponse } from '../agent/modules/llm.js';
 import { executeAgentAction } from '../chat/fsm/core.js';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 const PID = 'call-381';
 
@@ -239,7 +240,7 @@ describe('the FSM planner and the privacy filter', () => {
     const { PrivacyLoopScope, PrivacyToolLoop } = await import('../agent/modules/privacyLoop.js');
     const { config } = await import('./helpers/privacyFilter.js');
     const { FENCED_JSON_READER } = await import('../agent/modules/llm.js');
-    const engine = new PrivacyEngine(config);
+    const engine = new PrivacyEngine(config, TEST_KEY);
     const outer = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.job(engine));
     outer.prepare({ messages: [{ role: 'user', content: 'Your verification code is 482193.' }] });
     const round = outer.roundScope(outer.recorder());

@@ -11,29 +11,30 @@
 import { PrivacyAnswerCheck } from "./answerCheck.js";
 import { PrivacyFilterError } from "./config.js";
 import { isJSONObject } from "./jsonValues.js";
-import { fillableSpellings, placeholderKey } from "./placeholder.js";
+import { fillableSpellings, idKey, placeholderKey } from "./placeholder.js";
 
 // Swift's `CharacterSet.whitespacesAndNewlines`: space separators, tab, U+000A to U+000D, U+0085, U+2028 and U+2029.
 const BLANK = /^[\p{Zs}\t\n\v\f\r\u0085\u2028\u2029]*$/u;
 
-/** The scope's originals and issued tags for one answer, read from the context once. */
+/** The scope's originals and issued ids for one answer, read from the context once. */
 export class PrivacyCarried {
-  /** `placeholders` (any iterable) are the ones the filter wrote into the texts the chain sent. Each has exactly one
-   * original in the context (a new original draws a new tag; another spelling of a value reuses its holder's placeholder
-   * with no entry of its own), so the map is inverted over them. One with no original did not come from this context,
-   * so nothing can be restored and the answer is refused. */
+  /** `placeholders` (any iterable) are the ones the filter wrote into the texts the chain sent. Each id names exactly one
+   * original in the context (`ids`), whatever its site. One with no original did not come from this context, so nothing
+   * can be restored and the answer is refused. */
   constructor(placeholders, context) {
-    const wanted = new Map();
-    for (const placeholder of placeholders) wanted.set(placeholderKey(placeholder), placeholder);
     const map = context.snapshot;
+    const wanted = new Map();
     const originals = new Map();
-    for (const [original, placeholder] of map.byOriginal) {
+    for (const placeholder of placeholders) {
       const key = placeholderKey(placeholder);
-      if (wanted.has(key)) originals.set(key, original);
+      wanted.set(key, placeholder);
+      const original = map.ids.get(idKey(placeholder.kind, placeholder.id));
+      if (original === undefined) throw new PrivacyFilterError("unresolvedAnswer");
+      originals.set(key, original);
     }
-    if (originals.size !== wanted.size) throw new PrivacyFilterError("unresolvedAnswer");
     this.placeholders = [...wanted.values()];
-    this.issuedTags = map.tags;
+    /** Every id the scope issued, lower case. */
+    this.issuedIds = new Set([...map.ids.keys()].map((key) => key.slice(key.indexOf("\u0000") + 1)));
     this.originals = originals;
   }
 }
@@ -78,7 +79,7 @@ export class PrivacyRestore {
       if (isJSONObject(value)) {
         // `fromEntries` defines each key as its own property, so a `__proto__` key stays a key.
         return Object.fromEntries(Object.keys(value).map((key) => {
-          if (this.check.isUnresolved(key, [], carried.issuedTags)) throw new PrivacyFilterError("unresolvedAnswer");
+          if (this.check.isUnresolved(key, [], carried.issuedIds)) throw new PrivacyFilterError("unresolvedAnswer");
           return [key, walk(value[key])];
         }));
       }
@@ -116,7 +117,7 @@ export class PrivacyRestore {
   /** Throws when any of `texts`, each a model-form reading of one answer, is unresolved. */
   requireResolved(texts, carried) {
     for (const text of texts) {
-      if (this.check.isUnresolved(text, carried.placeholders, carried.issuedTags)) throw new PrivacyFilterError("unresolvedAnswer");
+      if (this.check.isUnresolved(text, carried.placeholders, carried.issuedIds)) throw new PrivacyFilterError("unresolvedAnswer");
     }
   }
 

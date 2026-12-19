@@ -10,6 +10,7 @@
 
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 globalThis.browser = {
   storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
@@ -27,7 +28,7 @@ const resolve = path => new URL(`../${path}`, import.meta.url);
 const CODE = /\[CODE_[a-z0-9]+\]/;
 const CODE_TEXT = 'Your verification code is 482193.';
 const IOS_STOPPED = 'This answer was stopped to keep private details safe. Anything already done in this turn stands.';
-const engine = new PrivacyEngine(config);
+const engine = new PrivacyEngine(config, TEST_KEY);
 
 let ctx;
 let sends;

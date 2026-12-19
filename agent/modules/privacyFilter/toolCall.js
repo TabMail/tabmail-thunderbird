@@ -61,10 +61,10 @@ export class PrivacyToolCall {
     return this.rules.results[refusal];
   }
 
-  /** Whether any string inside one of `keys`' values holds a placeholder of any kind: a carried one, an issued tag in any
-   * form, a tag-shaped run or a tag-dropped link. */
+  /** Whether any string inside one of `keys`' values holds a placeholder of any kind: a carried one, an issued id in any
+   * form, a token-shaped run or an id-dropped link. */
   holdsPlaceholder(argumentsObject, keys, carried) {
     return keys.some((key) => Object.hasOwn(argumentsObject, key)
-      && jsonStrings(argumentsObject[key], new Set()).some((string) => this.restore.check.isUnresolved(string, [], carried.issuedTags)));
+      && jsonStrings(argumentsObject[key], new Set()).some((string) => this.restore.check.isUnresolved(string, [], carried.issuedIds)));
   }
 }

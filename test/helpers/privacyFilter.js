@@ -10,12 +10,14 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { decodeConfig } from "../../agent/modules/privacyFilter/config.js";
 import { PrivacyFilterContext } from "../../agent/modules/privacyFilter/context.js";
-import { makePlaceholder } from "../../agent/modules/privacyFilter/placeholder.js";
+import { idKey, makePlaceholder } from "../../agent/modules/privacyFilter/placeholder.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_TEXT = fs.readFileSync(path.join(HERE, "../../agent/modules/privacyFilter/privacy-filter-config.json"), "utf8");
 export const config = decodeConfig(CONFIG_TEXT).config;
 export const BUDGET_MS = 5000;
+/** A fixed account key for tests: the filter issues keyed ids with it. */
+export const TEST_KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
 
 /** The bundled config with its context bound replaced, decoded (so it is checked) as the bundled one is. */
 export function boundConfig(maximumEntries, maximumBytes) {
@@ -41,12 +43,13 @@ export function seeded(seed) {
 
 /** A context holding `values`, each as its own original and spread value, counted once as the search counts it. */
 export function contextAtTheBound(withConfig, values) {
-  const context = new PrivacyFilterContext(withConfig);
+  const context = new PrivacyFilterContext(withConfig, TEST_KEY);
   context.transaction((map) => {
     values.forEach((value, number) => {
-      const placeholder = makePlaceholder("CODE", `t${number}`);
+      const placeholder = makePlaceholder("CODE", `t${String(number).padStart(9, "0")}`);
       map.byOriginal.set(value, placeholder);
       map.bySpread.set(value, placeholder);
+      map.ids.set(idKey(placeholder.kind, placeholder.id), value);
       map.bytes += new TextEncoder().encode(value).length;
     });
   });
@@ -65,13 +68,30 @@ export const timed = (run) => {
 };
 
 
+/** A context whose calls count the ids they issue, and can fail at the `failAt`th issue (0: never). */
+export function countingContext(withConfig, failAt = 0) {
+  const context = new PrivacyFilterContext(withConfig, TEST_KEY);
+  const counter = { issued: 0 };
+  const transaction = context.transaction.bind(context);
+  context.transaction = (change) => transaction((map) => {
+    const set = map.ids.set.bind(map.ids);
+    map.ids.set = (key, value) => {
+      counter.issued += 1;
+      if (counter.issued === failAt) throw new Error("issue failed");
+      return set(key, value);
+    };
+    return change(map);
+  });
+  return { context, counter };
+}
+
 /** Expects `run` to throw the context-bound error. */
 export const expectContextBound = (run) => expect(run).toThrow(expect.objectContaining({ code: "contextBound" }));
 
-/** Expects two context maps to hold the same entries, tags and bytes. */
+/** Expects two context maps to hold the same entries, ids and bytes. */
 export const sameMap = (after, before) => {
   expect([...after.byOriginal]).toEqual([...before.byOriginal]);
   expect([...after.bySpread]).toEqual([...before.bySpread]);
-  expect([...after.tags]).toEqual([...before.tags]);
+  expect([...after.ids]).toEqual([...before.ids]);
   expect(after.bytes).toBe(before.bytes);
 };
