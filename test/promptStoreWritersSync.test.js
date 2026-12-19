@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { parse as parseModule } from 'acorn';
 import { describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
+import { kbAnswer, plain } from './helpers/kbRefineAnswer.js';
 
 const ROOT = new URL('../', import.meta.url);
 
@@ -48,7 +49,7 @@ let rulePatch = RULE_PATCH;
 
 /** The backend: a refine returns the text it was sent plus one fact; an action-rule update adds one rule. */
 async function backend([request]) {
-  if (request.content === 'system_prompt_kb_refine') return { refined_kb: `${request.current_user_kb_md}\n- Refined fact.` };
+  if (request.content === 'system_prompt_kb_refine') return kbAnswer(`${plain(request.current_user_kb_md)}\n- Refined fact.`);
   return { assistant: JSON.stringify({ patch: rulePatch }) };
 }
 

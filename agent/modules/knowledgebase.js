@@ -7,7 +7,9 @@ import { addChatToQueue, getUnrememberedSessions, markSessionsAsRemembered } fro
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { sendChat } from "./llm.js";
+import { EncodedText } from "./privacyFilter/encoded.js";
 import { readBeforeAI, writeAfterRead } from "./promptStore.js";
+import { encodedText } from "./storedText.js";
 import {
     log,
     saveChatLog
@@ -145,7 +147,8 @@ async function _kbUpdateImpl(conversationHistory = []) {
         // Current user_kb.md, the labels it shows and the change counter, read before the backend call
         // (DS-AI): the refine deletes only labels whose text it drops, never a bullet that arrives meanwhile.
         const read = await readBeforeAI("kb", "kbUpdate");
-        const currentUserKBMd = read.content.trim();
+        // Stored AI text: sent with its own entries, so its ids are carried.
+        const currentUserKBMd = encodedText(read.content.trim(), read.values);
 
         // Load KB config (user-configurable thresholds)
         const kbConfig = await getKbConfig();
@@ -196,16 +199,17 @@ async function _kbUpdateImpl(conversationHistory = []) {
             log(`-- KB -- No refined_kb in response (keys: ${Object.keys(response).join(', ')})`);
             return;
         }
-        const refinedKb = response.refined_kb;
-        log(`-- KB -- Received refined KB from backend (${refinedKb.length} chars)`);
+        // Stored encoded, with the entries of its ids.
+        const refinedKb = response.refined_kb_encoded;
+        log(`-- KB -- Received refined KB from backend (${refinedKb.text.length} chars)`);
 
         // The refined KB saved against that read. Dropped when the knowledge base changed during the call
         // or the store stayed busy: its sessions stay unremembered and are refined again next time. Any
         // other failed save still marks them remembered, to prevent infinite reprocessing.
         let kbChanged = false;
         try {
-            kbChanged = (await writeAfterRead("kb", read, refinedKb, "kbUpdate")).outcome === "saved";
-            log(kbChanged ? `-- KB -- KB saved (${refinedKb.length} chars)` : `-- KB -- No changes to KB`);
+            kbChanged = (await writeAfterRead("kb", read, refinedKb.text, "kbUpdate", refinedKb.values)).outcome === "saved";
+            log(kbChanged ? `-- KB -- KB saved (${refinedKb.text.length} chars)` : `-- KB -- No changes to KB`);
         } catch (e) {
             if (e?.changed || e?.busy) {
                 log(`-- KB -- Refined KB dropped: ${e.message}`);
@@ -286,25 +290,26 @@ export async function kbCompress() {
     return _runExclusively("kbCompress", async () => {
         try {
             const read = await readBeforeAI("kb", "kbCompress");
-            const currentUserKBMd = read.content.trim();
-            if (!currentUserKBMd) {
+            const kbText = read.content.trim();
+            if (!kbText) {
                 return { ok: true };
             }
 
             const kbConfig = await getKbConfig();
             const currentTime = formatTimestampForAgent();
 
+            // Stored AI text: sent with its own entries, so its ids are carried.
             const systemMsg = {
                 role: "system",
                 content: "system_prompt_kb_refine",
-                current_user_kb_md: currentUserKBMd,
+                current_user_kb_md: encodedText(kbText, read.values),
                 chat_history: "",
                 current_time: currentTime,
                 reminder_retention_days: kbConfig.reminder_retention_days,
                 max_bullets: kbConfig.max_bullets,
             };
 
-            log(`-- KB -- Starting manual KB compress (${currentUserKBMd.split('\n').filter(l => l.trim()).length} entries)`);
+            log(`-- KB -- Starting manual KB compress (${kbText.split('\n').filter(l => l.trim()).length} entries)`);
 
             const response = await Promise.race([
                 sendChat([systemMsg], { ignoreSemaphore: true }),
@@ -324,10 +329,11 @@ export async function kbCompress() {
                 return { ok: false, error: "No refined KB returned" };
             }
 
-            const updatedKb = response.refined_kb;
+            // Stored encoded, with the entries of its ids.
+            const updatedKb = response.refined_kb_encoded;
             let kbChanged = false;
             try {
-                kbChanged = (await writeAfterRead("kb", read, updatedKb, "kbCompress")).outcome === "saved";
+                kbChanged = (await writeAfterRead("kb", read, updatedKb.text, "kbCompress", updatedKb.values)).outcome === "saved";
             } catch (e) {
                 if (!e?.changed) throw e;
                 // The user started this: they are told, and can run it again on the knowledge base as it is now.
@@ -336,7 +342,7 @@ export async function kbCompress() {
             }
 
             if (kbChanged) {
-                log(`-- KB -- Compressed KB saved (${updatedKb.split('\n').filter(l => l.trim()).length} entries)`);
+                log(`-- KB -- Compressed KB saved (${updatedKb.text.split('\n').filter(l => l.trim()).length} entries)`);
 
                 // Trigger reminder extraction after KB save
                 try {
@@ -495,14 +501,15 @@ async function _periodicKbUpdateImpl(options = {}) {
 
             // Build chat history text from chunk
             // Render through markdown pipeline so [Email](id) becomes stable subject text
+            // An answer is stored AI text: its part keeps its own entries, so its ids are carried (EncodedText.joined).
             const chatHistoryParts = [];
             for (const pair of chunk) {
                 const userText = pair.user.user_message || pair.user.content || "";
                 const assistantText = pair.assistant.content || "";
                 if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
-                if (assistantText) chatHistoryParts.push(`[AGENT]: ${await renderToPlainText(assistantText)}`);
+                if (assistantText) chatHistoryParts.push(encodedText(`[AGENT]: ${await renderToPlainText(assistantText)}`, pair.assistant.values));
             }
-            const chatHistory = chatHistoryParts.join("\n\n");
+            const chatHistory = EncodedText.joined(chatHistoryParts.flatMap((part, index) => (index === 0 ? [part] : ["\n\n", part])));
 
             // The KB as it is now, its labels and the change counter (DS-AI). A failed read ends the run
             // here, the cursor where the last chunk left it.
@@ -516,7 +523,8 @@ async function _periodicKbUpdateImpl(options = {}) {
 
             // Send to backend for KB refinement
             try {
-                const currentUserKBMd = read.content.trim();
+                // Stored AI text: sent with its own entries, so its ids are carried.
+                const currentUserKBMd = encodedText(read.content.trim(), read.values);
                 const kbConfig = await getKbConfig();
                 const currentTime = formatTimestampForAgent();
 
@@ -541,14 +549,15 @@ async function _periodicKbUpdateImpl(options = {}) {
                 log(`-- KB Periodic -- Chunk ${chunkIndex} completed in ${requestDuration}ms`);
 
                 if (response && typeof response.refined_kb === "string") {
-                    const refinedKb = response.refined_kb;
+                    // Stored encoded, with the entries of its ids.
+                    const refinedKb = response.refined_kb_encoded;
 
                     // Saved against the read before the backend call. Dropped when the knowledge base changed
                     // during the call or the store stayed busy: the run stops (below), the cursor where the
                     // chunk before this one left it, so the next run refines this chunk again.
                     const key = "user_prompts:user_kb.md";
-                    if ((await writeAfterRead("kb", read, refinedKb, "periodicKbUpdate")).outcome === "saved") {
-                        log(`-- KB Periodic -- Chunk ${chunkIndex}: KB updated (${refinedKb.length} chars)`);
+                    if ((await writeAfterRead("kb", read, refinedKb.text, "periodicKbUpdate", refinedKb.values)).outcome === "saved") {
+                        log(`-- KB Periodic -- Chunk ${chunkIndex}: KB updated (${refinedKb.text.length} chars)`);
 
                         // Notify listeners
                         try {
