@@ -248,7 +248,7 @@ export async function populateBatchBody(rows) {
       const subject = (row._originalMessage.subject || 'no subject').slice(0, 50);
       
       log(`[TMDBG FTS] Failed to read message ${msgId} in folder '${folderName}': ${e.message}`, "error");
-      log(`[TMDBG FTS] Message details: subject='${subject}', folder='${folderName}'`, "error");
+      log(`[TMDBG FTS] Message details: subject len=${String(subject ?? '').length}, folder='${folderName}'`, "error");
       log(`[TMDBG FTS] Suggestion: Right-click folder '${folderName}' → Properties → Repair Folder to fix corrupted messages`, "error");
       
       // Add to failed list for cleanup

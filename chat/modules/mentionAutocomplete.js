@@ -123,7 +123,7 @@ export async function refreshEntityCache() {
         // Resolve event details using the real event ID
         const eventDetails = await resolveEventDetails(entity.realEventId);
         if (eventDetails) {
-          log(`[MentionAutocomplete] Event resolved: title="${eventDetails.title}", compoundId="${compoundNumericId}"`, 'debug');
+          log(`[MentionAutocomplete] Event resolved: compoundId="${compoundNumericId}"`, 'debug');
           items.push({
             type: "event",
             compoundId: compoundNumericId,
@@ -457,7 +457,7 @@ async function handleInput(contenteditable, dropdown) {
   // Refresh caches only when first entering @ mode (not on every keystroke)
   const justActivated = !autocompleteState.isActive;
   if (justActivated) {
-    log(`[MentionAutocomplete] @ detected at position ${atPos}, query: "${query}"`, 'debug');
+    log(`[MentionAutocomplete] @ detected at position ${atPos}, query len=${query.length}`, 'debug');
     await refreshEntityCache();
     await refreshTemplateCache();
     // Stale check after async work
@@ -578,7 +578,7 @@ async function updateMatches(query) {
   }
 
   autocompleteState.matches = matches;
-  log(`[MentionAutocomplete] Found ${matches.length} matches for query "${query}"`, 'debug');
+  log(`[MentionAutocomplete] Found ${matches.length} matches for the query (len=${query.length})`, 'debug');
 }
 
 /**
@@ -933,8 +933,8 @@ async function selectMatch(index, contenteditable, dropdown) {
   closeAutocomplete(dropdown);
 
   // Debug: log contenteditable state
-  log(`[MentionAutocomplete] Contenteditable innerHTML: "${contenteditable.innerHTML}"`, 'debug');
-  log(`[MentionAutocomplete] Contenteditable textContent: "${contenteditable.textContent}"`, 'debug');
+  log(`[MentionAutocomplete] Contenteditable innerHTML len=${contenteditable.innerHTML.length}`, 'debug');
+  log(`[MentionAutocomplete] Contenteditable textContent len=${contenteditable.textContent.length}`, 'debug');
   log(`[MentionAutocomplete] Contenteditable isEmpty: ${contenteditable.childNodes.length === 0}`, 'debug');
   log(`[MentionAutocomplete] Contenteditable data-placeholder: "${contenteditable.getAttribute('data-placeholder')}"`, 'debug');
 

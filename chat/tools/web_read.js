@@ -10,19 +10,11 @@
 
 import { PrivacyFilterError } from "../../agent/modules/privacyFilter/config.js";
 import { log } from "../../agent/modules/utils.js";
+import { hostOf } from "../modules/logText.js";
 
 const CONFIG = {
   TIMEOUT_MS: 30000,
 };
-
-// A log line names the host only: a URL's path and query can carry what the user asked about.
-function hostOf(url) {
-  try {
-    return new URL(url).host;
-  } catch {
-    return "(not a URL)";
-  }
-}
 
 /**
  * Fetch URL using privileged experimental API (bypasses CORS)

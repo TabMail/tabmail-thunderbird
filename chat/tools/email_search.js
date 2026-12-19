@@ -142,7 +142,7 @@ export async function run(args = {}, options = {}) {
           `[TMDBG Tools] email_search: FTS QUERY len=${String(rawQuery||"").length}`
         );
         log(
-          `[TMDBG Tools] email_search: effective dates from_date='${norm.from_date}' to_date='${norm.to_date}' → fromIso='${fromIso || "-"}' toIso='${toIso || "-"}' ignoreDate=${ignoreDate} limit=${fetchLimit} sort=${sort}`
+          `[TMDBG Tools] email_search: effective dates from_date len=${String(norm.from_date ?? '').length} to_date len=${String(norm.to_date ?? '').length} → fromIso='${fromIso || "-"}' toIso='${toIso || "-"}' ignoreDate=${ignoreDate} limit=${fetchLimit} sort=${sort}`
         );
         
         // Search through ftsRequest: a runtime message from a page, a direct

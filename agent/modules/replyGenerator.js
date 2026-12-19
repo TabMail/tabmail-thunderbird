@@ -227,7 +227,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     // Handle error response
     if (response?.err) {
         // A privacy stop is logged only with debug logging on.
-        log(`${PFX}LLM error for reply key ${uniqueMessageKey}: ${response.err}`, response[PRIVACY_REFUSED] ? "debug" : "error");
+        log(`${PFX}LLM error for reply key ${uniqueMessageKey} (len=${String(response.err).length})`, response[PRIVACY_REFUSED] ? "debug" : "error");
         return;
     }
 

@@ -14,6 +14,7 @@ import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 import { resolveContactDetails, resolveEventDetails } from "./entityResolver.js";
 import { formatGregorianDay } from "../../agent/modules/gregorianDate.js";
 import { allDayLastDay, getGenericTimezoneAbbr } from "./helpers.js";
+import { hostOf } from "./logText.js";
 
 // Module-local config (avoid magic numbers in logic)
 const MARKDOWN_RENDERER_CONFIG = {
@@ -356,7 +357,7 @@ export async function renderMarkdown(mdText) {
     const inputNewlines = (src.match(/\n/g) || []).length;
     const inputEscapedNewlines = (src.match(/\\n/g) || []).length;
     const hasCodeFence = src.includes("```");
-    log(`[TMDBG Markdown] INPUT: len=${src.length}, realNewlines=${inputNewlines}, escapedNewlines=${inputEscapedNewlines}, hasCodeFence=${hasCodeFence}, first150=${JSON.stringify(src.slice(0, 150))}`);
+    log(`[TMDBG Markdown] INPUT: len=${src.length}, realNewlines=${inputNewlines}, escapedNewlines=${inputEscapedNewlines}, hasCodeFence=${hasCodeFence}`);
     
     src = normalizeUnicode(src);
 
@@ -398,7 +399,7 @@ export async function renderMarkdown(mdText) {
       // DIAGNOSTIC: Log exactly what we extracted from the code fence
       const actualNewlines = (rawCode.match(/\n/g) || []).length;
       const escapedNewlines = (rawCode.match(/\\n/g) || []).length;
-      log(`[TMDBG Markdown] Code fence EXTRACTION: lang=${safeLang || "none"}, len=${rawCode.length}, realNewlines=${actualNewlines}, escapedNewlines=${escapedNewlines}, first100=${JSON.stringify(rawCode.slice(0, 100))}`);
+      log(`[TMDBG Markdown] Code fence EXTRACTION: lang=${safeLang || "none"}, len=${rawCode.length}, realNewlines=${actualNewlines}, escapedNewlines=${escapedNewlines}`);
       
       try {
         if (
@@ -1213,11 +1214,11 @@ export function attachSpecialLinkListeners(container) {
       link.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        log(`[TMDBG Markdown] External link clicked: ${url}`);
+        log(`[TMDBG Markdown] External link clicked: host ${hostOf(url)}`);
         try {
           // TB 145: open in the user's default system browser (not a Thunderbird tab)
           await browser.windows.openDefaultBrowser(url);
-          log(`[TMDBG Markdown] External link opened in default browser: ${url}`);
+          log(`[TMDBG Markdown] External link opened in default browser: host ${hostOf(url)}`);
         } catch (err) {
           log(`[TMDBG Markdown] Failed to open external link: ${err}`, "error");
         }
@@ -1275,7 +1276,7 @@ export function attachSpecialLinkListeners(container) {
                   btn.textContent = REMINDERS_BUSY_ERROR;
                   log(`[TMDBG Markdown] Reminder not disabled, the reminders are busy: ${hash.substring(0, 8)}...`, "warn");
                 } else {
-                  log(`[TMDBG Markdown] Failed to disable reminder: ${result?.error || 'unknown'}`, "error");
+                  log(`[TMDBG Markdown] Failed to disable reminder (error len=${String(result?.error || 'unknown').length})`, "error");
                 }
               } catch (err) {
                 log(`[TMDBG Markdown] Error disabling reminder: ${err}`, "error");

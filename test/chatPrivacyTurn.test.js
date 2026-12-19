@@ -77,8 +77,9 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   AbortController,
   DOMException,
   PRIVACY_STOPPED_MESSAGE: 'privacy stopped (the constant)',
-  createNewAgentBubble: async () => {
+  createNewAgentBubble: async (label) => {
     const made = bubble();
+    made.label = label;
     agentBubbles.push(made);
     return made;
   },
@@ -349,6 +350,37 @@ describe("a chat tool's error text stays out of the log", () => {
     // Non-vacuous: the error reaches the model with its words, and the failure was logged.
     expect(JSON.stringify(returned)).toContain('quillfeather');
     expect(logged.some((message) => message.includes('Tool reminder_del returned an error'))).toBe(true);
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+});
+
+// A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both
+// restored on the device: the chat window shows them, its log names the tool and the error's length.
+describe("a server tool's label and a server error stay out of the chat window's log", () => {
+  it('shows the label in its bubble, logged by the tool name', async () => {
+    const { getAgentResponse } = converse();
+    replies = [() => (async () => {
+      await window.onServerToolExecutionsStarted([{ execution_id: 'e1', display_label: 'Searching the web: quillfeather', tool_name: 'web_search' }]);
+      return { assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } };
+    })()];
+    const created = agentBubbles.length;
+
+    await getAgentResponse(ctx.agentConverseMessages);
+
+    expect(logged.some((message) => message.includes('server-side tool bubble for web_search (execution_id=e1)'))).toBe(true);
+    expect(agentBubbles.slice(created).map((made) => made.label)).toContain('Searching the web: quillfeather');
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+
+  it('shows a server error with Retry, logged by its length', async () => {
+    const { getAgentResponse } = converse();
+    replies.push({ err: 'Server error: no page for quillfeather' });
+
+    await getAgentResponse(ctx.agentConverseMessages);
+
+    expect(systemBubbles[0].content.appendChild).toHaveBeenCalled();
+    expect(JSON.stringify(systemBubbles[0].content.appendChild.mock.calls.map(([child]) => child.textContent))).toContain('quillfeather');
+    expect(logged.some((message) => message.includes('system error bubble with retry link'))).toBe(true);
     expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
   });
 });

@@ -587,7 +587,7 @@ export function formatRemindersForDisplay(reminders) {
       // Parse YYYY-MM-DD format explicitly to ensure year is included
       const dateParts = dueDateStr.split("-");
       if (dateParts.length !== 3) {
-        log(`[ReminderBuilder] Invalid date format in formatDueDate: ${dueDateStr}`, "warn");
+        log(`[ReminderBuilder] Invalid date format in formatDueDate (len=${String(dueDateStr).length})`, "warn");
         return "";
       }
       
@@ -609,7 +609,7 @@ export function formatRemindersForDisplay(reminders) {
       if (dueDateMidnight.getFullYear() !== dueYear || 
           dueDateMidnight.getMonth() !== dueMonth || 
           dueDateMidnight.getDate() !== dueDay) {
-        log(`[ReminderBuilder] Date parsing mismatch in formatDueDate for ${dueDateStr}`, "warn");
+        log(`[ReminderBuilder] Date parsing mismatch in formatDueDate (len=${String(dueDateStr).length})`, "warn");
         return "";
       }
 
@@ -642,7 +642,7 @@ export function formatRemindersForDisplay(reminders) {
       return `Due ${formatted}${timeSuffix}`;
     } catch (e) {
       log(
-        `[ReminderBuilder] Failed to format due date: ${dueDateStr}`,
+        `[ReminderBuilder] Failed to format due date (len=${String(dueDateStr).length})`,
         "warn"
       );
       return "";

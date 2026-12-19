@@ -246,7 +246,7 @@ export async function runStateDeleteCalendarEventExec() {
     const ok = !!(res && (res.ok === true || res === true));
     if (!ok) {
       const err = (res && res.error) || "failed to delete event";
-      log(`[CalendarDelete] delete failed: ${err}`, "error");
+      log(`[CalendarDelete] delete failed (len=${String(err).length})`, "error");
       throw new Error(String(err));
     }
 

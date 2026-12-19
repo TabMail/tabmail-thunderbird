@@ -519,7 +519,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
           ctx.activeToolCallId = null;
         } catch (_) {}
         
-        log(`[CONVERSE] Created server-side tool bubble for ${exec.display_label} (execution_id=${exec.execution_id})`);
+        log(`[CONVERSE] Created server-side tool bubble for ${exec.tool_name} (execution_id=${exec.execution_id})`);
         
         // Don't log here - comprehensive log saved in SSE stream reader when tool completes
       } catch (err) {
@@ -929,7 +929,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
   // The privacy filter stopped a round or the answer: a plain error of its own, with no Retry (a resend would be stopped
   // the same way) and no resume. Never the connection-lost path.
   if (resp?.[PRIVACY_REFUSED]) {
-    log(`[CONVERSE] Privacy filter stopped the turn: ${resp.err}`, "debug");
+    log(`[CONVERSE] Privacy filter stopped the turn (len=${String(resp.err).length})`, "debug");
     try {
       agentBubble.remove();
     } catch (_) {}
@@ -1128,7 +1128,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         }
       }
       
-      log(`[CONVERSE] Created system error bubble with retry link: ${resp.err}`);
+      log(`[CONVERSE] Created system error bubble with retry link (len=${String(resp.err).length})`);
       
       // Enable retry
       ctx.canRetry = true;

@@ -311,7 +311,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
   // Log extracted body details for debugging (especially for spam emails moved to inbox)
   log(`${PFX}Body extraction for ${uniqueKey}: bodyHtml.length=${bodyHtml?.length ?? 0}, plainBody.length=${plainBody?.length ?? 0}`);
   if (plainBody.length < 50) {
-    log(`${PFX}Short plainBody for ${uniqueKey}: "${plainBody.substring(0, 100)}"`);
+    log(`${PFX}Short plainBody for ${uniqueKey} (len=${plainBody.length})`);
   }
 
   // DISABLED: Pre-filter for HTML-only emails was incorrectly triggering for spam emails moved to inbox
@@ -409,7 +409,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
   
   log(`${PFX}Summary result for ${uniqueKey}: has reminder=${!!result.reminder}, reminder type=${typeof result.reminder}`);
   if (result.reminder) {
-    log(`${PFX}Reminder details: dueDate=${result.reminder.dueDate}, content="${result.reminder.content?.slice(0, 40)}..."`);
+    log(`${PFX}Reminder details: dueDate=${Boolean(result.reminder.dueDate)}, content len=${result.reminder.content?.length ?? 0}`);
   }
 
   // Cache (single write for both payload and timestamp)

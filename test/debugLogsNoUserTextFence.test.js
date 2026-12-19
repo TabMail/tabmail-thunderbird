@@ -2,11 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// A chat tool runs with its arguments restored on the device (hidden values written out), and the memory modules read
-// stored AI text decoded. Their log lines can reach a debug log a user exports for support (error lines always), so a
-// log line names tools, fields, ids, operations, counts and lengths only: never a statement, an argument, a query, a
-// title, a subject, a recipient, a request, a reminder's or a task's text, a contact, what the user typed, or a tool's
-// error text. Pinned on the source: every log call in these files is read whole (all its arguments, across lines), its
+// A chat tool runs with its arguments restored on the device (hidden values written out); the chat window shows the
+// model's answers, server tool labels and errors restored; the memory modules and the search helper's client read
+// stored AI text decoded and the user's queries; the background's model-text modules hold the answers, summaries and
+// reminders the model writes. Their log lines can reach a debug log a user exports for support (error lines always), so
+// a log line names tools, fields, ids, operations, counts and lengths only: never a statement, an argument, a query, a
+// title, a subject, a recipient, a request, a reminder's or a task's text, a contact, what the user typed, an answer,
+// or a tool's or the server's error text. Pinned on the source: every log call in these files is read whole (all its arguments, across lines), its
 // string text is set aside, and the code left (interpolations, concatenated values, dumped objects) is checked for a
 // value that holds such text.
 
@@ -15,19 +17,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const dir = (rel) => fs.readdirSync(path.join(root, rel)).filter((f) => f.endsWith('.js')).map((f) => `${rel}/${f}`);
-const FILES = [
-  ...dir('chat/tools'),
-  ...dir('chat/fsm'),
-  'chat/modules/converse.js',
-  'chat/modules/contacts.js',
-  'chat/modules/idTranslator.js',
-  'agent/modules/knowledgebase.js',
-  'agent/modules/reminderBuilder.js',
-  'agent/modules/proactiveCheckin.js',
-  'agent/modules/taskExecutionCache.js',
-  'agent/modules/chatHistoryQueue.js',
-];
+// Every source file of the chat window and the search helper's client, and the background's model-text modules: a new
+// log site anywhere in them meets the same rule. Experiment code runs in Thunderbird's own process and logs nothing of this kind.
+const walk = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
+  const child = `${rel}/${entry.name}`;
+  if (entry.isDirectory()) return entry.name === 'experiments' ? [] : walk(child);
+  return entry.name.endsWith('.js') ? [child] : [];
+});
+// The background's model-text modules: the answers, the summaries and actions the model writes, the knowledge base and
+// reminders built from them.
+const FILES = [...['chat', 'fts'].flatMap(walk), ...['llm', 'knowledgebase', 'reminderBuilder', 'proactiveCheckin',
+  'taskExecutionCache', 'chatHistoryQueue', 'summaryGenerator', 'actionGenerator', 'replyGenerator']
+  .map((name) => `agent/modules/${name}.js`)];
 
 // Names that hold user or restored text in these files. A length, a key list or a type of one of them is fine.
 const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content', 'args', 'argsJson', 'processedArgs',
@@ -35,12 +36,14 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   'subject', 'emailSubject', 'author', 'instruction', 'request', 'userText', 'lastMessage', 'resolvedName',
   'selectedEmail', 'organizer_email', 'email', 'ccFormatted', 'bccFormatted', 'recipientsFormatted', 'fmt', 'url',
   'value', 'innerHTML', 'textContent', 'blurbPreview', 'todosPreview', 'start_iso', 'startIso', 'timeInput',
-  'rawDays', 'rawDate', 'rawTime', 'dueDate', 'dueTime', 'timestamp',
+  'rawDays', 'rawDate', 'rawTime', 'dueDate', 'dueTime', 'dueDateStr', 'timestamp', 'from_date', 'to_date',
+  // A server tool's label quotes its query ("Searching the web: <query>"), restored on the device.
+  'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line',
   // A tool's error message for the model quotes what it was asked for.
   'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
 const TEXT_NAME = new RegExp(`(?<![\\w$])(?:${TEXT.join('|')})(?![\\w$])`);
-// A tool's error text quotes what it was asked for.
-const ERROR_FIELD = /\.error\b/;
+// A tool's or the server's error text quotes what it was asked for (restored on the device as the answer is).
+const ERROR_FIELD = /\.(?:error|err)\b/;
 // A preview of any value (a slice, a substring, a JSON dump) is text, whatever the value is called.
 const PREVIEW = /\.(?:slice|substring|substr)\(|JSON\.stringify\(/;
 // What may be logged of a text-holding value: its length, its keys, its type, its id, a URL's host.
@@ -67,6 +70,51 @@ const ALLOWED = [
   ['chat/tools/calendar_search.js', 'JSON.stringify(dayHeader)'],
   ['chat/tools/calendar_search.js', 'JSON.stringify(Object.keys(days))'],
   ['chat/tools/calendar_search.js', 'JSON.stringify(order)'],
+  // Thunderbird's tab, window and conversation-open results, and the font settings applied: no message text.
+  ['chat/background.js', 'JSON.stringify(mt)'],
+  ['chat/background.js', 'JSON.stringify(newMailTab)'],
+  ['chat/background.js', 'JSON.stringify(convoRes)'],
+  ['chat/chat.js', 'applyUiFontVarsToDocument result: ${JSON.stringify(res)}'],
+  // The search helper's counts, host details and scan state.
+  ['chat/background.js', 'JSON.stringify(stats || {})'],
+  ['chat/background.js', 'JSON.stringify(hostInfo || {})'],
+  ['chat/background.js', 'JSON.stringify(scanStatus || {})'],
+  ['fts/engine.js', 'JSON.stringify(result?.attachmentRepair || null)'],
+  // Thunderbird's install reason (install, update).
+  ['chat/background.js', 'details.reason'],
+  // A table's column count and header lengths.
+  ['chat/modules/helpers.js', 'JSON.stringify(headerLens)'],
+  // The start of a reminder's hash.
+  ['chat/modules/markdown.js', 'Reminder dismiss clicked: index=${index}, hash=${hash.substring(0, 8)}'],
+  ['chat/modules/markdown.js', 'Reminder disabled successfully: ${hash.substring(0, 8)}'],
+  ['chat/modules/markdown.js', 'Reminder not disabled, the reminders are busy: ${hash.substring(0, 8)}'],
+  // Message ids and the keys made of them.
+  ['fts/engine.js', 'getMessageByMsgId miss: ${String(msgId).slice(0, 120)}'],
+  ['fts/incrementalIndexer.js', "Key mismatch: msgId='${computedKey}' vs queuedKey='${entry.update.uniqueKey}'"],
+  ['fts/incrementalIndexer.js', 'Dropping stuck entry: ${entry.uniqueKey}'],
+  ['fts/incrementalIndexer.js', 'headerMessageId=${headerMessageId?.substring(0, 30)}'],
+  ['fts/maintenanceScheduler.js', 'during manual cleanup: ${entry.msgId}'],
+  ['fts/maintenanceScheduler.js', 'Error checking entry ${entry.msgId}: ${error.message}'],
+  // Queue times (a timestamp is a number).
+  ['fts/incrementalIndexer.js', 'Queue update: ${uniqueKey} already queued'],
+  ['fts/incrementalIndexer.js', 'processed ts=${snapshotTs}'],
+  ['fts/incrementalIndexer.js', 'Experiment enqueue: ${uniqueKey} already queued'],
+  ['fts/incrementalIndexer.js', 'Experiment msgRemoved: ${uniqueKey} already queued'],
+  // The indexer's own scheduling reason.
+  ['fts/incrementalIndexer.js', 'Scheduler tick failed (${reason})'],
+  ['fts/incrementalIndexer.js', 'Reconcile starting — ${reason}'],
+  // The search helper's own error: a status, never the text it indexes.
+  ['fts/diagnostics.js', 'ftsResp?.error || "No response"'],
+  ['fts/engine.js', 'Embedding rebuild failed: ${result?.error'],
+  ['fts/memoryIndexer.js', 'Failed to index session ${sessionId}: ${result.error}'],
+  ['fts/memoryIndexer.js', 'Failed to index turn ${turnId}: ${result.error}'],
+  ['fts/memoryIndexer.js', 'Migration: session ${session.id} failed: ${result.error}'],
+  // The AI opt-out setting, a boolean.
+  ['chat/modules/privacySettings.js', 'Saved optOutAllAi=${val}'],
+  // The backend's own address.
+  ['agent/modules/llm.js', 'Sending request to ${url}'],
+  // How many of the parallel calls chose each action, and the action chosen.
+  ['agent/modules/actionGenerator.js', 'JSON.stringify(actionCounts)'],
 ];
 
 // The code of a call's arguments: everything but string text (a template's interpolations are code). `start` is the
@@ -108,7 +156,10 @@ function argumentCode(source, start) {
 // Every log call in a file: its line, its whole text and the code of its arguments.
 function logCalls(source) {
   const calls = [];
-  for (const start of source.matchAll(/(?:(?<![\w$.])log|console\.(?:log|warn|error|info|debug))\(/g)) {
+  for (const start of source.matchAll(/(?:(?<![\w$.])(?:log|safeLog)|console\.(?:log|warn|error|info|debug))\(/g)) {
+    // A call commented out on its line is not run.
+    const lineStart = source.lastIndexOf('\n', start.index) + 1;
+    if (/^\s*\/\//.test(source.slice(lineStart, start.index))) continue;
     const open = start.index + start[0].length;
     const { code, end } = argumentCode(source, open);
     calls.push({ line: source.slice(0, start.index).split('\n').length, text: source.slice(start.index, end + 1), code });
@@ -123,7 +174,8 @@ describe('tool and memory logs carry no user text', () => {
 
   it('reads every log call of every file it checks', () => {
     for (const file of FILES) expect(fs.existsSync(path.join(root, file)), file).toBe(true);
-    expect(FILES.length).toBeGreaterThan(40);
+    expect(FILES.length).toBeGreaterThan(90);
+    for (const file of ['chat/chat.js', 'chat/modules/markdown.js', 'agent/modules/llm.js', 'fts/engine.js', 'chat/tools/web_read.js']) expect(FILES).toContain(file);
     // Non-vacuous: the scan sees the files' log calls, multi-line ones and ones it must let through among them.
     expect(calls.length).toBeGreaterThan(1000);
     expect(calls.some(({ text }) => text.includes('\n'))).toBe(true);
@@ -154,6 +206,11 @@ describe('tool and memory logs carry no user text', () => {
       'console.log(`[x] item`, item.title)',
       'log(`outer ${`inner ${phrase}`} after ${userText}`)',
       'log(`fetching ${url}`)',
+      'log(`[SSE] Tool started: ${eventData.display_label}`)',
+      'log(`sendChat error: ${json.err}`, "error")',
+      'log(`toNaiveIso: ${input} -> ${naive}`)',
+      'log(`Enter pressed, sending message: "${txt}"`, "info")',
+      "safeLog(`parseProperty failed for line='${line?.slice(0,120)}'`)",
     ]) expect(holdsText(codeOf(call)), call).toBe(true);
     for (const call of [
       'log(`kb_add: statement len=${statement.length}`)',
@@ -165,6 +222,12 @@ describe('tool and memory logs carry no user text', () => {
       'log(`fetching from host ${hostOf(url)}`)',
       'log("subject: none", "warn")',
       'log(`request "text" and \'title\' in prose`)',
+      'log(`Tool started: ${eventData.tool_name} (${eventData.execution_id})`)',
+      'log(`sendChat error (len=${String(json.err).length})`, "error")',
     ]) expect(holdsText(codeOf(call)), call).toBe(false);
+    // A call commented out on its line is not read; the same call live is.
+    expect(logCalls('  // log(`x ${subject}`);\n  log(`y ${subject}`);').map(({ line }) => line)).toEqual([2]);
+    // The ICS parser's own wrapper is read as a log call.
+    expect(logCalls('safeLog(`x ${line}`, "warn")')).toHaveLength(1);
   });
 });

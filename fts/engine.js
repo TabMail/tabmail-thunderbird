@@ -645,7 +645,7 @@ export const ftsSearch = {
   },
 
   async search(query, options = {}) {
-    log(`[TMDBG FTS] search called: "${query}"`);
+    log(`[TMDBG FTS] search called (query len=${String(query ?? "").length})`);
     return await nativeFtsSearch.search(query, options);
   },
 
@@ -811,7 +811,7 @@ export const memorySearch = {
 
   async search(query, options = {}) {
     const { ids, from, to, limit, ignoreDate, previewChars, marks } = options;
-    log(`[TMDBG Memory] search called: "${query}" from=${from || '-'} to=${to || '-'}`);
+    log(`[TMDBG Memory] search called (query len=${String(query ?? "").length}) from=${from || '-'} to=${to || '-'}`);
     return await nativeMemorySearch.search(query, { ids, from, to, limit, ignoreDate, previewChars, marks });
   },
 

@@ -72,7 +72,7 @@ function parseProperty(line) {
     }
     return { name, params, value };
   } catch (e) {
-    safeLog(`parseProperty failed for line='${line?.slice(0,120)}': ${e}`, "warn");
+    safeLog(`parseProperty failed for a line (len=${line?.length ?? 0}): ${e}`, "warn");
     return null;
   }
 }

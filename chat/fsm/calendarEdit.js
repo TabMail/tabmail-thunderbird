@@ -374,7 +374,7 @@ export async function runStateEditCalendarEventExec() {
     const ok = !!(res && (res.ok === true || res === true));
     if (!ok) {
       const err = (res && res.error) || "failed to modify event";
-      log(`[CalendarEdit] edit failed: ${err}`, "error");
+      log(`[CalendarEdit] edit failed (len=${String(err).length})`, "error");
       throw new Error(String(err));
     }
 
