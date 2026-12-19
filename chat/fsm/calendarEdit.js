@@ -288,7 +288,7 @@ export async function runStateEditCalendarEventList() {
     // prefix — bare realIds in free-form strings leak through and the LLM
     // will echo them back in subsequent calls (see CalendarEditFollowupBug).
     log(
-      `[CalendarEdit] details fetch failed for id=${eventId}: ${errMsg}`,
+      `[CalendarEdit] details fetch failed for id=${eventId} (len=${errMsg.length})`,
       "error"
     );
     const userFacing = `Failed to read event details: ${errMsg}.`;

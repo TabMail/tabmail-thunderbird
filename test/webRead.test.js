@@ -249,4 +249,39 @@ describe('web_read', () => {
     await expect(runTool({ url: 'https://example.com/page' }, {})).rejects.toMatchObject({ code: 'noRecorder' });
     expect(browser.tmWebFetch.fetch).not.toHaveBeenCalled();
   });
+
+  // A URL's path and query can carry what the user asked about: every log line names the host only.
+  describe('logs', () => {
+    const logged = async () => (await import('../agent/modules/utils.js')).log.mock.calls.map(([message]) => String(message));
+
+    it('name the host of a page it reads, never its path or query', async () => {
+      const result = await run({ url: 'https://example.com/quillfeather/notes?q=quillfeather' });
+      expect(typeof result).toBe('string');
+      expect(browser.tmWebFetch.fetch).toHaveBeenCalledWith('https://example.com/quillfeather/notes?q=quillfeather', expect.anything());
+      const lines = await logged();
+      expect(lines.some((message) => message.includes('host example.com'))).toBe(true);
+      expect(lines.filter((message) => message.includes('quillfeather'))).toEqual([]);
+    });
+
+    // Thunderbird's URL parser quotes the input in its error ("<input> is not a valid URL."), Node's does not, so the
+    // parser stands in with Thunderbird's message.
+    it('leave out the address a URL parser refused', async () => {
+      const NodeURL = globalThis.URL;
+      globalThis.URL = class extends NodeURL {
+        constructor(input, base) {
+          if (String(input).includes('quillfeather')) throw new TypeError(`${input} is not a valid URL.`);
+          super(input, base);
+        }
+      };
+      try {
+        expect(await run({ url: 'example.com/quillfeather?q=quillfeather' })).toEqual({ error: 'Invalid URL format' });
+      } finally {
+        globalThis.URL = NodeURL;
+      }
+      expect(browser.tmWebFetch.fetch).not.toHaveBeenCalled();
+      const lines = await logged();
+      expect(lines.some((message) => message.includes('invalid URL format'))).toBe(true);
+      expect(lines.filter((message) => message.includes('quillfeather'))).toEqual([]);
+    });
+  });
 });

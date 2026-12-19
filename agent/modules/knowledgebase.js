@@ -320,7 +320,7 @@ export async function kbCompress() {
 
             if (!response || response.err) {
                 const errMsg = response?.err || "empty response";
-                log(`-- KB -- KB compress error: ${errMsg}`, "warn");
+                log(`-- KB -- KB compress error (len=${String(errMsg).length})`, "warn");
                 return { ok: false, error: errMsg };
             }
 

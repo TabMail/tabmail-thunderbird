@@ -15,12 +15,6 @@ const CONFIG = {
   TIMEOUT_MS: 30000,
 };
 
-/**
- * Fetch URL using privileged experimental API (bypasses CORS)
- * @param {string} url - The URL to fetch
- * @param {number} timeout - Timeout in milliseconds
- * @returns {Promise<{status: number, statusText: string, responseText: string, contentType: string}>}
- */
 // A log line names the host only: a URL's path and query can carry what the user asked about.
 function hostOf(url) {
   try {
@@ -30,6 +24,12 @@ function hostOf(url) {
   }
 }
 
+/**
+ * Fetch URL using privileged experimental API (bypasses CORS)
+ * @param {string} url - The URL to fetch
+ * @param {number} timeout - Timeout in milliseconds
+ * @returns {Promise<{status: number, statusText: string, responseText: string, contentType: string}>}
+ */
 async function fetchWithPrivileged(url, timeout) {
   try {
     log(`[TMDBG Tools] web_read: Using tmWebFetch.fetch() for host ${hostOf(url)}`);
@@ -115,7 +115,7 @@ export async function run(args = {}, options = {}) {
         return { error: "Only http:// and https:// URLs are supported" };
       }
     } catch (e) {
-      log(`[TMDBG Tools] web_read: invalid URL format: ${e}`, "error");
+      log(`[TMDBG Tools] web_read: invalid URL format`, "error");
       return { error: "Invalid URL format" };
     }
     

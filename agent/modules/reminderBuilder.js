@@ -117,7 +117,7 @@ async function collectMessageReminders() {
         // Its text is the summary's stored text: its entries go with it.
         reminderEntries.set(reminder, readValues(summaryData.values));
         messageReminders.push(reminder);
-        log(`[ReminderBuilder] Added message reminder (len=${reminder.content.length}, dueDate: ${reminder.dueDate || "none"})`, 'debug');
+        log(`[ReminderBuilder] Added message reminder (len=${reminder.content.length}, dueDate: ${Boolean(reminder.dueDate)})`, 'debug');
       } catch (e) {
         log(`[ReminderBuilder] Error processing reminder for message ${item.uniqueId || item.internalId}: ${e}`, "warn");
         continue;
@@ -441,7 +441,7 @@ export async function getRandomReminders(count = 2) {
           // Parse YYYY-MM-DD format explicitly to ensure year is included
           const dateParts = reminder.dueDate.split("-");
           if (dateParts.length !== 3) {
-            log(`[ReminderBuilder] Invalid date format: ${reminder.dueDate}`, "warn");
+            log(`[ReminderBuilder] Invalid date format (len=${String(reminder.dueDate).length})`, "warn");
             otherReminders.push(reminder);
             continue;
           }
@@ -460,7 +460,7 @@ export async function getRandomReminders(count = 2) {
           if (dueDateMidnight.getFullYear() !== dueYear || 
               dueDateMidnight.getMonth() !== dueMonth || 
               dueDateMidnight.getDate() !== dueDay) {
-            log(`[ReminderBuilder] Date parsing mismatch for ${reminder.dueDate}`, "warn");
+            log(`[ReminderBuilder] Date parsing mismatch (len=${String(reminder.dueDate).length})`, "warn");
             otherReminders.push(reminder);
             continue;
           }
@@ -470,12 +470,12 @@ export async function getRandomReminders(count = 2) {
             urgentReminders.push(reminder);
             const status = dueDateTimestamp < todayTimestamp ? "overdue" : 
                           dueDateTimestamp === todayTimestamp ? "today" : "tomorrow";
-            log(`[ReminderBuilder] Urgent reminder found (${status}, len=${reminder.content.length}) due ${reminder.dueDate}`, 'debug');
+            log(`[ReminderBuilder] Urgent reminder found (${status}, len=${reminder.content.length})`, 'debug');
             continue;
           }
         } catch (e) {
           log(
-            `[ReminderBuilder] Failed to parse due date: ${reminder.dueDate}`,
+            `[ReminderBuilder] Failed to parse due date (len=${String(reminder.dueDate).length})`,
             "warn"
           );
         }

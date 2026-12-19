@@ -148,7 +148,7 @@ export async function completeExecution(currentState, prevState) {
   const sess = pid && ctx.fsmSessions ? ctx.fsmSessions[pid] : null;
   const failReason = (pid && ctx.fsmSessions && ctx.fsmSessions[pid] && ctx.fsmSessions[pid].failReason) || "";
   if (failReason) {
-    log(`[TMDBG Tools] email_archive.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] email_archive.completeExecution: failed (len=${String(failReason).length})`);
     return `Failed: ${failReason}`;
   }
   // If previous state was email_archive_execute, consider success

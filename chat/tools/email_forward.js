@@ -80,7 +80,7 @@ async function _runEmailForward(args = {}, options = {}) {
     
     if (!uniqueId || typeof uniqueId !== 'string') {
       const errorMsg = `ERROR: invalid or missing unique_id: ${uniqueId}`;
-      log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;
         if (pid) {
@@ -98,7 +98,7 @@ async function _runEmailForward(args = {}, options = {}) {
     const resolved = await resolveUniqueMessageKey(uniqueId);
     if (!resolved) {
       const errorMsg = `ERROR: Failed to resolve unique_id '${uniqueId}' to internal ID`;
-      log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -120,7 +120,7 @@ async function _runEmailForward(args = {}, options = {}) {
     let recipients = Array.isArray(recipientsRaw) ? recipientsRaw : [];
     if (recipients.length === 0) {
       const errorMsg = `ERROR: recipients parameter is required and must contain at least one recipient`;
-      log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -138,7 +138,7 @@ async function _runEmailForward(args = {}, options = {}) {
     const request = args?.request ?? "";
     if (!request || typeof request !== "string" || request.trim() === "") {
       const errorMsg = `ERROR: request parameter is required and must contain the content request for the forward`;
-      log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -165,7 +165,7 @@ async function _runEmailForward(args = {}, options = {}) {
       const field = vr?.field || "recipients";
       const idx = typeof vr?.index === "number" ? ` at index ${vr.index}` : "";
       const errorMsg = `ERROR: ${vr?.message || `Invalid ${field}${idx}`}`;
-      log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
       // Return to agent_converse so completeExecution can handle this properly
       ctx.state = "agent_converse";
@@ -189,7 +189,7 @@ async function _runEmailForward(args = {}, options = {}) {
       const header = await browser.messages.get(internalId);
       if (!header) {
         const errorMsg = `ERROR: Email with ID ${internalId} not found`;
-        log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+        log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
         // Record validation failure in FSM conversation
         try {
@@ -213,7 +213,7 @@ async function _runEmailForward(args = {}, options = {}) {
       log(`[TMDBG Tools] email_forward: Successfully fetched email directly by ID`);
     } catch (e) {
       const errorMsg = `ERROR: Failed to access email with ID ${internalId}: ${e}`;
-      log(`[TMDBG Tools] email_forward: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -270,13 +270,6 @@ async function _runEmailForward(args = {}, options = {}) {
     // Set CC if provided
     if (ccProvided) {
       ctx.composeDraft.cc = cc;
-      const ccFormatted = cc
-        .map((r) => {
-          const name = (r.name || "").trim();
-          const email = (r.email || "").trim();
-          return name ? `${name} <${email}>` : `<${email}>`;
-        })
-        .join(", ");
       log(
         `[TMDBG Tools] email_forward: CC provided with ${cc.length} recipient(s)`
       );
@@ -288,13 +281,6 @@ async function _runEmailForward(args = {}, options = {}) {
     // Set BCC if provided
     if (bccProvided) {
       ctx.composeDraft.bcc = bcc;
-      const bccFormatted = bcc
-        .map((r) => {
-          const name = (r.name || "").trim();
-          const email = (r.email || "").trim();
-          return name ? `${name} <${email}>` : `<${email}>`;
-        })
-        .join(", ");
       log(
         `[TMDBG Tools] email_forward: BCC provided with ${bcc.length} recipient(s)`
       );
@@ -395,7 +381,7 @@ export async function completeExecution(currentState, prevState) {
       ctx.fsmSessions[pid].failReason) ||
     "";
   if (failReason) {
-    log(`[TMDBG Tools] email_forward.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] email_forward.completeExecution: failed (len=${String(failReason).length})`);
     return `Failed: ${failReason}`;
   }
   log(`[TMDBG Tools] email_forward.completeExecution: sent`);

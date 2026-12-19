@@ -185,7 +185,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   } catch (_) {}
 
   const failOut = async (reason) => {
-    log(`[TMDBG Tools] calendar_event_edit: ${reason}`, "error");
+    log(`[TMDBG Tools] calendar_event_edit: failed (len=${String(reason).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].failReason = reason;
     } catch (_) {}
@@ -450,7 +450,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
   
   if (failReason) {
-    log(`[TMDBG Tools] calendar_event_edit.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] calendar_event_edit.completeExecution: failed (len=${String(failReason).length})`);
     return { ok: false, error: failReason };
   }
 

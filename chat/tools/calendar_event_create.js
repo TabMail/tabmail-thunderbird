@@ -178,7 +178,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
   // Validation of bridge and arguments
   if (!browser?.tmCalendar?.createCalendarEvent) {
     const errorMsg = "Calendar bridge not available";
-    log(`[TMDBG Tools] calendar_event_create: ${errorMsg}`, "error");
+    log(`[TMDBG Tools] calendar_event_create: failed (len=${String(errorMsg).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) {
         ctx.fsmSessions[pid].failReason = errorMsg;
@@ -202,7 +202,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
     ? `${badDate} "${args[badDate]}" is not a date and time the calendar can read. Use YYYY-MM-DDTHH:MM:SS, or YYYY-MM-DD for a date, then retry.`
     : ("recurrence" in norm ? recurrenceArgError(norm.recurrence, { canClear: false }) : null);
   if (recurrenceError) {
-    log(`[TMDBG Tools] calendar_event_create: ${recurrenceError}`, "error");
+    log(`[TMDBG Tools] calendar_event_create: refused the dates or the recurrence (len=${String(recurrenceError).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) {
         ctx.fsmSessions[pid].failReason = recurrenceError;
@@ -223,7 +223,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
         log(`[TMDBG Tools] calendar_event_create: using default calendar: ${defaultCalendarId}`);
       } else {
         const errorMsg = "No calendar_id provided and no default calendar set";
-        log(`[TMDBG Tools] calendar_event_create: ${errorMsg}`, "error");
+        log(`[TMDBG Tools] calendar_event_create: failed (len=${String(errorMsg).length})`, "error");
         try {
           if (pid && ctx.fsmSessions[pid]) {
             ctx.fsmSessions[pid].failReason = errorMsg;
@@ -236,7 +236,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
       }
     } catch (e) {
       const errorMsg = "Failed to get default calendar";
-      log(`[TMDBG Tools] calendar_event_create: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] calendar_event_create: failed (len=${String(errorMsg).length})`, "error");
       try {
         if (pid && ctx.fsmSessions[pid]) {
           ctx.fsmSessions[pid].failReason = errorMsg;
@@ -268,7 +268,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
     }
     if (check && check.ok === false) {
       const errorMsg = String(check.error || "the calendar refused this event");
-      log(`[TMDBG Tools] calendar_event_create: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] calendar_event_create: failed (len=${String(errorMsg).length})`, "error");
       try {
         if (pid && ctx.fsmSessions[pid]) {
           ctx.fsmSessions[pid].failReason = errorMsg;
@@ -342,7 +342,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
   
   if (failReason) {
-    log(`[TMDBG Tools] calendar_event_create.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] calendar_event_create.completeExecution: failed (len=${String(failReason).length})`);
     return { error: failReason };
   }
   

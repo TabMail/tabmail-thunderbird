@@ -174,7 +174,7 @@ async function _runEmailReply(args = {}, options = {}) {
       const r = list[i];
       if (!r || typeof r !== "object" || !r.email) {
         const errorMsg = `ERROR: ${name}[${i}] is missing required 'email' field`;
-        log(`[TMDBG Tools] email_reply: ${errorMsg}`, "error");
+        log(`[TMDBG Tools] email_reply: failed (len=${String(errorMsg).length})`, "error");
         ctx.state = "exec_fail";
         const core = await import("../fsm/core.js");
         await core.executeAgentAction();
@@ -192,7 +192,7 @@ async function _runEmailReply(args = {}, options = {}) {
 
   if (!Number.isFinite(internalId)) {
     const errorMsg = `ERROR: invalid or missing internal_id: ${internalIdRaw}`;
-    log(`[TMDBG Tools] email_reply: ${errorMsg}`, "error");
+    log(`[TMDBG Tools] email_reply: failed (len=${String(errorMsg).length})`, "error");
 
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -217,7 +217,7 @@ async function _runEmailReply(args = {}, options = {}) {
     const header = await browser.messages.get(internalId);
     if (!header) {
       const errorMsg = `ERROR: Email with ID ${internalId} not found`;
-      log(`[TMDBG Tools] email_reply: ${errorMsg}`, "error");
+      log(`[TMDBG Tools] email_reply: failed (len=${String(errorMsg).length})`, "error");
 
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -237,7 +237,7 @@ async function _runEmailReply(args = {}, options = {}) {
     log(`[TMDBG Tools] email_reply: Successfully fetched email directly by ID`);
   } catch (e) {
     const errorMsg = `ERROR: Failed to access email with ID ${internalId}: ${e}`;
-    log(`[TMDBG Tools] email_reply: ${errorMsg}`, "error");
+    log(`[TMDBG Tools] email_reply: failed (len=${String(errorMsg).length})`, "error");
 
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
@@ -335,14 +335,6 @@ async function _runEmailReply(args = {}, options = {}) {
   ctx.composeDraft.cc = applyDelta(defaultCc, deltas.add_cc, deltas.remove_cc);
   ctx.composeDraft.bcc = applyDelta([], deltas.add_bcc, deltas.remove_bcc);
 
-  const fmt = (arr) =>
-    (arr || [])
-      .map((r) => {
-        const name = (r.name || "").trim();
-        const email = (r.email || "").trim();
-        return name ? `${name} <${email}>` : `<${email}>`;
-      })
-      .join(", ");
   log(
     `[TMDBG Tools] email_reply: final recipients → to=${(ctx.composeDraft.recipients || []).length} | cc=${(ctx.composeDraft.cc || []).length} | bcc=${(ctx.composeDraft.bcc || []).length} (deltas applied: ${anyDelta})`
   );
@@ -413,7 +405,7 @@ export async function completeExecution(currentState, prevState) {
       ctx.fsmSessions[pid].failReason) ||
     "";
   if (failReason) {
-    log(`[TMDBG Tools] email_reply.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] email_reply.completeExecution: failed (len=${String(failReason).length})`);
     return `Failed: ${failReason}`;
   }
   log(`[TMDBG Tools] email_reply.completeExecution: sent`);

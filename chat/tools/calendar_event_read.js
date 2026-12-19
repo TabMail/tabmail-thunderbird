@@ -43,7 +43,7 @@ export async function run(args = {}, options = {}) {
           return { ok: true, results: formattedResult };
         } else {
           const errMsg = details?.error || "event not found";
-          log(`[TMDBG Tools] calendar_event_read: direct lookup failed: ${errMsg}`, "warn");
+          log(`[TMDBG Tools] calendar_event_read: direct lookup failed (len=${String(errMsg).length})`, "warn");
           return { ok: false, error: errMsg };
         }
       } catch (e) {

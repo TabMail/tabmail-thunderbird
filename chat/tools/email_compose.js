@@ -86,7 +86,7 @@ async function _runEmailCompose(args = {}, options = {}) {
   let recipients = Array.isArray(recipientsRaw) ? recipientsRaw : [];
   if (recipients.length === 0) {
     const errorMsg = `ERROR: recipients parameter is required and must contain at least one recipient`;
-    log(`[TMDBG Tools] email_compose: ${errorMsg}`, "error");
+    log(`[TMDBG Tools] email_compose: failed (len=${String(errorMsg).length})`, "error");
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
       if (pid) {
@@ -103,7 +103,7 @@ async function _runEmailCompose(args = {}, options = {}) {
   const request = args?.request ?? "";
   if (!request || typeof request !== "string" || request.trim() === "") {
     const errorMsg = `ERROR: request parameter is required and must contain the content request for the email`;
-    log(`[TMDBG Tools] email_compose: ${errorMsg}`, "error");
+    log(`[TMDBG Tools] email_compose: failed (len=${String(errorMsg).length})`, "error");
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
       if (pid) {
@@ -128,7 +128,7 @@ async function _runEmailCompose(args = {}, options = {}) {
     const field = vr?.field || "recipients";
     const idx = typeof vr?.index === "number" ? ` at index ${vr.index}` : "";
     const errorMsg = `ERROR: ${vr?.message || `Invalid ${field}${idx}`}`;
-    log(`[TMDBG Tools] email_compose: ${errorMsg}`, "error");
+    log(`[TMDBG Tools] email_compose: failed (len=${String(errorMsg).length})`, "error");
     ctx.state = "exec_fail";
     const core = await import("../fsm/core.js");
     await core.executeAgentAction();
@@ -167,13 +167,6 @@ async function _runEmailCompose(args = {}, options = {}) {
   ctx.composeDraft.recipients = recipients;
   if (ccProvided) {
     ctx.composeDraft.cc = cc;
-    const ccFormatted = cc
-      .map((r) => {
-        const name = (r.name || "").trim();
-        const email = (r.email || "").trim();
-        return name ? `${name} <${email}>` : `<${email}>`;
-      })
-      .join(", ");
     log(
       `[TMDBG Tools] email_compose: CC provided with ${cc.length} recipient(s)`
     );
@@ -184,13 +177,6 @@ async function _runEmailCompose(args = {}, options = {}) {
   }
   if (bccProvided) {
     ctx.composeDraft.bcc = bcc;
-    const bccFormatted = bcc
-      .map((r) => {
-        const name = (r.name || "").trim();
-        const email = (r.email || "").trim();
-        return name ? `${name} <${email}>` : `<${email}>`;
-      })
-      .join(", ");
     log(
       `[TMDBG Tools] email_compose: BCC provided with ${bcc.length} recipient(s)`
     );
@@ -260,7 +246,7 @@ export async function completeExecution(currentState, prevState) {
     "";
   if (failReason) {
     log(
-      `[TMDBG Tools] email_compose.completeExecution: failed – ${failReason}`
+      `[TMDBG Tools] email_compose.completeExecution: failed (len=${String(failReason).length})`
     );
     return `Failed: ${failReason}`;
   }

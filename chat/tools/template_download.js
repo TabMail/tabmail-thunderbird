@@ -92,7 +92,7 @@ export async function completeExecution(currentState, prevState) {
   const failReason = sess?.failReason || "";
 
   if (failReason) {
-    log(`[TMDBG Tools] template_download.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] template_download.completeExecution: failed (len=${String(failReason).length})`);
     return { error: failReason };
   }
 

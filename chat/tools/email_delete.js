@@ -198,7 +198,7 @@ export async function completeExecution(currentState, prevState) {
       ctx.fsmSessions[pid].failReason) ||
     "";
   if (failReason) {
-    log(`[TMDBG Tools] email_delete.completeExecution: failed – ${failReason}`);
+    log(`[TMDBG Tools] email_delete.completeExecution: failed (len=${String(failReason).length})`);
     return `Failed: ${failReason}`;
   }
   // If previous state was email_delete_execute, consider success

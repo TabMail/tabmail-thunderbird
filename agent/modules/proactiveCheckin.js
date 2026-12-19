@@ -328,7 +328,7 @@ function _formatDueLabel(dueDate, dueTime, timezone) {
   // An unparseable due date (e.g. "not-a-date", kept as written by the summary) gets no label,
   // as formatDueDate in reminderBuilder.js does; formatting it would throw.
   if (Number.isNaN(dueTs)) {
-    log(`[ProActReach] Unparseable due date "${dueDate}", no due label`, "warn");
+    log(`[ProActReach] Unparseable due date (len=${String(dueDate).length}), no due label`, "warn");
     return "";
   }
   const todayTs = todayMidnight.getTime();
@@ -464,7 +464,7 @@ async function _handleNewReminders(reminders) {
         const parts = r.dueDate.split("-");
         const dueDateObj = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
         if (dueDateObj.getTime() > windowEnd.getTime()) {
-          log(`[ProActReach] Skip ${rHash}: dueDate ${r.dueDate} beyond ${windowDays}-day window`);
+          log(`[ProActReach] Skip ${rHash}: due date beyond ${windowDays}-day window`);
           continue;
         }
       } catch {

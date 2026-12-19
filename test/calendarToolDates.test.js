@@ -87,6 +87,20 @@ describe('a date the calendar tools cannot read is refused before the card', () 
     });
   }
 
+  // The refusal quotes the value back to the model; the log, written at error level in every build, keeps it out.
+  it('logs neither tool\'s refused value, which the model still gets', async () => {
+    const { log } = await import('../agent/modules/utils.js');
+    log.mockClear();
+    const edit = await runTool(editRun, { event_id: 'evt', title: 'Renamed', start_iso: 'quillfeather tuesday' });
+    const create = await runTool(createRun, { title: 'Offsite', start_iso: 'quillfeather friday', end_iso: '2099-10-20T10:00:00' });
+    expect(edit.failReason).toContain('quillfeather tuesday');
+    expect(create.failReason).toContain('quillfeather friday');
+    const logged = log.mock.calls.map(([message]) => String(message));
+    expect(logged.some((message) => message.includes('calendar_event_edit: failed'))).toBe(true);
+    expect(logged.some((message) => message.includes('calendar_event_create: refused'))).toBe(true);
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+
   it('a date and time the tools can read is not refused', async () => {
     const edit = await runTool(editRun, { event_id: 'evt', start_iso: '2099-10-20T15:00:00Z' });
     expect(edit.failReason).toBeUndefined();

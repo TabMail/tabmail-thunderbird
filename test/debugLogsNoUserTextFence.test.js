@@ -35,14 +35,16 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   'subject', 'emailSubject', 'author', 'instruction', 'request', 'userText', 'lastMessage', 'resolvedName',
   'selectedEmail', 'organizer_email', 'email', 'ccFormatted', 'bccFormatted', 'recipientsFormatted', 'fmt', 'url',
   'value', 'innerHTML', 'textContent', 'blurbPreview', 'todosPreview', 'start_iso', 'startIso', 'timeInput',
-  'rawDays', 'rawDate', 'rawTime'];
+  'rawDays', 'rawDate', 'rawTime', 'dueDate', 'dueTime', 'timestamp',
+  // A tool's error message for the model quotes what it was asked for.
+  'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
 const TEXT_NAME = new RegExp(`(?<![\\w$])(?:${TEXT.join('|')})(?![\\w$])`);
 // A tool's error text quotes what it was asked for.
 const ERROR_FIELD = /\.error\b/;
 // A preview of any value (a slice, a substring, a JSON dump) is text, whatever the value is called.
 const PREVIEW = /\.(?:slice|substring|substr)\(|JSON\.stringify\(/;
 // What may be logged of a text-holding value: its length, its keys, its type, its id, a URL's host.
-const SAFE_USE = /[\w$.?]*\((?:[^()]|\([^()]*\))*\)\.length\b|[\w$.?]+\.length\b|Object\.keys\((?:[^()]|\([^()]*\))*\)|typeof\s+[\w$.?]+|[\w$.?]+\.(?:uniqueId|messageId|id)\b|hostOf\([\w$.]*\)/g;
+const SAFE_USE = /[\w$.?]*\((?:[^()]|\([^()]*\))*\)\.length\b|[\w$.?]+\.length\b|Object\.keys\((?:[^()]|\([^()]*\))*\)|typeof\s+[\w$.?]+|[\w$.?]+\.(?:uniqueId|messageId|id)\b|hostOf\([\w$.]*\)|Boolean\([\w$.?]*\)/g;
 const holdsText = (code) => {
   const rest = code.replace(SAFE_USE, '');
   return TEXT_NAME.test(rest) || ERROR_FIELD.test(rest) || PREVIEW.test(rest);

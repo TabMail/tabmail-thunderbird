@@ -107,7 +107,7 @@ export async function run(args = {}, options = {}) {
     // the instruction must be self-contained and describe WHAT to do, not WHICH item.
     const idRefError = _checkForIdReferences(text);
     if (idRefError) {
-      log(`[TMDBG Tools] task_add: rejected — instruction references specific items: ${idRefError}`, "error");
+      log(`[TMDBG Tools] task_add: rejected — instruction references specific items (len=${String(idRefError).length})`, "error");
       return { error: idRefError };
     }
 

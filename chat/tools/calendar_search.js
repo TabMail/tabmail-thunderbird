@@ -142,7 +142,6 @@ export async function run(args = {}, options = {}) {
     }
     try {
       const hasSlash = /[\\\/]/.test(q);
-      const previewLen = Number(CHAT_SETTINGS.calendarQueryLogPreviewChars) || 120;
       if (hasSlash) {
         log(`[TMDBG Tools] calendar_search: query contains slash/backslash (len=${q.length})`);
       } else {
@@ -315,8 +314,6 @@ async function buildCalendarSummary(args) {
       const lcTerms = terms.map((t) => t.toLowerCase());
       const hasQuoted = !!lcPhrase;
       try {
-        const termsCount = Number(CHAT_SETTINGS.calendarQueryLogTermsPreviewCount) || 5;
-        const termsPreview = lcTerms.slice(0, termsCount).join(" | ");
         const slashInTerms = lcTerms.some(t => /[\\\/]/.test(t));
         log(`[TMDBG CalendarSummary] post-filter parse: terms=${lcTerms.length} phraseLen=${(phrase||'').length} slashInTerms=${slashInTerms}`);
       } catch (_) { log(`[TMDBG CalendarSummary] post-filter parse: terms=${lcTerms.length} phraseLen=${(phrase||'').length}`); }
@@ -345,7 +342,6 @@ async function buildCalendarSummary(args) {
           return false;
         }
       });
-      const previewLen = Number(CHAT_SETTINGS.calendarQueryLogPreviewChars) || 120;
       log(`[TMDBG CalendarSummary] post-filter applied len=${raw.length} terms=${lcTerms.length} phrase=${hasQuoted} kept=${filteredItems.length}/${normalizedItems.length}`);
     }
   } catch (e) {

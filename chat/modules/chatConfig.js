@@ -62,9 +62,6 @@ export const CHAT_SETTINGS = {
   msPerDay: 86400000,
   // Tolerance when matching an event by start time (ms)
   calendarEntryMatchToleranceMs: 60000,
-  // Logging preview lengths for calendar search (avoid hardcoded values)
-  calendarQueryLogPreviewChars: 120,
-  calendarQueryLogTermsPreviewCount: 5,
   // --- Calendar creation tool ---
   // Default duration for new events when end time not provided (minutes).
   // This is the static fallback — runtime reads `defaultEventDurationMinutes`
