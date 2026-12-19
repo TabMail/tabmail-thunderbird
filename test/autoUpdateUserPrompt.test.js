@@ -788,6 +788,29 @@ describe('an action patch matches each rule as a person reads it', async () => {
     expect(committed()).toEqual([[HEADER('delete'), '- Mail quoting door code 482193.', '', HEADER('archive'), '- Reports from system@example.com.', '- Invoices from billing.example.com.'].join('\n')]);
   });
 
+  it.each(Object.keys(writers))('%s adds a new rule as the model wrote it: its id kept in the text, its entry saved beside it', async (name) => {
+    actionText.mockResolvedValue(rules('- Promos from store.example.com.'));
+    host.values = async () => [];
+    answers('ADD\ndelete\nMail quoting door code [CODE_a1b2c3d4e5].');
+    const writes = [];
+    host.saved = async (message) => { writes.push(message); };
+
+    await writers[name]();
+
+    expect(writes.map((write) => write.content)).toEqual([rules('- Promos from store.example.com.', '- Mail quoting door code [CODE_a1b2c3d4e5].')]);
+    expect(writes[0].values).toEqual([CODE]);
+  });
+
+  it.each(Object.keys(writers))('%s adds no second copy of a rule stored with its id when the patch adds the value written out', async (name) => {
+    actionText.mockResolvedValue(rules('- Mail quoting door code [CODE_a1b2c3d4e5].'));
+    host.values = async (field) => (field === 'action' ? [CODE] : undefined);
+    answers('ADD\ndelete\nMail quoting door code 482193.\nADD\narchive\nInvoices from billing.example.com.', []);
+
+    await writers[name]();
+
+    expect(committed()).toEqual([[HEADER('delete'), '- Mail quoting door code [CODE_a1b2c3d4e5].', '', HEADER('archive'), '- Reports from system@example.com.', '- Invoices from billing.example.com.'].join('\n')]);
+  });
+
   it.each(Object.keys(writers))('%s still finds no rule for a DEL whose value no rule holds, and saves nothing (control)', async (name) => {
     actionText.mockResolvedValue(rules('- Mail quoting door code 771234.'));
     host.values = async () => [];

@@ -92,6 +92,37 @@ describe('the prompt history page and stored AI text', () => {
     expect(shown).not.toContain('[CODE_a1b2c3d4e5]');
   });
 
+  it('shows each change between two entries, and from the newest to the live texts, decoded on both sides', async () => {
+    const OTHER = { kind: 'CODE', id: 'b2c3d4e5f6', value: '771234' };
+    const recorded = (minute, kb, values) => ({
+      id: `entry-${minute}`, timestamp: `2026-01-01T00:0${minute}:00.000Z`, source: 'local_edit', fields: ['kb'],
+      composition: '', action: '', kb, templatesJSON: '[]', values: { kb: values },
+    });
+    const older = recorded(1, `- ${NOTE}`, [CODE]);
+    const newer = recorded(2, `- ${NOTE}\n- Gate code [CODE_b2c3d4e5f6]`, [CODE, OTHER]);
+    const live = { kb: { content: `- ${NOTE}\n- Gate code [CODE_b2c3d4e5f6]\n- Typed note`, values: [CODE, OTHER] } };
+    const a = await new BulletDevice('A', new DeviceStore(), new BulletRelay()).start();
+    const page = await loadPage(a, {
+      html: 'prompts/sync-history.html',
+      files: ['prompts/sync-history.js'],
+      stubs: {
+        'agent/modules/storedText.js': decodingStoredText(),
+        'agent/modules/promptStore.js': {
+          withPromptStore: async (body) => body({ view: async (field) => live[field] ?? { content: '', values: [] } }),
+        },
+      },
+      runtime: { sendMessage: async () => ({ ok: true, entries: [older, newer] }) },
+    });
+    opened.push(page);
+
+    const diffs = [...page.document.querySelectorAll('.sync-history-diff-line')].map((line) => line.textContent);
+    // The older entry's change: the gate code added. The newer entry's change, to the live texts: the typed note added.
+    expect(diffs).toContain('+ - Gate code 771234');
+    expect(diffs).toContain('+ - Typed note');
+    expect(diffs.filter((line) => line.includes('Door code'))).toEqual([]);
+    expect(page.document.getElementById('sync-history-list').textContent).not.toMatch(/\[CODE_/);
+  });
+
   it('restores the entry as it was recorded, its entries included, never the text it showed', async () => {
     const { a, entry } = await deletedAfterRecord();
     const sent = [];
