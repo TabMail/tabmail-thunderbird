@@ -290,3 +290,18 @@ it('processes a message without logging its subject or sender',async()=>{
  expect(logged.some(message=>message.includes('Starting processing for message 1'))).toBe(true);
  expect(logged.filter(message=>/quill/i.test(message))).toEqual([]);
 });
+
+// The debug dump prints a message's headers and cached AI text to the console, so its menu item exists only with debug
+// mode on, which the user turns on in the debug settings.
+it.each([[false,false],[true,true]])('the debug dump menu item exists only with debug mode on (debug mode %s)',async(debugMode,shown)=>{
+ const created=[];
+ browser.menus={removeAll:async()=>{},create:item=>created.push(item.id),refresh:async()=>{},
+  onClicked:{addListener:()=>{},removeListener:()=>{}},onShown:{addListener:()=>{},removeListener:()=>{}}};
+ browser.storage.local.get=async()=>({debugModeDevProject:debugMode});
+ const menus=await import('../agent/modules/contextMenus.js');
+ await menus.initContextMenus();
+ // Non-vacuous: the ordinary items were created either way.
+ expect(created).toContain('tabmail-agent-tag-reply');
+ expect(created.includes('tabmail-agent-debug-dump')).toBe(shown);
+ menus.cleanupContextMenus();
+});

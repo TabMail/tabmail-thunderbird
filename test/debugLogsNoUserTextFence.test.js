@@ -18,7 +18,7 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 // Every source file of the background, the chat window and the search helper's client: a new log site anywhere in
-// them meets the same rule. Experiment code runs in Thunderbird's own process and logs nothing of this kind.
+// them meets the same rule. Experiment code runs in Thunderbird's own process and is not read here.
 const walk = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
   const child = `${rel}/${entry.name}`;
   if (entry.isDirectory()) return entry.name === 'experiments' ? [] : walk(child);
@@ -152,7 +152,7 @@ const ALLOWED = [
   ['agent/modules/tagCleanup.js', 'removed=[${removed.join(",")}] reason=${reason || ""}`'],
   ['agent/modules/tagCleanup.js', 'Failed clearing TabMail tags for id=${weId}'],
   ['agent/modules/utils.js', 'cache maxEntries enforced (${reason})'],
-  // A knowledge-base patch's operation (ADD, DEL) and action type.
+  // An action-rules patch's operation (ADD, DEL) and action type, which the backend validates before it returns them.
   ['agent/modules/patchApplier.js', 'operation: ${JSON.stringify(operation)}'],
   ['agent/modules/patchApplier.js', 'actionType: ${JSON.stringify(actionType)}'],
   // The action names chosen.
