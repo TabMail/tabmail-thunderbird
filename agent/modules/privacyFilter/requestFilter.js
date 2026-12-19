@@ -162,8 +162,9 @@ export class PrivacyRequestFilter {
     // repeat of it in any text is hidden under the current key's id. A link is not searched for: wherever it stands bare
     // it is a link again, hidden by its own rules. Every other token-shaped run stays a literal (below).
     const carried = new Map();
-    // The current key's placeholder of each carried value whose token stands under another id (written under an earlier
-    // key): the token is sent, so its value stays in the context under this key's id and a later bare repeat is hidden.
+    // The current key's placeholder of each carried value (another key's id, a peer's or this device's before it adopted
+    // the account's key, makes it differ from the token's): the token is sent, so its value stays in the context under
+    // this key's id and a later bare repeat is hidden.
     const carriedCurrent = new Set();
     prepared.entries.forEach((entries, position) => {
       if (entries === null) return;
