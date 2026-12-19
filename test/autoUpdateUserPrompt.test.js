@@ -208,6 +208,24 @@ describe('autoUpdateUserPromptOnTag', () => {
     expect(writes[0].values).toEqual([...stored, ...added]);
   });
 
+  it('sends the rules this action used when they were stored as a plain string before entries were kept', async () => {
+    idb.get.mockImplementation(async (key) => {
+      if (key.startsWith('summary:')) return { [key]: { blurb: 'b', subject: 's', fromSender: 'f', todos: '' } };
+      if (key.startsWith('action:orig:')) return { [key]: 'archive' };
+      if (key.startsWith('action:userprompt:')) return { [key]: 'Rules this action used' };
+      return {};
+    });
+    actionText.mockResolvedValue('Rule now');
+    host.values = async () => [];
+    llm.sendChat.mockResolvedValueOnce({ assistant: '{"patch":""}', assistant_encoded: { text: '{"patch":""}', values: [] } });
+    llm.processJSONResponse.mockImplementationOnce((text) => JSON.parse(text));
+
+    await autoUpdateUserPromptOnTag(123, 'reply', { source: 'test' });
+
+    const [request] = llm.sendChat.mock.calls[0][0];
+    expect(request.original_user_action_prompt).toMatchObject({ text: 'Rules this action used', values: [] });
+  });
+
   // -------------------------------------------------------------------------
   // (a) systemMsg includes action_compact_threshold
   // -------------------------------------------------------------------------

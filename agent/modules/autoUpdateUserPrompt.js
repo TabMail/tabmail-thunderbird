@@ -103,9 +103,12 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
         // Original user action prompt (write-once record)
         const userPromptKey = actionUserPromptKey(uniqueKey);
         const userPromptObj = await idb.get(userPromptKey);
-        // Stored AI text, { text, values }: sent with its own entries so its ids are carried.
+        // Stored AI text, { text, values }: sent with its own entries so its ids are carried. A record written before
+        // entries were kept is the plain string, read as a text with none.
         const originalRecord = userPromptObj?.[userPromptKey];
-        const originalUserActionPrompt = encodedText(originalRecord?.text, originalRecord?.values);
+        const originalUserActionPrompt = typeof originalRecord === "string"
+            ? encodedText(originalRecord, [])
+            : encodedText(originalRecord?.text, originalRecord?.values);
         if (!originalUserActionPrompt.text) {
             log(`[TMDBG AutoPrompt] Original user action prompt missing for ${uniqueKey}; continuing with empty.`);
         }
