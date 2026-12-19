@@ -5,7 +5,6 @@
 import * as idb from "./idbStorage.js";
 import { processSummaryJson, processSummaryResponse, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
 import { PRIVACY_REFUSED, privacyRefusedJobs } from "./privacyLoop.js";
-import { decodedHiddenList, hiddenStandingIn } from "./privacyFilter/hiddenValue.js";
 // We'll build placeholder messages directly
 import { formatTimestampForAgent, getUserName } from "../../chat/modules/helpers.js";
 import { SETTINGS } from "./config.js";
@@ -174,7 +173,6 @@ export async function getSummary(
         detailed: cachedEntry.detailed || "",
         todos: cachedEntry.todos || "",
         reminder: cachedEntry.reminder || null, // Object or null
-        hidden: cachedEntry.hidden || [],
         body: "", // Not needed when we return from cache
         subject: messageHeader.subject,
         fromSender: messageHeader.author,
@@ -194,7 +192,6 @@ export async function getSummary(
       detailed: "",
       todos: "",
       reminder: null, // Object or null
-      hidden: [],
       body: "",
       subject: messageHeader.subject,
       fromSender: messageHeader.author,
@@ -239,7 +236,6 @@ export async function generateSummary(messageHeader, highPriority = false) {
         detailed: cachedEntry.detailed || "",
         todos: cachedEntry.todos || "",
         reminder: cachedEntry.reminder || null, // Object or null
-        hidden: cachedEntry.hidden || [],
         body: "", // Not needed when we return from cache
         subject: messageHeader.subject,
         fromSender: messageHeader.author,
@@ -283,9 +279,6 @@ export async function generateSummary(messageHeader, highPriority = false) {
             content: peerSummary.reminderContent || null,
           } : null,
         };
-        // The peer's list, kept to the values its summary holds (a peer on an older release sends none).
-        const hidden = hiddenStandingIn(decodedHiddenList(peerSummary.hidden), summaryTexts(cachePayload));
-        if (hidden.length > 0) cachePayload.hidden = hidden;
         await idb.set({ [cacheKey]: cachePayload, [metaKey]: { ts: Date.now() } });
         return {
           id: uniqueKey,
@@ -293,7 +286,6 @@ export async function generateSummary(messageHeader, highPriority = false) {
           detailed: cachePayload.detailed,
           todos: cachePayload.todos,
           reminder: cachePayload.reminder,
-          hidden,
           body: "",
           subject: messageHeader.subject,
           fromSender: messageHeader.author,
@@ -408,10 +400,6 @@ export async function generateSummary(messageHeader, highPriority = false) {
     log(`${PFX}Reminder details: dueDate=${result.reminder.dueDate}, content="${result.reminder.content?.slice(0, 40)}..."`);
   }
 
-  // The values the request hid that the summary holds, stored with it so a later request that sends it hides them again.
-  const hidden = resp.hiddenValues(summaryTexts(result));
-  if (hidden.length > 0) result.hidden = hidden;
-
   // Cache (single write for both payload and timestamp)
   await idb.set({ [cacheKey]: result, [metaKey]: { ts: Date.now() } });
 
@@ -428,12 +416,6 @@ export async function generateSummary(messageHeader, highPriority = false) {
   if (!result.reminder) {
     result.reminder = null;
   }
-  result.hidden = hidden;
 
   return result;
-}
-
-/** The texts a summary entry stores (blurb, detailed summary, todos, reminder content): its hidden values stand in them. */
-export function summaryTexts(entry) {
-  return [entry?.blurb, entry?.detailed, entry?.todos, entry?.reminder?.content].filter((text) => typeof text === "string" && text !== "");
 }

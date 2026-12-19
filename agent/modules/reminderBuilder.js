@@ -22,7 +22,6 @@ import { getKBReminders, parseRemindersFromKB } from "./kbReminderGenerator.js";
 import { readView } from "./promptStore.js";
 import { gcStaleEntries, getDisabledHashes, getDisabledMap, hashReminder, migrateEntries } from "./reminderStateStore.js";
 import { formatGregorianDate } from "./gregorianDate.js";
-import { hiddenList } from "./privacyFilter/hiddenValue.js";
 import { getSummaryWithHeaderId } from "./summaryGenerator.js";
 import { log, normalizeUnicode } from "./utils.js";
 
@@ -111,8 +110,6 @@ async function collectMessageReminders() {
           rfc822MessageId: (item.headerMessageId || "").replace(/[<>]/g, ""), // Cross-platform hash key
           subject: item.subject || "Unknown",
           from: item.from || "Unknown",
-          // The summary's hidden values: `buildReminderList` lists them beside the rows, never in a row.
-          hidden: summaryData.hidden || [],
         };
 
         messageReminders.push(reminder);
@@ -293,9 +290,7 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
     log(`[ReminderBuilder] Built reminder list with ${allReminders.length} total items (${messageCount} message + ${kbCount} KB + ${taskCount} task, ${disabledCount} disabled)`, 'debug');
 
     return {
-      reminders: allReminders.map(({ hidden: _hidden, ...row }) => row),
-      // The hidden values of the summaries these reminders come from: a request that sends them seeds this list.
-      hidden: hiddenList(allReminders.flatMap((row) => row.hidden ?? [])),
+      reminders: allReminders,
       counts: {
         total: allReminders.length,
         message: messageCount,
@@ -309,7 +304,6 @@ export async function buildReminderList({ includeDisabled = false } = {}) {
     log(`[ReminderBuilder] Error building reminder list: ${e}`, "error");
     return {
       reminders: [],
-      hidden: [],
       counts: { total: 0, message: 0, kb: 0, task: 0, disabled: 0 },
       generatedAt: Date.now(),
     };

@@ -305,24 +305,6 @@ describe('buildReminderList', () => {
     expect(result.counts.kb).toBe(0);
   });
 
-  it("lists the hidden values of the summaries its message reminders come from, beside the rows and never in one", async () => {
-    const CODE = { kind: 'CODE', value: '739104' };
-    const OTHER = { kind: 'CODE', value: '482193' };
-    buildInboxContext.mockResolvedValue(JSON.stringify([
-      { uniqueId: 'u1', internalId: 1, headerMessageId: '<a@example.com>', subject: 'Gym' },
-      { uniqueId: 'u2', internalId: 2, headerMessageId: '<b@example.com>', subject: 'Plain' },
-    ]));
-    getSummaryWithHeaderId.mockImplementation(async (id) => (id === 'u1'
-      ? { reminder: { content: 'Bring the card for locker 739104' }, hidden: [OTHER, CODE] }
-      : { reminder: { content: 'Call back' } }));
-    const result = await buildReminderList();
-    expect(result.reminders.map((row) => row.content)).toEqual(expect.arrayContaining(['Bring the card for locker 739104', 'Call back']));
-    expect(result.hidden).toEqual([OTHER, CODE]);
-    for (const row of result.reminders) expect(row).not.toHaveProperty('hidden');
-    expect(JSON.stringify(result.reminders)).not.toContain('"hidden"');
-    getSummaryWithHeaderId.mockImplementation(async () => null);
-  });
-
   it('includes KB reminders with source tag', async () => {
     buildInboxContext.mockResolvedValue('[]');
     getKBReminders.mockResolvedValue([

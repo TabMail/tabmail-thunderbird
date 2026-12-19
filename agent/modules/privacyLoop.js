@@ -179,14 +179,12 @@ export async function singleLoop(reader, options = {}) {
  * place, after the chain's check. A started chain given more messages than it held (a resumed chat turn's nudges, a
  * scheduled task's next round) sends a record it handed back itself unchanged and filters any other as new text. The
  * answer and the texts the UI shows from the stream are restored against every placeholder the chain carried.
- * `projection` is the caller's own step on a text answer (`sendChat`'s normalize), whose result is checked too.
- * `seeded` are the values stored beside a text the first round holds (the knowledge base, a summary). */
+ * `projection` is the caller's own step on a text answer (`sendChat`'s normalize), whose result is checked too. */
 export class PrivacyToolLoop {
-  constructor(reader, scope, { projection = null, seeded = [] } = {}) {
+  constructor(reader, scope, { projection = null } = {}) {
     this.reader = reader;
     this.scope = scope;
     this.projection = projection;
-    this.seeded = seeded;
     this.context = scope.context;
     this.chain = null;
     this.held = null;
@@ -214,19 +212,19 @@ export class PrivacyToolLoop {
    * on. A first round past the context's bound is filtered once more on a fresh session context, unless the session
    * had answers of its own: their real values, which only the old context knew, are in this history, so it throws
    * `sessionRenewed` instead. Never changes `payload`. Throws a `PrivacyFilterError` (`startedChainChanged` when a held message differs or is missing), and
-   * nothing is sent. The first round is seeded with the loop's `seeded`. */
+   * nothing is sent. */
   prepare(payload) {
     if (this.started) return { ...payload, messages: this.continued(payload.messages) };
     const { slots, parts } = slotsOf(payload.messages);
     let chain;
     try {
-      chain = this.newChain(parts, this.seeded);
+      chain = this.newChain(parts);
     } catch (e) {
       if (e?.code !== "contextBound" || !this.scope.session) throw e;
       const ownTurns = this.scope.session.turnIds.size > 0;
       this.context = this.scope.session.renew();
       if (ownTurns) throw new PrivacyFilterError(SESSION_RENEWED);
-      chain = this.newChain(parts, this.seeded);
+      chain = this.newChain(parts);
     }
     const messages = messagesWith(payload.messages, slots, chain.first.parts);
     this.corrected = correctedField(payload.messages, messages, slots, parts, chain.first.filtered);
@@ -246,8 +244,8 @@ export class PrivacyToolLoop {
     return typeof text === "string" ? this.scope.engine.restore.maskText(text, this.carried) : null;
   }
 
-  newChain(parts, seeded) {
-    return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { seeded, outer: this.scope.outer });
+  newChain(parts) {
+    return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { outer: this.scope.outer });
   }
 
   /** A started chain's messages to send: the held ones checked against `messages`, then each new one handed back or
@@ -358,28 +356,22 @@ export class PrivacyToolLoop {
   round(outputs, recorder) {
     const quoted = outputs.map(isJSONString);
     const parts = recorder.parts(outputs.map((output, i) => (quoted[i] ? JSON.parse(output) : output)));
-    const result = this.roundOf(parts, recorder.seeded);
+    const result = this.roundOf(parts);
     return result.outputs.map((output, i) => (quoted[i] ? JSON.stringify(output) : output));
   }
 
-  /** `parts` filtered as a later round of the chain with the values its calls seeded (`PrivacyToolRound.seed`),
-   * recorded. The bound renews the session's context, so its next turn starts fresh, and still fails this round. */
-  roundOf(parts, seeded = []) {
+  /** `parts` filtered as a later round of the chain, recorded. The bound renews the session's context, so its next turn
+   * starts fresh, and still fails this round. */
+  roundOf(parts) {
     let result;
     try {
-      result = this.chain.roundParts(parts, { seeded });
+      result = this.chain.roundParts(parts);
     } catch (e) {
       if (e?.code === "contextBound") this.scope.session?.renew();
       throw e;
     }
     this.record(result.filtered.written);
     return result;
-  }
-
-  /** The values the chain hid that stand whole in `stored`, the texts the caller stores from the restored answer
-   * (`PrivacyRestore.hiddenValues`). */
-  hiddenValues(stored) {
-    return this.scope.engine.restore.hiddenValues(stored, this.carried);
   }
 
   /** A JSON reader's answer, as `sendChat` hands it over after its own step: each decoded string restored and the tree

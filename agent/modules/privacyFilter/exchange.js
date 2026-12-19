@@ -38,14 +38,11 @@ export function makeSent(carried) {
 
 export class PrivacyExchange {
   /** `scanOnly`: texts the request does not send but whose cued values it hides wherever the request repeats them (the
-   * email a request's stored summary was written from, when the summary repeats a value without its label). `seeded`: the
-   * values stored beside a text the request sends, which it hides wherever they stand whole
-   * (`PrivacyRequestFilter.seeding`). */
-  constructor(reader, engine, scanOnly = [], seeded = []) {
+   * email a request's stored summary was written from, when the summary repeats a value without its label). */
+  constructor(reader, engine, scanOnly = []) {
     this.reader = reader;
     this.engine = engine;
     this.scanOnly = scanOnly;
-    this.seeded = seeded;
     this.context = new PrivacyFilterContext(engine.config);
   }
 
@@ -59,13 +56,7 @@ export class PrivacyExchange {
   /** `filter` for a request that marks and cuts its filtered texts before it sends them: the filter's whole result, with
    * each text's offset map and every placeholder written. `sent` then gives what the request carries once cut. */
   filtered(texts) {
-    return this.engine.filter.filterTexts(texts, this.context, { scanOnly: this.scanOnly, seeded: this.seeded });
-  }
-
-  /** The values `sent` hid that stand whole in `stored`, the texts the caller stores from the restored answer: the list
-   * stored beside them (`PrivacyRestore.hiddenValues`). */
-  hiddenValues(stored, sent) {
-    return this.engine.restore.hiddenValues(stored, sent.carried);
+    return this.engine.filter.filterTexts(texts, this.context, { scanOnly: this.scanOnly });
   }
 
   /** What a request sent that carries exactly `placeholders`, each one this exchange's filter wrote. */

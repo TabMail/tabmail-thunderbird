@@ -11,7 +11,6 @@
 import { PrivacyFilterError } from "./config.js";
 import { makeDetection } from "./detection.js";
 import { PrivacyDetector } from "./detector.js";
-import { hiddenList } from "./hiddenValue.js";
 import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
 import { PrivacyOffsetMap } from "./offsetMap.js";
 import { makePlaceholder, placeholderKey, placeholderText } from "./placeholder.js";
@@ -68,25 +67,19 @@ export class PrivacyRequestFilter {
   static withJSONForms(searched) {
     const all = new Map(searched);
     for (const [value, placeholder] of searched) {
-      const form = PrivacyRequestFilter.jsonForm(value);
-      if (form !== null && !all.has(form)) all.set(form, placeholder);
+      const form = JSON.stringify(value).slice(1, -1);
+      if (form !== value && !all.has(form)) all.set(form, placeholder);
     }
     return all;
-  }
-
-  /** `value` as a JSON string writes it, without its quotes, slashes as written; null when that is `value` itself. */
-  static jsonForm(value) {
-    const form = JSON.stringify(value).slice(1, -1);
-    return form === value ? null : form;
   }
 
   /** Filters a request's texts in one call: `{ texts, written, offsets }`, the sent texts filtered in the order given,
    * the placeholders written into them (each once, in first-written order: the tokens this request carries), and per
    * text a `PrivacyOffsetMap` from the caller's text to the filtered one. `draw` issues a tag not in the given set. */
-  filterTexts(texts, context, { scanOnly = [], seeded = [], draw = this.defaultDraw } = {}) {
+  filterTexts(texts, context, { scanOnly = [], draw = this.defaultDraw } = {}) {
     // Detection reads no map, so it runs before the transaction; everything after it (the placeholders, the search and
-    // the rewrite) runs in it. `seeded` are the values stored beside a text the request sends (`seeding`).
-    const prepared = this.seeding(this.prepare(texts, this.scanned(scanOnly)), seeded, []);
+    // the rewrite) runs in it.
+    const prepared = this.prepare(texts, this.scanned(scanOnly));
     return context.transaction((map) => this.rewrite(prepared, map, { draw }).filtered);
   }
 
@@ -111,127 +104,6 @@ export class PrivacyRequestFilter {
       placeholders: detected.map((d) => d.placeholders),
       scanned,
     };
-  }
-
-  /** `prepared` with the values a request seeds (`hiddenValue.js`, stored beside a text the request sends) added as
-   * originals it collected, so the second pass hides each wherever it stands whole, as it hides a value cued in another
-   * text. A value the search reads again joins the scan-only detections; a link, which the search never reads, is placed
-   * as a detection at each whole occurrence in a sent text, as a detected link is. A seed never fails a request: an entry
-   * is dropped, and the request sent as without it, when its kind is not one of the config's kinds or is the literal
-   * kind, its value is empty, holds a line break, is shorter than its kind's configured minimum, or is a value its kind
-   * never hides (a year as a code), when it stands whole in no sent text, or when it already stands bare in `sentBefore`
-   * (what the chain sent in earlier rounds, read as the frozen-prefix check reads it: hiding it now would only fail the
-   * round). */
-  seeding(prepared, values, sentBefore) {
-    if (values.length === 0 || prepared.sent.length === 0) return prepared;
-    let collected = [];
-    let placed = [];
-    for (const entry of hiddenList(values)) {
-      if (!this.acceptsSeed(entry)) continue;
-      const detection = this.seedDetection(entry);
-      if (detection === null) continue;
-      if (this.searchedAgain(detection.spread ?? "")) collected.push(detection);
-      else placed.push(detection);
-    }
-    collected = this.standingWhole(collected, prepared.views);
-    placed = placed.filter((link) => prepared.sent.some((sent) => wholeOccurrences(link.original, sent).length > 0));
-    if (sentBefore.length > 0) {
-      collected = this.notBare(collected, sentBefore);
-      const before = sentBefore.map((text) => deleteFrom(text, this.config.deletion));
-      placed = placed.filter((link) => before.every((text) => wholeOccurrences(link.original, text).length === 0));
-    }
-    if (collected.length === 0 && placed.length === 0) return prepared;
-
-    const detections = prepared.detections.map((list, position) => {
-      if (placed.length === 0) return list;
-      const sent = prepared.sent[position];
-      const added = [...list];
-      for (const link of placed) {
-        for (const span of wholeOccurrences(link.original, sent)) {
-          added.push(makeDetection({
-            kind: link.kind, span, evidence: span, original: sent.slice(span.start, span.end), site: link.site, spread: link.spread,
-          }));
-        }
-      }
-      return added.sort((left, right) => left.span.start - right.span.start);
-    });
-    return { ...prepared, detections, scanned: [...prepared.scanned, ...collected] };
-  }
-
-  /** Whether an entry passes the checks that read the entry alone. */
-  acceptsSeed(entry) {
-    const { kinds, literalKind, detection } = this.config;
-    const value = entry.value;
-    if (!kinds.includes(entry.kind) || entry.kind === literalKind || value.length === 0) return false;
-    for (let i = 0; i < value.length; i++) if (detection.lineBreaks.includes(value[i])) return false;
-    const minimum = this.seedMinimum(entry.kind);
-    if (minimum !== null && value.length < minimum) return false;
-    if (entry.kind === detection.code.kind && this.detector.codes.holdsYear({ start: 0, end: value.length }, value)) return false;
-    return true;
-  }
-
-  /** The shortest value of `kind` its detectors hide, where every detector of that kind has a minimum length: a code
-   * (digits or letters and digits), a recovery code, a password after a label, a card. A shorter seed would hide
-   * ordinary words and numbers. Null when no detector of the kind has one. */
-  seedMinimum(kind) {
-    const { code, recovery, password, card } = this.config.detection;
-    const minimums = [
-      [code.kind, Math.min(code.digitsMinimum, code.mixedMinimum)],
-      [recovery.kind, recovery.minimum],
-      [password.kind, password.minimumLength],
-      [card.kind, card.digitsMinimum],
-    ].filter(([candidate]) => candidate === kind).map(([, minimum]) => minimum);
-    return minimums.length === 0 ? null : Math.min(...minimums);
-  }
-
-  /** A seed as an original the first pass collects: its value read as detection reads it, and for a link its link as
-   * read and, for the link kind, the site derived from it as a kept link's is. Null when the value reads as nothing. */
-  seedDetection(entry) {
-    const value = entry.value;
-    const whole = { start: 0, end: value.length };
-    if (!this.searchedAgain(value)) {
-      const url = this.detector.links.decoded(value, whole, true).units;
-      const { schemes, mailtoScheme } = this.config.detection.link;
-      const parts = parseURL(url, schemes, mailtoScheme);
-      const site = entry.kind === this.config.siteKind && parts !== null ? this.detector.links.siteOf(parts) : null;
-      return makeDetection({ kind: entry.kind, span: whole, evidence: whole, original: value, site, spread: url });
-    }
-    const read = new PrivacyReadingView(value, this.config.detection.readThroughRanges).text;
-    if (read.length === 0) return null;
-    return makeDetection({ kind: entry.kind, span: whole, evidence: whole, original: value, site: null, spread: read });
-  }
-
-  /** The seeds whose value as read stands whole in a sent text, as the second pass searches for it (its JSON string form
-   * included). */
-  standingWhole(seeds, views) {
-    if (seeds.length === 0) return [];
-    const { index, owners } = seedIndex(seeds);
-    const found = new Set();
-    for (const view of views) {
-      for (const occurrence of index.wholeOccurrences(view.text)) found.add(owners[occurrence.value]);
-    }
-    return seeds.filter((_, i) => found.has(i));
-  }
-
-  /** The seeds that stand bare nowhere in `sentBefore`, each earlier text read as the frozen-prefix check reads it. The
-   * search reports the longest value at each start, so a seed inside a longer bare one is found only once that one is
-   * dropped: the search runs again until it drops nothing, and every seed kept stands bare nowhere. */
-  notBare(seeds, sentBefore) {
-    let kept = seeds;
-    while (kept.length > 0) {
-      const { index, owners } = seedIndex(kept);
-      const bare = new Set();
-      for (const found of this.knownValuesFound(sentBefore, index).flat()) {
-        if (found.link !== undefined) {
-          for (const value of this.valuesHeld(found.link, index)) bare.add(owners[value]);
-        } else {
-          bare.add(owners[found.value]);
-        }
-      }
-      if (bare.size === 0) break;
-      kept = kept.filter((_, i) => !bare.has(i));
-    }
-    return kept;
   }
 
   /** Both passes over prepared texts against `map`, which gains the placeholders the sent texts carry: `{ filtered,
@@ -537,25 +409,4 @@ export class PrivacyRequestFilter {
       kind: this.config.siteKind, span, evidence: span, original: units.slice(span.start, span.end), site, spread: candidate.url,
     });
   }
-}
-
-/** An occurrence search over the seeds' values as read and their JSON string forms, and for each searched value the seed
- * it belongs to. */
-function seedIndex(seeds) {
-  const values = [];
-  const owners = [];
-  seeds.forEach((seed, number) => {
-    const value = seed.spread ?? "";
-    const form = PrivacyRequestFilter.jsonForm(value);
-    for (const searched of form === null ? [value] : [value, form]) {
-      values.push(searched);
-      owners.push(number);
-    }
-  });
-  return { index: new PrivacyOccurrenceIndex(values), owners };
-}
-
-/** The ranges of each whole occurrence of `value` in `text`, as the occurrence search finds them. */
-export function wholeOccurrences(value, text) {
-  return new PrivacyOccurrenceIndex([value]).wholeOccurrences(text).map((occurrence) => occurrence.range);
 }

@@ -479,9 +479,7 @@ async function _buildSystemMessage(userName) {
 
   let remindersJson = "";
   try {
-    const { reminders, hidden } = await import("../../agent/modules/reminderBuilder.js").then(m => m.buildReminderList());
-    // The hidden values of the summaries the reminders come from: the session's turns seed them (converse.js).
-    ctx.reminderSeeds = hidden ?? [];
+    const { reminders } = await import("../../agent/modules/reminderBuilder.js").then(m => m.buildReminderList());
     if (reminders && reminders.length > 0) {
       let translatedReminders = reminders;
       try {

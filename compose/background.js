@@ -42,8 +42,6 @@ async function handleRuntimeMessage(message, sender) {
       // ==== SUMMARY & BLURB HANDLING ====
       let summaryBlurb = "Not Available (Composing new email)";
       let summaryDetailed = "Not Available (Composing new email)";
-      // The related summary's hidden values: the correction request seeds them.
-      let summaryHidden = [];
       let cachedPrecompose = null;
       let cachedPrecomposeData = null;
       
@@ -69,7 +67,6 @@ async function handleRuntimeMessage(message, sender) {
                 if (typeof entry.detailed === "string" && entry.detailed.trim()) {
                   summaryDetailed = entry.detailed.trim();
                 }
-                summaryHidden = entry.hidden ?? [];
               }
             }
           } catch (e) {
@@ -157,7 +154,6 @@ async function handleRuntimeMessage(message, sender) {
           cc: composeDetails.cc,
           summaryBlurb,
           summaryDetailed,
-          summaryHidden,
           sessionId: sender.tab.id,
         });
       }

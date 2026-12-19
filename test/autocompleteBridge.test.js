@@ -43,25 +43,3 @@ it.each([true,false].flatMap(isLocal=>[true,false].map(hasReference=>({isLocal,h
  expect(stored).not.toHaveProperty('previous_accepted_sentence');expect(stored.text_to_correct).toBe(current);
  expect(wire).not.toHaveProperty('previous_accepted_sentence');
 });
-
-it("seeds the related summary's hidden values into the correction of an empty reply", async () => {
- const { get } = await import('../agent/modules/idbStorage.js');
- const { getUniqueMessageKey } = await import('../agent/modules/utils.js');
- const CODE = { kind: 'CODE', value: '739104' };
- api.compose.getComposeDetails.mockResolvedValueOnce({ subject: 'Re: Gym', from: 'sender@example.com', to: ['recipient@example.com'], cc: [], relatedMessageId: 5 });
- getUniqueMessageKey.mockResolvedValueOnce('synthetic-key');
- get.mockImplementation(async (key) => (key === 'summary:synthetic-key'
-  ? { [key]: { blurb: 'Gym locker 739104 is yours', detailed: 'Locker 739104 opens at six.', hidden: [CODE] } } : {}));
- vi.useFakeTimers();
- try {
-  const pending = context.TabMail.getCorrectionFromServer({ isLocal: true, userMessage: '', cursorPosition: 0 });
-  await vi.advanceTimersByTimeAsync(9000);
-  await pending;
- } finally {
-  vi.useRealTimers();
-  get.mockImplementation(async () => ({}));
- }
- expect(sendChat).toHaveBeenCalledTimes(1);
- expect(sendChat.mock.calls[0][0][0]).toMatchObject({ blurb: 'Gym locker 739104 is yours', detailed_summary: 'Locker 739104 opens at six.' });
- expect(sendChat.mock.calls[0][1].privacySeeded).toEqual([CODE]);
-});
