@@ -512,15 +512,15 @@ describe('single-digit calendar dates survive the digits contract end to end', (
 });
 
 describe('bridge logging', () => {
-  // Diagnostic logs are off in shipped builds (the query trace carries event titles); a failure
-  // that is otherwise silent stays visible.
+  // Diagnostic logs are off in shipped builds, and carry no event title even when switched on; a
+  // failure that is otherwise silent stays visible.
   const capture = () => {
     const lines = [];
     const record = (...args) => lines.push(args.map(String).join(' '));
     return { lines, console: { log: record, warn: record, error: record } };
   };
 
-  it('logs no event title from a query unless the debug flag is on', async () => {
+  it('logs no event title from a query, with the debug flag off or on', async () => {
     const quiet = capture();
     const { api } = loadCalendarBridge(bridgeUrl, { items: [timedEvent('t', 'Placeholder Review', DAY, 17)], console: quiet.console });
     expect(await api.queryCalendarItems(`${DAY}T00:00:00`, `${NEXT_DAY}T00:00:00`, ['cal1'])).toHaveLength(1);
@@ -530,7 +530,13 @@ describe('bridge logging', () => {
     const { api: debugApi, ctx } = loadCalendarBridge(bridgeUrl, { items: [timedEvent('t', 'Placeholder Review', DAY, 17)], console: loud.console });
     ctx.TM_CALENDAR_DEBUG = true;
     await debugApi.queryCalendarItems(`${DAY}T00:00:00`, `${NEXT_DAY}T00:00:00`, ['cal1']);
-    expect(loud.lines.join('\n')).toContain('Placeholder Review');
+    // Non-vacuous: with the flag on, the item is logged, with its title's length only.
+    expect(loud.lines.join('\n')).toContain(`titleLen=${'Placeholder Review'.length}`);
+    expect(loud.lines.join('\n')).not.toContain('Placeholder Review');
+    // Nor the query window's times as given (a time input can carry a note); the trace logs their lengths.
+    expect(loud.lines.join('\n')).toContain(`start len=${`${DAY}T00:00:00`.length}`);
+    expect(loud.lines.join('\n')).not.toContain(`${DAY}T00:00:00`);
+    expect(loud.lines.join('\n')).not.toContain(`${NEXT_DAY}T00:00:00`);
   });
 
   it('reports a failed duration preservation on an edit, and nothing on a normal one', async () => {

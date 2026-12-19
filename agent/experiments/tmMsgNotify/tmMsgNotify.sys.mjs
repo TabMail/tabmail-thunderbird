@@ -545,7 +545,7 @@ var tmMsgNotify = class extends ExtensionCommonMsgNotify.ExtensionAPIPersistent 
     this._listener = {
       // Called when messages are added to a folder
       msgAdded(hdr) {
-        debugLog("msgAdded:", hdr?.messageId?.substring(0, 50));
+        debugLog("msgAdded:", hdr?.messageId);
         if (!self._onAddedFires.size) return;
         
         const info = extractMessageInfo(hdr, folderManager, messageManager, "added");

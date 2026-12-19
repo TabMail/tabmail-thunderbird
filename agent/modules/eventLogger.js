@@ -63,6 +63,9 @@ export async function initEventLogger() {
         // Session buffer starts empty, gets appended to storage on persist
         _sessionBuffer = [];
         console.log(`[EventLogger] Initialized (append-only mode, no memory preload)`);
+        // The log holds message subjects and senders, kept only for debugging: with debug mode off, none is kept,
+        // including one left from a run where debug mode was turned off while the add-on was not running.
+        if (!_debugMode) await clearEventLog();
         
         // Listen for debug mode changes
         _storageChangeListener = (changes, area) => {
@@ -71,6 +74,7 @@ export async function initEventLogger() {
                 if (newValue !== _debugMode) {
                     _debugMode = newValue;
                     console.log(`[EventLogger] Debug mode changed to ${_debugMode ? "ON" : "OFF"}`);
+                    if (!_debugMode) clearEventLog();
                 }
             }
         };
@@ -102,6 +106,12 @@ async function _persistNow() {
             ? combined.slice(-MAX_EVENT_LOG_ENTRIES)
             : combined;
         
+        // Debug mode may have been turned off (and the log cleared) while this read ran: then keep nothing.
+        if (!_debugMode) {
+            _sessionBuffer = [];
+            return;
+        }
+
         // Save back to storage
         await browser.storage.local.set({ [EVENT_LOG_STORAGE_KEY]: trimmed });
         

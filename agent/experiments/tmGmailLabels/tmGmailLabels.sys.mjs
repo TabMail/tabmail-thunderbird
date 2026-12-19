@@ -202,7 +202,7 @@ var tmGmailLabels = class extends ExtensionCommonGmailLabels.ExtensionAPI {
             }
 
             if (result.status < 200 || result.status >= 300) {
-              console.warn(`[tmGmailLabels] gmailFetch ${method} ${path}: HTTP ${result.status} ${result.body?.substring(0, 200)}`);
+              console.warn(`[tmGmailLabels] gmailFetch ${method} ${path}: HTTP ${result.status} (body len=${result.body?.length ?? 0})`);
               return "";
             }
 

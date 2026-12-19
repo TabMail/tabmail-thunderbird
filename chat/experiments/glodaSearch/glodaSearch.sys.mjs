@@ -297,9 +297,7 @@ async function ftsKeysetPaged({ terms = [], phrase = "", text = "", lo, hi, page
 
   if (DEBUG_GLODA_FAST) {
     try {
-      const _tPreview = Array.isArray(terms) && terms.length ? `terms=${terms.length}` : `text='${String(text||'').slice(0,80)}'`;
-      const _pPreview = phrase ? ` phrase='${String(phrase).slice(0,80)}'` : '';
-      glodaDebugLog(`[glodaSearchFast] FTS window init lo=${loDate.toISOString()} hi=${Number.isFinite(cursorHi.getTime()) ? cursorHi.toISOString() : 'n/a'} ${_tPreview}${_pPreview} pageSize=${pageSize} maxTotal=${maxTotal}`);
+      glodaDebugLog(`[glodaSearchFast] FTS window init lo=${loDate.toISOString()} hi=${Number.isFinite(cursorHi.getTime()) ? cursorHi.toISOString() : 'n/a'} terms=${Array.isArray(terms) ? terms.length : 0} text len=${String(text||'').length} phrase len=${String(phrase||'').length} pageSize=${pageSize} maxTotal=${maxTotal}`);
     } catch(_) {}
   }
 
@@ -383,7 +381,7 @@ function parseQueryToTermsAndPhrase(q) {
 // --- Public fast entry (single-string query -> tokens+phrase, two-stage)
 async function searchMessagesQueryImpl(context, queryText, fromIso, toIso, limit = 200, ignoreDate = false) {
   try {
-    if (DEBUG_GLODA_FAST) try { glodaDebugLog(`[glodaSearchQuery] called q='${String(queryText||'').slice(0,80)}' from='${fromIso||''}' to='${toIso||''}' limit=${limit} ignoreDate=${!!ignoreDate}`); } catch(_) {}
+    if (DEBUG_GLODA_FAST) try { glodaDebugLog(`[glodaSearchQuery] called (q len=${String(queryText||'').length}) from='${fromIso||''}' to='${toIso||''}' limit=${limit} ignoreDate=${!!ignoreDate}`); } catch(_) {}
 
     // Pass A: date-only
     const candidates = await glodaDateOnly(context, ignoreDate ? null : fromIso, ignoreDate ? null : toIso, 2500 /*cap*/, /*folderObjs*/ null);
@@ -391,9 +389,9 @@ async function searchMessagesQueryImpl(context, queryText, fromIso, toIso, limit
 
     const q = String(queryText || "").trim();
     const { terms, phrase } = parseQueryToTermsAndPhrase(q);
-    try { glodaDebugLog(`[glodaSearchQuery] parsed terms=${terms.length} phrase='${(phrase||'').slice(0,80)}'`); } catch(_) {}
+    try { glodaDebugLog(`[glodaSearchQuery] parsed terms=${terms.length} phrase len=${(phrase||'').length}`); } catch(_) {}
     if (!q || (terms.length === 0 && !phrase)) return candidates.slice(0, Number(limit) || 200);
-    if (DEBUG_GLODA_FAST) try { glodaDebugLog(`[glodaSearchQuery] using keyset-paginated FTS (candidates=${candidates.length}) terms=${terms.length} phraseLen=${phrase ? phrase.length : 0}`); } catch(_) {}
+    if (DEBUG_GLODA_FAST) try { glodaDebugLog(`[glodaSearchQuery] using keyset-paginated FTS (candidates=${candidates.length}) terms=${terms.length} phraseLen=${(phrase || '').length}`); } catch(_) {}
 
     // Pass B: keyset-paginated FTS constrained by same window
     const paged = await ftsKeysetPaged({
@@ -452,7 +450,7 @@ async function glodaQueryInternal(context, q, fromIso, toIso, limit, folderUris,
 
     // Fulltext
     if (q && typeof query.fulltextMatches === "function") {
-      try { glodaDebugLog(`[glodaSearch] applying fulltextMatches for q='${String(q).slice(0,80)}'`); } catch(_) {}
+      try { glodaDebugLog(`[glodaSearch] applying fulltextMatches (q len=${String(q).length})`); } catch(_) {}
       query.fulltextMatches(q);
     } else {
       try { console.warn(`[glodaSearch] fulltextMatches not available on query – skipping text constraint`); } catch(_) {}

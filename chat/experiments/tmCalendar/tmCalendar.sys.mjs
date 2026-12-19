@@ -1052,7 +1052,7 @@ async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
     const Ci = globalThis.Ci;
     const Cc = globalThis.Cc;
     if (!startIso || !endIso) {
-      console.error("[tmCalendar] queryCalendarItemsInternal: missing start/end ISO", startIso, endIso);
+      console.error(`[tmCalendar] queryCalendarItemsInternal: missing start/end ISO (start len=${String(startIso || "").length}, end len=${String(endIso || "").length})`);
       return [];
     }
     // initial request logging is handled by API layer
@@ -1145,7 +1145,7 @@ async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
             if (recurrence) tmCalendarDebugLog("[tmCalendar] item recurrence=", JSON.stringify(recurrence), "id=", resultItem.id);
           } catch (_) {}
           try {
-            tmCalendarDebugLog(`[tmCalendar] item cal=${String(calObj.id || "")} id=${resultItem.id} title='${resultItem.title}' att=${attendeesArr.length} descLen=${desc.length} url=${url ? "yes" : "no"}`);
+            tmCalendarDebugLog(`[tmCalendar] item cal=${String(calObj.id || "")} id=${resultItem.id} titleLen=${(resultItem.title || "").length} att=${attendeesArr.length} descLen=${desc.length} url=${Boolean(url)}`);
           } catch (_) {}
           allResults.push(resultItem);
         }
@@ -1206,20 +1206,20 @@ function toCalIDateTime(iso, tzId) {
     // value names one moment (momentNamedBy); `new Date` may skip the note and
     // read the digits as another moment.
     if (/[()]/.test(String(iso))) {
-      tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: '${iso}' has a note in parentheses; not read`);
+      tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: (len=${String(iso).length}) has a note in parentheses; not read`);
       return null;
     }
 
     const d = new Date(iso);
     if (isNaN(d.getTime())) {
-      console.warn(`[tmCalendar] toCalIDateTime: Invalid date string '${iso}'`);
+      console.warn(`[tmCalendar] toCalIDateTime: Invalid date string (len=${String(iso).length})`);
       return null;
     }
 
     // Detect timezone format and warn if offset is present (potential DST issue)
     const hasOffset = /[zZ]|[+\-]\d{2}:?\d{2}$/.test(String(iso));
     if (hasOffset && !iso.endsWith('Z') && !/[+\-]00:?00$/.test(iso)) {
-      console.warn(`[tmCalendar] toCalIDateTime: WARNING - ISO string '${iso}' has timezone offset. This may cause DST boundary errors. Use naive format without offset instead.`);
+      console.warn(`[tmCalendar] toCalIDateTime: WARNING - ISO string (len=${String(iso).length}) has timezone offset. This may cause DST boundary errors. Use naive format without offset instead.`);
     }
 
     let timezone;
@@ -1229,12 +1229,12 @@ function toCalIDateTime(iso, tzId) {
       if (iso.endsWith('Z') || iso.includes('+00:00') || iso.includes('-00:00')) {
         timezone = tzService.UTC;
         dt.resetTo(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), timezone);
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: UTC datetime '${iso}' -> ${dt.toString()}`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: UTC datetime (len=${String(iso).length}) -> ${dt.toString()}`);
       } else {
         // Use local timezone for offset-aware times (user's input with timezone)
         timezone = overrideTimezone || tzService.defaultTimezone || tzService.UTC;
         dt.resetTo(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), timezone);
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Offset-aware '${iso}' -> ${dt.toString()} in ${timezone.tzid || 'UTC'}`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Offset-aware (len=${String(iso).length}) -> ${dt.toString()} in ${timezone.tzid || 'UTC'}`);
       }
     } else {
       // For naive times (no timezone), use the override if present, else the
@@ -1262,7 +1262,7 @@ function toCalIDateTime(iso, tzId) {
         minutes = Number(m[5] || "0");
         seconds = Number(m[6] || "0");
         dt.resetTo(year, month, day, hours, minutes, seconds, timezone);
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime '${iso}' anchored in '${timezone.tzid}' (override) -> ${dt.toString()}`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime (len=${String(iso).length}) anchored in '${timezone.tzid}' (override) -> ${dt.toString()}`);
       } else {
         // Default behaviour: parse via JS Date (uses TB's local zone) and
         // copy wall-clock components — DST applied by the calendar API.
@@ -1276,7 +1276,7 @@ function toCalIDateTime(iso, tzId) {
         dt.resetTo(year, month, day, hours, minutes, seconds, timezone);
         const offset = localDate.getTimezoneOffset();
         const isDST = offset < (new Date(year, 0, 1).getTimezoneOffset());
-        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime '${iso}' -> ${dt.toString()} in ${timezone.tzid || 'UTC'} (UTC offset: ${-offset/60}hrs, DST: ${isDST})`);
+        tmCalendarDebugLog(`[tmCalendar] toCalIDateTime: Naive datetime (len=${String(iso).length}) -> ${dt.toString()} in ${timezone.tzid || 'UTC'} (UTC offset: ${-offset/60}hrs, DST: ${isDST})`);
       }
     }
 
@@ -2460,7 +2460,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             const s = String(start || "");
             const e = String(end || "");
             const ids = Array.isArray(calendarIds) ? calendarIds.map(String) : [];
-            tmCalendarDebugLog(`[tmCalendar] queryCalendarItems invoked start='${s}' end='${e}' calIds=${JSON.stringify(ids)}`);
+            tmCalendarDebugLog(`[tmCalendar] queryCalendarItems invoked (start len=${s.length}, end len=${e.length}) calIds=${JSON.stringify(ids)}`);
             const res = await queryCalendarItemsInternal(s, e, ids);
             return res;
           } catch (e) {
@@ -3170,7 +3170,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               let textDesc = hasHtml ? stripHtmlToText(patch.description_html) 
                                      : patch.description;
 
-              tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: setting description to: ${textDesc}`);
+              tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: setting description (len=${textDesc.length})`);
               
               try { 
                 // 1) Set both the typed field and the ICS property
@@ -3202,7 +3202,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 const verifyDesc = String(clone.getProperty?.("DESCRIPTION") || "");
                 tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: description verification on clone - length: ${verifyDesc.length}, matches: ${verifyDesc === textDesc}`);
                 if (verifyDesc !== textDesc) {
-                  console.warn(`[tmCalendar] modifyCalendarEvent: description mismatch! Set: "${textDesc.slice(0,50)}..." Got: "${verifyDesc.slice(0,50)}..."`);
+                  console.warn(`[tmCalendar] modifyCalendarEvent: description mismatch (set len=${textDesc.length}, got len=${verifyDesc.length})`);
                 }
               } catch (e) {
                 console.warn("[tmCalendar] modifyCalendarEvent: failed to set description:", e);
@@ -3287,7 +3287,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 const propMatches = savedDescProp === patch.description;
                 tmCalendarDebugLog(`[tmCalendar] modifyCalendarEvent: descriptionText matches: ${textMatches}, DESCRIPTION matches: ${propMatches}`);
                 if (!textMatches && !propMatches) {
-                  console.warn(`[tmCalendar] modifyCalendarEvent: BOTH DESCRIPTION FIELDS MISMATCH! Expected: "${patch.description.slice(0,50)}..." Got descriptionText: "${savedDescText.slice(0,50)}..." Got DESCRIPTION: "${savedDescProp.slice(0,50)}..."`);
+                  console.warn(`[tmCalendar] modifyCalendarEvent: BOTH DESCRIPTION FIELDS MISMATCH (expected len=${patch.description.length}, descriptionText len=${savedDescText.length}, DESCRIPTION len=${savedDescProp.length})`);
                 }
                 if (savedAltDesc.length > 0) {
                   console.warn(`[tmCalendar] modifyCalendarEvent: X-ALT-DESC still present after text-only update - this may override the UI display!`);
