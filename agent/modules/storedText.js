@@ -67,6 +67,13 @@ export function decodedLines(lines, values) {
   return Promise.all(lines.map((line) => decodedText(line, values)));
 }
 
+/** The ids standing in a model's search `query` as written (its model form, `options.forwardedArguments`), lower case,
+ * each once: a search ORs them into its words (the search helper's `ids`), as it does a user's `searchIds`, so it finds
+ * the stored texts that hold a value as its id and the ones that hold it plain. */
+export async function modelFormIds(query) {
+  return [...new Set((await bundledEngine()).patterns.tokens(query).map(({ id }) => id))];
+}
+
 /** The keyed ids a user's search `query` may stand under in stored AI text: the whole query's and each word's, under every
  * kind, so a search of a value also finds the stored texts that hold it as an id (the search helper ORs them into its
  * keyword search). Signed out (no key) there are none: the search runs on its words alone. */
