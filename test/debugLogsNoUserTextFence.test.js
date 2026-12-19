@@ -38,10 +38,14 @@ const TEXT = ['statement', 'oldStatement', 'newEntry', 'entry', 'text', 'content
   'value', 'innerHTML', 'textContent', 'blurbPreview', 'todosPreview', 'start_iso', 'startIso', 'timeInput',
   'rawDays', 'rawDate', 'rawTime', 'dueDate', 'dueTime', 'dueDateStr', 'timestamp', 'from_date', 'to_date',
   // A server tool's label quotes its query ("Searching the web: <query>"), restored on the device.
-  'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line',
+  'display_label', 'input', 'naive', 'systemPrompt', 'suggestion', 'txt', 'val', 'buffer', 'line', 'selection', 'label', 'contactDetails',
   // A tool's error message for the model quotes what it was asked for.
   'errorMsg', 'errMsg', 'reason', 'failReason', 'recurrenceError', 'idRefError'];
-const TEXT_NAME = new RegExp(`(?<![\\w$])(?:${TEXT.join('|')})(?![\\w$])`);
+// A listed name with a suffix that marks a form of the same text (dueDateClean, subjectPart, selectionData) is that
+// text too.
+const TEXT_SUFFIX = ['Clean', 'Raw', 'Trimmed', 'Str', 'String', 'Text', 'Value', 'Part', 'Data', 'Formatted', 'Preview',
+  'Label'];
+const TEXT_NAME = new RegExp(`(?<![\\w$])(?:${TEXT.join('|')})(?:${TEXT_SUFFIX.join('|')})?(?![\\w$])`);
 // A tool's or the server's error text quotes what it was asked for (restored on the device as the answer is).
 const ERROR_FIELD = /\.(?:error|err)\b/;
 // A preview of any value (a slice, a substring, a JSON dump) is text, whatever the value is called.
@@ -111,6 +115,9 @@ const ALLOWED = [
   ['fts/memoryIndexer.js', 'Migration: session ${session.id} failed: ${result.error}'],
   // The AI opt-out setting, a boolean.
   ['chat/modules/privacySettings.js', 'Saved optOutAllAi=${val}'],
+  // A field's name (recipients, cc, bcc), not its value.
+  ['chat/fsm/emailCompose.js', 'Normalized ${label} from'],
+  ['chat/fsm/emailCompose.js', 'normalizeRecipients failed for ${label}'],
   // The backend's own address.
   ['agent/modules/llm.js', 'Sending request to ${url}'],
   // How many of the parallel calls chose each action, and the action chosen.
@@ -211,6 +218,10 @@ describe('tool and memory logs carry no user text', () => {
       'log(`toNaiveIso: ${input} -> ${naive}`)',
       'log(`Enter pressed, sending message: "${txt}"`, "info")',
       "safeLog(`parseProperty failed for line='${line?.slice(0,120)}'`)",
+      'log(`Unexpected date format: "${dueDateClean}"`, "warn")',
+      'console.log(`selection changed:`, selectionData)',
+      'log(`Contact resolved: name="${contactDetails.name}"`)',
+      'log(`Match found: label="${match.label}"`)',
     ]) expect(holdsText(codeOf(call)), call).toBe(true);
     for (const call of [
       'log(`kb_add: statement len=${statement.length}`)',
@@ -224,6 +235,8 @@ describe('tool and memory logs carry no user text', () => {
       'log(`request "text" and \'title\' in prose`)',
       'log(`Tool started: ${eventData.tool_name} (${eventData.execution_id})`)',
       'log(`sendChat error (len=${String(json.err).length})`, "error")',
+      'log(`Unexpected date format (len=${dueDateClean.length})`, "warn")',
+      'log(`content type ${contentType}, line ${lineIndex}`)',
     ]) expect(holdsText(codeOf(call)), call).toBe(false);
     // A call commented out on its line is not read; the same call live is.
     expect(logCalls('  // log(`x ${subject}`);\n  log(`y ${subject}`);').map(({ line }) => line)).toEqual([2]);

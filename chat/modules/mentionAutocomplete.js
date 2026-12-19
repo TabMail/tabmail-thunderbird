@@ -107,7 +107,7 @@ export async function refreshEntityCache() {
         // Resolve contact details using the real contact ID
         const contactDetails = await resolveContactDetails(entity.realContactId);
         if (contactDetails) {
-          log(`[MentionAutocomplete] Contact resolved: name="${contactDetails.name}", compoundId="${compoundNumericId}"`, 'debug');
+          log(`[MentionAutocomplete] Contact resolved: compoundId="${compoundNumericId}"`, 'debug');
           items.push({
             type: "contact",
             compoundId: compoundNumericId,
@@ -654,7 +654,7 @@ function showAutocomplete(contenteditable, dropdown, atPos) {
 
     // Click handler
     item.addEventListener("click", (e) => {
-      log(`[MentionAutocomplete] Dropdown item clicked: index=${index}, label="${match.label}"`, 'debug');
+      log(`[MentionAutocomplete] Dropdown item clicked: index=${index}`, 'debug');
       e.preventDefault();
       e.stopPropagation();
       log(`[MentionAutocomplete] Prevented default and stopped propagation`, 'debug');
@@ -764,7 +764,7 @@ async function selectMatch(index, contenteditable, dropdown) {
     return;
   }
   
-  log(`[MentionAutocomplete] Match found: type="${match.type}", label="${match.label}"`, 'debug');
+  log(`[MentionAutocomplete] Match found: type="${match.type}"`, 'debug');
   
   // Determine numeric ID, label, and chip display based on match type
   let numericId = null;

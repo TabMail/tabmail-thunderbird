@@ -51,7 +51,7 @@ async function generateUniqueId(msg) {
  */
 async function handleSelectionChange(selectionData) {
   const revision = ++_selectionRevision;
-  if (SETTINGS.debugLogging) console.log(`[MessageSelection-DEBUG] handleSelectionChange called with:`, selectionData);
+  if (SETTINGS.debugLogging) console.log(`[MessageSelection-DEBUG] handleSelectionChange called`);
 
   const selectedMessages = selectionData.selectedMessages || [];
   if (SETTINGS.debugLogging) console.log(`[MessageSelection-DEBUG] selectedMessages count: ${selectedMessages.length}`);

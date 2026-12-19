@@ -676,3 +676,28 @@ describe('TB-085: Resilient action parsing (regex fallback)', () => {
     }
   });
 });
+
+// The due date, due time and content are the model's text about the user's mail: a log line carries their lengths.
+describe('processSummaryResponse logging', () => {
+  it('keeps a reminder\'s due date, due time and content out of the log, even in an unexpected format', async () => {
+    const { log } = await import('../agent/modules/utils.js');
+    log.mockClear();
+    const input = [
+      'Two-line summary:',
+      'A synthetic summary.',
+      '',
+      'Reminder due date: next quillfeather',
+      'Reminder due time: quillfeather noon',
+      'Reminder content: Reply to quillfeather',
+    ].join('\n');
+
+    const result = processSummaryResponse(input);
+
+    // Non-vacuous: the reminder keeps the text as written, and both format warnings were logged.
+    expect(result.reminder).toEqual({ dueDate: 'next quillfeather', dueTime: null, content: 'Reply to quillfeather' });
+    const logged = log.mock.calls.map(([message]) => String(message));
+    expect(logged.some((message) => message.includes('Unexpected date format'))).toBe(true);
+    expect(logged.some((message) => message.includes('Unexpected time format'))).toBe(true);
+    expect(logged.filter((message) => message.includes('quillfeather'))).toEqual([]);
+  });
+});

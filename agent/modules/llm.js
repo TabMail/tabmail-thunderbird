@@ -1655,7 +1655,7 @@ export function processSummaryResponse(text) {
         log(`[LLM] ✓ Valid reminder parsed (content len=${contentClean.length})`);
       } else {
         // Backend should have converted this - log warning if it didn't
-        log(`[LLM] ⚠️ Unexpected date format from backend: "${dueDateClean}", expected YYYY-MM-DD`, "warn");
+        log(`[LLM] ⚠️ Unexpected date format from backend (len=${dueDateClean.length}), expected YYYY-MM-DD`, "warn");
         // Still store it - might be a relative date that wasn't converted
         dueDate = dueDateClean;
       }
@@ -1668,7 +1668,7 @@ export function processSummaryResponse(text) {
         dueTime = dueTimeClean;
         log(`[LLM] ✓ Valid reminder time parsed`);
       } else {
-        log(`[LLM] ⚠️ Unexpected time format: "${dueTimeClean}", expected HH:MM`, "warn");
+        log(`[LLM] ⚠️ Unexpected time format (len=${dueTimeClean.length}), expected HH:MM`, "warn");
       }
     }
 
@@ -1678,7 +1678,7 @@ export function processSummaryResponse(text) {
       content: contentClean
     };
   } else {
-    log(`[LLM] No valid reminder content found (contentClean="${contentClean}")`);
+    log(`[LLM] No valid reminder content found (content len=${contentClean.length})`);
   }
 
   return { todos: todosClean, blurb: blurbClean, reminder: reminderObj };
