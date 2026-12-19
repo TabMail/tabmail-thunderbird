@@ -569,9 +569,26 @@ describe("the occurrence search", () => {
     expect(context.snapshot.bytes).toBe(0);
   });
 
+  it("counts no random-looking value read only in a scan-only text, and hides one a sent text carries", () => {
+    const bound = boundConfig(2, 1_048_576);
+    const bounded = new PrivacyRequestFilter(bound);
+    const context = new PrivacyFilterContext(bound, TEST_KEY);
+    const ids = ["a", "b", "c"].map((last) => `q7Zx9Lm2Pw8Rt4Kv${last}`);
+    const sources = ids.map((id) => `Ref ${id} here`);
+    expect(bounded.filterTexts(["Nothing to hide here."], context, { scanOnly: sources }).texts).toEqual(["Nothing to hide here."]);
+    expect(context.snapshot.byOriginal.size).toBe(0);
+    const sent = bounded.filterTexts([`Use ${ids[0]} now.`], context, { scanOnly: sources });
+    expect(sent.written.map((placeholder) => placeholder.kind)).toEqual(["ID"]);
+    expect(sent.texts[0]).not.toContain(ids[0]);
+    expect(context.snapshot.byOriginal.size).toBe(1);
+  });
+
   it("filters with the byte bound full of long values inside the budget", () => {
     const random = seeded(0x5eed);
-    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789._-";
+    // Letters and dots only: a run of letters and digits can be a random-looking value, and a `_` or `-` can end a
+    // key prefix (`hf_`), so either could make new values that pass the bound and refuse the request; this measures
+    // the occurrence search over known values.
+    const alphabet = "abcdefghijklmnopqrstuvwxyz.";
     const length = config.context.maximumBytes / config.context.maximumEntries;
     const values = Array.from({ length: config.context.maximumEntries }, () => Array.from({ length }, () => random.pick(alphabet)).join(""));
     const context = contextAtTheBound(config, values);

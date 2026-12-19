@@ -44,9 +44,9 @@ const { stripHtml } = await import("../agent/modules/utils.js");
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json");
 const VECTORS_PATH = path.join(HERE, "fixtures/privacy-filter-vectors.json");
-// The iOS keyed-ids branch's files at the time of the copy. A changed copy fails here first: update both files from iOS together.
-const CONFIG_SHA256 = "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c";
-const VECTORS_SHA256 = "92d345362e65f413edfad54a555e27d9ce0ed75df0e73722dfe677557635aacb";
+// iOS main's files at the time of the copy (803b42a7). A changed copy fails here first: update both files from iOS together.
+const CONFIG_SHA256 = "d346fc5cea2873ba9225b296f6619aef3f223df0bcefc8ec011b71f748f37df6";
+const VECTORS_SHA256 = "fb8f8a4b252e6896b0bbb41f1394026a391a0aa437217ab32798d03384ed89e0";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));

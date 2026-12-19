@@ -12,6 +12,7 @@
 
 import { markdownLinkRanges, markdownUnescaped } from "../markdownLinks.js";
 import { inRanges } from "./config.js";
+import { PrivacyRandomDetector } from "./randomDetector.js";
 import { siteForHost } from "./site.js";
 import { asciiLowercased, parseURL, unitSet } from "./urlParts.js";
 
@@ -46,6 +47,7 @@ class DecodedText {
 export class PrivacyLinkDetector {
   constructor(config) {
     this.config = config;
+    this.randoms = new PrivacyRandomDetector(config);
     const link = (this.link = config.detection.link);
     /** Each scheme's prefix as written before its address (`https://`, `mailto:`), lower case. */
     this.prefixes = [...link.schemes.map((scheme) => `${scheme}://`), `${link.mailtoScheme}:`];
@@ -363,10 +365,12 @@ export class PrivacyLinkDetector {
 
   // Identifiers and addresses
 
-  /** Whether `text` holds an identifier: a run of identifier characters at least the mixed minimum long with a piece
-   * (between the piece separators) holding both an ASCII letter and digit, or a run of hex characters at least the hex
-   * minimum long holding a digit. A slug of words and numbers (`top-10-tips`) is not one. */
+  /** Whether `text` holds an identifier: a value the random-value rule hides, a run of identifier characters at least
+   * the mixed minimum long with a piece (between the piece separators) holding both an ASCII letter and digit, or a run
+   * of hex characters at least the hex minimum long holding a digit. A slug of words and numbers (`top-10-tips`) is not
+   * one. The random-value test only adds: a part private by the other two stays private. */
   holdsIdentifier(text) {
+    if (this.randoms.holdsRandomValue(text)) return true;
     let length = 0, hasMixedPiece = false, pieceDigit = false, pieceLetter = false;
     for (let i = 0; i <= text.length; i++) {
       const unit = i < text.length ? text.charCodeAt(i) : 0;

@@ -490,13 +490,133 @@ const BROKEN = [
   ],
   [
     "overlap order",
-    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\", \"ADDRESS\"]",
-    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\"]"
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"ID\", \"PHONE\", \"CODE\", \"ADDRESS\"]",
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"ID\", \"PHONE\", \"CODE\"]"
   ],
   [
     "overlap order",
-    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\", \"ADDRESS\"]",
-    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"PHONE\", \"CODE\", \"LINK\"]"
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"ID\", \"PHONE\", \"CODE\", \"ADDRESS\"]",
+    "\"overlapOrder\": [\"CARD\", \"ACCOUNT\", \"PASSWORD\", \"ID\", \"PHONE\", \"CODE\", \"LINK\"]"
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"ID\"",
+    "\"kind\": \"CARD\""
+  ],
+  [
+    "random lengths",
+    "\"minimumPiece\": 8",
+    "\"minimumPiece\": 0"
+  ],
+  [
+    "random lengths",
+    "\"paddingMaximum\": 2",
+    "\"paddingMaximum\": -1"
+  ],
+  [
+    "random characters",
+    "\"padding\": \"=\"",
+    "\"padding\": \"==\""
+  ],
+  [
+    "random characters",
+    "\"separators\": \"-_+/\"",
+    "\"separators\": \"-_+/a\""
+  ],
+  [
+    "random characters",
+    "\"prefixJoiner\": \"_\"",
+    "\"prefixJoiner\": \".\""
+  ],
+  [
+    "random characters",
+    "\"addressLocalPart\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-\"",
+    "\"addressLocalPart\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-@\""
+  ],
+  [
+    "random characters",
+    "\"addressDomain\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-\"",
+    "\"addressDomain\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-.\""
+  ],
+  [
+    "random prefixes",
+    "\"prefixes\": [\"cus\",",
+    "\"prefixes\": [\"Cus\","
+  ],
+  [
+    "random prefixes",
+    "\"prefixes\": [\"cus\", \"sub\", \"pi\", \"ch\", \"pm\", \"in\", \"evt\", \"acct\", \"price\", \"prod\", \"seti\", \"si\", \"txn\", \"po\"]",
+    "\"prefixes\": []"
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"ID\"",
+    "\"kind\": \"BANK\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"ID\"",
+    "\"kind\": \"LINK\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"ID\"",
+    "\"kind\": \"TEXT\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"ID\"",
+    "\"kind\": \"CODE\""
+  ],
+  [
+    "detection kinds",
+    "\"kind\": \"ID\"",
+    "\"kind\": \"PASSWORD\""
+  ],
+  [
+    "random lengths",
+    "\"minimumRun\": 16",
+    "\"minimumRun\": 0"
+  ],
+  [
+    "random lengths",
+    "\"minimumSwitches\": 2",
+    "\"minimumSwitches\": 0"
+  ],
+  [
+    "random characters",
+    "\"kind\": \"ID\",\n      \"letters\": \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\"",
+    "\"kind\": \"ID\",\n      \"letters\": \"\""
+  ],
+  [
+    "random characters",
+    "\"digits\": \"0123456789\",\n      \"separators\": \"-_+/\"",
+    "\"digits\": \"0123456789\u0660\",\n      \"separators\": \"-_+/\""
+  ],
+  [
+    "random characters",
+    "\"digits\": \"0123456789\",\n      \"separators\": \"-_+/\"",
+    "\"digits\": \"0123456789a\",\n      \"separators\": \"-_+/\""
+  ],
+  [
+    "random characters",
+    "\"separators\": \"-_+/\"",
+    "\"separators\": \"-_+/=\""
+  ],
+  [
+    "random characters",
+    "\"prefixJoiner\": \"_\"",
+    "\"prefixJoiner\": \"__\""
+  ],
+  [
+    "random prefixes",
+    "\"prefixes\": [\"cus\",",
+    "\"prefixes\": [\"cu5\","
+  ],
+  [
+    "random prefixes",
+    "\"prefixes\": [\"cus\",",
+    "\"prefixes\": [\"\", \"cus\","
   ],
   [
     "detection kinds",
@@ -1059,7 +1179,7 @@ describe("privacy filter config", () => {
   it("loads the bundled config", () => {
     const result = decodeConfig(configText());
     expect(result.ok).toBe(true);
-    expect(result.config.kinds).toEqual(["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"]);
+    expect(result.config.kinds).toEqual(["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "ID", "TEXT"]);
     expect(result.config.siteKind).toBe("LINK");
     expect(result.config.literalKind).toBe("TEXT");
     expect(Object.isFrozen(result.config.detection.link)).toBe(true);
@@ -1074,7 +1194,7 @@ describe("privacy filter config", () => {
   });
 
   it("holds every iOS broken-config row", () => {
-    expect(BROKEN.length).toBe(207);
+    expect(BROKEN.length).toBe(231);
   });
 
   it.each(BROKEN)("refuses a config that breaks %s", (problem, original, broken) => {

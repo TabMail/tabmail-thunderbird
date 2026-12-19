@@ -20,6 +20,10 @@ import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilt
 import {
   boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, sameMap, seeded, timed, TEST_KEY } from "./helpers/privacyFilter.js";
 
+// The value sweeps walk every shared vector's values through every cut or window: a few seconds alone, more on a
+// loaded runner, so they get more than vitest's 5 s default (as the calendar sweeps do).
+const SWEEP_TIMEOUT_MS = 60_000;
+
 const filter = new PrivacyRequestFilter(config);
 const marks = { open: "\u0001", close: "\u0002", ellipsis: "…" };
 const cue = "Your verification code is 482193.";
@@ -73,6 +77,25 @@ describe("cuts", () => {
         if (left.length > 0) expect.unreachable(`limit ${limit} keepingEnd ${keepingEnd}: ${rest}`);
         expect(result.cuts[0].end - result.cuts[0].start).toBeLessThanOrEqual(limit);
       }
+    }
+  }, SWEEP_TIMEOUT_MS);
+
+  it("count no random-looking value of a source past the cut, and never split one", () => {
+    const bound = boundConfig(2, 1 << 20);
+    const bounded = new PrivacyRequestFilter(bound);
+    const ids = ["a", "b", "c", "d"].map((last) => `q7Zx9Lm2Pw8Rt4Kv${last}`);
+    const text = ids.join(" ");
+    for (const keepingEnd of [false, true]) {
+      // The limit falls inside the second value from the kept end: the cut keeps one value whole.
+      const limit = ids[0].length + 4;
+      const context = new PrivacyFilterContext(bound, TEST_KEY);
+      const result = filterParts(bounded, [{ pieces: [{ cut: text, limit, keepingEnd }] }], context);
+      const kept = keepingEnd ? ids[3] : ids[0];
+      expect(result.cuts[0].end - result.cuts[0].start).toBe(kept.length + 1);
+      expect(result.filtered.written.map((placeholder) => placeholder.kind)).toEqual(["ID"]);
+      const rest = withoutPlaceholders(result.filtered.texts[0], result.filtered.written);
+      expect(ids.some((id) => rest.includes(id.slice(0, 4)) || rest.includes(id.slice(-4)))).toBe(false);
+      expect(context.snapshot.byOriginal.size).toBe(1);
     }
   });
 
@@ -184,7 +207,7 @@ describe("excerpts", () => {
     }
     // Most windows are sent: withholding is for an excerpt with nothing outside a protected range.
     expect(sentCount).toBeGreaterThan(tokens.length * 2);
-  });
+  }, SWEEP_TIMEOUT_MS);
 
   it("align and filter at the bound inside the budget, found at every place of the source", () => {
     const context = atTheBound();
