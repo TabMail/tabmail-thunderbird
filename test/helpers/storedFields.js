@@ -20,3 +20,13 @@ export const plain = (field) => (typeof field === 'string' ? field : field.text)
 
 /** A field as its getter (`getUserKBPrompt`, `getUserActionPrompt`) returns it: an encoded text. */
 export const encoded = (text, values = []) => new EncodedText(text, values);
+
+/** storedText.js in a realm test whose texts hold no ids: a request field is a { text, values } stand-in, a stored
+ * text reads as it is, and a tool's argument is stored as the call gave it. */
+export const storedTextStub = () => ({
+  encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }),
+  decodedText: async (text) => text,
+  decodedLines: async (lines) => lines,
+  storedPiece: (recorder, text) => text,
+  storedArgument: (options, name, restored) => ({ text: restored, values: [] }),
+});

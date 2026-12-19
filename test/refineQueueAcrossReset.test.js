@@ -11,7 +11,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
-import { kbAnswer, plain, textAnswer } from './helpers/storedFields.js';
+import { kbAnswer, plain, textAnswer, storedTextStub } from './helpers/storedFields.js';
 
 const STALE_FACT = 'Result read before the reset';
 const STALE_RULE = 'Daily digests from the old newsletter';
@@ -58,7 +58,7 @@ async function writerDevice(kb) {
       'agent/modules/actionCache.js': { origKey: (key) => `original:${key}`, userPromptKey: (key) => `original-prompt:${key}` },
       'agent/modules/idbStorage.js': { get: async (key) => ({ [key]: key.startsWith('summary:') ? { subject: 'Subject', blurb: 'Blurb' } : key.startsWith('original:') ? 'archive' : '' }) },
       'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
-      'agent/modules/storedText.js': { encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }) },
+      'agent/modules/storedText.js': storedTextStub(),
     },
   }).start();
   d.realm.context.browser.messages = { get: async () => ({ author: 'sender@example.com' }) };

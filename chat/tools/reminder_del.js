@@ -6,8 +6,9 @@
 
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText, removeShownItem } from "../../agent/modules/promptStore.js";
+import { editText, readView, removeShownItem } from "../../agent/modules/promptStore.js";
 import { hashReminder } from "../../agent/modules/reminderStateStore.js";
+import { decodedLines, decodedText, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 /** What the KB edit returns when no KB reminder matches: the email reminders are searched next. */
@@ -62,26 +63,34 @@ export async function run(args = {}, options = {}) {
     // `statement` is the reminder it deletes. From the Reminders tab, `options.labels` are the labels it
     // showed for it: exactly those are deleted (DS-DISPLAYED), never re-found by text. Otherwise the KB is
     // read, changed and saved in one hold of the prompt store.
+    // `statement` is stored AI text (encoded); `kbValues` are the knowledge base's entries, which decode it.
     let statement;
+    let kbValues = [];
     const shownLabels = Array.isArray(options?.labels);
-    if (shownLabels) statement = normalizeUnicode(options.labels[0]?.[1] ?? text);
-    const refused = shownLabels ? await removeShownItem("kb", "reminder_del", options.labels) : await editText("kb", "reminder_del", (current) => {
+    if (shownLabels) {
+      statement = normalizeUnicode(options.labels[0]?.[1] ?? text);
+      kbValues = (await readView("kb")).values ?? [];
+    }
+    const refused = shownLabels ? await removeShownItem("kb", "reminder_del", options.labels) : await editText("kb", "reminder_del", async (current, values) => {
+      kbValues = values;
       if (!current) {
         log(`[TMDBG Tools] reminder_del: knowledge base is empty, will check email-reminders`, "debug");
       }
 
       // Find lines matching reminders that contain the search text
       // Supports both old format "- Reminder:" and new format "- [Reminder]"
+      // The text (restored words) is matched against each line decoded; the stored line is what is deleted.
       const lines = current.split("\n");
+      const decoded = await decodedLines(lines, values);
       const textLower = text.toLowerCase();
       const matches = [];
 
-      for (const line of lines) {
+      for (const [i, line] of lines.entries()) {
         const trimmed = line.trim();
         // Match lines that start with "- Reminder:" or "- [Reminder]" (KB list format)
         if (/^-\s*(?:Reminder:|\[Reminder\])/i.test(trimmed)) {
           // Check if the reminder content contains the search text (case-insensitive)
-          if (normalizeUnicode(trimmed).toLowerCase().includes(textLower)) {
+          if (normalizeUnicode(decoded[i].trim()).toLowerCase().includes(textLower)) {
             // Extract the raw statement (without leading "- ")
             const statement = trimmed.replace(/^-\s*/, "");
             matches.push(statement);
@@ -96,7 +105,7 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] reminder_del: ${matches.length} matching reminders found, returning list for clarification`);
         return {
           error: `Multiple reminders match '${text}'. Please be more specific.`,
-          matches: matches.map(m => m.replace(/^(?:Reminder:\s*|\[Reminder\]\s*)/, "")),
+          matches: matches.map(m => storedPiece(options.privacyRound?.recorder, m.replace(/^(?:Reminder:\s*|\[Reminder\]\s*)/, ""), values)),
         };
       }
 
@@ -141,7 +150,8 @@ export async function run(args = {}, options = {}) {
       const noDueRegex = /^(?:\[Reminder\]|Reminder:)\s*(?!Due\s)(.+)$/i;
       const dateMatch = statement.match(withDateRegex);
       const noDueMatch = statement.match(noDueRegex);
-      const reminderContent = (dateMatch?.[1] || noDueMatch?.[1] || "").trim();
+      // The content key is over the decoded text, as the reminders list computes it.
+      const reminderContent = (await decodedText((dateMatch?.[1] || noDueMatch?.[1] || "").trim(), kbValues)).trim();
 
       if (reminderContent) {
         const deletedHash = hashReminder({ source: "kb", content: reminderContent });
@@ -158,7 +168,8 @@ export async function run(args = {}, options = {}) {
     }
 
     log(`[TMDBG Tools] reminder_del: success`);
-    return { ok: true, removed: statement };
+    // The model gets the stored line with its own entries (its ids carried); the Reminders tab reads only `ok`.
+    return { ok: true, removed: shownLabels ? statement : storedPiece(options.privacyRound?.recorder, statement, kbValues) };
   } catch (e) {
     log(`[TMDBG Tools] reminder_del failed: ${e}`, "error");
     return { error: String(e || "unknown error in reminder_del") };

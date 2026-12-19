@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { parse, render } from '../../agent/modules/bullets.js';
 import { createRealm } from './deviceRealm.js';
+import { storedTextStub } from '../helpers/storedFields.js';
 
 const ROOT = new URL('../../', import.meta.url);
 export const PRIVACY_FILES = ['agent/modules/privacyFilter/cues.js', 'agent/modules/privacyFilter/config.js', 'agent/modules/privacyFilter/placeholder.js', 'agent/modules/privacyFilter/encoded.js'];
@@ -361,6 +362,7 @@ export class BulletDevice {
       'agent/modules/taskExecutionCache.js': { getAllCachedResults: async () => ({}), mergeIncomingCache: async () => {} },
       'agent/modules/templateManager.js': { mergeTemplates: async () => {}, gcDeletedTemplates: async () => {} },
       'agent/modules/reminderStateStore.js': { mergeIncoming: async () => {} },
+      'agent/modules/storedText.js': storedTextStub(),
     };
   }
 

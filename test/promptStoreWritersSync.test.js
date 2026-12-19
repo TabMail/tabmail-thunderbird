@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { parse as parseModule } from 'acorn';
 import { describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
-import { kbAnswer, plain, textAnswer } from './helpers/storedFields.js';
+import { kbAnswer, plain, textAnswer, storedTextStub } from './helpers/storedFields.js';
 
 const ROOT = new URL('../', import.meta.url);
 
@@ -89,7 +89,7 @@ function writerStubs() {
     },
     'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
-    'agent/modules/storedText.js': { encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }) },
+    'agent/modules/storedText.js': storedTextStub(),
   };
 }
 

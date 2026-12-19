@@ -7,6 +7,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText, removeShownItem } from "../../agent/modules/promptStore.js";
+import { decodedLines, decodedText, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 export async function run(args = {}, options = {}) {
@@ -23,10 +24,14 @@ export async function run(args = {}, options = {}) {
     // `statement` is the task it deletes. From the Tasks tab, `options.labels` are the labels it
     // showed for it: exactly those are deleted (DS-DISPLAYED), never re-found by text. Otherwise the KB is
     // read, changed and saved in one hold of the prompt store.
+    // `statement` is the task's line: stored (encoded, decoded by `kbValues`) when found here, the Tasks tab's decoded
+    // line when deleted by labels.
     let statement;
+    let kbValues = [];
     const shownLabels = Array.isArray(options?.labels);
     if (shownLabels) statement = text;
-    const refused = shownLabels ? await removeShownItem("kb", "task_del", options.labels) : await editText("kb", "task_del", (current) => {
+    const refused = shownLabels ? await removeShownItem("kb", "task_del", options.labels) : await editText("kb", "task_del", async (current, values) => {
+      kbValues = values;
       if (!current) {
         log(`[TMDBG Tools] task_del: knowledge base is empty`, "debug");
         return { error: `No scheduled task found matching '${text}'.` };
@@ -38,21 +43,24 @@ export async function run(args = {}, options = {}) {
       // Find matching [Task] lines.
       // If text starts with "[Task]", it's an exact rawLine match (from settings UI delete).
       // Otherwise, do substring search optionally filtered by schedule_time.
+      // The text (restored words) is matched against each line decoded; the stored line is what is deleted.
       const lines = current.split("\n");
+      const decoded = await decodedLines(lines, values);
       const isExactMatch = text.startsWith("[Task]");
       const textLower = text.toLowerCase();
       const matches = [];
 
-      for (const line of lines) {
+      for (const [i, line] of lines.entries()) {
         const trimmed = line.trim();
         if (/^(?:-\s*)?\[Task\]/i.test(trimmed)) {
           const statement = trimmed.replace(/^-\s*/, "");
+          const shown = decoded[i].trim();
           if (isExactMatch) {
-            if (normalizeUnicode(statement).toLowerCase() === textLower) {
+            if (normalizeUnicode(shown.replace(/^-\s*/, "")).toLowerCase() === textLower) {
               matches.push(statement);
             }
           } else {
-            if (normalizeUnicode(trimmed).toLowerCase().includes(textLower)) {
+            if (normalizeUnicode(shown).toLowerCase().includes(textLower)) {
               // If schedule_time provided, further filter by time
               if (scheduleTime && !trimmed.includes(scheduleTime)) continue;
               matches.push(statement);
@@ -70,7 +78,7 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] task_del: ${matches.length} matching tasks found, returning list for clarification`);
         return {
           error: `Multiple scheduled tasks match '${text}'. Include the schedule time to disambiguate.`,
-          matches: matches.map(m => m.replace(/^\[Task\]\s*(?:Schedule|Once)\s*/, "")),
+          matches: matches.map(m => storedPiece(options.privacyRound?.recorder, m.replace(/^\[Task\]\s*(?:Schedule|Once)\s*/, ""), values)),
         };
       }
 
@@ -112,9 +120,11 @@ export async function run(args = {}, options = {}) {
       const { getTaskHash } = await import("../../agent/modules/kbTaskParser.js");
       const { clearExecutionState } = await import("../../agent/modules/taskScheduler.js");
       // Extract instruction from the deleted statement to compute hash
-      const instrMatch = statement.match(/,\s*(.+)$/);
+      // The content key is over the decoded line, as the reminders list computes it.
+      const shownStatement = await decodedText(statement, kbValues);
+      const instrMatch = shownStatement.match(/,\s*(.+)$/);
       if (instrMatch) {
-        const hash = getTaskHash({ instruction: instrMatch[1].trim(), rawLine: statement });
+        const hash = getTaskHash({ instruction: instrMatch[1].trim(), rawLine: shownStatement });
         await clearExecutionState(hash);
       }
     } catch (e) {
@@ -122,7 +132,8 @@ export async function run(args = {}, options = {}) {
     }
 
     log(`[TMDBG Tools] task_del: success`);
-    return { ok: true, removed: statement };
+    // The model gets the stored line with its own entries (its ids carried); the Tasks tab reads only `ok`.
+    return { ok: true, removed: shownLabels ? statement : storedPiece(options.privacyRound?.recorder, statement, kbValues) };
   } catch (e) {
     log(`[TMDBG Tools] task_del failed: ${e}`, "error");
     return { error: String(e || "unknown error in task_del") };

@@ -764,18 +764,19 @@ export function readView(field) {
 /** What a removal of a shown item answers when none of its labels is live any more (DS-DISPLAYED). */
 export const ALREADY_REMOVED = "That item was already removed.";
 
-/** A chat tool's edit of `field`, in one hold: its text read and `edit(text)` run on it. The text is stored AI text,
- * encoded, as the model sees it. `edit` returns { save: newText, values? } to save (`values`: the entries of the ids
- * the tool wrote, from its round), or the tool's result to stop with nothing saved. Returns null when saved,
- * `edit`'s result, or an error result (KB_BUSY_ERROR while the store stays busy). */
+/** A chat tool's edit of `field`, in one hold: its text read and `edit(text, values)` run (and awaited) on it. The text
+ * is stored AI text, encoded, as the model sees it; `values` are the entries of its ids (to decode a line it matches
+ * or keys). `edit` returns { save: newText, values? } to save (`values`: the entries of the ids in the lines it wrote,
+ * kept or new), or the tool's result to stop with nothing saved. Returns null when saved, `edit`'s result, or an error
+ * result (KB_BUSY_ERROR while the store stays busy). */
 export async function editText(field, label, edit) {
   try {
     return await withPromptStore(async (store) => {
-      const { content, captured } = await store.read(field);
-      const outcome = edit(content.trim());
+      const { content, captured, values } = await store.read(field);
+      const outcome = await edit(content.trim(), readValues(values));
       if (typeof outcome?.save !== "string") return outcome;
       const updated = outcome.save;
-      await store.write(field, captured, updated);
+      await store.write(field, captured, updated, outcome.values);
       log(`${PFX}${label}: saved ${field} (${updated.length} chars)`);
       return null;
     }, { label });

@@ -46,3 +46,22 @@ export async function decodedSummary(summary) {
   }
   return shown;
 }
+
+/** A tool's argument `name` as it stores it, { text, values }: on a flagged call (`options.forwardedArguments` set), the
+ * model's own form, its ids in place, with the round context's entries for them (`options.privacyRound.values`); on an
+ * unflagged call, `restored` (the call as written: nothing in it was hidden), with no entries. A flagged call without
+ * the model form or its round fails closed (PrivacyFilterError). */
+export function storedArgument(options, name, restored) {
+  const forwarded = options?.forwardedArguments;
+  if (forwarded === undefined) return { text: restored, values: [] };
+  const text = forwarded[name];
+  if (typeof text !== "string") throw new PrivacyFilterError("noModelForm");
+  if (!options.privacyRound) throw new PrivacyFilterError("noRecorder");
+  return { text, values: options.privacyRound.values([text]) };
+}
+
+/** `lines` of a stored text, each decoded with the text's `values`, in order: what a lookup by the user's or the
+ * model's restored words matches, on lines stored before or after encoding alike. */
+export function decodedLines(lines, values) {
+  return Promise.all(lines.map((line) => decodedText(line, values)));
+}

@@ -148,7 +148,7 @@ const READERS = {
   "chat/modules/init.js": { kinds: ["decode", "encode", "none", "turns"], calls: { buildInboxContext: 1, buildReminderList: 1, getRandomReminders: 3, loadTurns: 1, turnsToLLMMessages: 1, getUserKBPrompt: 1 } },
   "chat/modules/persistentChatStore.js": { kinds: ["turns"], calls: { loadTurns: 1, turnsToLLMMessages: 3 } },
   "chat/tools/inbox_read.js": { kinds: ["record"], calls: { buildInboxContext: 1 } },
-  "chat/tools/reminder_del.js": { kinds: ["decode", "record"], calls: { buildReminderList: 1 } },
+  "chat/tools/reminder_del.js": { kinds: ["decode", "record"], calls: { buildReminderList: 1, readView: 1 } },
   "compose/background.js": { kinds: ["decode", "encode"], calls: { summaryKey: 1, precomposeKey: 1 } },
   "compose/modules/edit.js": { kinds: ["encode"], calls: { getUserKBPrompt: 1 } },
   "prompts/modules/history.js": { kinds: ["turns"], calls: { loadTurns: 1 } },
