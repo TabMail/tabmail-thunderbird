@@ -13,7 +13,8 @@ import { parse, render } from '../../agent/modules/bullets.js';
 import { createRealm } from './deviceRealm.js';
 
 const ROOT = new URL('../../', import.meta.url);
-const FILES = ['agent/modules/bullets.js', 'agent/modules/bulletSync.js', 'agent/modules/promptStore.js', 'agent/modules/deviceSync.js', 'agent/modules/ownServerFetch.js'];
+const PRIVACY_FILES = ['agent/modules/privacyFilter/cues.js', 'agent/modules/privacyFilter/config.js', 'agent/modules/privacyFilter/placeholder.js', 'agent/modules/privacyFilter/encoded.js'];
+const FILES = [...PRIVACY_FILES, 'agent/modules/bullets.js', 'agent/modules/bulletSync.js', 'agent/modules/promptStore.js', 'agent/modules/deviceSync.js', 'agent/modules/ownServerFetch.js'];
 /** A stored sign-in session: Device Sync connects only while signed in; the prompt store never asks
  * (DS-DEVICE). */
 export const SIGNED_IN = { access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_at: 0 };

@@ -96,10 +96,11 @@ describe('a scheduled task run', () => {
     // The chain records each text it sent once: round two's scope adds round one's filtered output, and the records
     // handed back are not counted again as new text.
     expect(round2.sent).toEqual([...round1.sent, sent[1].messages[3].content]);
-    expect(result).toEqual({
-      content: 'Your code is 482193; the email said 771234.',
-      sessionId: 'task:synthetic-task',
-    });
+    // The result is kept as stored AI text: encoded, with the entries of its own ids beside it, and no value in the text.
+    expect(result.sessionId).toBe('task:synthetic-task');
+    expect(result.content).not.toMatch(/482193|771234/);
+    expect(result.values.map(({ kind, value }) => [kind, value]).sort()).toEqual([['CODE', '482193'], ['CODE', '771234']]);
+    expect((await bundledEngine()).decode(result.content, result.values)).toBe('Your code is 482193; the email said 771234.');
   });
 
   it('flags every request of a run, even one whose texts hold no value, and refuses a placeholder it never sent', async () => {

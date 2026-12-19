@@ -13,7 +13,7 @@
 import { SETTINGS } from "./config.js";
 import { formatGregorianDate } from "./gregorianDate.js";
 import { isChatWindowOpen, openOrFocusChatWindow } from "../../chat/modules/chatWindowUtils.js";
-import { PRIVACY_REFUSED } from "./privacyLoop.js";
+import { decodeStored, PRIVACY_REFUSED } from "./privacyLoop.js";
 import { hashReminder } from "./reminderStateStore.js";
 import { log } from "./utils.js";
 
@@ -634,7 +634,7 @@ async function _handleTaskEvaluation() {
       const cached = await getCachedResult(hash, today);
       if (cached) {
         log(`[ProActReach] Task ${hash} has cached result, delivering`);
-        await _deliverTaskResult(task, hash, cached.content, cached.sessionId);
+        await _deliverTaskResult(task, hash, cached.content, cached.sessionId, cached.values);
         await markFired(hash, true, task.timezone);
         continue;
       }
@@ -649,8 +649,8 @@ async function _handleTaskEvaluation() {
         } else if (typeof result?.content === "string") {
           // Only a run that answered is cached and delivered; any other result (an error, or no account key yet) is
           // tried again on a later pass.
-          await setCachedResult(hash, today, result.content, result.sessionId);
-          await _deliverTaskResult(task, hash, result.content, result.sessionId);
+          await setCachedResult(hash, today, result.content, result.sessionId, result.values);
+          await _deliverTaskResult(task, hash, result.content, result.sessionId, result.values);
           await markFired(hash, true, task.timezone);
 
           // Broadcast cache via Device Sync
@@ -789,6 +789,7 @@ async function _executeTask(task, taskHash) {
     // Multi-turn agent loop: send message, handle tool calls, repeat until done
     let messages = [systemMessage, { role: "user", content: messageWithMissed }];
     let finalResponse = null;
+    let finalEncoded = null;
     const maxTurns = 10; // Safety limit
 
     for (let turn = 0; turn < maxTurns; turn++) {
@@ -831,13 +832,15 @@ async function _executeTask(task, taskHash) {
 
       // No tool calls = final response
       finalResponse = response.assistant;
+      finalEncoded = response.assistant_encoded;
       break;
     }
 
     if (finalResponse) {
       log(`[ProActReach] Task ${taskHash} executed successfully (${finalResponse.length} chars)`);
-      // Cache durable references before this task-local ID map disappears.
-      return { content: processLLMResponseLLMtoTB(finalResponse, idContext), sessionId };
+      // Cache durable references before this task-local ID map disappears. The result is kept as stored AI text: the
+      // encoded answer, with the entries of the ids standing in it.
+      return { content: processLLMResponseLLMtoTB(finalEncoded.text, idContext), values: finalEncoded.values, sessionId };
     }
 
     log(`[ProActReach] Task ${taskHash} returned no assistant response`, "warn");
@@ -858,14 +861,18 @@ async function _executeTask(task, taskHash) {
  * Task results must survive across window opens/closes and not be evicted by new nudges.
  * If chat window is open, also renders inline. Always persisted regardless.
  */
-async function _deliverTaskResult(task, taskHash, content, sessionId) {
+async function _deliverTaskResult(task, taskHash, content, sessionId, values) {
   let scheduleLabel;
   if (task.kind === "once" && task.scheduleDate) {
     scheduleLabel = `${task.scheduleDate} at ${task.scheduleTime}`;
   } else {
     scheduleLabel = `${task.scheduleDays} at ${task.scheduleTime}`;
   }
+  // `content` is stored AI text: the turn keeps it encoded with its `values`; the bubble and the notification show it
+  // decoded.
   const message = `**Scheduled Task** _(${scheduleLabel})_\n\n${content}`;
+  const shownContent = await decodeStored(content, values);
+  const shown = `**Scheduled Task** _(${scheduleLabel})_\n\n${shownContent}`;
   const taskTurns = [];
 
   log(`[ProActReach] Delivering task result for ${taskHash} (${content.length} chars)`);
@@ -893,6 +900,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId) {
     const taskTurn = {
       role: "assistant",
       content: message,
+      values,
       _id: generateTurnId(),
       _ts: Date.now() + 1,
       _type: "task_result",
@@ -903,7 +911,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId) {
 
     try {
       const { renderMarkdown } = await import("../../chat/modules/markdown.js");
-      taskTurn._rendered = await renderMarkdown(message);
+      taskTurn._rendered = await renderMarkdown(shown);
     } catch (e) {
       log(`[ProActReach] Failed to render task result markdown: ${e}`, "warn");
     }
@@ -925,7 +933,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId) {
     if (chatOpen) {
       await browser.runtime.sendMessage({
         command: "proactive-checkin-message",
-        message,
+        message: shown,
         idMapEntries: [],
         isTaskResult: true,
         taskTurns,
@@ -944,7 +952,7 @@ async function _deliverTaskResult(task, taskHash, content, sessionId) {
     await browser.notifications.create(`task-${taskHash}-${Date.now()}`, {
       type: "basic",
       title: "Scheduled Task",
-      message: content.replace(/\*\*/g, "").replace(/_([^_]+)_/g, "$1").slice(0, 200),
+      message: shownContent.replace(/\*\*/g, "").replace(/_([^_]+)_/g, "$1").slice(0, 200),
       iconUrl: "icons/icon-48.png",
     });
   } catch (e) {

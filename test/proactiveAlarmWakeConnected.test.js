@@ -150,7 +150,7 @@ it('task wake executes an uncached task and durably delivers its result',async()
   data['notifications.proactive_enabled']=false; data['task.enabled']=true;
   const {hash,date,getExecutionState}=await setDueTaskText();
   const {sendChat}=await import('../agent/modules/llm.js');
-  sendChat.mockResolvedValue({assistant:'Synthetic uncached result'});
+  sendChat.mockResolvedValue({assistant:'Synthetic uncached result', assistant_encoded:{ text: 'Synthetic uncached result', values: [] }});
   await startRealBackground();
   await Promise.all([...listeners].map(fn=>fn({name:'tabmail-task-eval'})));
   expect(sendChat).toHaveBeenCalledTimes(1);
@@ -167,7 +167,7 @@ it('commits a task result before opening chat to read its initial history', asyn
   data.chat_turns = [{ role: 'assistant', content: 'Existing history', _id: 'existing', _chars: 16 }];
   const { hash } = await setDueTaskText();
   const { sendChat } = await import('../agent/modules/llm.js');
-  sendChat.mockResolvedValue({ assistant: 'Synthetic wake result' });
+  sendChat.mockResolvedValue({ assistant: 'Synthetic wake result', assistant_encoded: { text: 'Synthetic wake result', values: [] } });
   const store = await import('../chat/modules/persistentChatStore.js');
   const { openOrFocusChatWindow } = await import('../chat/modules/chatWindowUtils.js');
   let initialHistory;
@@ -192,7 +192,7 @@ it('live task delivery shows the result once in the open chat and stores it once
   data.chat_turns = [{ role: 'assistant', content: 'Earlier', _id: 'earlier', _chars: 7 }];
   const { hash } = await setDueTaskText();
   const { sendChat } = await import('../agent/modules/llm.js');
-  sendChat.mockResolvedValue({ assistant: 'Live task result' });
+  sendChat.mockResolvedValue({ assistant: 'Live task result', assistant_encoded: { text: 'Live task result', values: [] } });
   const { isChatWindowOpen } = await import('../chat/modules/chatWindowUtils.js');
   isChatWindowOpen.mockResolvedValueOnce(true);
   const store = await import('../chat/modules/persistentChatStore.js');
@@ -245,7 +245,7 @@ it('task quota refusal preserves retry state until a later alarm succeeds',async
   expect(data.chat_turns?.some(t=>t._type==='task_result')).toBeFalsy();
   expect(browser.notifications.create).not.toHaveBeenCalled();
 
-  sendChat.mockResolvedValue({assistant:'Synthetic retry result'});
+  sendChat.mockResolvedValue({assistant:'Synthetic retry result', assistant_encoded:{ text: 'Synthetic retry result', values: [] }});
   await alarm({name:'tabmail-task-eval'});
   expect(sendChat).toHaveBeenCalledTimes(2);
   expect(data.task_execution_cache[`${hash}_${date}`].content).toBe('Synthetic retry result');
