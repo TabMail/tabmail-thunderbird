@@ -95,7 +95,13 @@ export class PrivacyRequestFilter {
    * no map. */
   prepare(given, scanned) {
     const texts = given.map(plainText);
-    const entries = given.map((text) => (text instanceof EncodedText && text.values.length > 0 ? entryMap(text.values) : null));
+    // Each encoded text's regions, in sent units (deletion drops code points one by one, so a region's bounds are its
+    // prefix's length after deletion), with their entries.
+    const entries = given.map((text) => {
+      if (!(text instanceof EncodedText) || text.regions.length === 0) return null;
+      const sentAt = (offset) => deleteFrom(text.text.slice(0, offset), this.config.deletion).length;
+      return text.regions.map((region) => ({ start: sentAt(region.start), end: sentAt(region.end), entries: entryMap(region.values) }));
+    });
     const sent = texts.map((text) => deleteFrom(text, this.config.deletion));
     const views = sent.map((text) => new PrivacyReadingView(text, this.config.detection.readThroughRanges));
     const detected = views.map((view, i) => this.detector.detect(view, sent[i]));
@@ -161,7 +167,7 @@ export class PrivacyRequestFilter {
       const units = prepared.sent[position];
       for (const range of prepared.placeholders[position]) {
         const span = prepared.views[position].sentRange(range.start, range.end);
-        const token = this.ownToken(units.slice(span.start, span.end), entries);
+        const token = this.ownToken(units.slice(span.start, span.end), span, entries);
         if (token === null) continue;
         const key = idKey(token.placeholder.kind, token.placeholder.id);
         const holder = map.ids.get(key);
@@ -322,9 +328,13 @@ export class PrivacyRequestFilter {
     return { filtered: { texts: filtered, written, offsets }, replaced };
   }
 
-  /** `slice`, placeholder-shaped text of an encoded text, as one of that text's own tokens: `{ placeholder, value }`
-   * when it is exactly one token whose id is in `entries` (its own, id key to value), else null (a literal). */
-  ownToken(slice, entries) {
+  /** `slice`, placeholder-shaped text of an encoded text at `span` (sent units), as one of its own tokens:
+   * `{ placeholder, value }` when it is exactly one token, inside one of `regions` (the text's regions with their
+   * entries), whose id is in that region's entries; else null (a literal). */
+  ownToken(slice, span, regions) {
+    const region = regions.find((r) => r.start <= span.start && span.end <= r.end);
+    if (region === undefined) return null;
+    const entries = region.entries;
     const tokens = [...slice.matchAll(this.patterns.token)];
     if (tokens.length !== 1 || tokens[0][0] !== slice) return null;
     const [token] = this.patterns.tokens(slice);

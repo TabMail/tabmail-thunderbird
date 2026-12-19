@@ -40,7 +40,7 @@ export class Pieces {
 }
 
 function partKind(part) {
-  // A whole text part may be an encoded text (read back from storage with its entries); a piece is always fresh.
+  // A text part or a text piece may be an encoded text (stored text read back with its entries).
   if (typeof part.text === "string" || part.text instanceof EncodedText) return "text";
   if (Array.isArray(part.pieces)) return "pieces";
   if ("json" in part) return "json";
@@ -48,14 +48,14 @@ function partKind(part) {
 }
 
 function pieceKind(piece) {
-  if (typeof piece.text === "string") return "text";
+  if (typeof piece.text === "string" || piece.text instanceof EncodedText) return "text";
   if (typeof piece.cut === "string") return "cut";
   if (typeof piece.excerpt === "string") return "excerpt";
   throw new Error("a piece is a text, a cut or an excerpt");
 }
 
 /** A piece's text as given: a text, a cut's whole text, or an excerpt as its producer wrote it. */
-const pieceText = (piece) => piece.text ?? piece.cut ?? piece.excerpt;
+const pieceText = (piece) => plainText(piece.text ?? piece.cut ?? piece.excerpt);
 
 const structuralSet = (part) => new Set(part.structural ?? []);
 
@@ -107,7 +107,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
     if (!group.read) continue;
     for (const piece of group.pieces) {
       switch (pieceKind(piece)) {
-        case "text": others.push(piece.text); break;
+        case "text": others.push(plainText(piece.text)); break;
         case "cut": sources.push(piece.cut); break;
         default:
           sources.push(...piece.sources);
@@ -230,10 +230,11 @@ function rebuilding(resolved, filtered, cuts, withheld) {
  * part, and a `Pieces` value a string. */
 function assembling(parts, assembled) {
   let next = 0;
+  // Pieces joined keep an encoded piece's entries on its region (`EncodedText.joined`).
   const joined = (count) => {
-    let text = "";
-    for (let i = 0; i < count && next < assembled.length; i++) text += assembled[next++];
-    return text;
+    const segments = [];
+    for (let i = 0; i < count && next < assembled.length; i++) segments.push(assembled[next++]);
+    return EncodedText.joined(segments);
   };
   return parts.map((part) => {
     switch (partKind(part)) {

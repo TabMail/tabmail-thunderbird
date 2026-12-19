@@ -42,13 +42,31 @@ export function entryMap(entries) {
   return new Map(entries.map((entry) => [idKey(entry.kind, entry.id), entry.value]));
 }
 
-/** A text read back from storage with its own entries (a stored `values` field, read by `readValues`). */
+/** A text read back from storage with its own entries (a stored `values` field, read by `readValues`). A text a tool
+ * assembled around stored text (`EncodedText.joined`) holds its entries per region: only a token inside a region is read
+ * with that region's entries, and the text between regions is fresh. `regions` are `{ start, end, values }` in UTF-16
+ * units of `text`. */
 export class EncodedText {
-  constructor(text, values) {
+  constructor(text, values, regions = null) {
     if (typeof text !== "string") throw new TypeError("an encoded text is a string");
     this.text = text;
     this.values = readValues(values);
+    this.regions = Object.freeze(regions ?? (this.values.length > 0 ? [Object.freeze({ start: 0, end: text.length, values: this.values })] : []));
     Object.freeze(this);
+  }
+
+  /** `segments` (strings and encoded texts) joined: an encoded text whose regions are its encoded segments', or the plain
+   * string when none of them has entries. */
+  static joined(segments) {
+    let text = "";
+    const regions = [];
+    for (const segment of segments) {
+      if (segment instanceof EncodedText) {
+        for (const region of segment.regions) regions.push(Object.freeze({ ...region, start: region.start + text.length, end: region.end + text.length }));
+      }
+      text += plainText(segment);
+    }
+    return regions.length === 0 ? text : new EncodedText(text, [], regions);
   }
 }
 

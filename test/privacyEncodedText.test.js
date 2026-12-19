@@ -14,6 +14,7 @@ import { keyedId } from "../agent/modules/privacyFilter/keyedId.js";
 import { filterParts } from "../agent/modules/privacyFilter/parts.js";
 import { placeholderText, PrivacyPlaceholderPatterns } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyCarried } from "../agent/modules/privacyFilter/restore.js";
+import { PrivacyToolRound } from "../agent/modules/privacyFilter/toolRound.js";
 import { config, sameMap, TEST_KEY } from "./helpers/privacyFilter.js";
 
 const engine = new PrivacyEngine(config, TEST_KEY);
@@ -177,5 +178,39 @@ describe("a tool's stored argument", () => {
     const argument = `Remember ${placeholderText(first)} and [CODE_${first.id.toUpperCase()}] and [CODE_zz9zzzz9zz].`;
     expect(engine.contextValues([argument], context)).toEqual([{ kind: "CODE", id: first.id, value: "482193" }]);
     expect(engine.contextValues(["no ids"], context)).toEqual([]);
+  });
+});
+
+describe("stored text in a tool's result", () => {
+  /** The round's outputs filtered as one call, with `build(recorder)` making the outputs. */
+  function round(build) {
+    const recorder = new PrivacyToolRound(config);
+    const context = engine.newContext();
+    const parts = recorder.parts(build(recorder));
+    const result = filterParts(filter, parts, context);
+    return { result, carried: new PrivacyCarried(result.filtered.written, context) };
+  }
+
+  it("carries a recorded summary's own ids and keeps the mail fields beside it fresh", () => {
+    const { result, carried } = round((recorder) => [JSON.stringify({
+      subject: `Quoting [CODE_${STORED_ID}]`,
+      summary: `Summary: ${recorder.encoded(STORED, VALUES)} (stored)`,
+    })]);
+    const json = result.parts[0].json;
+    expect(json.summary).toBe(`Summary: ${STORED} (stored)`);
+    const literal = result.filtered.written.find((p) => p.kind === config.literalKind);
+    expect(json.subject).toBe(`Quoting ${placeholderText(literal)}`);
+    expect(restore.restoreText(`[CODE_${STORED_ID}] / ${placeholderText(literal)}`, carried)).toBe(`482193 / [CODE_${STORED_ID}]`);
+  });
+
+  it("reads a token next to a recorded piece, outside its region, as a literal", () => {
+    const { result } = round((recorder) => [`[CODE_${STORED_ID}]${recorder.encoded(STORED, VALUES)}`]);
+    expect(result.filtered.written.map((p) => p.kind)).toEqual([config.literalKind, "CODE"]);
+  });
+
+  it("carries a recorded text that is a whole text output", () => {
+    const { result } = round((recorder) => [recorder.encoded(STORED, VALUES)]);
+    expect(result.parts[0].text).toBe(STORED);
+    expect(result.filtered.written.map(placeholderText)).toEqual([`[CODE_${STORED_ID}]`]);
   });
 });

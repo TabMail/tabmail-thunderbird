@@ -20,6 +20,7 @@
 
 import { PrivacyFilterError } from "./config.js";
 import { isJSONObject, sortedKeys } from "./jsonValues.js";
+import { EncodedText } from "./encoded.js";
 import { partForToolOutput, Pieces } from "./parts.js";
 
 // The longest index a handle may spell, as iOS reads it (an `Int` holds every 18-digit number).
@@ -67,6 +68,13 @@ export class PrivacyToolRound {
    * is withheld), and returns the handle to write in its place. */
   excerpt(snippet, sources, marks, withheld) {
     return this.record({ excerpt: snippet, sources, marks, withheld });
+  }
+
+  /** Records stored AI text read back with its entries (`values`, as stored beside it), and returns the handle to write
+   * in its place: its own tokens are carried, so a stored summary or memory row decodes in the answer, while the rest of
+   * the output around it (mail fields) stays fresh. */
+  encoded(text, values) {
+    return this.record({ text: new EncodedText(text, values) });
   }
 
   /** The handle of the piece at `index`. */
