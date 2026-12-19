@@ -268,6 +268,43 @@ describe("the exchange between devices", () => {
     expect(leaks([d], [keyOf(1), keyOf(2), keyOf(3)])).toEqual([]);
   });
 
+  it("makes a new account's key at sign-in, before the connect that sends it", async () => {
+    const relay = new BulletRelay();
+    const d = await device("D", relay, "acct-n").start();
+    delete d.store.values.supabaseSession;
+    await d.sync.changeAccount(async () => { d.store.values.supabaseSession = sessionOf("acct-n"); }, true);
+    await settle();
+    const made = keysOn(d)["acct-n"];
+    expect(readKeyRecord(made)).not.toBeNull();
+    await d.listener()({ type: "message", data: JSON.stringify({ type: "connected", userId: "acct-n" }) });
+    await settle();
+    expect(relay.keySends.map((s) => s.message)).toEqual([{ type: "privacy_key", ...made }]);
+    expect(leaks([d], [made.key])).toEqual([]);
+  });
+
+  it("drops a key send whose connection ended while it read the key: a later connection sends its own once", async () => {
+    const relay = new BulletRelay();
+    const keys = { "acct-a": { key: keyOf(1), created: 100 } };
+    const d = await device("D", relay, "acct-a", keys).start();
+    // Hold the first read of the keys (the send's), until the connection it was for has ended and another opened.
+    let release = null;
+    let reached;
+    const held = new Promise((resolve) => { reached = resolve; });
+    d.store.beforeGet = async (asked) => {
+      const names = typeof asked === "string" ? [asked] : Array.isArray(asked) ? asked : Object.keys(asked ?? {});
+      if (release !== null || !names.includes(PRIVACY_KEYS)) return;
+      await new Promise((resolve) => { release = resolve; reached(); });
+    };
+    const first = d.connect("acct-a");
+    await held;
+    await d.disconnect();
+    await connect(d, "acct-a");
+    release();
+    await first;
+    await settle();
+    expect(relay.keySends.map((s) => s.message)).toEqual([{ type: "privacy_key", ...keys["acct-a"] }]);
+  });
+
   it("stores a received key under the signed-in account only", async () => {
     const relay = new BulletRelay();
     const d = await device("D", relay, "acct-b", { "acct-a": { key: keyOf(1), created: 100 } }).start();

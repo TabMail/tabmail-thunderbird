@@ -208,6 +208,17 @@ describe("stored text in a tool's result", () => {
     expect(result.filtered.written.map((p) => p.kind)).toEqual([config.literalKind, "CODE"]);
   });
 
+  it("maps a recorded region through deletion: a fresh token right after it stays a literal", () => {
+    // Deleted characters before the piece shift it left in the sent text by as many units as a token is long; a region
+    // left in given units would then cover the fresh token after it.
+    const token = `[CODE_${STORED_ID}]`;
+    const deleted = "\u0001".repeat(token.length);
+    const piece = `${"Stored summary, then "}${token}`;
+    const { result } = round((recorder) => [`${deleted}${recorder.encoded(piece, VALUES)}${token}`]);
+    expect(result.parts[0].text.startsWith(`Stored summary, then ${token}[TEXT_`)).toBe(true);
+    expect(result.filtered.written.map((p) => p.kind)).toEqual(["CODE", config.literalKind]);
+  });
+
   it("carries a recorded text that is a whole text output", () => {
     const { result } = round((recorder) => [recorder.encoded(STORED, VALUES)]);
     expect(result.parts[0].text).toBe(STORED);

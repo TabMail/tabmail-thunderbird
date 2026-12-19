@@ -279,6 +279,17 @@ describe("one loop per outermost call", () => {
     expect(lines.filter(([, level]) => level !== "debug")).toEqual([]);
   });
 
+  it("sends nothing without the account key, and gives a plain error a queue retries, not a privacy stop", async () => {
+    // Signed out, or signed in before the background made the account's key.
+    const fetchMock = stubFetch(json(200, { assistant: "ok" }));
+    singleLoop.mockRejectedValueOnce(Object.assign(new Error("no key"), { code: "noKey" }));
+    const result = await sendChat([{ role: "user", content: CODE_TEXT }]);
+    expect(result).toMatchObject({ code: "noKey" });
+    expect(result.err).toBeTruthy();
+    expect(PRIVACY_REFUSED in result).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses with AI turned off before the filter reads the request", async () => {
     const fetchMock = stubFetch(json(200, { assistant: "ok" }));
     assertAiBackendAllowed.mockRejectedValueOnce(new Error("AI is turned off"));
@@ -289,6 +300,22 @@ describe("one loop per outermost call", () => {
 });
 
 describe("the answer", () => {
+  it("comes with its stored forms: encoded with the request's entries when flagged, its text with none when not", async () => {
+    const fetchMock = stubFetch(async () => json(200, { assistant: ` Use ${sentCode(fetchMock)}. `, refined_kb: `- ${sentCode(fetchMock)}\n` }));
+    const flagged = await sendChat([{ role: "user", content: CODE_TEXT }]);
+    const token = sentCode(fetchMock);
+    const id = token.slice("[CODE_".length, -1);
+    expect(flagged.assistant).toBe("Use 482193.");
+    expect(flagged.assistant_encoded).toEqual({ text: `Use ${token}.`, values: [{ kind: "CODE", id, value: "482193" }] });
+    expect(flagged.refined_kb).toBe("- 482193\n");
+    expect(flagged.refined_kb_encoded).toEqual({ text: `- ${token}\n`, values: [{ kind: "CODE", id, value: "482193" }] });
+
+    stubFetch(json(200, { assistant: " ok ", refined_kb: "- plain\n" }));
+    const plain = await sendChat([{ role: "user", content: "hello" }]);
+    expect(plain.assistant_encoded).toEqual({ text: "ok", values: [] });
+    expect(plain.refined_kb_encoded).toEqual({ text: "- plain\n", values: [] });
+  });
+
   it("comes back with its real values, its thinking too; an unknown tag refuses it", async () => {
     let fetchMock = stubFetch(async () => json(200, { assistant: `Use ${sentCode(fetchMock)}.`, thinking: `Saw ${sentCode(fetchMock)}`, refined_kb: `- ${sentCode(fetchMock)}` }));
     const restored = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);

@@ -294,6 +294,19 @@ describe("getSummary", () => {
     expect(sendChat).not.toHaveBeenCalled();
   });
 
+  it("returns a cached summary with its stored entries, from either cache read; malformed entries read as none", async () => {
+    const values = [{ kind: "CODE", id: "abcdefghjk", value: "482193" }];
+    idbStore["summary:msg-abc-123"] = { blurb: "Use [CODE_abcdefghjk].", detailed: "", todos: "", reminder: null, values };
+    expect((await getSummary(makeHeader())).values).toEqual(values);
+    expect((await generateSummary(makeHeader())).values).toEqual(values);
+    // A malformed list is absent as a whole, so no part of it decodes anything.
+    idbStore["summary:msg-abc-123"].values = [...values, { kind: "CODE", id: "abcdefghjk", value: "999999" }];
+    expect((await getSummary(makeHeader())).values).toEqual([]);
+    expect((await generateSummary(makeHeader())).values).toEqual([]);
+    delete idbStore["summary:msg-abc-123"].values;
+    expect((await getSummary(makeHeader())).values).toEqual([]);
+  });
+
   it("returns null when getUniqueMessageKey returns null", async () => {
     getUniqueMessageKey.mockResolvedValueOnce(null);
     const result = await getSummary(makeHeader());
@@ -309,6 +322,7 @@ describe("getSummary", () => {
     expect(result.detailed).toBe("");
     expect(result.todos).toBe("");
     expect(result.reminder).toBeNull();
+    expect(result.values).toEqual([]);
     expect(result.subject).toBe("Test Subject");
     // Should NOT call sendChat when cacheOnly
     expect(sendChat).not.toHaveBeenCalled();

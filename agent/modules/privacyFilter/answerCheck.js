@@ -40,7 +40,7 @@ export class PrivacyAnswerCheck {
         index += 1;
         continue;
       }
-      const placeholder = spellings.get(lowerCasedId(answer.slice(index, end + 1)));
+      const placeholder = spellings.get(spellingWithLowerCasedId(answer.slice(index, end + 1)));
       if (placeholder !== undefined) {
         matches.push({ range: { start: index, end: end + 1 }, placeholder });
         index = end + 1;
@@ -94,7 +94,7 @@ export class PrivacyAnswerCheck {
 /** `spelling` (a `[` ... `]` run) with the run after its first `_`, up to a space or the `]`, in ASCII lower case: a token's id.
  * The kind and the site keep their case, so only a carried spelling whose id is written in another case comes out
  * equal to that spelling. */
-function lowerCasedId(spelling) {
+function spellingWithLowerCasedId(spelling) {
   const start = spelling.indexOf("_");
   if (start === -1) return spelling;
   let end = spelling.indexOf(" ", start);

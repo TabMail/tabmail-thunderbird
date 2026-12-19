@@ -33,3 +33,29 @@ describe('inbox_read attachment line', () => {
     expect(lines).toEqual([['u1', 'yes'], ['u2', 'no'], ['u3', 'unknown']]);
   });
 });
+
+describe('inbox_read stored summary text', () => {
+  const VALUES = [{ kind: 'CODE', id: 'abcdefghjk', value: '482193' }];
+  const items = [
+    { uniqueId: 'u1', subject: 'Stored', blurb: 'Code [CODE_abcdefghjk].', todos: '• Use [CODE_abcdefghjk]', values: VALUES },
+    { uniqueId: 'u2', subject: 'Plain', blurb: 'No values.', todos: '' },
+  ];
+
+  it("hands a summary with entries to the round's recorder, and prints one with none as it is", async () => {
+    resetPaginationSessions();
+    buildInboxContext.mockResolvedValue(JSON.stringify(items));
+    const recorder = { encoded: vi.fn((text) => `<recorded ${text}>`) };
+    const result = await run({}, { privacyRound: { recorder } });
+    expect(recorder.encoded.mock.calls).toEqual([['Code [CODE_abcdefghjk].', VALUES], ['• Use [CODE_abcdefghjk]', VALUES]]);
+    expect(result.results).toContain('<recorded Code [CODE_abcdefghjk].>');
+    expect(result.results).toContain('No values.');
+  });
+
+  it('fails closed on a summary with entries and no round to record it', async () => {
+    resetPaginationSessions();
+    buildInboxContext.mockResolvedValue(JSON.stringify(items));
+    const result = await run({}, {});
+    expect(result.results).toBeUndefined();
+    expect(result.error).toContain('noRecorder');
+  });
+});

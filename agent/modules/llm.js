@@ -1820,6 +1820,10 @@ export async function sendChat(
       }
     }
 
+    // A refined KB's stored form, as `refined_kb` comes (a writer trims both as it trims today): encoded with the request's
+    // entries when it was flagged (`restored`), else its text with none.
+    if (json && typeof json.refined_kb === "string" && !json.refined_kb_encoded) json.refined_kb_encoded = { text: json.refined_kb, values: [] };
+
     // Normalize assistant text if present. A JSON answer is normalized in model form, then decoded by the caller's
     // parse, each decoded string restored and the tree encoded again for the caller's own reader.
     if (json && typeof json.assistant === "string") {

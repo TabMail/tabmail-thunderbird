@@ -69,8 +69,11 @@ export const CORRECTED_FIELDS = Object.freeze({ text_to_correct: "cursor_positio
  * answer holding a placeholder the request did not carry. It is returned, never thrown, so no retry resends it. */
 export const PRIVACY_REFUSED = "privacy_refused";
 
-/** The add-on's error result for a privacy stop. */
+/** The add-on's error result for a privacy stop. A missing account key (`noKey`: signed out, or the background has
+ * not made the key yet) is not a stop: nothing was sent, and the same request goes once the key exists, so it is a plain
+ * error a queue retries, as a signed-out request always was. */
 export function privacyRefusal(error) {
+  if (error?.code === "noKey") return { err: "No privacy key for the signed-in account yet.", code: "noKey" };
   return { err: `The privacy filter stopped this request (${error?.code ?? "failed"}).`, code: error?.code, [PRIVACY_REFUSED]: true };
 }
 
@@ -317,7 +320,7 @@ export class PrivacyToolLoop {
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
    * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
    * comes as `assistant_masked`, each value written as its bare kind, the form a later context is sent, and as
-   * `assistant_encoded` (`encodedAnswer`), the form stored. The texts no
+   * `assistant_encoded` (`encodedAnswer`), the form stored; `refined_kb` also comes as `refined_kb_encoded`. The texts no
    * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
@@ -336,7 +339,11 @@ export class PrivacyToolLoop {
         out.assistant_encoded = restore.encode(data.assistant, this.carried);
       }
     }
-    if (typeof data.refined_kb === "string") out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
+    if (typeof data.refined_kb === "string") {
+      out.refined_kb = restore.restoreText(data.refined_kb, this.carried);
+      // The form a KB writer stores, as `assistant_encoded` is for an answer.
+      out.refined_kb_encoded = restore.encode(data.refined_kb, this.carried);
+    }
     for (const key of ["thinking", "error", "error_detail"]) {
       if (typeof data[key] !== "string") continue;
       const shown = this.shown(data[key]);

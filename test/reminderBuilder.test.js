@@ -96,6 +96,7 @@ const { config, TEST_KEY } = await import('./helpers/privacyFilter.js');
 // Get mocked modules for controlling behavior in async tests
 const { buildInboxContext } = await import('../agent/modules/inboxContext.js');
 const { getKBReminders, parseRemindersFromKB } = await import('../agent/modules/kbReminderGenerator.js');
+const { getTaskHash, parseTasksFromKB } = await import('../agent/modules/kbTaskParser.js');
 const { readView } = await import('../agent/modules/promptStore.js');
 const { getSummaryWithHeaderId } = await import('../agent/modules/summaryGenerator.js');
 
@@ -611,7 +612,7 @@ describe('getRandomReminders', () => {
   });
 });
 
-// Stored AI text in the list is encoded, with the entries of the summary or KB it was read from (D13).
+// Stored AI text in the list is encoded, with the entries of the summary or KB it was read from.
 describe('reminder entries', () => {
   const ID = keyedId(TEST_KEY, 'CODE', '482193', config.id);
   const VALUES = [{ kind: 'CODE', id: ID, value: '482193' }];
@@ -658,5 +659,21 @@ describe('reminder entries', () => {
     expect(reminders).toHaveLength(1);
     if (reminders.length !== 1) return;
     expect(reminders[0].hash).toBe(hashReminder({ source: 'kb', content: PLAIN }));
+  });
+
+  it('keys a task on its decoded instruction and line, and shows it decoded', async () => {
+    buildInboxContext.mockResolvedValue('[]');
+    parseTasksFromKB.mockReturnValueOnce([{ kind: 'once', instruction: STORED, rawLine: `- [Task] ${STORED}`, scheduleDate: null }]);
+    readView.mockResolvedValue({ content: '', captured: [], values: VALUES });
+    // The real hash reads the line first, then the instruction: this one keeps both.
+    getTaskHash.mockImplementationOnce((task) => `t:${task.rawLine}|${task.instruction}`);
+    const { reminders } = await buildReminderList();
+    const tasks = reminders.filter((r) => r.type === 'task');
+    expect(tasks).toHaveLength(1);
+    if (tasks.length !== 1) return;
+    expect(tasks[0].hash).toBe(`t:- [Task] ${PLAIN}|${PLAIN}`);
+    expect(reminderValues(tasks[0])).toEqual(VALUES);
+    const [shown] = await decodedReminders(tasks);
+    expect([shown.content, shown.instruction]).toEqual([PLAIN, PLAIN]);
   });
 });
