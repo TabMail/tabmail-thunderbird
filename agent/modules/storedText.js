@@ -26,8 +26,8 @@ export function encodedText(text, values) {
 /** A line the user typed into a stored AI text (the knowledge base, the rules), as it is stored: { text, values }. `held`
  * are the field's entries and `heldText` its stored text, whose tokens give each held id's spelling (a link's site).
  * Each held value standing whole in the line becomes its id, the longest at each start, so a value the field holds gets
- * the id it has there, even one issued under another key, where detection would give another; one inside a link the
- * filter hides, and not that whole link, stays, so the link is hidden whole with its real value (as a send hides it).
+ * the id it has there, even one issued under another key, where detection would give another; one a detection runs past
+ * (a link holding it, a longer password) stays, so that value is hidden whole with its real text, as a send hides it.
  * The request filter then hides what it detects in the rest under this account's key, as a send of the line would; a
  * value with no cue stays as typed and is found when sent. `values`: the entries of the ids the stored line holds. Signed out (no key) the line is
  * stored as typed: no request reads it, and a later send detects it again. */
@@ -40,15 +40,15 @@ export async function encodedTyped(line, heldText, held) {
     throw e;
   }
   const entries = readValues(held);
-  // The line as the filter reads it (its deletion applied), and the links it hides there.
+  // The line as the filter reads it (its deletion applied), and what it detects there.
   const sent = deleteFrom(line, engine.config.deletion);
-  const links = engine.filter.detector.detectInSentText(sent).filter((detection) => detection.kind === engine.config.siteKind).map((detection) => detection.span);
+  const detected = engine.filter.detector.detectInSentText(sent).map((detection) => detection.span);
   const spelling = new Map(engine.patterns.tokens(heldText).map((token) => [idKey(token.kind, token.id), placeholderText(token)]));
   const standing = entries.filter((entry) => spelling.has(idKey(entry.kind, entry.id.toLowerCase())));
   let carried = "";
   let at = 0;
   for (const { range, value } of new PrivacyOccurrenceIndex(standing.map((entry) => entry.value)).wholeOccurrences(sent)) {
-    if (links.some((link) => range.start < link.end && link.start < range.end && (link.start < range.start || range.end < link.end))) continue;
+    if (detected.some((span) => range.start < span.end && span.start < range.end && (span.start < range.start || range.end < span.end))) continue;
     const entry = standing[value];
     carried += sent.slice(at, range.start) + spelling.get(idKey(entry.kind, entry.id.toLowerCase()));
     at = range.end;

@@ -68,6 +68,27 @@ describe('encodedTyped: a typed line as it is stored', () => {
     expect(await decode(stored)).toBe(typed);
   });
 
+  it('leaves a held value that a longer detected secret runs past to that secret, so no part of it is stored bare', async () => {
+    const PASSWORD = { kind: 'PASSWORD', id: 'q7r8s9t0vw', value: '7Kx9mQ2p' };
+    const typed = 'New password: 7Kx9mQ2p!Zr4';
+    const stored = await encodedTyped(typed, 'Pw [PASSWORD_q7r8s9t0vw].', [PASSWORD]);
+    expect(stored.text).toMatch(/^New password: \[PASSWORD_[0-9a-z]{10}\]$/);
+    expect(stored.text).not.toContain('Zr4');
+    expect(await decode(stored)).toBe(typed);
+    const engine = await bundledEngine();
+    const sent = engine.filter.filterTexts([encodedText(stored.text, stored.values)], engine.newContext()).texts[0];
+    expect(sent).not.toMatch(/7Kx9mQ2p|Zr4/);
+  });
+
+  it('gives a held value outside a hidden link its id, in the same line as the link', async () => {
+    const stored = await encodedTyped('Bank code 777111, open https://example.com/open?code=999 now', HELD_TEXT, [HELD]);
+    expect(stored.text).toMatch(/^Bank code \[CODE_q7r8s9t0vw\], open \[LINK_[0-9a-z]{10} example\.com\] now$/);
+  });
+
+  it('reads the line as the filter does, so a held value split by a deleted control character gets its id', async () => {
+    expect(await encodedTyped('remember 777\u0001111', HELD_TEXT, [HELD])).toEqual({ text: 'remember [CODE_q7r8s9t0vw]', values: [HELD] });
+  });
+
   it('still gives a held value its id inside a link the filter keeps', async () => {
     const stored = await encodedTyped('see https://example.com/a/777111 ok', HELD_TEXT, [HELD]);
     expect(stored).toEqual({ text: 'see https://example.com/a/[CODE_q7r8s9t0vw] ok', values: [HELD] });
