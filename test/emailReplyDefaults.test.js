@@ -155,8 +155,11 @@ it('sends the reply writer the draft Cc and Bcc as well as To', async () => {
     { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
   );
   await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
-  const sent = JSON.stringify(sendChat.mock.calls[0][0]);
-  expect(sent).toContain('alexsender@example.com');
-  expect(sent).toContain('robincopy@example.com');
-  expect(sent).toContain('samhidden@example.com');
+  // Each list in its own field: the sender in To, the copied person in Cc, the added Bcc in Bcc, and neither of the
+  // last two in To.
+  const [system] = sendChat.mock.calls[0][0];
+  expect(system.original_to).toBe('Alex Sender <alexsender@example.com>');
+  expect(system.original_cc).toBe('Robin Copy <robincopy@example.com>');
+  expect(system.original_bcc).toBe('Sam Hidden <samhidden@example.com>');
+  expect(JSON.parse(system.recipients_json).map((r) => r.email)).toEqual(['alexsender@example.com']);
 });
