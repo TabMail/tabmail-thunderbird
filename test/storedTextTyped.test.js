@@ -60,6 +60,19 @@ describe('encodedTyped: a typed line as it is stored', () => {
     expect(stored.values).toEqual([LINK]);
   });
 
+  it('leaves a held value inside a link the filter hides to that link, so the line decodes back exactly', async () => {
+    const typed = 'open https://example.com/open?code=777111 now';
+    const stored = await encodedTyped(typed, HELD_TEXT, [HELD]);
+    expect(stored.text).toMatch(/^open \[LINK_[0-9a-z]{10} example\.com\] now$/);
+    expect(stored.values).toEqual([{ kind: 'LINK', id: stored.text.match(/\[LINK_([0-9a-z]{10}) /)[1], value: 'https://example.com/open?code=777111' }]);
+    expect(await decode(stored)).toBe(typed);
+  });
+
+  it('still gives a held value its id inside a link the filter keeps', async () => {
+    const stored = await encodedTyped('see https://example.com/a/777111 ok', HELD_TEXT, [HELD]);
+    expect(stored).toEqual({ text: 'see https://example.com/a/[CODE_q7r8s9t0vw] ok', values: [HELD] });
+  });
+
   it('keeps a held value and a newly cued one apart, each with its own entry', async () => {
     const stored = await encodedTyped('Bank code 777111 and new code 555123', HELD_TEXT, [HELD]);
     expect(stored.text).toMatch(/^Bank code \[CODE_q7r8s9t0vw\] and new code \[CODE_[0-9a-z]{10}\]$/);

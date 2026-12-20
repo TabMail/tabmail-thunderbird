@@ -34,4 +34,10 @@ describe('commitCapture with entries', () => {
       if (values) expect(next.bullets[1].values).toEqual([NEW]);
     });
   }
+
+  it('gives a kept live bullet the entries for the ids standing in it that it lacked', () => {
+    const bare = { section: '', text: 'Bare [CODE_c3d4e5f6g7].', name: NAME, n: 1 };
+    const next = commitCapture(state([bare]), [bare], [{ section: '', text: bare.text, values: [CODE, NEW] }], writerLabels());
+    expect(next.bullets).toEqual([{ ...bare, values: [NEW] }]);
+  });
 });

@@ -22,6 +22,8 @@ const token = (e) => `[${e.kind}_${e.id}]`;
 let typed = [];
 /** When set, encodedTyped fails with it (the engine could not be read). */
 let failure = null;
+/** When set, encodedTyped gives the line back as typed (as it does signed out). */
+let asTyped = false;
 
 /** storedText.js for the page's realm: a stored text decoded from its entries, each id replaced by its value. */
 function decodingStoredText() {
@@ -30,6 +32,7 @@ function decodingStoredText() {
   const encodedTyped = async (line, heldText, held) => {
     typed.push({ line, heldText, held });
     if (failure) throw failure;
+    if (asTyped) return { text: line, values: [] };
     const used = [...held, NEW].filter((e) => line.includes(e.value));
     return { text: used.reduce((out, e) => out.replaceAll(e.value, token(e)), line), values: used };
   };
@@ -40,6 +43,7 @@ const opened = [];
 afterEach(() => {
   typed = [];
   failure = null;
+  asTyped = false;
   for (const ui of opened.splice(0)) ui.dom.window.close();
 });
 
@@ -130,6 +134,48 @@ describe('the prompts page and stored AI text', () => {
     expect(typed).toEqual([]);
     expect(await bullet(a, 'Sign as code 555123.', 'composition')).toBeDefined();
     expect((await a.state('composition')).bullets.some((b) => b.values !== undefined)).toBe(false);
+  });
+
+  it('compares a typed line with each line as shown, so one kept encoded is not stored again in plain form', async () => {
+    const a = await device();
+    const ui = await openPage(a);
+    opened.push(ui);
+    const before = (await a.state('kb')).bullets;
+    asTyped = true;
+    await ui.add('kb', '', 'My code is 482193.');
+    expect((await a.state('kb')).bullets).toEqual(before);
+    expect(ui.lastStatus()[0]).toBe('That line is already there');
+  });
+
+  it('stores a typed action rule encoded, with its entry on its bullet', async () => {
+    const a = await device();
+    const ui = await openPage(a);
+    opened.push(ui);
+    await ui.tab('action');
+    await ui.add('action', 'delete', 'Delete mail about code 555123.');
+    expect(typed).toHaveLength(1);
+    expect((await bullet(a, 'Delete mail about code [CODE_c3d4e5f6g7].', 'action'))?.values).toEqual([NEW]);
+  });
+
+  it('adds a typed action rule that another section already holds', async () => {
+    const a = await device();
+    await a.add('action', 'delete', 'Mail from the synthetic sender.');
+    const ui = await openPage(a);
+    opened.push(ui);
+    await ui.tab('action');
+    await ui.add('action', 'archive', 'Mail from the synthetic sender.');
+    const held = (await a.state('action')).bullets.filter((b) => b.text === 'Mail from the synthetic sender.');
+    expect(held.map((b) => b.section).sort()).toEqual(['archive', 'delete']);
+    expect(ui.lastStatus()[0]).toBe('Saved');
+  });
+
+  it('adds nothing to a section copy no longer in the text: "gone"', async () => {
+    const a = await device();
+    const storage = a.page(['prompts/modules/markdown.js', 'prompts/modules/storage.js']).require('prompts/modules/storage.js');
+    const view = await a.prompts.readView('action');
+    const before = (await a.state('action')).bullets;
+    expect(await storage.addLine('action', view, { key: 'delete', copy: 5 }, 'Delete mail about code 555123.')).toBe('gone');
+    expect((await a.state('action')).bullets).toEqual(before);
   });
 
   it('saves nothing when the line cannot be encoded, and says the save failed', async () => {
