@@ -94,13 +94,14 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
       default: return [{ pieces: part.pieces, read: true }];
     }
   });
-  // The sources: every read cut's text and excerpt's sources. The other texts: everything else the call sends, a stored
-  // text with entries (`stored`) apart, so its values are known to the cuts by its entries, not only by its cues.
+  // The sources: every read cut's text and excerpt's sources, an excerpt of stored AI text's with its entries. The other
+  // texts: everything else the call sends, a stored text (`stored`) apart, so the cuts know a stored text's values by its
+  // entries, not only by its cues.
   const sources = [];
   const others = [];
   const stored = [];
   const replacements = [];
-  const other = (text) => (text instanceof EncodedText && text.regions.length > 0 ? stored.push(text) : others.push(plainText(text)));
+  const other = (text) => (text instanceof EncodedText ? stored.push(text) : others.push(text));
   for (const part of parts) {
     const kind = partKind(part);
     if (kind === "text") other(part.text);
@@ -113,7 +114,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
         case "text": other(piece.text); break;
         case "cut": sources.push(piece.cut); break;
         default:
-          sources.push(...piece.sources);
+          sources.push(...(piece.values?.length ? piece.sources.map((source) => new EncodedText(source, piece.values)) : piece.sources));
           replacements.push(piece.withheld);
       }
     }
@@ -162,8 +163,8 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
           const indices = piece.sources.map((_, i) => source + i);
           source += piece.sources.length;
           const text = aligned(filter, piece.excerpt, indices, preparedSources, sorted, piece.marks);
-          // An excerpt of stored AI text keeps its entries (its ids carried); a withheld one is the plain note. The
-          // sources stay plain: each token in them is a protected range either way, so no id is sent half-cut.
+          // An excerpt of stored AI text keeps its entries (its ids carried); a withheld one is the plain note. Its sources
+          // were read with the same entries: each token in them is a protected range, so no id is sent half-cut.
           if (text === null) return { text: piece.withheld, cut: null, withheld: true };
           return { text: piece.values?.length ? new EncodedText(text, piece.values) : text, cut: null, withheld: false };
         }

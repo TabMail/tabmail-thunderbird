@@ -308,25 +308,37 @@ describe("pieces", () => {
 
   // A stored text's values are known to a cut by its entries, not only by its cues: a value it holds with no cue (an
   // answer "It is [CODE_…]."), standing bare in a cut text, is kept whole, wherever the limit falls, on a context that
-  // has never seen it.
+  // has never seen it, exactly as when a text in the call cues it.
   it("never leave part of a value a stored text in the call holds, with or without its cue", () => {
     const value = "482193";
     const id = keyedId(TEST_KEY, "CODE", value, config.id);
+    const values = [{ kind: "CODE", id, value }];
     const fragments = Array.from({ length: value.length - 2 }, (_, i) => value.slice(i, i + 3));
     const cutText = "Reminder 482193 tail. More text follows here.";
+    // The stored text as a part of its own, as a piece of another part, and as an excerpt of stored AI text.
+    const holders = (stored) => [
+      ["a part", { text: new EncodedText(stored, values) }],
+      ["a piece", { pieces: [{ text: new EncodedText(stored, values) }] }],
+      ["an excerpt", { pieces: [{ excerpt: `\u0001Memory\u0002 note. ${stored}`, sources: [`Memory note. ${stored}`], marks, withheld: "", values }] }],
+    ];
+    let compared = 0;
     for (const stored of [`It is [CODE_${id}].`, `Your verification code is [CODE_${id}].`]) {
-      for (const keepingEnd of [false, true]) {
-        for (let limit = 0; limit <= cutText.length; limit++) {
-          const encoded = new EncodedText(stored, [{ kind: "CODE", id, value }]);
-          // The stored text as a part of its own, and as a piece of another part than the cut's.
-          for (const [as, first] of [["a part", { text: encoded }], ["a piece", { pieces: [{ text: encoded }] }]]) {
-            const result = filterParts(filter, [first, { pieces: [{ cut: cutText, limit, keepingEnd }] }], new PrivacyFilterContext(config, TEST_KEY));
+      for (const [as, holder] of holders(stored)) {
+        for (const keepingEnd of [false, true]) {
+          for (let limit = 0; limit <= cutText.length; limit++) {
+            const cutPart = { pieces: [{ cut: cutText, limit, keepingEnd }] };
+            const result = filterParts(filter, [holder, cutPart], new PrivacyFilterContext(config, TEST_KEY));
             const rest = withoutPlaceholders(result.filtered.texts[1], result.filtered.written);
             if (fragments.some((f) => rest.includes(f))) expect.unreachable(`${stored} as ${as}, limit ${limit} keepingEnd ${keepingEnd}: ${rest}`);
+            // The cut kept is the one made when a text in the call cues the value.
+            const cued = filterParts(filter, [{ text: cue }, cutPart], new PrivacyFilterContext(config, TEST_KEY));
+            expect(result.cuts.at(-1), `${stored} as ${as}, limit ${limit} keepingEnd ${keepingEnd}`).toEqual(cued.cuts[0]);
+            compared += 1;
           }
         }
       }
     }
+    expect(compared).toBe(2 * 3 * 2 * (cutText.length + 1));
   });
 
   it("keep an unheld end's look-ahead before the end", () => {
