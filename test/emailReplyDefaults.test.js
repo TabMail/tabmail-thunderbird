@@ -140,3 +140,23 @@ it('logs no recipient, subject or request of the reply it writes', async () => {
   expect(logged.some((message) => message.includes('Stored composeDraft.request'))).toBe(true);
   expect(logged.filter((message) => /quill/i.test(message))).toEqual([]);
 });
+
+// The writer sees every recipient of the reply it writes: the draft's To, Cc and Bcc all reach the edit request, so
+// in a group discussion it can address everyone copied, not the sender alone.
+it('sends the reply writer the draft Cc and Bcc as well as To', async () => {
+  repliedHeader = messages.add(
+    { from: 'Alex Sender <alexsender@example.com>', to: 'me@example.com', cc: 'Robin Copy <robincopy@example.com>' },
+    { subject: 'Synthetic subject' },
+  );
+  sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
+  const tool = await import('../chat/tools/email_reply.js');
+  await tool.run(
+    { unique_id: 'synthetic-message', request: 'Write a synthetic note', add_bcc: [{ name: 'Sam Hidden', email: 'samhidden@example.com' }] },
+    { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
+  );
+  await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
+  const sent = JSON.stringify(sendChat.mock.calls[0][0]);
+  expect(sent).toContain('alexsender@example.com');
+  expect(sent).toContain('robincopy@example.com');
+  expect(sent).toContain('samhidden@example.com');
+});
