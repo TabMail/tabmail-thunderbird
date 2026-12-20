@@ -1,0 +1,92 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// A line the user types into the knowledge base or the rules is stored as stored AI text is: each value the field
+// already holds as an id gets that id back, each value the send-time detection finds becomes this account's id with
+// its entry, and a value with no cue stays as typed. The bundled engine is the test setup's (a fixed account key).
+
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), normalizeUnicode: (text) => (typeof text === 'string' ? text.normalize('NFKC') : text) }));
+vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { debugMode: false, logFolder: 'logs' } }));
+
+const { bundledEngine } = await import('../agent/modules/privacyLoop.js');
+const { PrivacyFilterError } = await import('../agent/modules/privacyFilter/config.js');
+const { encodedText, encodedTyped } = await import('../agent/modules/storedText.js');
+
+/** An entry minted under another key (a peer's, or this device's before it adopted the account key): its id is not the
+ * one this account's key gives the same value. */
+const HELD = { kind: 'CODE', id: 'q7r8s9t0vw', value: '777111' };
+const HELD_TEXT = 'Bank code [CODE_q7r8s9t0vw].';
+
+const decode = async (stored) => (await bundledEngine()).decode(stored.text, stored.values);
+
+describe('encodedTyped: a typed line as it is stored', () => {
+  it('stores a cued code as its id with one entry, and decodes back to the typed line', async () => {
+    const typed = 'My verification code is 482913 for the bank.';
+    const stored = await encodedTyped(typed, '', []);
+    expect(stored.text).not.toContain('482913');
+    expect(stored.text).toMatch(/^My verification code is \[CODE_[0-9a-z]{10}\] for the bank\.$/);
+    expect(stored.values).toEqual([{ kind: 'CODE', id: stored.text.match(/\[CODE_([0-9a-z]{10})\]/)[1], value: '482913' }]);
+    expect(await decode(stored)).toBe(typed);
+  });
+
+  it('gives a value the field holds under an id from another key that same id back, cue or none', async () => {
+    for (const typed of ['remember 777111', 'Bank code 777111 again']) {
+      const stored = await encodedTyped(typed, HELD_TEXT, [HELD]);
+      expect(stored.text).toBe(typed.replace('777111', '[CODE_q7r8s9t0vw]'));
+      expect(stored.values).toEqual([HELD]);
+    }
+  });
+
+  it('matches a held value only whole, never inside a longer word or number', async () => {
+    const stored = await encodedTyped('ref 1777111 and x777111y', HELD_TEXT, [HELD]);
+    expect(stored.text).toBe('ref 1777111 and x777111y');
+    expect(stored.values).toEqual([]);
+  });
+
+  it('gives the longest held value its id where a shorter one stands inside it', async () => {
+    const LONG = { kind: 'PASSWORD', id: 'a1b2c3d4e5', value: '777111 blue' };
+    const stored = await encodedTyped('keys 777111 blue', `${HELD_TEXT} Key [PASSWORD_a1b2c3d4e5].`, [HELD, LONG]);
+    expect(stored.text).toBe('keys [PASSWORD_a1b2c3d4e5]');
+    expect(stored.values).toEqual([LONG]);
+  });
+
+  it('writes a held link with the site its token carries in the field', async () => {
+    const LINK = { kind: 'LINK', id: 'b2c3d4e5f6', value: 'https://example.com/u?t=Zx81Qp' };
+    const stored = await encodedTyped(`open ${LINK.value} later`, 'Unsubscribe at [LINK_b2c3d4e5f6 example.com].', [LINK]);
+    expect(stored.text).toBe('open [LINK_b2c3d4e5f6 example.com] later');
+    expect(stored.values).toEqual([LINK]);
+  });
+
+  it('keeps a held value and a newly cued one apart, each with its own entry', async () => {
+    const stored = await encodedTyped('Bank code 777111 and new code 555123', HELD_TEXT, [HELD]);
+    expect(stored.text).toMatch(/^Bank code \[CODE_q7r8s9t0vw\] and new code \[CODE_[0-9a-z]{10}\]$/);
+    expect(stored.values).toHaveLength(2);
+    expect(await decode(stored)).toBe('Bank code 777111 and new code 555123');
+  });
+
+  it('leaves a line with no cued value as typed, with no entries', async () => {
+    expect(await encodedTyped('Lunch with Alex at noon, room 4120.', HELD_TEXT, [HELD])).toEqual({ text: 'Lunch with Alex at noon, room 4120.', values: [] });
+  });
+
+  it('is carried by a request as its id, the value never bare', async () => {
+    const stored = await encodedTyped('Bank code 777111, new code 555123', HELD_TEXT, [HELD]);
+    const engine = await bundledEngine();
+    const sent = engine.filter.filterTexts([encodedText(stored.text, stored.values)], engine.newContext()).texts[0];
+    expect(sent).toContain('[CODE_q7r8s9t0vw]');
+    expect(sent).not.toContain('777111');
+    expect(sent).not.toContain('555123');
+  });
+
+  it('signed out (no key), stores the line as typed', async () => {
+    vi.mocked(bundledEngine).mockRejectedValueOnce(new PrivacyFilterError('noKey'));
+    expect(await encodedTyped('My verification code is 482913.', HELD_TEXT, [HELD])).toEqual({ text: 'My verification code is 482913.', values: [] });
+  });
+
+  it('fails on any other engine failure, so nothing is saved', async () => {
+    vi.mocked(bundledEngine).mockRejectedValueOnce(new Error('config unreadable'));
+    await expect(encodedTyped('My verification code is 482913.', '', [])).rejects.toThrow('config unreadable');
+  });
+});

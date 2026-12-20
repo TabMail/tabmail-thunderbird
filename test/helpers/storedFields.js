@@ -30,4 +30,5 @@ export const storedTextStub = () => ({
   decoderFor: async () => (text) => text,
   storedPiece: (recorder, text) => text,
   storedArgument: (options, name, restored) => ({ text: restored, values: [] }),
+  encodedTyped: async (line) => ({ text: line, values: [] }),
 });

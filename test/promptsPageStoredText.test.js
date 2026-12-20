@@ -14,15 +14,28 @@ import { storedTextStub } from './helpers/storedFields.js';
 
 const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
 const OTHER = { kind: 'CODE', id: 'b2c3d4e5f6', value: '771234' };
+/** A value no line holds yet: what the stand-in encoder hides in a typed line. */
+const NEW = { kind: 'CODE', id: 'c3d4e5f6g7', value: '555123' };
+const token = (e) => `[${e.kind}_${e.id}]`;
+
+/** encodedTyped's calls, as the page made them. */
+let typed = [];
 
 /** storedText.js for the page's realm: a stored text decoded from its entries, each id replaced by its value. */
 function decodingStoredText() {
   const decode = (text, values) => (Array.isArray(values) ? values : []).reduce((out, e) => out.replaceAll(`[${e.kind}_${e.id}]`, e.value), text);
-  return { ...storedTextStub(), decodedText: async (text, values) => decode(text, values), decodedLines: async (lines, values) => lines.map((line) => decode(line, values)) };
+  // A typed line as stored: each held value becomes its id, and NEW's value becomes NEW's id (a detection).
+  const encodedTyped = async (line, heldText, held) => {
+    typed.push({ line, heldText, held });
+    const used = [...held, NEW].filter((e) => line.includes(e.value));
+    return { text: used.reduce((out, e) => out.replaceAll(e.value, token(e)), line), values: used };
+  };
+  return { ...storedTextStub(), decodedText: async (text, values) => decode(text, values), decodedLines: async (lines, values) => lines.map((line) => decode(line, values)), encodedTyped };
 }
 
 const opened = [];
 afterEach(() => {
+  typed = [];
   for (const ui of opened.splice(0)) ui.dom.window.close();
 });
 
@@ -59,7 +72,7 @@ describe('the prompts page and stored AI text', () => {
     expect((await bullet(a, 'Card ends [CODE_b2c3d4e5f6].'))?.values).toEqual([OTHER]);
   });
 
-  it('a typed line is stored as typed, and the bullets around it keep their entries', async () => {
+  it('a typed line with no value is stored as typed, and the bullets around it keep their entries', async () => {
     const a = await device();
     const ui = await openPage(a);
     opened.push(ui);
@@ -67,5 +80,29 @@ describe('the prompts page and stored AI text', () => {
     expect(await bullet(a, 'I like tea.')).toBeDefined();
     expect((await bullet(a, 'My code is [CODE_a1b2c3d4e5].'))?.values).toEqual([CODE]);
     expect((await bullet(a, 'Card ends [CODE_b2c3d4e5f6].'))?.values).toEqual([OTHER]);
+  });
+
+  it('stores a typed line encoded, read against the field as stored, with its entries on its bullet', async () => {
+    const a = await device();
+    const ui = await openPage(a);
+    opened.push(ui);
+    const view = await a.prompts.readView('kb');
+    await ui.add('kb', '', 'Bank code 555123, card 771234.');
+    expect(typed).toEqual([{ line: 'Bank code 555123, card 771234.', heldText: view.content, held: [CODE, OTHER] }]);
+    const stored = await bullet(a, 'Bank code [CODE_c3d4e5f6g7], card [CODE_b2c3d4e5f6].');
+    expect(stored?.values).toEqual([OTHER, NEW]);
+    expect(ui.items('kb', '')).toContain('Bank code 555123, card 771234.');
+    expect(ui.lastStatus()[0]).toBe('Saved');
+  });
+
+  it('a typed line equal to a line held encoded saves nothing and says it is already there', async () => {
+    const a = await device();
+    const ui = await openPage(a);
+    opened.push(ui);
+    const before = (await a.state('kb')).bullets;
+    await ui.add('kb', '', 'My code is 482193.');
+    expect((await a.state('kb')).bullets).toEqual(before);
+    expect(ui.items('kb', '').filter((item) => item === 'My code is 482193.')).toHaveLength(1);
+    expect(ui.lastStatus()[0]).toBe('That line is already there');
   });
 });
