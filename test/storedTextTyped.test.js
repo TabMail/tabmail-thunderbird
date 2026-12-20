@@ -112,9 +112,34 @@ describe('encodedTyped: a typed line as it is stored', () => {
     expect(await encodedTyped('remember 777\u0001111', HELD_TEXT, [HELD])).toEqual({ text: 'remember [CODE_q7r8s9t0vw]', values: [HELD] });
   });
 
-  it('still gives a held value its id inside a link the filter keeps', async () => {
-    const stored = await encodedTyped('see https://example.com/a/777111 ok', HELD_TEXT, [HELD]);
-    expect(stored).toEqual({ text: 'see https://example.com/a/[CODE_q7r8s9t0vw] ok', values: [HELD] });
+  it('hides a link holding a held value whole, as a send of the line beside the field does', async () => {
+    const typed = 'see https://example.com/a/777111 ok';
+    const engine = await bundledEngine();
+    // Control: alone, the filter keeps this link, held value and all.
+    expect(engine.filter.filterTexts([typed], engine.newContext()).texts[0]).toBe(typed);
+    const stored = await encodedTyped(typed, HELD_TEXT, [HELD]);
+    expect(stored.text).toMatch(/^see \[LINK_[0-9a-z]{10} example\.com\] ok$/);
+    expect(stored.values).toEqual([expect.objectContaining({ kind: 'LINK', value: 'https://example.com/a/777111' })]);
+    expect(await decode(stored)).toBe(typed);
+  });
+
+  it('hides a held value whole, under its held id, when a detection stands inside it', async () => {
+    const PASSWORD = { kind: 'PASSWORD', id: 'q7r8s9t0vw', value: 'hunter2!Xk9mQ2pZr4vBn7Tq' };
+    const typed = `Guest wifi uses ${PASSWORD.value} too`;
+    const engine = await bundledEngine();
+    // Control: alone, the filter hides only the run after "!", so the start of the held value is bare.
+    expect(engine.filter.filterTexts([typed], engine.newContext()).texts[0]).toContain('hunter2!');
+    const stored = await encodedTyped(typed, 'Pw [PASSWORD_q7r8s9t0vw].', [PASSWORD]);
+    expect(stored).toEqual({ text: 'Guest wifi uses [PASSWORD_q7r8s9t0vw] too', values: [PASSWORD] });
+  });
+
+  it('gives no id to a held entry whose id the field text does not show, and hides its value under a new one', async () => {
+    const SHOWN = { kind: 'CODE', id: 'q7r8s9t0vw', value: '777111' };
+    const UNSHOWN = { kind: 'CODE', id: 'z9y8x7w6v5', value: '888222' };
+    const stored = await encodedTyped('codes 777111 and 888222', HELD_TEXT, [SHOWN, UNSHOWN]);
+    expect(stored.text).toMatch(/^codes \[CODE_q7r8s9t0vw\] and \[CODE_[0-9a-z]{10}\]$/);
+    expect(stored.text).not.toMatch(/undefined|z9y8x7w6v5|888222/);
+    expect(await decode(stored)).toBe('codes 777111 and 888222');
   });
 
   it('keeps a held value and a newly cued one apart, each with its own entry', async () => {

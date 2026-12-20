@@ -14,7 +14,6 @@ import { bundledEngine, decodeStored, storedDecoder } from "./privacyLoop.js";
 import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
-import { PrivacyOccurrenceIndex } from "./privacyFilter/occurrenceIndex.js";
 import { idKey, placeholderText } from "./privacyFilter/placeholder.js";
 
 /** A stored text, with the record's `values`, as a request sends it: its own ids carried. */
@@ -24,12 +23,11 @@ export function encodedText(text, values) {
 
 /** A line the user typed into a stored AI text (the knowledge base, the rules), as it is stored: { text, values }. `held`
  * are the field's entries and `heldText` its stored text, whose tokens give each held id's spelling (a link's site).
- * The request filter first reads the line exactly as a send of it would, hiding what it detects under this account's
- * key. Then the field's own ids come back, so a value the field holds keeps the id it has there, even one issued under
- * another key: a detected value the field holds takes its held id, and a held value standing whole in the text left
- * plain (outside every id) becomes its id, the longest at each start. A value with no cue that the field does not hold
- * stays as typed and is found when sent. `values`: the entries of the ids the stored line holds. Signed out (no key) the
- * line is stored as typed: no request reads it, and a later send detects it again. */
+ * The request filter reads the line as a send would, with the field beside it, so it hides each held value whole as
+ * well as what it detects, under this account's key. Then a value the field holds takes the id it has there, even one
+ * issued under another key. A value with no cue that the field does not hold stays as typed and is found when sent.
+ * `values`: the entries of the ids the stored line holds. Signed out (no key) the line is stored as typed: no request
+ * reads it, and a later send detects it again. */
 export async function encodedTyped(line, heldText, held) {
   let engine;
   try {
@@ -38,42 +36,26 @@ export async function encodedTyped(line, heldText, held) {
     if (e?.code === "noKey") return { text: line, values: [] };
     throw e;
   }
-  const context = engine.newContext();
-  const filtered = engine.filter.filterTexts([line], context).texts[0];
-  const found = new Map(engine.contextValues([filtered], context).map((entry) => [idKey(entry.kind, entry.id), entry]));
   const spelling = new Map(engine.patterns.tokens(heldText).map((token) => [idKey(token.kind, token.id), placeholderText(token)]));
   const heldKey = (entry) => idKey(entry.kind, entry.id.toLowerCase());
-  const standing = readValues(held).filter((entry) => spelling.has(heldKey(entry)));
+  // Only entries whose id the field text shows can lend it: the others have no spelling to write.
   const byValue = new Map();
-  for (const entry of standing) if (!byValue.has(entry.value)) byValue.set(entry.value, entry);
-  const index = new PrivacyOccurrenceIndex(standing.map((entry) => entry.value));
+  for (const entry of readValues(held)) if (spelling.has(heldKey(entry)) && !byValue.has(entry.value)) byValue.set(entry.value, entry);
+  const context = engine.newContext();
+  const filtered = engine.filter.filterTexts([line, encodedText(heldText, held)], context).texts[0];
+  const found = new Map(engine.contextValues([filtered], context).map((entry) => [idKey(entry.kind, entry.id), entry]));
   const values = new Map();
-  const written = (key, entry, token) => {
-    values.set(key, entry);
-    return token;
-  };
-  // Plain text between ids: each held value standing whole in it becomes its id.
-  const plain = (text) => {
-    let out = "";
-    let at = 0;
-    for (const { range, value } of index.wholeOccurrences(text)) {
-      const entry = standing[value];
-      out += text.slice(at, range.start) + written(heldKey(entry), entry, spelling.get(heldKey(entry)));
-      at = range.end;
+  const text = filtered.replace(engine.patterns.token, (token, kind, id) => {
+    const entry = found.get(idKey(kind, id.toLowerCase()));
+    if (entry === undefined) return token;
+    const holder = byValue.get(entry.value);
+    if (holder === undefined) {
+      values.set(idKey(entry.kind, entry.id), entry);
+      return token;
     }
-    return out + text.slice(at);
-  };
-  let text = "";
-  let at = 0;
-  for (const match of filtered.matchAll(engine.patterns.token)) {
-    text += plain(filtered.slice(at, match.index));
-    const entry = found.get(idKey(match[1], match[2].toLowerCase()));
-    const holder = entry === undefined ? undefined : byValue.get(entry.value);
-    if (holder !== undefined) text += written(heldKey(holder), holder, spelling.get(heldKey(holder)));
-    else text += entry === undefined ? match[0] : written(heldKey(entry), entry, match[0]);
-    at = match.index + match[0].length;
-  }
-  text += plain(filtered.slice(at));
+    values.set(heldKey(holder), holder);
+    return spelling.get(heldKey(holder));
+  });
   return { text, values: [...values.values()] };
 }
 
