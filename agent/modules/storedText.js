@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// storedText.js - reading stored AI text back. Stored AI text (summaries, cached replies, the active precompose, chat
+// storedText.js - stored AI text, read back and (for a line the user types) written. Stored AI text (summaries, cached replies, the active precompose, chat
 // turns) is kept encoded, each hidden value as its keyed id, with its own entries in the record's `values` field
 // (privacyFilter/encoded.js). Its accessors return it as stored, so a missed screen shows an id (visible, never a leak):
 // - a screen or an action (a draft, a banner, a tooltip) decodes it here, from the record's own `values`;
@@ -23,9 +23,10 @@ export function encodedText(text, values) {
 
 /** A line the user typed into a stored AI text (the knowledge base, the rules), as it is stored: { text, values }. `held`
  * are the field's entries and `heldText` its stored text, whose tokens give each held id's spelling (a link's site).
- * The request filter reads the line as a send would, with the field beside it, so it hides each held value whole as
- * well as what it detects, under this account's key. Then a value the field holds takes the id it has there, even one
- * issued under another key. A value with no cue that the field does not hold stays as typed and is found when sent.
+ * The request filter reads the line as a send would, with the field beside it, so it hides each held value whole (a
+ * held link only when its own rules hide it again: the filter does not search for known links) as well as what it
+ * detects, under this account's key. Then a value the field holds takes the id it has there, even one issued under
+ * another key. A value with no cue that the field does not hold stays as typed and is found when sent.
  * `values`: the entries of the ids the stored line holds. Signed out (no key) the line is stored as typed: no request
  * reads it, and a later send detects it again. */
 export async function encodedTyped(line, heldText, held) {
