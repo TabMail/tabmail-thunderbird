@@ -80,6 +80,29 @@ describe('encodedTyped: a typed line as it is stored', () => {
     expect(sent).not.toMatch(/7Kx9mQ2p|Zr4/);
   });
 
+  it('reads cues in the line as typed: a held link holding the cue word does not leave the next code bare', async () => {
+    const LINK = { kind: 'LINK', id: 'b2c3d4e5f6', value: 'https://example.com/login?code=Zx81Qp' };
+    const typed = `Sign in at ${LINK.value} then use 482193`;
+    const stored = await encodedTyped(typed, 'Login at [LINK_b2c3d4e5f6 example.com].', [LINK]);
+    expect(stored.text).toMatch(/^Sign in at \[LINK_b2c3d4e5f6 example\.com\] then use \[CODE_[0-9a-z]{10}\]$/);
+    expect(stored.values).toEqual([LINK, expect.objectContaining({ kind: 'CODE', value: '482193' })]);
+    expect(await decode(stored)).toBe(typed);
+    const engine = await bundledEngine();
+    const sent = engine.filter.filterTexts([encodedText(stored.text, stored.values)], engine.newContext()).texts[0];
+    expect(sent).not.toMatch(/482193|Zx81Qp/);
+  });
+
+  it('reads cue distance in the line as typed: a long held value replaced by its id does not bring a code into cue reach', async () => {
+    const LONG = { kind: 'PASSWORD', id: 'a1b2c3d4e5', value: 'Tr0ub4dor-and-a-very-long-held-passphrase-that-runs-on-and-on-past-the-cue-window-of-the-detector-x' };
+    const typed = `code: ${LONG.value} 482193`;
+    const stored = await encodedTyped(typed, 'Key [PASSWORD_a1b2c3d4e5].', [LONG]);
+    const engine = await bundledEngine();
+    const alone = engine.filter.filterTexts([typed], engine.newContext()).texts[0];
+    // The code is hidden exactly when a send of the line as typed hides it.
+    expect(stored.text.includes('482193')).toBe(alone.includes('482193'));
+    expect(await decode(stored)).toBe(typed);
+  });
+
   it('gives a held value outside a hidden link its id, in the same line as the link', async () => {
     const stored = await encodedTyped('Bank code 777111, open https://example.com/open?code=999 now', HELD_TEXT, [HELD]);
     expect(stored.text).toMatch(/^Bank code \[CODE_q7r8s9t0vw\], open \[LINK_[0-9a-z]{10} example\.com\] now$/);
