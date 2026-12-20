@@ -367,6 +367,8 @@ async function _runEmailReply(args = {}, options = {}) {
   const identity = await getIdentityForMessage(ctx.composeDraft.replyToId);
   const { subject, body, raw, messages } = await runComposeEdit({
     recipients: ctx.composeDraft.recipients || [],
+    cc: ctx.composeDraft.cc || [],
+    bcc: ctx.composeDraft.bcc || [],
     subject: ctx.composeDraft.subject,
     body: ctx.composeDraft.body,
     request: ctx.composeDraft.request,
