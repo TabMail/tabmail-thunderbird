@@ -61,6 +61,8 @@ const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { decodedSummary, decodedText } = await import('../agent/modules/storedText.js');
 
 const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
+const VECTOR_SUMMARY = JSON.parse(readFileSync(new URL('./device-sync-vectors.json', import.meta.url), 'utf8'))
+  .probe.cases.find((c) => c.id === 'summary-with-entries');
 const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 const SHIPPED_PROTOCOL = SETTINGS.protocolVersion;
 
@@ -94,6 +96,9 @@ describe.each(['2.0.0', '1.0.0'])('at protocol %s', (protocol) => {
     expect(JSON.stringify(texts)).not.toContain('482193');
     expect(stored.blurb).toContain('[CODE_a1b2c3d4e5]');
     expect(stored.reminder.content).toContain('[CODE_a1b2c3d4e5]');
+    // The reminder is stored in the shape the shared vectors' probe records use (`summary-with-entries`).
+    expect(stored.reminder.dueDate).toBe('2030-01-04');
+    expect(Object.keys(stored.reminder).sort()).toEqual(Object.keys(VECTOR_SUMMARY.stored.summary.reminder).sort());
     expect(stored.values).toEqual([CODE]);
     // The caller gets the stored form, as a cache hit gives it.
     expect(result.blurb).toBe(stored.blurb);

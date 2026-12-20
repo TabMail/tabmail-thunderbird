@@ -6,6 +6,7 @@
 // in agent/modules/reminderBuilder.js
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -367,6 +368,21 @@ describe('buildReminderList', () => {
     expect(result.reminders[0].source).toBe('message');
     expect(result.reminders[0].content).toBe('Reply to Alice');
     expect(result.counts.message).toBe(1);
+  });
+
+  it('shows the due date and time of a summary kept from another device (the shared vectors)', async () => {
+    const vectors = JSON.parse(readFileSync(new URL('./device-sync-vectors.json', import.meta.url), 'utf8'));
+    const kept = vectors.probe.cases.find((c) => c.id === 'summary-with-entries').kept.summary;
+    buildInboxContext.mockResolvedValue(JSON.stringify([
+      { uniqueId: 'u1', internalId: 'm1', subject: 'Test', from: 'alice@test.com', headerMessageId: '<abc@test>' },
+    ]));
+    getSummaryWithHeaderId.mockResolvedValue(kept);
+
+    const result = await buildReminderList();
+    expect(result.reminders.length).toBe(1);
+    expect(result.reminders[0].dueDate).toBe(kept.reminder.dueDate);
+    expect(result.reminders[0].dueTime).toBe(kept.reminder.dueTime);
+    expect(result.reminders[0].dueDate).toBeTruthy();
   });
 
   it('skips messages that have been replied to', async () => {

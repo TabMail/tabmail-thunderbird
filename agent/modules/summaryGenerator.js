@@ -279,9 +279,10 @@ export async function generateSummary(messageHeader, highPriority = false) {
           blurb: peerSummary.blurb || "",
           detailed: peerSummary.detailed || "",
           todos: peerSummary.todos || "",
+          // Kept in the shape this add-on's own summaries use, which the reminder list reads.
           reminder: (peerSummary.reminderDate || peerSummary.reminderContent) ? {
-            date: peerSummary.reminderDate || null,
-            time: peerSummary.reminderTime || null,
+            dueDate: peerSummary.reminderDate || null,
+            dueTime: peerSummary.reminderTime || null,
             content: peerSummary.reminderContent || null,
           } : null,
           // Stored as the peer stored it: its texts' ids in place, with their entries.
