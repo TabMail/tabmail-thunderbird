@@ -92,14 +92,14 @@ async function addLine(field, where, text) {
       setBoxError(field, where, "This section is no longer in the text, so nothing changed.");
       return;
     }
-    // Added: the box empties, unless the user has typed something else meanwhile.
+    // Added, or already there: the box empties, unless the user has typed something else meanwhile.
     if ((addBoxes.get(key)?.value ?? "").trim() === text) {
       addBoxes.delete(key);
       const input = document.querySelector(`.bullet-add-input[data-box="${key}"]`);
       if (input) input.value = "";
       setBoxError(field, where, "");
     }
-    showStatus("Saved");
+    showStatus(outcome === "unchanged" ? "That line is already there" : "Saved");
   } catch (e) {
     editFailed(e, field, where);
   }

@@ -9,7 +9,8 @@
 import { readActionConfig } from "../../agent/modules/actionCompactConfig.js";
 import { SETTINGS } from "../../agent/modules/config.js";
 import { defaultTexts, holdsSectionMarker, SECTION_MARKER_REFUSAL, withPromptStore } from "../../agent/modules/promptStore.js";
-import { addItems, replaceItems } from "./markdown.js";
+import { encodedTyped } from "../../agent/modules/storedText.js";
+import { addItems, pageSections, replaceItems } from "./markdown.js";
 import { log } from "../../agent/modules/utils.js";
 
 /**
@@ -18,38 +19,54 @@ import { log } from "../../agent/modules/utils.js";
  * the prompt semaphore. The text is never read again: only shown labels whose text the action removed are
  * deleted, and a bullet that arrived since is kept. `change` returns null when what the user acted on is
  * not in the text. Resolves "saved", "unchanged" (nothing left to change: what it removes was already
- * removed) or "gone"; rejects when it could not be saved.
+ * removed) or "gone"; rejects when it could not be saved. `values`: the entries of ids the change writes
+ * (a typed line's, `addLine`); each bullet keeps the ones for the ids standing in it.
  */
 export function editShown(field, view, change) {
     if (view.captured === null) return Promise.reject(new Error(`${field} could not be saved`));
     const next = change(view.content);
     if (next === null) return Promise.resolve("gone");
     if (next === view.content) return Promise.resolve("unchanged");
-    return saveShown(field, view, async () => next, "prompts page edit");
+    return saveShown(field, view, async () => ({ text: next }), "prompts page edit");
 }
 
-/** `editShown`'s save, in one hold: `next()` gives the text to save, or null ("gone") or the shown text
- * ("unchanged") to save nothing. */
+/** `editShown`'s save, in one hold: `next()` gives { text, values? }, the text to save with the entries of
+ * the ids it writes (each bullet keeps the ones for the ids standing in it), or null ("gone"), or the shown
+ * text ("unchanged") to save nothing. */
 function saveShown(field, view, next, label) {
     const result = withPromptStore(async (store) => {
-        const text = await next();
-        if (text === null) return "gone";
-        if (text === view.content) return "unchanged";
-        return (await store.write(field, view.captured, text)).outcome;
+        const change = await next();
+        if (change === null) return "gone";
+        if (change.text === view.content) return "unchanged";
+        return (await store.write(field, view.captured, change.text, change.values)).outcome;
     }, { label });
     result.catch((e) => log(`[Prompts] Edit of ${field} failed: ${e}`, "error"));
     return result;
 }
 
+/** The fields stored as stored AI text, read back with their entries (`getUserKBPrompt`, `getUserActionPrompt`). The
+ * writing style is read as it is stored, so a line typed there is stored as typed. */
+const ENCODED_FIELDS = new Set(["kb", "action"]);
+
 /**
  * The user's line `text` added as the last item of the section `where` ({ key, copy }) of `view`, what the
- * page shows of `field`. For the writing style and the action rules, a line holding a section marker is
- * refused (R23): written into the field, it would be read back as a header or the footer. Resolves as
- * `editShown` does.
+ * page shows of `field`. In the knowledge base and the action rules it is stored in its stored form
+ * (`encodedTyped`: each value the field holds as an id gets that id, each detected value its own, with its
+ * entry), worked out inside the hold so the add keeps its place in line (DS-SEMAPHORE). A line any copy of the
+ * section shows already (as the page shows it, decoded) is not added again: "unchanged". For the writing
+ * style and the action rules, a line holding a section marker is refused (R23): written into the field, it
+ * would be read back as a header or the footer. Resolves as `editShown` does.
  */
 export function addLine(field, view, where, text) {
     if (holdsSectionMarker(field, [text])) return Promise.reject(new Error(SECTION_MARKER_REFUSAL));
-    return editShown(field, view, (content) => addItems(field, content, where, [text]));
+    if (view.captured === null) return Promise.reject(new Error(`${field} could not be saved`));
+    const shown = (item) => view.decoded?.get(item.text) ?? item.text;
+    if (pageSections(field, view.content).some((section) => section.key === where.key && section.items.some((item) => shown(item) === text))) return Promise.resolve("unchanged");
+    return saveShown(field, view, async () => {
+        const line = ENCODED_FIELDS.has(field) ? await encodedTyped(text, view.content, view.values) : { text };
+        const next = addItems(field, view.content, where, [line.text]);
+        return next === null ? null : { text: next, values: line.values };
+    }, "prompts page edit");
 }
 
 /**
@@ -60,7 +77,10 @@ export function addLine(field, view, where, text) {
  */
 export function resetSection(field, view, where) {
     if (view.captured === null) return Promise.reject(new Error(`${field} could not be saved`));
-    return saveShown(field, view, async () => replaceItems(field, view.content, where, await defaultTexts(field, where.key)), "prompts page section reset");
+    return saveShown(field, view, async () => {
+        const next = replaceItems(field, view.content, where, await defaultTexts(field, where.key));
+        return next === null ? null : { text: next };
+    }, "prompts page section reset");
 }
 
 /** Reset Entire Prompt and the knowledge base's Reset: DS-RESET of `field`. */

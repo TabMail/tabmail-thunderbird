@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// storedText.js - reading stored AI text back. Stored AI text (summaries, cached replies, the active precompose, chat
+// storedText.js - stored AI text, read back and (for a line the user types) written. Stored AI text (summaries, cached replies, the active precompose, chat
 // turns) is kept encoded, each hidden value as its keyed id, with its own entries in the record's `values` field
 // (privacyFilter/encoded.js). Its accessors return it as stored, so a missed screen shows an id (visible, never a leak):
 // - a screen or an action (a draft, a banner, a tooltip) decodes it here, from the record's own `values`;
@@ -14,10 +14,50 @@ import { bundledEngine, decodeStored, storedDecoder } from "./privacyLoop.js";
 import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
+import { idKey, placeholderText } from "./privacyFilter/placeholder.js";
 
 /** A stored text, with the record's `values`, as a request sends it: its own ids carried. */
 export function encodedText(text, values) {
   return new EncodedText(typeof text === "string" ? text : "", values);
+}
+
+/** A line the user typed into a stored AI text (the knowledge base, the rules), as it is stored: { text, values }. `held`
+ * are the field's entries and `heldText` its stored text, whose tokens give each held id's spelling (a link's site).
+ * The request filter reads the line as a send would, with the field beside it, so it hides each held value whole (a
+ * held link only when its own rules hide it again: the filter does not search for known links) as well as what it
+ * detects, under this account's key. Then a value the field holds takes the id it has there, even one issued under
+ * another key. A value with no cue that the field does not hold stays as typed and is found when sent.
+ * `values`: the entries of the ids the stored line holds. Signed out (no key) the line is stored as typed: no request
+ * reads it, and a later send detects it again. */
+export async function encodedTyped(line, heldText, held) {
+  let engine;
+  try {
+    engine = await bundledEngine();
+  } catch (e) {
+    if (e?.code === "noKey") return { text: line, values: [] };
+    throw e;
+  }
+  const spelling = new Map(engine.patterns.tokens(heldText).map((token) => [idKey(token.kind, token.id), placeholderText(token)]));
+  const heldKey = (entry) => idKey(entry.kind, entry.id.toLowerCase());
+  // Only entries whose id the field text shows can lend it: the others have no spelling to write.
+  const byValue = new Map();
+  for (const entry of readValues(held)) if (spelling.has(heldKey(entry)) && !byValue.has(entry.value)) byValue.set(entry.value, entry);
+  const context = engine.newContext();
+  const filtered = engine.filter.filterTexts([line, encodedText(heldText, held)], context).texts[0];
+  const found = new Map(engine.contextValues([filtered], context).map((entry) => [idKey(entry.kind, entry.id), entry]));
+  const values = new Map();
+  const text = filtered.replace(engine.patterns.token, (token, kind, id) => {
+    const entry = found.get(idKey(kind, id.toLowerCase()));
+    if (entry === undefined) return token;
+    const holder = byValue.get(entry.value);
+    if (holder === undefined) {
+      values.set(idKey(entry.kind, entry.id), entry);
+      return token;
+    }
+    values.set(heldKey(holder), holder);
+    return spelling.get(heldKey(holder));
+  });
+  return { text, values: [...values.values()] };
 }
 
 /** A stored text, with the record's `values`, as a tool writes it into its result: through the round's privacy recorder
