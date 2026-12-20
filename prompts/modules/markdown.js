@@ -91,12 +91,6 @@ export function addItems(field, content, where, added) {
     return lines.join("\n");
 }
 
-/** Whether a section `key` of `content` (any copy: the store keeps one bullet per section and text) holds
- * an item `text`. */
-export function holdsItem(field, content, key, text) {
-    return pageSections(field, content).some((section) => section.key === key && section.items.some((item) => item.text === text));
-}
-
 /** `content` with every item of the section `where` replaced by `replacement` (texts); null when the
  * section is gone. */
 export function replaceItems(field, content, where, replacement) {

@@ -310,8 +310,8 @@ export function commitCapture(state, captured, result, labels) {
   const capturedTexts = new Set(captured.map(textKey));
   const deleted = new Set(captured.filter((bullet) => !kept.has(textKey(bullet))).map(labelKey));
   const next = { ...cloneState(state), bullets: state.bullets.filter((bullet) => !deleted.has(labelKey(bullet))) };
-  // A kept text keeps its label and gains the result's entries for it.
-  return add(next, result.filter((item) => !capturedTexts.has(textKey(item)) || item.values !== undefined), labels);
+  // A kept text keeps its label and gains the result's entries for it, if still live: one deleted since stays deleted.
+  return add(next, result.filter((item) => !capturedTexts.has(textKey(item)) || (item.values !== undefined && isLive(next, item))), labels);
 }
 
 /** DS-UPGRADE steps 1-4: `text` parsed; a catalog default under its label, every other bullet under a

@@ -20,6 +20,8 @@ const token = (e) => `[${e.kind}_${e.id}]`;
 
 /** encodedTyped's calls, as the page made them. */
 let typed = [];
+/** When set, encodedTyped fails with it (the engine could not be read). */
+let failure = null;
 
 /** storedText.js for the page's realm: a stored text decoded from its entries, each id replaced by its value. */
 function decodingStoredText() {
@@ -27,6 +29,7 @@ function decodingStoredText() {
   // A typed line as stored: each held value becomes its id, and NEW's value becomes NEW's id (a detection).
   const encodedTyped = async (line, heldText, held) => {
     typed.push({ line, heldText, held });
+    if (failure) throw failure;
     const used = [...held, NEW].filter((e) => line.includes(e.value));
     return { text: used.reduce((out, e) => out.replaceAll(e.value, token(e)), line), values: used };
   };
@@ -36,6 +39,7 @@ function decodingStoredText() {
 const opened = [];
 afterEach(() => {
   typed = [];
+  failure = null;
   for (const ui of opened.splice(0)) ui.dom.window.close();
 });
 
@@ -48,7 +52,7 @@ async function device() {
   return a;
 }
 
-const bullet = async (a, text) => (await a.state('kb')).bullets.find((b) => b.text === text);
+const bullet = async (a, text, field = 'kb') => (await a.state(field)).bullets.find((b) => b.text === text);
 
 describe('the prompts page and stored AI text', () => {
   it('shows each knowledge-base line decoded, the raw view included', async () => {
@@ -104,5 +108,38 @@ describe('the prompts page and stored AI text', () => {
     expect((await a.state('kb')).bullets).toEqual(before);
     expect(ui.items('kb', '').filter((item) => item === 'My code is 482193.')).toHaveLength(1);
     expect(ui.lastStatus()[0]).toBe('That line is already there');
+  });
+
+  it('a typed line that reads the same as a line stored plain (before encoding) saves nothing and says so', async () => {
+    const a = await device();
+    await a.add('kb', '', 'Old code 555123.');
+    const ui = await openPage(a);
+    opened.push(ui);
+    const before = (await a.state('kb')).bullets;
+    await ui.add('kb', '', 'Old code 555123.');
+    expect((await a.state('kb')).bullets).toEqual(before);
+    expect(ui.lastStatus()[0]).toBe('That line is already there');
+  });
+
+  it('stores a writing-style line as typed: that field is read back as it is stored, never decoded', async () => {
+    const a = await device();
+    const ui = await openPage(a);
+    opened.push(ui);
+    await ui.tab('composition');
+    await ui.add('composition', 'general', 'Sign as code 555123.');
+    expect(typed).toEqual([]);
+    expect(await bullet(a, 'Sign as code 555123.', 'composition')).toBeDefined();
+    expect((await a.state('composition')).bullets.some((b) => b.values !== undefined)).toBe(false);
+  });
+
+  it('saves nothing when the line cannot be encoded, and says the save failed', async () => {
+    const a = await device();
+    const ui = await openPage(a);
+    opened.push(ui);
+    const before = (await a.state('kb')).bullets;
+    failure = new Error('config unreadable');
+    await ui.add('kb', '', 'Bank code 555123.');
+    expect((await a.state('kb')).bullets).toEqual(before);
+    expect(ui.lastStatus()).toEqual(['Failed to save: config unreadable', true]);
   });
 });
