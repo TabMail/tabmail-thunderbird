@@ -1596,8 +1596,8 @@ describe('Device Sync', () => {
               results[probeKey].summary = {
                 blurb: summary.blurb || "",
                 todos: summary.todos || "",
-                reminderDate: summary.reminder?.date || null,
-                reminderTime: summary.reminder?.time || null,
+                reminderDate: summary.reminder?.dueDate || null,
+                reminderTime: summary.reminder?.dueTime || null,
                 reminderContent: summary.reminder?.content || null,
               };
             }
@@ -1622,7 +1622,7 @@ describe('Device Sync', () => {
       ].sort();
 
       const idbData = {
-        [`summary:account1:INBOX:${msgId}`]: { blurb: 'Hello world', todos: 'Do stuff', reminder: { date: '2026-03-15' } },
+        [`summary:account1:INBOX:${msgId}`]: { blurb: 'Hello world', todos: 'Do stuff', reminder: { dueDate: '2026-03-15' } },
         [`summary:ts:account1:INBOX:${msgId}`]: 1709654321000,
       };
 

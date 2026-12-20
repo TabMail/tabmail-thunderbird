@@ -117,7 +117,7 @@ describe('agent background startup and canceled suspend', () => {
     const stored = {
       [`summary:ts:${suffix}`]: 99,
       [`reply:ts:${suffix}`]: 99,
-      [`summary:${suffix}`]: { blurb: 'Synthetic summary [CODE_a1b2c3d4e5]', todos: 'Synthetic todo', detailed: 'Synthetic detail', reminder: { date: '2026-10-01', time: '09:00', content: 'Synthetic reminder' }, values: [CODE] },
+      [`summary:${suffix}`]: { blurb: 'Synthetic summary [CODE_a1b2c3d4e5]', todos: 'Synthetic todo', detailed: 'Synthetic detail', reminder: { dueDate: '2026-10-01', dueTime: '09:00', content: 'Synthetic reminder' }, values: [CODE] },
       [`reply:${suffix}`]: { reply: 'Synthetic reply [CODE_a1b2c3d4e5]', values: [CODE] },
     };
     startAgent({ syncProbeRegistrar: handler => { responder = handler; }, syncIdb: {

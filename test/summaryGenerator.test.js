@@ -579,11 +579,10 @@ describe("generateSummary", () => {
     const header = makeHeader();
     const result = await generateSummary(header);
 
-    expect(result.reminder).toEqual({
-      date: "2026-05-01",
-      time: "14:00",
-      content: "Follow up with client",
-    });
+    // Stored in the shape this add-on's own summaries use, the one the reminder list reads.
+    const reminder = { dueDate: "2026-05-01", dueTime: "14:00", content: "Follow up with client" };
+    expect(result.reminder).toEqual(reminder);
+    expect(idbStore["summary:msg-abc-123"].reminder).toEqual(reminder);
   });
 
   it("sets reminder to null from device sync peer when no reminder fields", async () => {

@@ -82,8 +82,9 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
                     blurb: summary.blurb || "",
                     todos: summary.todos || "",
                     detailed: summary.detailed || "",
-                    reminderDate: summary.reminder?.date || null,
-                    reminderTime: summary.reminder?.time || null,
+                    // A stored reminder is `{dueDate, dueTime, content}` (`processSummaryJson`); the wire names are the probe's.
+                    reminderDate: summary.reminder?.dueDate || null,
+                    reminderTime: summary.reminder?.dueTime || null,
                     reminderContent: summary.reminder?.content || null,
                     // The entries of the ids in its texts go inside the summary, which the relay copies whole.
                     values: readValues(summary.values),
