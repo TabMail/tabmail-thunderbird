@@ -94,20 +94,23 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
       default: return [{ pieces: part.pieces, read: true }];
     }
   });
-  // The sources: every read cut's text and excerpt's sources. The other texts: everything else the call sends.
+  // The sources: every read cut's text and excerpt's sources. The other texts: everything else the call sends, a stored
+  // text with entries (`stored`) apart, so its values are known to the cuts by its entries, not only by its cues.
   const sources = [];
   const others = [];
+  const stored = [];
   const replacements = [];
+  const other = (text) => (text instanceof EncodedText && text.regions.length > 0 ? stored.push(text) : others.push(plainText(text)));
   for (const part of parts) {
     const kind = partKind(part);
-    if (kind === "text") others.push(plainText(part.text));
+    if (kind === "text") other(part.text);
     else if (kind === "json") others.push(...jsonStrings(part.json, structuralSet(part)));
   }
   for (const group of groups) {
     if (!group.read) continue;
     for (const piece of group.pieces) {
       switch (pieceKind(piece)) {
-        case "text": others.push(plainText(piece.text)); break;
+        case "text": other(piece.text); break;
         case "cut": sources.push(piece.cut); break;
         default:
           sources.push(...piece.sources);
@@ -135,7 +138,9 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
     .filter((group) => group.read && group.pieces.some((piece) => pieceKind(piece) === "cut"))
     .map((group) => group.pieces.map(pieceText).join(""));
   const uncutScanned = filter.scanned(uncut);
-  const preparedSources = filter.prepare(sources,
+  // The stored texts are prepared after the sources, so `protectedRangesOf` carries their entries (each value searched
+  // for like a detection's) and the sources keep their indices.
+  const preparedSources = filter.prepare([...sources, ...stored],
     [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]);
   // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
   const sourceScanned = filter.scanOnlyKept(preparedSources.detections.flat());

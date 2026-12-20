@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
+import { EncodedText } from "../agent/modules/privacyFilter/encoded.js";
 import { unheldEndLookAhead } from "../agent/modules/privacyFilter/config.js";
 import { safeCut } from "../agent/modules/privacyFilter/cuts.js";
 import { alignedExcerpt } from "../agent/modules/privacyFilter/excerpts.js";
@@ -303,6 +304,29 @@ describe("pieces", () => {
         }
       }
     });
+  });
+
+  // A stored text's values are known to a cut by its entries, not only by its cues: a value it holds with no cue (an
+  // answer "It is [CODE_…]."), standing bare in a cut text, is kept whole, wherever the limit falls, on a context that
+  // has never seen it.
+  it("never leave part of a value a stored text in the call holds, with or without its cue", () => {
+    const value = "482193";
+    const id = keyedId(TEST_KEY, "CODE", value, config.id);
+    const fragments = Array.from({ length: value.length - 2 }, (_, i) => value.slice(i, i + 3));
+    const cutText = "Reminder 482193 tail. More text follows here.";
+    for (const stored of [`It is [CODE_${id}].`, `Your verification code is [CODE_${id}].`]) {
+      for (const keepingEnd of [false, true]) {
+        for (let limit = 0; limit <= cutText.length; limit++) {
+          const encoded = new EncodedText(stored, [{ kind: "CODE", id, value }]);
+          // The stored text as a part of its own, and as a piece of another part than the cut's.
+          for (const [as, first] of [["a part", { text: encoded }], ["a piece", { pieces: [{ text: encoded }] }]]) {
+            const result = filterParts(filter, [first, { pieces: [{ cut: cutText, limit, keepingEnd }] }], new PrivacyFilterContext(config, TEST_KEY));
+            const rest = withoutPlaceholders(result.filtered.texts[1], result.filtered.written);
+            if (fragments.some((f) => rest.includes(f))) expect.unreachable(`${stored} as ${as}, limit ${limit} keepingEnd ${keepingEnd}: ${rest}`);
+          }
+        }
+      }
+    }
   });
 
   it("keep an unheld end's look-ahead before the end", () => {
