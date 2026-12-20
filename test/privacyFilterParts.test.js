@@ -339,7 +339,7 @@ describe("pieces", () => {
       }
     }
     expect(compared).toBe(2 * 3 * 2 * (cutText.length + 1));
-  });
+  }, SWEEP_TIMEOUT_MS);
 
   it("keep an unheld end's look-ahead before the end", () => {
     const lookAhead = unheldEndLookAhead(config);

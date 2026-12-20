@@ -95,8 +95,8 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
     }
   });
   // The sources: every read cut's text and excerpt's sources, an excerpt of stored AI text's with its entries. The other
-  // texts: everything else the call sends, a stored text (`stored`) apart, so the cuts know a stored text's values by its
-  // entries, not only by its cues.
+  // texts: everything else the call sends, a stored text part or text piece (`stored`) apart, so the cuts know its values
+  // by its entries, not only by its cues.
   const sources = [];
   const others = [];
   const stored = [];
@@ -143,7 +143,7 @@ export function filterParts(filter, parts, context, { scanOnly = [], sentBefore 
   // for like a detection's) and the sources keep their indices.
   const preparedSources = filter.prepare([...sources, ...stored],
     [...callerScanned, ...filter.scanned([...others, ...replacements]), ...uncutScanned]);
-  // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
+  // The sources and stored texts were read once as texts; the final filter takes those detections as its scan-only ones.
   const sourceScanned = filter.scanOnlyKept(preparedSources.detections.flat());
   const result = context.transaction((map) => {
     const protectedRanges = protectedRangesOf(filter, preparedSources, map);

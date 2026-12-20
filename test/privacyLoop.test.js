@@ -1089,7 +1089,7 @@ describe("a chain's scope", () => {
   });
 
   // A search excerpt of stored AI text (a memory row) recorded with the row's entries: its own ids are carried, as an
-  // encoded text's are, while its sources stay plain.
+  // encoded text's are, and its sources are read with the same entries.
   describe("an excerpt with its row's entries", () => {
     const marks = { open: "\u0001", close: "\u0002", ellipsis: "\u2026" };
     const otherId = () => keyedIdOf(TEST_KEY.map((byte) => byte ^ 0x5a), "CODE", "482193", config.id);
