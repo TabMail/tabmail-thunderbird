@@ -191,6 +191,10 @@
 
 - **[Full ADR](Companion/Decisions/Active/adr-035-debug-mode-signs-in-at-the-dev-project.md)** — 2026-12-14: debug mode = `tabmail.dev` servers + the dev sign-in project (`authProject()`, `consentPageUrl()`); switching signs out first and is refused when the session cannot be cleared; a refresh reads the project once before its retries; stored as `debugModeDevProject` (not `debugMode`), so every install starts with debug mode off once.
 
+## ADR-036: Chat History Always Sends the Saved Reasoning Back
+
+- **[Full ADR](Companion/Decisions/Active/adr-036-chat-history-sends-saved-reasoning.md)** — 2026-12-21: saved reasoning / `thinking` / `saveThinking` / `loadThinkingBatch` / `turnsToLLMMessages`: every assistant turn sent to the model carries its reasoning; the client never drops, trims or withholds it, and any change it needs is made on the backend; iOS the same (`ChatStore.turnsToMessages`, `thinkingContent`)
+
 ## Template for New Decisions
 
 ```markdown
