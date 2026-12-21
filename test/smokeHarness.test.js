@@ -92,7 +92,7 @@ describe("Marionette framing", () => {
 
 describe("privacyVerdict", () => {
   const marker = "a1b2c3d4e5f6";
-  const filtered = (card = "[CARD_k3x9q]", code = "[CODE_m2p7z]") =>
+  const filtered = (card = "[CARD_k3x9qa1b2c]", code = "[CODE_m2p7za1b2c]") =>
     `{"messages":[{"content":"Subject: TabMail smoke ${marker}\\nThe card on file is ${card}.\\nYour verification code is ${code}."}]}`;
 
   it("passes when the card and code reach the backend only as placeholders", () => {
@@ -104,18 +104,18 @@ describe("privacyVerdict", () => {
   it("fails on the card number, spaced or not, or the code", () => {
     expect(privacyVerdict([filtered(TEST_CARD)], marker)).toMatchObject({ pass: false, leaks: 1 });
     expect(privacyVerdict([filtered(TEST_CARD.replace(/ /g, ""))], marker)).toMatchObject({ pass: false, leaks: 1 });
-    expect(privacyVerdict([filtered("[CARD_k3x9q]", TEST_CODE)], marker)).toMatchObject({ pass: false, leaks: 1 });
+    expect(privacyVerdict([filtered("[CARD_k3x9qa1b2c]", TEST_CODE)], marker)).toMatchObject({ pass: false, leaks: 1 });
   });
 
   it("fails when a line lost its value without a placeholder", () => {
-    expect(privacyVerdict([filtered("", "[CODE_m2p7z]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
-    expect(privacyVerdict([filtered("[CARD_k3x9q]", "[CODE_]")], marker)).toMatchObject({ pass: false, codePlaceholders: 0 });
-    expect(privacyVerdict([filtered("[TEXT_k3x9q]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
+    expect(privacyVerdict([filtered("", "[CODE_m2p7za1b2c]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
+    expect(privacyVerdict([filtered("[CARD_k3x9qa1b2c]", "[CODE_]")], marker)).toMatchObject({ pass: false, codePlaceholders: 0 });
+    expect(privacyVerdict([filtered("[TEXT_k3x9qa1b2c]")], marker)).toMatchObject({ pass: false, cardPlaceholders: 0 });
   });
 
   it("fails when any one request's line lost its value without a placeholder, though another kept it", () => {
-    expect(privacyVerdict([filtered(), filtered("", "[CODE_m2p7z]")], marker)).toMatchObject({ pass: false, cardLines: 2, cardPlaceholders: 1 });
-    expect(privacyVerdict([filtered(), filtered("[CARD_k3x9q]", "")], marker)).toMatchObject({ pass: false, codeLines: 2, codePlaceholders: 1 });
+    expect(privacyVerdict([filtered(), filtered("", "[CODE_m2p7za1b2c]")], marker)).toMatchObject({ pass: false, cardLines: 2, cardPlaceholders: 1 });
+    expect(privacyVerdict([filtered(), filtered("[CARD_k3x9qa1b2c]", "")], marker)).toMatchObject({ pass: false, codeLines: 2, codePlaceholders: 1 });
   });
 
   it("fails when no request carried the test mail, or none carried its lines", () => {
@@ -124,8 +124,8 @@ describe("privacyVerdict", () => {
   });
 
   it("fails when the requests carried only one of the two lines", () => {
-    const cardOnly = `{"content":"Subject: TabMail smoke ${marker}\\nThe card on file is [CARD_k3x9q]."}`;
-    const codeOnly = `{"content":"Subject: TabMail smoke ${marker}\\nYour verification code is [CODE_m2p7z]."}`;
+    const cardOnly = `{"content":"Subject: TabMail smoke ${marker}\\nThe card on file is [CARD_k3x9qa1b2c]."}`;
+    const codeOnly = `{"content":"Subject: TabMail smoke ${marker}\\nYour verification code is [CODE_m2p7za1b2c]."}`;
     expect(privacyVerdict([cardOnly], marker)).toMatchObject({ pass: false, cardLines: 1, codeLines: 0 });
     expect(privacyVerdict([codeOnly], marker)).toMatchObject({ pass: false, cardLines: 0, codeLines: 1 });
   });
@@ -170,7 +170,7 @@ describe("shownValuesVerdict", () => {
   });
 
   it("fails when a placeholder is left in the text", () => {
-    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}, see [CODE_m2p7z].`, marker)).toMatchObject({ pass: false, placeholders: 1 });
+    expect(shownValuesVerdict(`Card ${TEST_CARD}, code ${TEST_CODE}, see [CODE_m2p7za1b2c].`, marker)).toMatchObject({ pass: false, placeholders: 1 });
   });
 
   it("fails on another number of six or more digits, but not on the test mail's marker", () => {
@@ -605,8 +605,28 @@ describe("a chat turn (checks f and g)", () => {
     await vi.runAllTimersAsync();
     const out = await turn;
     expect(out.reply).toBe(null);
-    expect(out.leakPaths).toEqual(["/agent/completions/chat"]);
+    expect(out.leakPaths).toEqual(["/agent/completions/chat [request 1 of 1: not JSON card]"]);
     expect(out.turn).toBe('busy false, replies 0 to 0, notices: "stopped"');
+  });
+});
+
+describe("realValueLocations", () => {
+  it("names each field holding a real value, with its message's role and the tool whose result it is", () => {
+    const body = JSON.stringify({
+      messages: [
+        { role: "user", content: "what is in the mail?" },
+        { role: "assistant", content: "", tool_calls: [{ id: "c1", function: { name: "email_read", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "c1", content: `card ${TEST_CARD}` },
+        { role: "assistant", content: `the code is ${TEST_CODE}` },
+      ],
+      kb: "nothing here",
+    });
+    expect(checks.realValueLocations(body)).toEqual(["messages[2].content (tool email_read) card", "messages[3].content (assistant) code"]);
+  });
+
+  it("names a body that is not JSON by the values it holds, and an empty list for a clean body", () => {
+    expect(checks.realValueLocations(`raw ${TEST_CODE}`)).toEqual(["not JSON code"]);
+    expect(checks.realValueLocations(JSON.stringify({ messages: [{ role: "user", content: "hello" }] }))).toEqual([]);
   });
 });
 
@@ -697,7 +717,7 @@ describe("the run's checks in order", () => {
 describe("the test mail's checks (d, c, h, e) and the chat's (f, g)", () => {
   const marker = "m1";
   const mail = testMail(marker);
-  const masked = (text) => text.split(TEST_CARD).join("[CARD_ab1cd]").split(TEST_CODE).join("[CODE_ab1cd]");
+  const masked = (text) => text.split(TEST_CARD).join("[CARD_ab1cda1b2c]").split(TEST_CODE).join("[CODE_ab1cda1b2c]");
   const shown = `Card ${TEST_CARD}, code ${TEST_CODE}.`;
   let printed;
   beforeEach(() => {
@@ -791,7 +811,7 @@ describe("the test mail's checks (d, c, h, e) and the chat's (f, g)", () => {
   it("fails g when no draft opened, or its turn sent a real value", async () => {
     expect((await run({ draft: { found: false, text: "" } })).results[5]).toBe(false);
     expect((await run({ draftLeak: true })).results[5]).toBe(false);
-    expect((await run({ draft: { found: true, text: "Card [CARD_ab1cd], code [CODE_ab1cd]." } })).results[5]).toBe(false);
+    expect((await run({ draft: { found: true, text: "Card [CARD_ab1cda1b2c], code [CODE_ab1cda1b2c]." } })).results[5]).toBe(false);
   });
 
   it("fails f and asks nothing when the chat page did not open", async () => {
@@ -811,7 +831,7 @@ describe("the test mail's checks (d, c, h, e) and the chat's (f, g)", () => {
   });
 
   it("fails f when the reply does not show the real values, or never came", async () => {
-    expect((await run({ reply: "Card [CARD_ab1cd], code [CODE_ab1cd]." })).results[4]).toBe(false);
+    expect((await run({ reply: "Card [CARD_ab1cda1b2c], code [CODE_ab1cda1b2c]." })).results[4]).toBe(false);
     expect((await run({ reply: "I could not find them." })).results[4]).toBe(false);
     expect((await run({ noReply: true })).results[4]).toBe(false);
   });
