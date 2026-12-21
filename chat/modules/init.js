@@ -427,7 +427,8 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
   const greetingTurn = {
     role: "assistant",
     content: displayText,
-    ...(greetingValues.length > 0 ? { values: greetingValues } : {}),
+    // Always written, [] when empty: a turn with no `values` is left out of the model's context (sendableTurn).
+    values: greetingValues,
     _id: generateTurnId(),
     _ts: Date.now(),
     _type: isProactiveBubble ? "proactive" : "greeting",
@@ -673,7 +674,8 @@ async function _insertNudge(meta, text, type, values = []) {
     _pendingNudgeTurn = {
       role: "assistant",
       content: text,
-      ...(entries.length > 0 ? { values: entries } : {}),
+      // Always written, [] when empty: a turn with no `values` is left out of the model's context (sendableTurn).
+      values: entries,
       _id: generateTurnId(),
       _ts: Date.now(),
       _type: type,

@@ -125,6 +125,7 @@ import {
   saveIdMapImmediate,
   turnToLLMMessage,
   turnsToLLMMessages,
+  sendableTurn,
   filterAndConvertTurns,
   getTurnsAfterCursor,
   advanceCursor,
@@ -380,12 +381,12 @@ describe('persistentChatStore', () => {
     it('should convert array of turns', async () => {
       const turns = [
         { _id: '1', role: 'user', content: 'hello' },
-        { _id: '2', role: 'assistant', content: 'hi' },
+        { _id: '2', role: 'assistant', content: 'hi', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
-      expect(msgs).toEqual([
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: 'hi' },
+      expect(msgs.map((m) => ({ role: m.role, text: m.content?.text ?? m.content }))).toEqual([
+        { role: 'user', text: 'hello' },
+        { role: 'assistant', text: 'hi' },
       ]);
     });
 
@@ -409,10 +410,43 @@ describe('persistentChatStore', () => {
     });
 
     it('turnsToLLMMessages output for assistant turns has no thinking field', async () => {
-      const turns = [{ _id: '1', role: 'assistant', content: 'Hi' }];
+      const turns = [{ _id: '1', role: 'assistant', content: 'Hi', values: [] }];
       const msgs = await turnsToLLMMessages(turns);
-      expect(msgs).toEqual([{ role: 'assistant', content: 'Hi' }]);
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0].content.text).toBe('Hi');
       expect(msgs[0].thinking).toBeUndefined();
+    });
+
+    // An answer stored before stored AI text kept its entries is left out of the context; the user turns stay.
+    it('never sends an answer stored with no entries, and keeps the user turn before it', async () => {
+      const turns = [
+        { _id: '1', role: 'user', content: 'what are the two values?' },
+        { _id: '2', role: 'assistant', content: '4111 1111 1111 1111, 482913' },
+        { _id: '3', role: 'user', content: 'thanks' },
+      ];
+      const msgs = await turnsToLLMMessages(turns);
+      expect(JSON.stringify(msgs)).not.toContain('482913');
+      expect(msgs).toEqual([
+        { role: 'user', content: 'what are the two values?' },
+        { role: 'user', content: 'thanks' },
+      ]);
+    });
+
+    it('sends an answer whose entries are empty, and a session break, which has none', async () => {
+      const turns = [
+        { _id: '1', role: 'assistant', content: 'User idled', _type: 'session_break' },
+        { _id: '2', role: 'assistant', content: 'Nothing hidden here', values: [] },
+      ];
+      const msgs = await turnsToLLMMessages(turns);
+      expect(msgs.map((m) => m.content?.text ?? m.content)).toEqual(['User idled', 'Nothing hidden here']);
+    });
+
+    it('sendableTurn: an answer needs its entries; a user turn and a session break never do', () => {
+      expect(sendableTurn({ role: 'assistant', content: 'x' })).toBe(false);
+      expect(sendableTurn({ role: 'assistant', content: 'x', _type: 'greeting' })).toBe(false);
+      expect(sendableTurn({ role: 'assistant', content: 'x', values: [] })).toBe(true);
+      expect(sendableTurn({ role: 'assistant', content: 'x', _type: 'session_break' })).toBe(true);
+      expect(sendableTurn({ role: 'user', content: 'x' })).toBe(true);
     });
   });
 
@@ -421,7 +455,7 @@ describe('persistentChatStore', () => {
     it('should return all turns when no kb_last_summarized_ts', async () => {
       const turns = [
         { _id: '1', _ts: 100, role: 'user', content: 'hello' },
-        { _id: '2', _ts: 200, role: 'assistant', content: 'hi' },
+        { _id: '2', _ts: 200, role: 'assistant', content: 'hi', values: [] },
       ];
       storageData['chat_turns'] = turns;
       const msgs = await filterAndConvertTurns();
@@ -672,7 +706,7 @@ describe('persistentChatStore', () => {
       await saveThinking('a1', 'deep thought');
       const turns = [
         { _id: 'u1', role: 'user', content: 'hello' },
-        { _id: 'a1', role: 'assistant', content: 'hi' },
+        { _id: 'a1', role: 'assistant', content: 'hi', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs[0].thinking).toBeUndefined(); // user turn
@@ -681,19 +715,19 @@ describe('persistentChatStore', () => {
 
     it('turnsToLLMMessages omits thinking when not in IDB (backward compat)', async () => {
       const turns = [
-        { _id: 'a2', role: 'assistant', content: 'hi' },
+        { _id: 'a2', role: 'assistant', content: 'hi', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs[0].thinking).toBeUndefined();
-      expect(msgs[0]).toEqual({ role: 'assistant', content: 'hi' });
+      expect(msgs[0].content.text).toBe('hi');
     });
 
     it('turnsToLLMMessages handles mix of turns with and without thinking', async () => {
       await saveThinking('a3', 'thought A');
       // a4 has no thinking
       const turns = [
-        { _id: 'a3', role: 'assistant', content: 'first' },
-        { _id: 'a4', role: 'assistant', content: 'second' },
+        { _id: 'a3', role: 'assistant', content: 'first', values: [] },
+        { _id: 'a4', role: 'assistant', content: 'second', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs[0].thinking).toBe('thought A');

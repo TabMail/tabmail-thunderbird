@@ -27,13 +27,21 @@ vi.mock('../agent/modules/chatHistoryQueue.js', () => ({
 }));
 vi.mock('../chat/modules/helpers.js', () => ({ formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text }));
 const cursor = { advanced: [] };
-vi.mock('../chat/modules/persistentChatStore.js', () => {
+let oldAnswers = [];
+vi.mock('../chat/modules/persistentChatStore.js', async (importOriginal) => {
+  const { sendableTurn } = await importOriginal();
+  // Answers stored with their entries; `oldAnswers` lists the pairs whose answer was stored before entries existed.
   const turns = () => {
     const all = [];
-    for (let i = 1; i <= pairCount; i++) all.push({ _id: `u${i}`, role: 'user', content: `Question ${i}` }, { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` });
+    for (let i = 1; i <= pairCount; i++) {
+      const answer = { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` };
+      if (!oldAnswers.includes(i)) answer.values = [];
+      all.push({ _id: `u${i}`, role: 'user', content: `Question ${i}` }, answer);
+    }
     return all;
   };
   return {
+    sendableTurn,
     loadTurns: vi.fn(async () => turns()),
     loadMeta: async () => ({}),
     getTurnsAfterCursor: (all) => all,
@@ -80,6 +88,7 @@ beforeEach(() => {
   savedWrites.clear();
   pairCount = 3;
   cursor.advanced = [];
+  oldAnswers = [];
 });
 
 describe('the one way to the prompt fields (withPromptStore, DS-SEMAPHORE)', () => {
@@ -311,6 +320,24 @@ describe('the knowledge base refines', () => {
     expect(saved().map((write) => write.content)).toEqual(['- First chunk', '- Second chunk']);
     expect(cursor.advanced).toHaveLength(2);
     expect(host.writes.map((write) => write.change)).toEqual(['change 0', 'change 2']);
+  });
+});
+
+describe('the periodic refine and answers stored before entries', () => {
+  // An answer stored before stored AI text kept its entries is left out of the chunk; its user line stays.
+  it('sends the user line of a pair whose answer has no entries, not the answer, and moves the cursor past it', async () => {
+    oldAnswers = [2];
+    sendChat.mockImplementation(async ([request]) => kbAnswer(`${plain(request.current_user_kb_md)}\n- Seen`));
+
+    await periodicKbUpdate({ skipTimeGuard: true });
+
+    expect(sendChat).toHaveBeenCalledOnce();
+    const history = plain(sendChat.mock.calls[0][0][0].chat_history);
+    expect(history).toContain('[USER]: Question 2');
+    expect(history).not.toContain('Answer 2');
+    expect(history).toContain('[AGENT]: Answer 1');
+    expect(history).toContain('[AGENT]: Answer 3');
+    expect(cursor.advanced).toHaveLength(1);
   });
 });
 
