@@ -244,6 +244,14 @@ function renderMarketplaceList() {
 }
 
 /**
+ * The marketplace card of template `id`. A template's id is the server's text: it goes only into a card's
+ * `dataset`, never into markup or a selector.
+ */
+function marketplaceCard(id) {
+    return [...document.querySelectorAll(".marketplace-card")].find((card) => card.dataset.id === id);
+}
+
+/**
  * Create a marketplace template card
  */
 function createMarketplaceCard(template) {
@@ -270,7 +278,7 @@ function createMarketplaceCard(template) {
         ${template.description ? `<p class="marketplace-card-description">${escapeHtml(template.description)}</p>` : ""}
         <div class="marketplace-card-preview">${escapeHtml(truncatedPreview)}</div>
         <div class="marketplace-card-actions">
-            <button class="install-btn ${isInstalled ? "installed" : ""}" data-id="${template.id}" ${isInstalled ? "disabled" : ""}>
+            <button class="install-btn ${isInstalled ? "installed" : ""}" ${isInstalled ? "disabled" : ""}>
                 ${isInstalled ? "✓ Installed" : "Install"}
             </button>
         </div>
@@ -424,7 +432,7 @@ async function installTemplate(template, button) {
             button.classList.add("installed");
             
             // Also update the card button if we're in modal
-            const cardBtn = document.querySelector(`.marketplace-card[data-id="${template.id}"] .install-btn`);
+            const cardBtn = marketplaceCard(template.id)?.querySelector(".install-btn");
             if (cardBtn && cardBtn !== button) {
                 cardBtn.textContent = "✓ Installed";
                 cardBtn.classList.add("installed");
@@ -631,7 +639,7 @@ function createMyTemplateCard(template) {
         <div class="marketplace-card-preview">${escapeHtml(truncatedPreview)}</div>
         <div class="my-template-card-footer">
             ${getStatusBadgeHtml(template.status)}
-            ${showUnshareBtn ? `<button class="unshare-btn" data-template-id="${template.id}" title="Remove from marketplace and free up quota">Unshare</button>` : ""}
+            ${showUnshareBtn ? `<button class="unshare-btn" title="Remove from marketplace and free up quota">Unshare</button>` : ""}
         </div>
     `;
 
