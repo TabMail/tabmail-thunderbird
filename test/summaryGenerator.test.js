@@ -470,8 +470,8 @@ describe("generateSummary", () => {
     expect(safeGetFull).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves out an address header the email does not have, or has empty", async () => {
-    safeGetFull.mockResolvedValueOnce({ parts: [], headers: { cc: ["cam@example.com"], to: [""] } });
+  it("leaves out an address header the email does not have or has empty, and an empty copy of a repeated one", async () => {
+    safeGetFull.mockResolvedValueOnce({ parts: [], headers: { cc: ["", "cam@example.com"], to: [""] } });
     await generateSummary(makeHeader({ recipients: ["cam@example.com"] }));
     expect(addressFields()).toEqual({ email_cc: "cam@example.com" });
   });
