@@ -359,6 +359,12 @@ export class BulletDevice {
       },
       'agent/modules/actionCompactConfig.js': { resolveActionConfig: (value) => value, readActionConfig: async () => ({}), ACTION_CONFIG_KEY: 'action_compact_config' },
       'agent/modules/supabaseAuth.js': { getAccessToken: async () => 'synthetic-token' },
+      // The sign-in window's sealed handoff has its own tests (signinEnvelope.test.js); here a done page's envelope
+      // is the session in base64url.
+      'agent/modules/signinEnvelope.js': {
+        newSigninKey: async () => ({ publicKey: 'synthetic-key' }),
+        openSigninEnvelope: async (envelope) => JSON.parse(Buffer.from(envelope, 'base64url').toString()),
+      },
       'agent/modules/taskExecutionCache.js': { getAllCachedResults: async () => ({}), mergeIncomingCache: async () => {} },
       'agent/modules/templateManager.js': { mergeTemplates: async () => {}, gcDeletedTemplates: async () => {} },
       'agent/modules/reminderStateStore.js': { mergeIncoming: async () => {} },

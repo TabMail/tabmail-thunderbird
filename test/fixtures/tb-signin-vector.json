@@ -1,0 +1,38 @@
+{
+  "note": "Synthetic test vector for the Thunderbird add-on sign-in envelope (website js/tb-signin.js seals it, the add-on opens it; the add-on keeps an identical copy). No real key or session.",
+  "info": "tabmail-thunderbird-signin-v1",
+  "appPublicKey": "BCN7EINhVIArsqQ9qvGXatcS80ZsC4NfgFUTRJ0rtPTqs6o3kvOKm2CFBMMGQSJMD6SxulCpVMo0gbpoaiMNtbw",
+  "appPrivateKeyJwk": {
+    "key_ops": [
+      "deriveBits"
+    ],
+    "ext": true,
+    "kty": "EC",
+    "x": "I3sQg2FUgCuypD2q8Zdq1xLzRmwLg1-AVRNEnSu09Oo",
+    "y": "s6o3kvOKm2CFBMMGQSJMD6SxulCpVMo0gbpoaiMNtbw",
+    "crv": "P-256",
+    "d": "TYei6Y8LxAsLYOtTrmr5FXleMI9Gc6MTknk4t6Z6wrE"
+  },
+  "pagePrivateKeyJwk": {
+    "key_ops": [
+      "deriveBits"
+    ],
+    "ext": true,
+    "kty": "EC",
+    "x": "vs5vlx-wpFO84idllTzxoxvJakcDer5NG5-PxWj4QYE",
+    "y": "Yx9uUtMpXQ4muqJZvGWD7F9R5y0fkFu1cRZ7MKZf0oE",
+    "crv": "P-256",
+    "d": "pCrLg8NmovgnqmkNFOMJ0eOHNVVyvQjZtFAw77Lsi3g"
+  },
+  "iv": "AQIDBAUGBwgJCgsM",
+  "session": {
+    "access_token": "synthetic-access-token",
+    "refresh_token": "synthetic-refresh-token",
+    "expires_at": 1900000000,
+    "user": {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "email": "synthetic@example.com"
+    }
+  },
+  "envelope": "BL7Ob5cfsKRTvOInZZU88aMbyWpHA3q-TRufj8Vo-EGBYx9uUtMpXQ4muqJZvGWD7F9R5y0fkFu1cRZ7MKZf0oEBAgMEBQYHCAkKCwxqR48rVpTwRNdgA-YnFJNmkZdAPfr5w4CecJtrsAEOHZBnTpVz0LQvAh0U_I0IqedH6KMT-MiZXlWEXrSJ2Za5LitsDejgboxeKTYdKojL9FV53BKL1nKawe5JXcWpsqP4Ac4W6Px7tHQilNpUXB4XLpcU5D4hfRyb_HJWxaPpDsvzFnbCj9EhnmrVbzpQccRjXMVtL3dl9fUlsgAPGdowlPxpF5CN5dC4HRKEuh8GCuQMBVtsdnc8XlUCxGcbr1BapLFhmo3Wjh38pZ4gzJdx"
+}

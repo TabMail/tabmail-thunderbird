@@ -6,6 +6,7 @@
 import { getBackendUrl, SETTINGS } from "./config.js";
 import { log } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
+import { newSigninKey, openSigninEnvelope } from "./signinEnvelope.js";
 
 // Supabase client will be initialized via CDN script in the OAuth window
 // For the addon itself, we manage tokens manually for better control
@@ -565,8 +566,9 @@ export async function ensureConsentSatisfied() {
  * Auth flow (no host permissions needed!):
  * 1. Open signin popup → User authenticates via OAuth
  * 2. Supabase redirects to /auth/tb-callback → Page extracts session, syncs Stripe
- * 3. Callback redirects to /auth/tb-done#s=<base64-session>
- * 4. Addon reads session from tab.url (no script injection!)
+ * 3. Callback redirects to /auth/tb-done#c=<envelope>: the session sealed to this sign-in's one-time key
+ *    (signinEnvelope.js), so the window's address never holds it in the clear
+ * 4. Addon reads and opens the envelope from tab.url (no script injection!)
  * 5. Store session and close popup
  * 
  * After timeout, shows a "timeout" page instead of closing window (better UX).
@@ -585,9 +587,11 @@ export async function ensureSignedIn() {
     // Open the signin page which shows all available providers
     // The signin page will handle provider selection and redirect to OAuth
     const project = await authProject();
-    const signinUrl = `${project.siteUrl}/signin.html?client=thunderbird`;
-    // The session arrives only on this site's own done page, compared by exact origin and path.
-    const donePrefix = `${project.siteUrl}/auth/tb-done#s=`;
+    // A one-time key for this sign-in: the website seals the session to it.
+    const signinKey = await newSigninKey();
+    const signinUrl = `${project.siteUrl}/signin.html?client=thunderbird&key=${signinKey.publicKey}`;
+    // The session arrives only on this site's own done page, compared by exact origin and path, and only sealed.
+    const donePrefix = `${project.siteUrl}/auth/tb-done#c=`;
     log(`[SupabaseAuth] Opening signin page: ${signinUrl}`);
 
     // 1) Open a popup window for the signin page with initial dimensions from config
@@ -670,22 +674,14 @@ export async function ensureSignedIn() {
           }
 
           // Check if we've reached the TB done page (session in URL hash)
-          // URL format: /auth/tb-done#s=<base64-encoded-session>
+          // URL format: /auth/tb-done#c=<envelope>
           // This approach requires NO host permissions or script injection!
           if (tab.url && tab.url.startsWith(donePrefix)) {
             log(`[SupabaseAuth] Detected TB done page with session in URL`);
             
             try {
-              // Parse the session from the URL hash
-              const hashPart = tab.url.split('#s=')[1];
-              if (!hashPart) {
-                log(`[SupabaseAuth] No session data in URL hash`, "warn");
-                continue;
-              }
-
-              // Decode the base64-encoded session
-              const sessionJson = atob(hashPart);
-              const session = JSON.parse(sessionJson);
+              // Open the sealed session from the URL hash
+              const session = await openSigninEnvelope(tab.url.slice(donePrefix.length), signinKey);
               
               log(`[SupabaseAuth] ✓ Extracted session for user: ${session.user?.email}`);
               
@@ -721,7 +717,7 @@ export async function ensureSignedIn() {
 
               return true;
             } catch (parseError) {
-              log(`[SupabaseAuth] Failed to parse session from URL: ${parseError}`, "warn");
+              log(`[SupabaseAuth] Failed to open session from URL: ${parseError}`, "warn");
               // Keep polling, might be a temporary issue
             }
           }
