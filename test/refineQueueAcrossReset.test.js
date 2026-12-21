@@ -50,6 +50,7 @@ async function writerDevice(kb) {
         loadTurns: async () => [1, 2, 3].flatMap((i) => [{ role: 'user', _id: `u${i}`, content: 'Question' }, { role: 'assistant', _id: `a${i}`, content: 'Answer' }]),
         loadMeta: async () => ({}),
         getTurnsAfterCursor: (turns) => turns,
+        sendableTurn: () => true,
         advanceCursor() {},
         saveMeta() {},
         indexTurnToFTS: async () => { counts.indexed++; },
