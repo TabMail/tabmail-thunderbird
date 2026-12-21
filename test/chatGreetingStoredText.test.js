@@ -113,6 +113,33 @@ async function expectStoredAndShown(turn) {
 
 const turn = (id, role = 'user') => ({ _id: id, _ts: Date.now() - 60_000, _type: 'normal', _chars: 1, role, content: `${id} text` });
 
+// A greeting or nudge with no hidden value still stores its (empty) entries: an answer stored with no `values` is left
+// out of the model's context (sendableTurn).
+describe('a greeting or nudge with nothing hidden', () => {
+  it('the first greeting stores empty entries, so it stays in the context', async () => {
+    h.reminders = [];
+    const { initAndGreetUser } = await import('../chat/modules/init.js');
+    const { sendableTurn } = await import('../chat/modules/persistentChatStore.js');
+    await initAndGreetUser();
+    const greetings = data.chat_turns.filter((t) => t._type === 'greeting');
+    expect(greetings).toHaveLength(1);
+    expect(greetings[0].values).toEqual([]);
+    expect(sendableTurn(greetings[0])).toBe(true);
+  });
+
+  it('a welcome back stores empty entries, so it stays in the context', async () => {
+    h.reminders = [];
+    data.chat_turns = [turn('u1'), turn('a1', 'assistant')];
+    const { initAndGreetUser, consumePendingNudge } = await import('../chat/modules/init.js');
+    const { sendableTurn } = await import('../chat/modules/persistentChatStore.js');
+    await initAndGreetUser();
+    const nudge = consumePendingNudge();
+    expect(nudge._type).toBe('welcome_back');
+    expect(nudge.values).toEqual([]);
+    expect(sendableTurn(nudge)).toBe(true);
+  });
+});
+
 describe('a greeting or nudge that lists reminders', () => {
   it('the first greeting is stored with the ids and its entries, and shown decoded', async () => {
     const { initAndGreetUser } = await import('../chat/modules/init.js');

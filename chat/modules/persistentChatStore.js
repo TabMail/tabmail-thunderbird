@@ -371,10 +371,20 @@ export function turnToLLMMessage(turn) {
 }
 
 /**
+ * Whether a stored turn goes into the model's context. An assistant turn stored before stored AI text kept its entries
+ * (no `values`) stays shown and searchable, and is left out of the requests built from the stored turns. A session
+ * break's text is fixed. The user's own turns are sent as typed, as always.
+ */
+export function sendableTurn(turn) {
+  return turn.role !== "assistant" || turn.values !== undefined || turn._type === "session_break";
+}
+
+/**
  * Convert all turns to LLM messages.
  * Async: loads thinking tokens from IDB for assistant turns.
  */
 export async function turnsToLLMMessages(turns) {
+  turns = turns.filter(sendableTurn);
   const assistantIds = turns.filter(t => t.role === "assistant" && t._id).map(t => t._id);
   const thinkingMap = assistantIds.length > 0 ? await loadThinkingBatch(assistantIds) : {};
 

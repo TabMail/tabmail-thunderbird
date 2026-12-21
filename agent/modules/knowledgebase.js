@@ -396,7 +396,7 @@ async function _periodicKbUpdateImpl(options = {}) {
     const { skipTimeGuard = false } = options;
 
     try {
-        const { loadTurns, loadMeta, getTurnsAfterCursor, advanceCursor, saveMeta, indexTurnToFTS } =
+        const { loadTurns, loadMeta, getTurnsAfterCursor, advanceCursor, saveMeta, indexTurnToFTS, sendableTurn } =
             await import("../../chat/modules/persistentChatStore.js");
 
         const [turns, meta] = await Promise.all([loadTurns(), loadMeta()]);
@@ -505,7 +505,8 @@ async function _periodicKbUpdateImpl(options = {}) {
             const chatHistoryParts = [];
             for (const pair of chunk) {
                 const userText = pair.user.user_message || pair.user.content || "";
-                const assistantText = pair.assistant.content || "";
+                // An answer stored before entries existed is left out (sendableTurn): the chunk keeps the user's line.
+                const assistantText = sendableTurn(pair.assistant) ? pair.assistant.content || "" : "";
                 if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
                 if (assistantText) chatHistoryParts.push(encodedText(`[AGENT]: ${await renderToPlainText(assistantText)}`, pair.assistant.values));
             }
