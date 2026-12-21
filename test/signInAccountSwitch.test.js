@@ -8,6 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { seal, windowKey, settleSignIn } from './helpers/signinSeal.js';
 
 const storageData = {};
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
@@ -24,7 +25,6 @@ function token(claims) {
 }
 
 const NEW_SESSION = { access_token: token({ sub: 'account-two' }), refresh_token: 'synthetic-refresh', expires_at: 0, user: { id: 'account-two', email: 'user@example.com' } };
-const DONE_URL = `https://tabmail.ai/auth/tb-done#s=${Buffer.from(JSON.stringify(NEW_SESSION)).toString('base64')}`;
 
 const browserMock = {
   storage: {
@@ -49,7 +49,8 @@ const browserMock = {
   },
   tabs: {
     query: vi.fn(async () => [{ id: 42 }]),
-    get: vi.fn(async () => ({ id: 42, url: DONE_URL })),
+    // The done page with the session sealed to the window's key, as the website sends it.
+    get: vi.fn(async () => ({ id: 42, url: `https://tabmail.ai/auth/tb-done#c=${await seal(NEW_SESSION, windowKey(browserMock.windows.create.mock.calls.at(-1)[0].url))}` })),
     update: vi.fn(async () => {}),
   },
   webNavigation: { onCreatedNavigationTarget: { addListener: vi.fn(), removeListener: vi.fn() } },
@@ -63,9 +64,7 @@ initSessionHost();
 
 /** Runs the sign-in to its end, the window's polls and waits passing at once. */
 async function signIn() {
-  const result = ensureSignedIn();
-  await vi.runAllTimersAsync();
-  return result;
+  return settleSignIn(vi, ensureSignedIn());
 }
 
 beforeEach(() => {

@@ -6,7 +6,9 @@
 // session only from that site's own done page, and a refresh goes to the dev project with its key. Without
 // debug mode everything stays on production, whose done page is matched by exact origin too.
 
+import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { ENVELOPE, seal, sealInto, settleSignIn } from './helpers/signinSeal.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storageData = {};
@@ -28,7 +30,7 @@ function token(claims) {
   return `${part({ alg: 'none' })}.${part(claims)}.signature`;
 }
 const SESSION = { access_token: token({ sub: 'account' }), refresh_token: 'synthetic-refresh', expires_at: 0, user: { id: 'account', email: 'user@example.com' } };
-const encoded = Buffer.from(JSON.stringify(SESSION)).toString('base64');
+const encoded = ENVELOPE;
 
 globalThis.browser = {
   storage: {
@@ -44,7 +46,7 @@ globalThis.browser = {
     onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
   },
   windows: { create: vi.fn(async () => ({ id: 41 })), get: vi.fn(async () => ({ id: 41 })), remove: vi.fn(async () => {}) },
-  tabs: { query: vi.fn(async () => [{ id: 42 }]), get: vi.fn(async () => ({ id: 42, url: tabUrl.value })), update: vi.fn(async () => {}) },
+  tabs: { query: vi.fn(async () => [{ id: 42 }]), get: vi.fn(async () => ({ id: 42, url: await sealInto(tabUrl.value, browser.windows.create.mock.calls.at(-1)[0].url, SESSION) })), update: vi.fn(async () => {}) },
   webNavigation: { onCreatedNavigationTarget: { addListener: vi.fn(), removeListener: vi.fn() } },
   runtime: { getURL: (path) => `moz-extension://synthetic/${path}`, getManifest: () => ({ version: '9.9.9' }), sendMessage: vi.fn(async () => ({ ok: true })) },
 };
@@ -57,9 +59,7 @@ auth.initSessionHost();
 const realGet = browser.storage.local.get.getMockImplementation();
 
 async function signIn() {
-  const result = auth.ensureSignedIn();
-  await vi.runAllTimersAsync();
-  return result;
+  return settleSignIn(vi, auth.ensureSignedIn());
 }
 
 beforeEach(() => {
@@ -99,25 +99,49 @@ describe("debug mode's sign-in project", () => {
     [true, 'https://tabmail.dev'],
   ])("with debug mode %s the window opens %s's sign-in page and takes the session from its done page", async (debugMode, site) => {
     storageData.debugModeDevProject = debugMode;
-    tabUrl.value = `${site}/auth/tb-done#s=${encoded}`;
+    tabUrl.value = `${site}/auth/tb-done#c=${encoded}`;
     expect(await signIn()).toBe(true);
-    expect(browser.windows.create.mock.calls[0][0].url).toBe(`${site}/signin.html?client=thunderbird`);
+    expect(browser.windows.create.mock.calls[0][0].url).toMatch(new RegExp(`^${site.replace(/\./g, '\\.')}/signin\\.html\\?client=thunderbird&key=[A-Za-z0-9_-]{87}$`));
     expect(storageData.supabaseSession.access_token).toBe(SESSION.access_token);
   });
 
   it.each([
-    [true, `https://tabmail.ai/auth/tb-done#s=${encoded}`],
-    [false, `https://tabmail.dev/auth/tb-done#s=${encoded}`],
-    [false, `https://elsewhere.example.com/?next=tabmail.ai/auth/tb-done#s=${encoded}`],
-    [false, `https://tabmail.ai.example.com/auth/tb-done#s=${encoded}`],
+    [true, `https://tabmail.ai/auth/tb-done#c=${encoded}`],
+    [false, `https://tabmail.dev/auth/tb-done#c=${encoded}`],
+    [false, `https://elsewhere.example.com/?next=tabmail.ai/auth/tb-done#c=${encoded}`],
+    [false, `https://tabmail.ai.example.com/auth/tb-done#c=${encoded}`],
     // The whole done-page address inside another page's address: matched from the start only.
-    [false, `https://elsewhere.example.com/?next=https://tabmail.ai/auth/tb-done#s=${encoded}`],
-    [true, `https://elsewhere.example.com/?next=https://tabmail.dev/auth/tb-done#s=${encoded}`],
+    [false, `https://elsewhere.example.com/?next=https://tabmail.ai/auth/tb-done#c=${encoded}`],
+    [true, `https://elsewhere.example.com/?next=https://tabmail.dev/auth/tb-done#c=${encoded}`],
+    // Only a sealed session: the session in the clear at the right done page is not taken.
+    [false, `https://tabmail.ai/auth/tb-done#s=${Buffer.from(JSON.stringify(SESSION)).toString('base64')}`],
+    [false, `https://tabmail.ai/auth/tb-done#c=not-an-envelope`],
   ])('with debug mode %s a session at %s is not taken', async (debugMode, url) => {
     storageData.debugModeDevProject = debugMode;
     tabUrl.value = url;
     expect(await signIn()).toBe(false);
     expect(storageData.supabaseSession).toBeUndefined();
+  });
+
+  it.each([
+    ['another key', async () => {
+      const pair = await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+      return seal(SESSION, Buffer.from(await webcrypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'));
+    }],
+    ["Voice's info string", (key) => seal(SESSION, key, 'tabmail-voice-signin-v1')],
+  ])('a session sealed with %s is not taken', async (_name, sealOther) => {
+    storageData.debugModeDevProject = false;
+    const sealedGet = browser.tabs.get.getMockImplementation();
+    browser.tabs.get.mockImplementation(async () => {
+      const key = new URL(browser.windows.create.mock.calls.at(-1)[0].url).searchParams.get('key');
+      return { id: 42, url: `https://tabmail.ai/auth/tb-done#c=${await sealOther(key)}` };
+    });
+    try {
+      expect(await signIn()).toBe(false);
+      expect(storageData.supabaseSession).toBeUndefined();
+    } finally {
+      browser.tabs.get.mockImplementation(sealedGet);
+    }
   });
 
   it.each([

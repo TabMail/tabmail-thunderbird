@@ -101,7 +101,7 @@ async function start({ refreshRetries = 1 } = {}) {
       query: async () => [{ id: 42 }],
       get: async () => {
         world.atDone?.();
-        return { id: 42, url: `https://tabmail.ai/auth/tb-done#s=${Buffer.from(JSON.stringify(world.signInAs)).toString('base64')}` };
+        return { id: 42, url: `https://tabmail.ai/auth/tb-done#c=${Buffer.from(JSON.stringify(world.signInAs)).toString('base64url')}` };
       },
       update: async () => {}, remove: async () => {},
     },
