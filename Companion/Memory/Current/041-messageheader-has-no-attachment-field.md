@@ -31,3 +31,11 @@ Before reading any field of a WebExtension type, check Thunderbird's schema for 
 ## Superseded: the first commit's design (kept for history)
 
 The PR's first commit (`4e320bf1`) had `email_read` call `browser.messages.listAttachments(weId)`, and `inboxContext`/`email_search` call `getHasAttachmentBulk(items)` keyed by Message-ID only. `email_search` matched keys with `getUniqueMessageKeyCandidates`, and the FTS column was left at 0 and unread. The owner rejected the second Thunderbird read on every search ("fix the indexer… rely on our indexing"), and rejected `listAttachments`/`query` as too expensive. That smoke test (PDF read via `listAttachments`) was reported working.
+
+## Update 2026-12-21: an index copy has no Sender or Reply-To either
+
+The index copy `safeGetFull` returns has only Subject, From, To, Cc and Message-ID, built from the MessageHeader. Its To
+is Thunderbird's `recipients`, which is the Cc for an email with no To. Anything that needs the email's real To, Cc,
+Sender or Reply-To reads the message itself: `safeGetFull(id, header, { skipIndex: true })`, as the summary request
+does (`summaryGenerator.js` `addressHeaderFields`). `messages.getHeaders` reads the headers alone, but only from
+Thunderbird 147; the add-on supports 140.
