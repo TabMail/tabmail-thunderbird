@@ -83,6 +83,7 @@ function writerStubs() {
       loadTurns: async () => [1, 2, 3].flatMap((i) => [{ _id: `u${i}`, role: 'user', content: `Question ${i}` }, { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` }]),
       loadMeta: async () => ({}),
       getTurnsAfterCursor: (all) => all,
+      sendableTurn: () => true,
       advanceCursor: () => {},
       saveMeta: () => {},
       indexTurnToFTS: async () => {},
