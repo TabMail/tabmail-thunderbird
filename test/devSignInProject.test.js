@@ -152,6 +152,19 @@ describe("debug mode's sign-in project", () => {
   });
 });
 
+describe('the sign-in window timing out', () => {
+  it('shows the timeout page, which returns to the sign-in page, and leaves the window open', async () => {
+    tabUrl.value = 'https://tabmail.ai/signin.html?client=thunderbird';
+    expect(await signIn()).toBe(false);
+    // Back to the very address the window was opened with.
+    const timeoutPage = `moz-extension://synthetic/agent/pages/auth-timeout.html?returnUrl=${encodeURIComponent(browser.windows.create.mock.calls[0][0].url)}`;
+    expect(browser.windows.create.mock.calls[0][0].url).toMatch(/^https:\/\/tabmail\.ai\/signin\.html\?client=thunderbird/);
+    expect(browser.tabs.update).toHaveBeenCalledWith(42, { url: timeoutPage });
+    expect(browser.windows.remove).not.toHaveBeenCalled();
+    expect(storageData.supabaseSession).toBeUndefined();
+  });
+});
+
 describe('the consent page', () => {
   it.each([
     [false, 'https://tabmail.ai/consent.html?client=thunderbird'],
