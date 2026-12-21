@@ -14,7 +14,7 @@ import { Marionette } from "./marionette.mjs";
 import {
   ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
   CHAT_QUERY, CLOSE_CHAT, CLOSE_HOLD_WINDOW, OPEN_CHAT, OPEN_HOLD_WINDOW, REOPEN_AND_PAINT, TAKE_DRAFT, TRASH_TEST_MAIL,
-  holdsRealValue, shownValuesVerdict,
+  holdsRealValue, realValueLocations, shownValuesVerdict,
   privacyVerdict, testMail,
 } from "./checks.mjs";
 
@@ -269,7 +269,8 @@ export async function chatTurn(client, text, timeoutMs) {
   const entries = ((await client.chrome(READ_CAPTURE)) || []).slice(before);
   const bodies = entries.map((e) => e.body);
   // Paths of the requests holding a real value (paths only, never a body).
-  const leakPaths = entries.filter((e) => holdsRealValue(e.body)).map((e) => e.path);
+  const leakPaths = entries.map((e, i) => ({ e, i })).filter(({ e }) => holdsRealValue(e.body))
+    .map(({ e, i }) => `${e.path} [request ${i + 1} of ${entries.length}: ${realValueLocations(e.body).join("; ")}]`);
   const reply = !state.busy && state.replies.length > start ? state.replies[state.replies.length - 1] : null;
   const notices = (state.notices || []).slice(noticesBefore);
   const turn = `busy ${state.busy}, replies ${start} to ${state.replies.length}`

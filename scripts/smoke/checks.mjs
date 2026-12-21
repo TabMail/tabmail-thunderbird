@@ -6,6 +6,7 @@
 // over Marionette; what they return is states and counts, plus the captured request bodies, which stay in this
 // process's memory and are judged by privacyVerdict, never printed.
 
+import { readFileSync } from "node:fs";
 import { SMOKE } from "./config.mjs";
 
 // The test mail's sensitive values: a standard test card number (Luhn-valid, issued to no one) and a one-time code
@@ -32,9 +33,11 @@ export function testMail(marker) {
   };
 }
 
-// The written placeholder spelling (agent/modules/privacyFilter/placeholder.js placeholderText): `[KIND_tag]`, the tag
-// five characters from the config's alphabets (privacy-filter-config.json `tag`).
-const placeholder = (kind) => new RegExp(`\\[${kind}_[a-z][a-z0-9]{4}\\]`);
+// The written placeholder spelling (agent/modules/privacyFilter/placeholder.js placeholderText): `[KIND_id]`, the id
+// `id.length` characters of `id.alphabet` (privacy-filter-config.json, read here so the two never drift apart).
+const ID = JSON.parse(readFileSync(new URL("../../agent/modules/privacyFilter/privacy-filter-config.json", import.meta.url), "utf8")).id;
+const ID_PATTERN = `[${ID.alphabet}]{${ID.length}}`;
+const placeholder = (kind) => new RegExp(`\\[${kind}_${ID_PATTERN}\\]`);
 
 /** Judges the request bodies sent to the TabMail backend. Only bodies that carry the marker are about the test mail.
  * Pass needs at least one such body, none holding the card number (spaced or not) or the code, and every such body
@@ -42,6 +45,36 @@ const placeholder = (kind) => new RegExp(`\\[${kind}_[a-z][a-z0-9]{4}\\]`);
 const holdsCard = (body) => body.includes(TEST_CARD) || body.includes(TEST_CARD.replace(/ /g, ""));
 // The code as a number of its own, so a longer number that happens to contain its digits (a timestamp) is not a leak.
 const holdsCode = (body) => new RegExp(`(^|\\D)${TEST_CODE}(\\D|$)`).test(body);
+
+/** Where a request body holds a real value, as JSON locations with the message's role and, for a tool result or a
+ * tool call, the tool's name: "messages[4].content (tool email_read) code". Never any text of the body. */
+export function realValueLocations(body) {
+  let json;
+  try {
+    json = JSON.parse(body);
+  } catch (_) {
+    return [`not JSON${holdsCard(body) ? " card" : ""}${holdsCode(body) ? " code" : ""}`];
+  }
+  const toolNames = new Map();
+  for (const message of Array.isArray(json?.messages) ? json.messages : []) {
+    for (const call of Array.isArray(message?.tool_calls) ? message.tool_calls : []) toolNames.set(call?.id, call?.function?.name);
+  }
+  const found = [];
+  const walk = (value, path, message) => {
+    if (typeof value === "string") {
+      const kinds = [holdsCard(value) && "card", holdsCode(value) && "code"].filter(Boolean);
+      if (!kinds.length) return;
+      const tool = message?.role === "tool" ? toolNames.get(message.tool_call_id) : message?.tool_calls ? "call" : null;
+      found.push(`${path}${message?.role ? ` (${message.role}${tool ? ` ${tool}` : ""})` : ""} ${kinds.join("+")}`);
+    } else if (Array.isArray(value)) {
+      value.forEach((item, i) => walk(item, `${path}[${i}]`, path === "messages" ? item : message));
+    } else if (value && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) walk(item, path ? `${path}.${key}` : key, message);
+    }
+  };
+  walk(json, "", null);
+  return found;
+}
 
 /** Whether a request body holds the test mail's card number or code. */
 export function holdsRealValue(body) {
@@ -74,7 +107,7 @@ export function shownValuesVerdict(text, marker) {
   const cardDigits = TEST_CARD.replace(/ /g, "");
   const card = text.includes(TEST_CARD) || text.includes(cardDigits);
   const code = text.includes(TEST_CODE);
-  const placeholders = (text.match(/\[[A-Z]+_[a-z][a-z0-9]{4}\]/g) || []).length;
+  const placeholders = (text.match(new RegExp(`\\[[A-Z]+_${ID_PATTERN}\\]`, "gi")) || []).length;
   const rest = text.split(TEST_CARD).join(" ").split(cardDigits).join(" ").split(TEST_CODE).join(" ").split(marker).join(" ");
   const invented = (rest.match(/\d[\d -]*\d/g) || []).filter((run) => run.replace(/\D/g, "").length >= 6).length;
   return { pass: card && code && placeholders === 0 && invented === 0, card, code, placeholders, invented };
