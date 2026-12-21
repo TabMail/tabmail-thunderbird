@@ -380,21 +380,11 @@ export function sendableTurn(turn) {
 }
 
 /**
- * Convert all turns to LLM messages.
- * Async: loads thinking tokens from IDB for assistant turns.
+ * Convert the stored turns the model's context keeps (sendableTurn) to LLM messages.
  */
 export async function turnsToLLMMessages(turns) {
-  turns = turns.filter(sendableTurn);
-  const assistantIds = turns.filter(t => t.role === "assistant" && t._id).map(t => t._id);
-  const thinkingMap = assistantIds.length > 0 ? await loadThinkingBatch(assistantIds) : {};
-
-  return turns.map(turn => {
-    const msg = turnToLLMMessage(turn);
-    if (turn.role === "assistant" && turn._id && thinkingMap[turn._id]) {
-      msg.thinking = thinkingMap[turn._id];
-    }
-    return msg;
-  });
+  // An answer goes back as its stored text only: the reasoning saved with it is not part of the context.
+  return turns.filter(sendableTurn).map((turn) => turnToLLMMessage(turn));
 }
 
 /**

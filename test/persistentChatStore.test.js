@@ -702,15 +702,21 @@ describe('persistentChatStore', () => {
       expect(map['turn-4']).toBeNull();
     });
 
-    it('turnsToLLMMessages includes thinking from IDB for assistant turns', async () => {
-      await saveThinking('a1', 'deep thought');
+    // The reasoning saved with an answer is kept with its turn, never put back into a request.
+    it('turnsToLLMMessages sends no saved reasoning, for any answer', async () => {
+      await saveThinking('a1', 'the code was 482193');
+      await saveThinking('a3', 'thought A');
       const turns = [
         { _id: 'u1', role: 'user', content: 'hello' },
         { _id: 'a1', role: 'assistant', content: 'hi', values: [] },
+        { _id: 'a3', role: 'assistant', content: 'first', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
-      expect(msgs[0].thinking).toBeUndefined(); // user turn
-      expect(msgs[1].thinking).toBe('deep thought'); // assistant turn with IDB entry
+      expect(msgs.map((m) => m.thinking)).toEqual([undefined, undefined, undefined]);
+      expect(JSON.stringify(msgs)).not.toContain('482193');
+      expect(JSON.stringify(msgs)).not.toContain('thought A');
+      expect(msgs.map((m) => m.content?.text ?? m.content)).toEqual(['hello', 'hi', 'first']);
+      expect((await loadThinkingBatch(['a1']))['a1']).toBe('the code was 482193');
     });
 
     it('turnsToLLMMessages omits thinking when not in IDB (backward compat)', async () => {
@@ -720,18 +726,6 @@ describe('persistentChatStore', () => {
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs[0].thinking).toBeUndefined();
       expect(msgs[0].content.text).toBe('hi');
-    });
-
-    it('turnsToLLMMessages handles mix of turns with and without thinking', async () => {
-      await saveThinking('a3', 'thought A');
-      // a4 has no thinking
-      const turns = [
-        { _id: 'a3', role: 'assistant', content: 'first', values: [] },
-        { _id: 'a4', role: 'assistant', content: 'second', values: [] },
-      ];
-      const msgs = await turnsToLLMMessages(turns);
-      expect(msgs[0].thinking).toBe('thought A');
-      expect(msgs[1].thinking).toBeUndefined();
     });
 
     it('clearAllThinking removes all thinking entries from IDB', async () => {
