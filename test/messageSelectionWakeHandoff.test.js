@@ -42,7 +42,12 @@ it('Chat and its selected-email mention follow the mail view after a wake during
   browser.messageSelection=x.instance.getAPI(x.context).messageSelection;await initMessageSelectionListener();
   second.doc.readyState='complete';second.cw.gDBView=second.view;nativeBrowser.load();
   expect(JSON.parse(await browser.messageSelection.getSelectedMessages()).map(m=>m.weMsgId)).toEqual([2]);
-  second.hdr.messageKey=3;second.tree.dispatch('select');await settle();await mention.updateMatches('');
+  // Wait for delivery instead of counting event-loop turns: the background's
+  // dynamic import can take real time under the test runner's module loader.
+  // This runs before the tab change below, so the repair cannot deliver it.
+  second.hdr.messageKey=3;second.tree.dispatch('select');
+  await vi.waitFor(()=>expect(ctx.selectedMessageIds).toEqual(['synthetic-account:/Inbox:synthetic-3@example.test']));
+  await mention.updateMatches('');
   const observed={ids:[...ctx.selectedMessageIds],mentions:state.matches.map(m=>m.label)};
   // Positive repair control: changing away and back reattaches the real tree;
   // an additional selection is delivered through native -> background -> Chat.

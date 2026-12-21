@@ -1623,11 +1623,15 @@ describe('cooperative folder reconcile production contracts', () => {
       getForegroundFetchPressure.mockReturnValue({ active: 1, waiting: 0, chatTyping: false });
       return { ...page, done: true };
     });
+    // Restore the spy: a later vi.spyOn of the same method reuses a live spy.
     const digest = vi.spyOn(globalThis.crypto.subtle, 'digest');
-
-    await expect(_testExports._scanFolderMessagesCooperatively(folder))
-      .rejects.toThrow('folder_recon_pressure');
-    expect(digest).not.toHaveBeenCalled();
+    try {
+      await expect(_testExports._scanFolderMessagesCooperatively(folder))
+        .rejects.toThrow('folder_recon_pressure');
+      expect(digest).not.toHaveBeenCalled();
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it('defers a stale pass after one atomic global recheck without failure backoff', async () => {
@@ -1719,29 +1723,35 @@ describe('cooperative folder reconcile production contracts', () => {
     const fts = installEmptyFolders([['account1', '/A']]);
     let exclusivePromise = null;
     const realDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
-    vi.spyOn(globalThis.crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    const digest = vi.spyOn(globalThis.crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
       exclusivePromise = acquireFtsExclusiveOperation('full');
       return realDigest(...args);
     });
-
-    await expect(_testExports._runFolderReconcile(fts))
-      .rejects.toThrow('folder_recon_cancelled');
-    expect(fts.fingerprintMsgIdRange).toHaveBeenCalledTimes(1); // support probe only
-    const lease = await exclusivePromise;
-    lease.release();
+    try {
+      await expect(_testExports._runFolderReconcile(fts))
+        .rejects.toThrow('folder_recon_cancelled');
+      expect(fts.fingerprintMsgIdRange).toHaveBeenCalledTimes(1); // support probe only
+      const lease = await exclusivePromise;
+      lease.release();
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it('detects a local mutation serial change immediately after digest', async () => {
     const folder = installFolderRows([{ msgKey: 1, headerMessageId: 'one@example.com' }]);
     const realDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
-    vi.spyOn(globalThis.crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    const digest = vi.spyOn(globalThis.crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
       const value = await realDigest(...args);
       _testExports._invalidateFolderReconProofForEvent('account1', '/Archive');
       return value;
     });
-
-    await expect(_testExports._scanFolderMessagesCooperatively(folder))
-      .rejects.toThrow('folder_changed_during_scan');
+    try {
+      await expect(_testExports._scanFolderMessagesCooperatively(folder))
+        .rejects.toThrow('folder_changed_during_scan');
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it('pauses under SafeGetFull pressure and resumes without a body-side path', async () => {
