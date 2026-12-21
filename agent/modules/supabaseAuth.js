@@ -648,7 +648,7 @@ export async function ensureSignedIn() {
           browser.webNavigation.onCreatedNavigationTarget.removeListener(navTargetListener);
         }
         try {
-          const timeoutPageUrl = browser.runtime.getURL(`agent/pages/auth-timeout.html?returnUrl=${encodeURIComponent(oauthUrl)}`);
+          const timeoutPageUrl = browser.runtime.getURL(`agent/pages/auth-timeout.html?returnUrl=${encodeURIComponent(signinUrl)}`);
           await browser.tabs.update(popupTab.id, { url: timeoutPageUrl });
           log("[SupabaseAuth] Navigated to timeout page");
         } catch (e) {
