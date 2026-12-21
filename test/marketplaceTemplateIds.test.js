@@ -72,8 +72,25 @@ describe('template ids on the marketplace page', () => {
     const card = [...page.document.querySelectorAll('#marketplace-list .marketplace-card')][0];
     card.querySelector('.install-btn').click();
     await settleMany();
-    expect(server.calls.some((url) => url.includes('/download/'))).toBe(true);
+    expect(server.calls.filter((url) => url.includes('/download/'))).toEqual([`https://templates.example.com/download/${ODD_IDS[0]}`]);
     expect(card.querySelector('.install-btn').textContent).toContain('Installed');
+  });
+
+  it('Install in a card\'s detail view marks that card installed, and no other', async () => {
+    const a = await signedInDevice();
+    const server = worker(ODD_IDS.map(template));
+    const page = await loadPage(a, { html: 'marketplace/marketplace.html', files: ['marketplace/marketplace.js', 'agent/modules/statusLine.js'], stubs: STUBS(server), globals: { URLSearchParams } });
+    const cards = [...page.document.querySelectorAll('#marketplace-list .marketplace-card')];
+    cards[2].querySelector('.marketplace-card-preview').click();
+    await settleMany();
+    page.document.getElementById('modal-install-btn').click();
+    await settleMany();
+    expect(server.calls.filter((url) => url.includes('/download/'))).toEqual([`https://templates.example.com/download/${ODD_IDS[2]}`]);
+    expect(page.document.getElementById('modal-install-btn').textContent).toContain('Installed');
+    cards.forEach((card, i) => {
+      const button = card.querySelector('.install-btn');
+      expect([i, button.textContent.includes('Installed'), button.disabled]).toEqual([i, i === 2, i === 2]);
+    });
   });
 
   it('the My Templates list keeps each id as text', async () => {
@@ -102,10 +119,13 @@ describe('template ids on the templates page', () => {
     await settleMany();
     expectIdsKept(page.document, 'marketplace-list', ODD_IDS);
 
-    const card = [...page.document.querySelectorAll('#marketplace-list .marketplace-card')][1];
-    card.querySelector('.install-btn').click();
-    await settleMany();
-    expect(server.calls.filter((url) => url.includes('/download/'))).toEqual([`https://templates.example.com/download/${ODD_IDS[1]}`]);
-    expect(card.querySelector('.install-btn').textContent).toContain('Installed');
+    // Each card in turn, the ones with a double quote in their id among them.
+    const cards = [...page.document.querySelectorAll('#marketplace-list .marketplace-card')];
+    for (const [i, card] of cards.entries()) {
+      card.querySelector('.install-btn').click();
+      await settleMany();
+      expect(server.calls.filter((url) => url.includes('/download/'))).toEqual(ODD_IDS.slice(0, i + 1).map((id) => `https://templates.example.com/download/${id}`));
+      expect(cards.map((c) => c.querySelector('.install-btn').textContent.includes('Installed'))).toEqual(cards.map((_, j) => j <= i));
+    }
   });
 });
