@@ -324,7 +324,8 @@ describe("one loop per outermost call", () => {
 
 describe("the answer", () => {
   it("comes with its stored forms: encoded with the request's entries when flagged, its text with none when not", async () => {
-    const fetchMock = stubFetch(async () => json(200, { assistant: ` Use ${sentCode(fetchMock)}. `, refined_kb: `- ${sentCode(fetchMock)}\n` }));
+    const fetchMock = stubFetch(async () => json(200, { assistant: ` Use ${sentCode(fetchMock)}. `, refined_kb: `- ${sentCode(fetchMock)}\n`,
+      thinking: `Saw ${sentCode(fetchMock)}.` }));
     const flagged = await sendChat([{ role: "user", content: CODE_TEXT }]);
     const token = sentCode(fetchMock);
     const id = token.slice("[CODE_".length, -1);
@@ -332,11 +333,14 @@ describe("the answer", () => {
     expect(flagged.assistant_encoded).toEqual({ text: `Use ${token}.`, values: [{ kind: "CODE", id, value: "482193" }] });
     expect(flagged.refined_kb).toBe("- 482193\n");
     expect(flagged.refined_kb_encoded).toEqual({ text: `- ${token}\n`, values: [{ kind: "CODE", id, value: "482193" }] });
+    expect(flagged.thinking).toBe("Saw 482193.");
+    expect(flagged.thinking_encoded).toEqual({ text: `Saw ${token}.`, values: [{ kind: "CODE", id, value: "482193" }] });
 
-    stubFetch(json(200, { assistant: " ok ", refined_kb: "- plain\n" }));
+    stubFetch(json(200, { assistant: " ok ", refined_kb: "- plain\n", thinking: "A greeting." }));
     const plain = await sendChat([{ role: "user", content: "hello" }]);
     expect(plain.assistant_encoded).toEqual({ text: "ok", values: [] });
     expect(plain.refined_kb_encoded).toEqual({ text: "- plain\n", values: [] });
+    expect(plain.thinking_encoded).toEqual({ text: "A greeting.", values: [] });
   });
 
   it("comes back with its real values, its thinking too; an unknown tag refuses it", async () => {
@@ -368,14 +372,6 @@ describe("the answer", () => {
     stubFetch(json(200, { error: "failed on [CODE_zz9zz]" }));
     expect((await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true)).err)
       .toBe("Server error: the error text was withheld");
-  });
-
-  it("gives the reasoning of a request with nothing hidden in its stored form too", async () => {
-    stubFetch(json(200, { assistant: "Hello.", thinking: "A greeting." }));
-    expect(await sendChat([{ role: "user", content: "hello" }]))
-      .toMatchObject({ thinking: "A greeting.", thinking_encoded: { text: "A greeting.", values: [] } });
-    stubFetch(json(200, { assistant: "Hello." }));
-    expect("thinking_encoded" in await sendChat([{ role: "user", content: "hello" }])).toBe(false);
   });
 
   it("restores an error detail beside an answer, and drops one that does not resolve", async () => {

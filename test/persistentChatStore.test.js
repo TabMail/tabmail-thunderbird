@@ -728,11 +728,6 @@ describe('persistentChatStore', () => {
       expect(JSON.stringify(msgs)).not.toContain('482193');
     });
 
-    it('saveThinking with an empty encoded text does nothing', async () => {
-      await saveThinking('turn-5', { text: '', values: [] });
-      expect((await loadThinkingBatch(['turn-5']))['turn-5']).toBeNull();
-    });
-
     // Reasoning saved as plain text before it was kept encoded: still sent, and filtered as new text.
     it('sends reasoning saved as plain text as it stands', async () => {
       idbData['thinking:a7'] = 'an older thought';

@@ -11,11 +11,12 @@ requests should carry it had been left open.
 - Every assistant turn sent to the model carries its saved reasoning. The add-on never drops, trims or withholds it.
 - The add-on changes it in one way only: private values in it are hidden before it is sent, as they are in a stored
   answer. It is stored as stored AI text, `{ text, values }` (`thinking_encoded`: each hidden value as its id, with the
-  entries beside it), and sent as an encoded text. Reasoning that cannot be shown is stored and sent all the same.
+  entries beside it), and sent as an encoded text. Reasoning that cannot be shown is stored and sent all the same. Only an
+  id cut off at the very end of a cut-off text is left out, as in an answer.
 - Any other change it needs before it reaches the model (its size, its form), the backend makes.
 - Reasoning saved as a plain string by an earlier version is still sent, filtered as new text.
-- Reasoning a provider signed never comes from the store: it travels only in a turn's own conversation state, which goes
-  back as it came.
+- A provider's signature is never stored: signed reasoning travels with it only in a turn's own conversation state,
+  which goes back as it came.
 - A turn left out of the context as a whole (`sendableTurn`) takes its reasoning with it.
 - The iOS app follows the same rule (`ChatStore.turnsToMessages`).
 
