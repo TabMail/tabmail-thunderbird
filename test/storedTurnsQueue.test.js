@@ -167,7 +167,7 @@ describe('a removed turn takes its thinking with it', () => {
     Object.entries(await store.loadThinkingBatch(ids)).filter(([, text]) => text !== null)));
 
   beforeEach(async () => {
-    for (const id of ['a', 'b', 'c']) await store.saveThinking(id, `${id} thinking`);
+    for (const id of ['a', 'b', 'c']) await store.saveThinking(id, { text: `${id} thinking`, values: [] });
   });
 
   it.each([
@@ -182,7 +182,7 @@ describe('a removed turn takes its thinking with it', () => {
   });
 
   it('the budget dropping turns to fit a new one, keeping the new one\'s', async () => {
-    await store.saveThinking('big', 'big thinking');
+    await store.saveThinking('big', { text: 'big thinking', values: [] });
     // The answer counts only what the change itself removed, never the budget's drops.
     await expect(change({ append: [{ _id: 'big', _ts: 400, _chars: 25000 }] })).resolves.toEqual({ applied: true, removed: 0 });
     expect(stored()).toEqual(['big']);

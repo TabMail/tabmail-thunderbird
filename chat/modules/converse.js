@@ -1227,8 +1227,9 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     };
     assistantTurn._refs = collectTurnRefs(assistantTurn);
     registerTurnRefs(assistantTurn);
-    if (resp?.thinking) {
-      saveThinking(assistantTurn._id, resp.thinking).catch(e =>
+    // The reasoning is stored as the answer is: encoded, with the entries of its ids.
+    if (resp?.thinking_encoded) {
+      saveThinking(assistantTurn._id, resp.thinking_encoded).catch(e =>
         log(`[CONVERSE] Failed to save thinking to IDB: ${e}`, "warn")
       );
     }

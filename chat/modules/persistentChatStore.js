@@ -320,9 +320,11 @@ export async function saveIdMapImmediate(idMap, nextNumericId, freeIds, refCount
 
 const THINKING_PREFIX = "thinking:";
 
-export async function saveThinking(turnId, thinkingText) {
-  if (!thinkingText) return;
-  await idbSet({ [`${THINKING_PREFIX}${turnId}`]: thinkingText }, { kind: "thinking" });
+/** Stores a turn's reasoning as stored AI text, `{ text, values }` (`thinking_encoded`): its ids in place, their entries
+ * beside it. */
+export async function saveThinking(turnId, thinking) {
+  if (!thinking?.text) return;
+  await idbSet({ [`${THINKING_PREFIX}${turnId}`]: { text: thinking.text, values: thinking.values } }, { kind: "thinking" });
 }
 
 export async function loadThinkingBatch(turnIds) {
@@ -390,9 +392,10 @@ export async function turnsToLLMMessages(turns) {
 
   return turns.map(turn => {
     const msg = turnToLLMMessage(turn);
-    if (turn.role === "assistant" && turn._id && thinkingMap[turn._id]) {
-      msg.thinking = thinkingMap[turn._id];
-    }
+    // All of the reasoning is sent, as an encoded text so its own ids are carried. A string is reasoning saved before it
+    // was kept encoded: it is sent too, filtered as new text.
+    const thinking = turn.role === "assistant" && turn._id ? thinkingMap[turn._id] : null;
+    if (thinking) msg.thinking = typeof thinking === "string" ? thinking : encodedText(thinking.text, thinking.values);
     return msg;
   });
 }

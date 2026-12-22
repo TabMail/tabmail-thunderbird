@@ -682,35 +682,57 @@ describe('persistentChatStore', () => {
   // --- thinking token storage ---
   describe('thinking token storage', () => {
     it('saveThinking stores to IDB and loadThinkingBatch retrieves', async () => {
-      await saveThinking('turn-1', 'I am thinking...');
+      await saveThinking('turn-1', { text: 'I am thinking...', values: [] });
       const map = await loadThinkingBatch(['turn-1']);
-      expect(map['turn-1']).toBe('I am thinking...');
+      expect(map['turn-1']).toEqual({ text: 'I am thinking...', values: [] });
     });
 
     it('saveThinking with null/empty does nothing', async () => {
       await saveThinking('turn-2', null);
-      await saveThinking('turn-3', '');
+      await saveThinking('turn-3', { text: '', values: [] });
       const map = await loadThinkingBatch(['turn-2', 'turn-3']);
       expect(map['turn-2']).toBeNull();
       expect(map['turn-3']).toBeNull();
     });
 
     it('removeThinking deletes IDB entries', async () => {
-      await saveThinking('turn-4', 'thought');
+      await saveThinking('turn-4', { text: 'thought', values: [] });
       await removeThinking(['turn-4']);
       const map = await loadThinkingBatch(['turn-4']);
       expect(map['turn-4']).toBeNull();
     });
 
     it('turnsToLLMMessages includes thinking from IDB for assistant turns', async () => {
-      await saveThinking('a1', 'deep thought');
+      await saveThinking('a1', { text: 'deep thought', values: [] });
       const turns = [
         { _id: 'u1', role: 'user', content: 'hello' },
         { _id: 'a1', role: 'assistant', content: 'hi', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
       expect(msgs[0].thinking).toBeUndefined(); // user turn
-      expect(msgs[1].thinking).toBe('deep thought'); // assistant turn with IDB entry
+      expect(msgs[1].thinking.text).toBe('deep thought'); // assistant turn with IDB entry
+    });
+
+    // Reasoning is stored AI text: sent whole, as an encoded text with its own entries, never the entries themselves.
+    it('sends saved reasoning as an encoded text with its own entries', async () => {
+      const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }];
+      await saveThinking('a5', { text: 'The user means [CODE_a1b2c3d4e5]. Compare it.', values });
+      await saveThinking('a6', { text: 'Nothing hidden here.', values: [] });
+      const turns = [
+        { _id: 'a5', role: 'assistant', content: 'Done.', values: [] },
+        { _id: 'a6', role: 'assistant', content: 'Hello.', values: [] },
+      ];
+      const msgs = await turnsToLLMMessages(turns);
+      expect(msgs[0].thinking).toEqual({ text: 'The user means [CODE_a1b2c3d4e5]. Compare it.', values, regions: expect.any(Array) });
+      expect(msgs[1].thinking.text).toBe('Nothing hidden here.');
+      expect(JSON.stringify(msgs)).not.toContain('482193');
+    });
+
+    // Reasoning saved as plain text before it was kept encoded: still sent, and filtered as new text.
+    it('sends reasoning saved as plain text as it stands', async () => {
+      idbData['thinking:a7'] = 'an older thought';
+      const msgs = await turnsToLLMMessages([{ _id: 'a7', role: 'assistant', content: 'hi', values: [] }]);
+      expect(msgs[0].thinking).toBe('an older thought');
     });
 
     it('turnsToLLMMessages omits thinking when not in IDB (backward compat)', async () => {
@@ -723,24 +745,24 @@ describe('persistentChatStore', () => {
     });
 
     it('turnsToLLMMessages handles mix of turns with and without thinking', async () => {
-      await saveThinking('a3', 'thought A');
+      await saveThinking('a3', { text: 'thought A', values: [] });
       // a4 has no thinking
       const turns = [
         { _id: 'a3', role: 'assistant', content: 'first', values: [] },
         { _id: 'a4', role: 'assistant', content: 'second', values: [] },
       ];
       const msgs = await turnsToLLMMessages(turns);
-      expect(msgs[0].thinking).toBe('thought A');
+      expect(msgs[0].thinking.text).toBe('thought A');
       expect(msgs[1].thinking).toBeUndefined();
     });
 
     it('clearAllThinking removes all thinking entries from IDB', async () => {
-      await saveThinking('t1', 'thought 1');
-      await saveThinking('t2', 'thought 2');
+      await saveThinking('t1', { text: 'thought 1', values: [] });
+      await saveThinking('t2', { text: 'thought 2', values: [] });
       // Verify they exist
       const before = await loadThinkingBatch(['t1', 't2']);
-      expect(before['t1']).toBe('thought 1');
-      expect(before['t2']).toBe('thought 2');
+      expect(before['t1'].text).toBe('thought 1');
+      expect(before['t2'].text).toBe('thought 2');
       // Clear all
       await clearAllThinking();
       // Verify they're gone
@@ -750,7 +772,7 @@ describe('persistentChatStore', () => {
     });
 
     it('clearAllThinking does not affect non-thinking IDB entries', async () => {
-      await saveThinking('t3', 'thought');
+      await saveThinking('t3', { text: 'thought', values: [] });
       // Simulate a non-thinking IDB entry
       const { set } = await import('../agent/modules/idbStorage.js');
       await set({ 'other_key': 'other_value' });
