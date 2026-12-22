@@ -19,13 +19,13 @@ ever fire. A later fresh-token probe succeeding is **not** evidence the original
   the stored session**, `getAccessToken`'s `finally` clears `_refreshInProgress`, all waiters settle
   `null`, `sendChat` returns `null` and releases its semaphore slot, and the queue item stays
   queued for retry. A timeout is never turned into sign-out, session deletion, or a dropped message.
-- The existing 4xx path (retries through backoff, then clears the session) is unchanged.
+- A refused session (retries through backoff, then cleared) is described under "Since #573".
 
 ## Test
 
 `test/supabaseAuthRefreshTimeout.test.js` (fake timers): stall at connect / stall in body with five
 concurrent waiters, per-attempt signal actually aborted, session preserved, zero leaked timers,
-healthy refresh afterwards; 4xx and 5xx paths preserved; downstream `sendChat` with
+healthy refresh afterwards; refused sessions cleared, every other failed answer keeps the session; downstream `sendChat` with
 `maxAgentWorkers: 1` unwinds and the next call proceeds. Red on pre-fix code (waiters never settle).
 
 ## Since #201/#203: one refresh per session, and the answer is the stored session
@@ -36,6 +36,19 @@ settles, every waiter reads the stored session again and answers its token if va
 deadline above is unchanged and still bounds every waiter. One consequence for the timeout test: a
 caller waiting on a timed-out refresh now gets a newer session stored meanwhile, not null. Rule and
 rationale: ADR-028, "The stored session is the only truth".
+
+## Since #573: only a refused session signs out, and a session is renewed daily
+
+- `refreshAccessToken` answers `null` (session refused, cleared after the retries) only for **400 with an
+  `error_code`**: that is how the sign-in service refuses a refresh token (`refresh_token_not_found`,
+  `refresh_token_already_used`, `session_expired`, `user_banned`, ...). Every other answer is
+  `REFRESH_NETWORK_ERROR` and keeps the session: 429 is a rate limit, 409 simultaneous refreshes, 401 the gateway
+  refusing the public key, 403 a proxy or firewall. Before, every 4xx signed the user out.
+- `initSessionRenewal` (background page) sets the alarm `tabmail-session-renewal`: first
+  `authSessionRenewalFirstMinutes` after Thunderbird starts, then every `authSessionRenewalMinutes`. The sign-in
+  service ends sessions left unused; with AI and Device Sync off nothing else refreshes the token. The alarm is
+  created only when missing, because the background page loads again after every suspend. Tests:
+  `sessionRenewal.test.js`, and the refused and kept answers in `supabaseAuthRefreshTimeout.test.js`.
 
 ## Not changed
 

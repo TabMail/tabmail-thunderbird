@@ -61,6 +61,11 @@ describe('the background stores the session for every page', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('sets the daily session renewal while it loads, so an alarm that wakes it finds its listener', () => {
+    const starts = AST.body.filter((n) => n.type === 'ExpressionStatement' && SOURCE.slice(n.start, n.end).startsWith('initSessionRenewal().catch('));
+    expect(starts).toHaveLength(1);
+  });
+
   it("stores a page's token refresh answered for another account, and Device Sync moves to that account's devices", async () => {
     const groups = { A: new BulletRelay(), B: new BulletRelay() };
     const fetch = async (url, init, bundled) => (String(url).startsWith(`${SUPABASE}/auth/v1/token`)

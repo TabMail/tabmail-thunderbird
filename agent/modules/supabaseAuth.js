@@ -68,6 +68,25 @@ export function initSessionHost() {
   _sessionHost = true;
 }
 
+const SESSION_RENEWAL_ALARM = "tabmail-session-renewal";
+
+/**
+ * Renews the stored session soon after Thunderbird starts and then once a day, so a session is never ended as
+ * unused while the add-on runs with AI and Device Sync off. The background page calls it while it loads: the
+ * alarm can be what woke it. Signed out, it does nothing.
+ */
+export async function initSessionRenewal() {
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm?.name === SESSION_RENEWAL_ALARM) return getAccessToken();
+  });
+  // Kept when it is there: this page loads again after every suspend, and a new alarm would start the wait over.
+  if (await browser.alarms.get(SESSION_RENEWAL_ALARM)) return;
+  await browser.alarms.create(SESSION_RENEWAL_ALARM, {
+    delayInMinutes: SETTINGS.authSessionRenewalFirstMinutes,
+    periodInMinutes: SETTINGS.authSessionRenewalMinutes,
+  });
+}
+
 /** The background's "store-session" runtime message handler: returns the write's promise. */
 export function handleStoreSessionMessage(message) {
   return storeSession(message?.session ?? null, message?.from).then(
@@ -207,7 +226,7 @@ function refreshOnce(refreshToken) {
  */
 async function performTokenRefreshWithRetry(refreshToken) {
   const maxRetries = SETTINGS.authTokenRefreshRetries;
-  let allTransient = true; // track whether every failure was transient (network/5xx)
+  let refused = false; // whether the sign-in service refused the session on any attempt
 
   // The sign-in project, read once for every attempt: a debug mode switch during the retries never sends this
   // refresh token to the other project. A failed read sends nothing and keeps the session, like a network failure.
@@ -225,22 +244,18 @@ async function performTokenRefreshWithRetry(refreshToken) {
 
     if (refreshed === REFRESH_ANSWERED) return;
 
-    if (refreshed !== REFRESH_NETWORK_ERROR) {
-      // Definitive auth failure (4xx) — token is revoked/invalid
-      allTransient = false;
-    }
+    if (refreshed !== REFRESH_NETWORK_ERROR) refused = true;
 
     // If this was the last attempt, give up
     if (attempt === maxRetries) {
-      if (allTransient) {
-        // All failures were network/5xx — token is likely still valid,
-        // just can't reach the server right now. Keep the session so the
-        // next getAccessToken() call can retry later.
-        log("[SupabaseAuth] All refresh attempts failed due to network errors — keeping session for later retry", "warn");
+      if (!refused) {
+        // No attempt was refused by the sign-in service: the session is likely
+        // still valid. Keep it so the next getAccessToken() call can retry later.
+        log("[SupabaseAuth] All refresh attempts failed without a refusal of the session, keeping it for later retry", "warn");
       } else {
-        // At least one attempt got a definitive 4xx — token is revoked.
+        // The sign-in service refused the session.
         // Through the compare: a newer sign-in or a sign-out that replaced it while it waited stays.
-        log("[SupabaseAuth] Token refresh rejected by server (4xx), clearing session", "error");
+        log("[SupabaseAuth] Session refused by the sign-in service, clearing it", "error");
         await clearSession(refreshToken);
       }
       return;
@@ -276,8 +291,8 @@ export async function consentPageUrl() {
   return `${(await authProject()).siteUrl}${SETTINGS.consentPath}?client=thunderbird`;
 }
 
-// Sentinel returned by refreshAccessToken when the failure is a network/transient
-// error (as opposed to a definitive auth rejection like 400/401/403).
+// Sentinel returned by refreshAccessToken for every failure that is not the sign-in
+// service refusing the session (network error, 5xx, rate limit, refused public key).
 const REFRESH_NETWORK_ERROR = Symbol("REFRESH_NETWORK_ERROR");
 // Sentinel returned by refreshAccessToken when the server answered with a new session: it was offered
 // to the stored session through the compare, and is not sent again.
@@ -291,8 +306,8 @@ const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
  * @param {{supabaseUrl: string, supabaseAnonKey: string}} project - the sign-in project the refresh started at
  * @returns {Promise<null|Symbol>}
  *   - REFRESH_ANSWERED when the server answered with a new session (stored, or not: the stored session says)
- *   - null on definitive auth failure (4xx — token revoked/invalid)
- *   - REFRESH_NETWORK_ERROR on transient failure (network error, 5xx)
+ *   - null when the sign-in service refused the session (400 with an `error_code`)
+ *   - REFRESH_NETWORK_ERROR on every other failure: it says nothing about the session
  */
 async function refreshAccessToken(refreshToken, project) {
   // Deadline for the whole HTTP attempt — connect, headers AND body read. It is
@@ -321,9 +336,11 @@ async function refreshAccessToken(refreshToken, project) {
     if (!response.ok) {
       // Log detailed error information
       let errorDetails = `status=${response.status}`;
+      let errorCode = null;
       try {
         const errorData = await response.json();
-        errorDetails += `, error=${errorData.error || "unknown"}`;
+        errorCode = errorData.error_code;
+        errorDetails += `, error=${errorCode || errorData.error || "unknown"}`;
         if (errorData.error_description) {
           errorDetails += `, desc="${errorData.error_description}"`;
         }
@@ -331,12 +348,10 @@ async function refreshAccessToken(refreshToken, project) {
       } catch (_) {
         log(`[SupabaseAuth] Token refresh failed: ${errorDetails}`, "error");
       }
-      // 4xx = definitive auth failure (token revoked/invalid) → null
-      // 5xx = server-side transient error → REFRESH_NETWORK_ERROR
-      if (response.status >= 500) {
-        return REFRESH_NETWORK_ERROR;
-      }
-      return null;
+      // The sign-in service refuses a session with 400 and an `error_code`. Any other answer is about
+      // something else: 429 a rate limit, 409 simultaneous refreshes, 401 the gateway refusing our public
+      // key, 403 a proxy or firewall. None of them may sign the user out.
+      return response.status === 400 && typeof errorCode === "string" ? null : REFRESH_NETWORK_ERROR;
     }
 
     const data = await response.json();
