@@ -246,6 +246,7 @@ describe("token refresh timeout (issue #55)", () => {
     ["403 page of a proxy or firewall", 403, "<html>"],
     ["400 page of a proxy or firewall", 400, "<html>"],
     ["400 JSON without an error_code", 400, { message: "Bad Request" }],
+    ["400 with an error_code that is not text", 400, { error_code: 1020 }],
   ])("keeps the session after %s, and a later refresh uses it", async (_name, status, body) => {
     globalThis.fetch = failedFetch(status, body);
     const pending = auth.getAccessToken();
@@ -271,6 +272,22 @@ describe("token refresh timeout (issue #55)", () => {
     await vi.advanceTimersByTimeAsync(immediateFailureBudgetMs());
     expect(await pending).toBeNull();
     expect(storageData.supabaseSession).toEqual(expect.objectContaining({ refresh_token: "synthetic-refresh" }));
+  });
+
+  it.each([
+    ["a rate limit", async () => ({ ok: false, status: 429, json: async () => ({ error_code: "over_request_rate_limit" }) })],
+    ["network errors", async () => { throw new TypeError("NetworkError when attempting to fetch resource."); }],
+  ])("clears the session when one attempt is refused and the others meet %s", async (_name, others) => {
+    const refused = refusedFetch("refresh_token_not_found");
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls += 1;
+      return calls === 1 ? refused() : others();
+    });
+    const pending = auth.getAccessToken();
+    await vi.advanceTimersByTimeAsync(immediateFailureBudgetMs());
+    expect(await pending).toBeNull();
+    expect(storageData.supabaseSession).toBeUndefined();
   });
 
   it("still treats a 5xx as transient: session kept, no timer left behind (existing behaviour preserved)", async () => {

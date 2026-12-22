@@ -48,7 +48,11 @@ function thunderbird(store) {
       };
       const auth = await import('../agent/modules/supabaseAuth.js');
       auth.initSessionHost();
-      await auth.initSessionRenewal();
+      const setUp = auth.initSessionRenewal();
+      // Added before anything is waited for: the alarm that wakes a suspended page goes only to a listener
+      // the page added while it loaded.
+      expect(listeners).toHaveLength(1);
+      await setUp;
     },
     /** Time passes; every alarm due in it goes off, in order. */
     async pass(minutes) {
