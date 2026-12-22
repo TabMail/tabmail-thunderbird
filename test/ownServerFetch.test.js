@@ -79,7 +79,7 @@ const OWN_SERVER_FETCH_USES = {
   'agent/modules/accessAuth.js': 2,
   'agent/modules/deviceSync.js': 1,
   'agent/modules/llm.js': 3,
-  'agent/modules/supabaseAuth.js': 4,
+  'agent/modules/supabaseAuth.js': 5,
   'chat/fsm/templateDownload.js': 1,
   'chat/fsm/templateShare.js': 1,
   'chat/tools/template_read.js': 1,

@@ -768,7 +768,41 @@ export async function ensureSignedIn() {
 }
 
 /**
- * Signs out the user from Supabase by clearing the session.
+ * Ends one session at the sign-in service, best effort: `scope=local` leaves the account's other sessions (the
+ * user's browser, other devices) signed in. Called with a session this device has already let go, so nothing here
+ * is stored; a failure is only logged. One time limit covers both requests.
+ *
+ * @param {{access_token: string, refresh_token: string, expires_at: number}} session
+ * @param {{supabaseUrl: string, supabaseAnonKey: string}} project - the sign-in project that issued it
+ */
+async function endServerSession(session, project) {
+  try {
+    const signal = AbortSignal.timeout(SETTINGS.authServerSignOutTimeoutMs);
+    const post = (path, headers, body) => ownServerFetch(`${project.supabaseUrl}/auth/v1/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": project.supabaseAnonKey, ...headers },
+      body,
+      signal,
+    });
+    let accessToken = session.access_token;
+    // The service takes only a valid access token here.
+    if (needsRefresh(session)) {
+      const refreshed = await post("token?grant_type=refresh_token", {}, JSON.stringify({ refresh_token: session.refresh_token }));
+      if (!refreshed.ok) {
+        log(`[SupabaseAuth] Server session not ended: token refresh answered ${refreshed.status}`, "warn");
+        return;
+      }
+      accessToken = (await refreshed.json()).access_token;
+    }
+    const response = await post("logout?scope=local", { "Authorization": `Bearer ${accessToken}` });
+    log(`[SupabaseAuth] Ending the server session answered ${response.status}`);
+  } catch (e) {
+    log(`[SupabaseAuth] Server session not ended: ${e}`, "warn");
+  }
+}
+
+/**
+ * Signs out the user: clears the stored session, then ends it at the sign-in service without waiting for that.
  * 
  * @returns {Promise<boolean>} true if signed out successfully
  */
@@ -776,11 +810,14 @@ export async function signOut() {
   try {
     log("[SupabaseAuth] Starting sign-out process");
 
-    // Only clear local session - don't call Supabase logout endpoint
-    // This allows other sessions (e.g., web dashboard) to remain logged in
-    // The token will naturally expire, or user can sign out globally from web
+    // Read before the clear: the session and the project that issued it (a debug mode switch changes the
+    // project as soon as this returns). An unreadable setting ends nothing at the server.
+    const session = await getSession();
+    const project = session && await authProject().catch(() => null);
+
     // Clearing it closes Device Sync first (storeSession), as every account change does.
     await clearSession();
+    if (project) endServerSession(session, project);
 
     // Sign-out deletes nothing (DS-DEVICE): the prompts, templates, history, settings and caches are this
     // device's, kept for whoever signs in next. Only the AI calls and Device Sync need an account.

@@ -90,6 +90,8 @@ async function start({ refreshRetries = 1 } = {}) {
       if (answer === null) return { ok: false, status: 400, json: async () => ({ code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' }) };
       return { ok: true, status: 200, json: async () => answer };
     }
+    // A sign-out ends the session it cleared.
+    if (href === `${SUPABASE}/auth/v1/logout?scope=local`) return { ok: true, status: 204 };
     // The backend: this session is no longer accepted (an expired subscription or session).
     if (href.startsWith('https://backend.example.com/')) return { ok: false, status: 401, headers: { get: () => 'application/json' }, json: async () => ({}) };
     return bundled(url, init);
@@ -108,12 +110,12 @@ async function start({ refreshRetries = 1 } = {}) {
     webNavigation: { onCreatedNavigationTarget: { addListener() {}, removeListener() {} } },
   };
   const settings = {
-    supabaseUrl: SUPABASE, supabaseAnonKey: 'synthetic-anon', siteUrl: 'https://tabmail.ai', authTokenRefreshRetries: refreshRetries, authTokenRefreshTimeoutMs: 5000,
+    supabaseUrl: SUPABASE, supabaseAnonKey: 'synthetic-anon', siteUrl: 'https://tabmail.ai', authTokenRefreshRetries: refreshRetries, authTokenRefreshTimeoutMs: 5000, authServerSignOutTimeoutMs: 5000,
     authSignInTimeoutMs: 60000, authWindow: { defaultWidth: 500, defaultHeight: 700 }, authAutoReauthEnabled: true,
   };
   const d = await new BulletDevice('D', new DeviceStore({ supabaseSession: session('A') }), groups.A, {
     files: [AUTH], settings, browser, fetch,
-    globals: { atob: globalThis.atob, AbortController },
+    globals: { atob: globalThis.atob, AbortController, AbortSignal },
     groupFor: (url) => groups[accountOf(tokenOfPass(new URL(url).searchParams.get('pass')))],
   }).start();
   const peerA = await new BulletDevice('PA', new DeviceStore(), groups.A).start();
@@ -563,9 +565,9 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
     const answers = await within(refresh, 5000);
 
     // The refresh stored nothing after the newer write: the old session never comes back. It was sent
-    // once and not again.
+    // once and not again (a sign-out sends its own, to end the session it cleared).
     expect(writes.slice(settled)).toEqual([]);
-    expect(world.refreshes).toBe(1);
+    expect(world.refreshes).toBe(path.newer === null ? 2 : 1);
     expect(d.store.values.supabaseSession?.access_token ?? null).toBe(newer?.access_token ?? null);
     // Its callers get the session that is stored now, or none.
     expect(answers).toEqual([1, 2, 3].map(() => newer?.access_token ?? null));
@@ -625,7 +627,8 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
     // A's stored session is about to expire: none. B's is valid: B's.
     expect(await within(refresh, 5000)).toEqual([1, 2, 3].map(() => (path.newer === 'B' ? token('B', 2) : null)));
     expect(failed).toBe(true);
-    expect(world.refreshes).toBe(1);
+    // A sign-out sends its own, to end the session it cleared.
+    expect(world.refreshes).toBe(path.newer === null ? 2 : 1);
     expect(writes).toEqual([]);
     expect(d.store.values.supabaseSession ?? null).toEqual(before);
     if (path.newer === 'A') {

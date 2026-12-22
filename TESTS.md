@@ -56,6 +56,7 @@
 | `test/interruptionSweep.test.js` | 8 | Interruptions at every await of the store's operations (lease expiry); a whole-field reset of the knowledge base, the writing style and the action rules held past its lease at each storage read and write never erases an edit saved after it, and resetting again clears it (a reset ignoring its lease is detected in all three) |
 | `test/signedOutLocalEdits.test.js` | 8 | Signed-out edits saved with their history |
 | `test/signedOutScreens.test.js` | 6 | Signed out, every screen shows and edits what is on this device |
+| `test/signOut.test.js` | 11 | Sign-out removes only the session and the consent flag; it then ends that session at the sign-in service without waiting: `scope=local`, at the project that issued it even when debug mode switches right after, an expired token refreshed first and nothing stored, one time limit, nothing sent when the session or the project setting cannot be read |
 | `test/noWipeFence.test.js` | 5 | Nothing removes the prompt fields or their history |
 | `test/promptStoreFence.test.js` | 3 | The three fields are reached only through the prompt store |
 | `test/storageKeyOnlyReads.test.js` | 2 | Diagnostics read storage by key, never the whole of it |

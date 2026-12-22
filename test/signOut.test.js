@@ -36,6 +36,8 @@ const browserMock = {
           }
         } else if (typeof keys === "string") {
           if (storageData[keys] !== undefined) result[keys] = storageData[keys];
+        } else {
+          for (const [k, fallback] of Object.entries(keys)) result[k] = storageData[k] ?? fallback;
         }
         return result;
       }),
@@ -56,6 +58,9 @@ const browserMock = {
 
 globalThis.browser = browserMock;
 
+const fetchMock = vi.fn();
+globalThis.fetch = fetchMock;
+
 // ─── Module Mocks ────────────────────────────────────────────────────────────
 
 vi.mock("../agent/modules/utils.js", () => ({
@@ -64,7 +69,12 @@ vi.mock("../agent/modules/utils.js", () => ({
 
 vi.mock("../agent/modules/config.js", () => ({
   getBackendUrl: vi.fn(async () => "https://backend.tabmail.ai"),
-  SETTINGS: { deviceSync: { broadcastDebounceMs: 500 } },
+  SETTINGS: {
+    deviceSync: { broadcastDebounceMs: 500 },
+    supabaseUrl: "https://auth.example.com", supabaseAnonKey: "prod-key", siteUrl: "https://example.com",
+    devSupabaseUrl: "https://dev-auth.example.com", devSupabaseAnonKey: "dev-key", devSiteUrl: "https://dev.example.com",
+    authServerSignOutTimeoutMs: 50,
+  },
 }));
 
 // Mock deviceSync — track the account change the sign-out makes (it stores the session it is given).
@@ -106,6 +116,7 @@ describe("signOut (R34)", () => {
   beforeEach(() => {
     clearStorage();
     vi.clearAllMocks();
+    fetchMock.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
   });
 
   it("clears Supabase session from storage", async () => {
@@ -163,11 +174,104 @@ describe("signOut (R34)", () => {
 
   it("closes Device Sync even when the session read fails (signed out is never the same account)", async () => {
     setStorage({ supabaseSession: { access_token: "tok" } });
-    browserMock.storage.local.get.mockRejectedValueOnce(new Error("storage unavailable"));
+    // Both reads: the sign-out's own and the session writer's.
+    browserMock.storage.local.get
+      .mockRejectedValueOnce(new Error("storage unavailable"))
+      .mockRejectedValueOnce(new Error("storage unavailable"));
 
     expect(await signOut()).toBe(true);
 
     expect(mockChangeAccount).toHaveBeenCalledTimes(1);
     expect(await getSession()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("signOut ends the session at the sign-in service", () => {
+  const inSeconds = (s) => Math.floor(Date.now() / 1000) + s;
+  const sent = () => fetchMock.mock.calls.map(([url, init]) => ({
+    url, key: init.headers.apikey, bearer: init.headers.Authorization, body: init.body, method: init.method,
+  }));
+
+  beforeEach(() => {
+    clearStorage();
+    vi.clearAllMocks();
+    fetchMock.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+  });
+
+  it.each([
+    ["production", false, "https://auth.example.com", "prod-key"],
+    ["the dev project in debug mode", true, "https://dev-auth.example.com", "dev-key"],
+  ])("ends this session only, at the project that issued it: %s", async (_name, debugModeDevProject, base, key) => {
+    setStorage({ supabaseSession: { access_token: "tok", refresh_token: "ref", expires_at: inSeconds(3600) }, debugModeDevProject });
+    fetchMock.mockImplementation(async () => {
+      expect(storageData.supabaseSession).toBeUndefined();
+      return new Response(null, { status: 204 });
+    });
+
+    expect(await signOut()).toBe(true);
+    // What the options page does next when debug mode is switched.
+    setStorage({ debugModeDevProject: !debugModeDevProject });
+
+    await vi.waitFor(() => expect(sent()).toEqual([
+      { url: `${base}/auth/v1/logout?scope=local`, key, bearer: "Bearer tok", body: undefined, method: "POST" },
+    ]));
+    await expect(fetchMock.mock.results[0].value).resolves.toBeDefined();
+  });
+
+  it("is signed out while the service has not answered, and gives the request up at the time limit", async () => {
+    setStorage({ supabaseSession: { access_token: "tok", refresh_token: "ref", expires_at: inSeconds(3600) } });
+    let signal;
+    fetchMock.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      signal = init.signal;
+      signal.addEventListener("abort", () => reject(signal.reason));
+    }));
+
+    expect(await signOut()).toBe(true);
+
+    expect(await getSession()).toBeNull();
+    expect(signal.aborted).toBe(false);
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
+  });
+
+  it("renews an expired token first, and stores nothing", async () => {
+    setStorage({ supabaseSession: { access_token: "old", refresh_token: "ref", expires_at: inSeconds(-10) } });
+    fetchMock.mockResolvedValueOnce(Response.json({ access_token: "new", refresh_token: "ref2", expires_at: inSeconds(3600) }));
+
+    expect(await signOut()).toBe(true);
+
+    await vi.waitFor(() => expect(sent()).toEqual([
+      { url: "https://auth.example.com/auth/v1/token?grant_type=refresh_token", key: "prod-key", bearer: undefined, body: JSON.stringify({ refresh_token: "ref" }), method: "POST" },
+      { url: "https://auth.example.com/auth/v1/logout?scope=local", key: "prod-key", bearer: "Bearer new", body: undefined, method: "POST" },
+    ]));
+    expect(fetchMock.mock.calls[1][1].signal).toBe(fetchMock.mock.calls[0][1].signal);
+    expect(await getSession()).toBeNull();
+    expect(browserMock.storage.local.set).not.toHaveBeenCalled();
+  });
+
+  it("asks for nothing more when the expired token cannot be renewed", async () => {
+    setStorage({ supabaseSession: { access_token: "old", refresh_token: "ref", expires_at: inSeconds(-10) } });
+    fetchMock.mockResolvedValue(Response.json({ error_code: "refresh_token_not_found" }, { status: 400 }));
+
+    expect(await signOut()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await getSession()).toBeNull();
+  });
+
+  it("sends nothing when the project setting cannot be read, and still signs out", async () => {
+    setStorage({ supabaseSession: { access_token: "tok", refresh_token: "ref", expires_at: inSeconds(3600) } });
+    const read = browserMock.storage.local.get.getMockImplementation();
+    browserMock.storage.local.get.mockImplementation(async (keys) => {
+      if (typeof keys === "object" && "debugModeDevProject" in keys) throw new Error("storage unavailable");
+      return read(keys);
+    });
+
+    expect(await signOut()).toBe(true);
+    browserMock.storage.local.get.mockImplementation(read);
+
+    expect(await getSession()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

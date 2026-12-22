@@ -39,6 +39,7 @@ export const SETTINGS = {
     // Authentication configuration
     authSignInTimeoutMs: 180000, // 3 minutes - after this, show "timeout" page (keeps window open for user awareness)
     authSignOutTimeoutMs: 30000, // 30 seconds - after this, show "timeout" page
+    authServerSignOutTimeoutMs: 10000, // Limit for ending the session at the sign-in service after a sign-out; nothing waits for it
     authAutoReauthEnabled: true, // Default: auto-reauth enabled (can be changed by user in popup)
     authTokenRefreshRetries: 3, // Number of retry attempts for token refresh before giving up
     authTokenRefreshTimeoutMs: 15000, // Deadline per refresh HTTP attempt (connect + body read); expiry is a transient failure and follows the retry path (issue #55)
