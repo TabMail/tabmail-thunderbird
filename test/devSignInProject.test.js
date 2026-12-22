@@ -229,6 +229,10 @@ describe('switching debug mode', () => {
   const toggle = (checked) => handleDebugChange({ target: { id: 'debug-mode', checked } }, async () => 'https://backend.example.com');
 
   it.each([true, false])('to %s signs the account out before the change, so its tokens never reach the other environment', async (to) => {
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    const project = to
+      ? { url: SETTINGS.supabaseUrl, key: SETTINGS.supabaseAnonKey }
+      : { url: SETTINGS.devSupabaseUrl, key: SETTINGS.devSupabaseAnonKey };
     storageData.debugModeDevProject = !to;
     storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) + 3600 };
     const order = [];
@@ -245,6 +249,10 @@ describe('switching debug mode', () => {
     expect(order.at(-1)).toBe('debugModeDevProject');
     expect(order.slice(0, -1).length).toBeGreaterThan(0);
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ command: 'update-icon-auth-state', authState: false });
+    // With the shipped settings, the session is ended at the project in use before the change, and nowhere else.
+    expect(globalThis.fetch.mock.calls.map(([url, init]) => [url, init.headers.apikey, init.headers.Authorization])).toEqual([
+      [`${project.url}/auth/v1/logout?scope=local`, project.key, `Bearer ${SESSION.access_token}`],
+    ]);
   });
 
   it('to the value it already has keeps the sign-in', async () => {
