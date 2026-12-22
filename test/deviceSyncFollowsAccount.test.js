@@ -378,16 +378,17 @@ describe('an account change is one step: nothing connects as the old account dur
   it('a sign-out closes Device Sync even when the stored session cannot be read', async () => {
     const ctx = await start();
     const { d } = ctx;
-    let failed = false;
+    // Both reads fail: the sign-out's own, then the session writer's.
+    let failed = 0;
     d.store.beforeGet = async (keys) => {
-      if (!failed && JSON.stringify(keys ?? null).includes('supabaseSession')) {
-        failed = true;
+      if (failed < 2 && JSON.stringify(keys ?? null).includes('supabaseSession')) {
+        failed += 1;
         throw new Error('storage unavailable');
       }
     };
 
     expect(await d.auth.signOut()).toBe(true);
-    expect(failed).toBe(true);
+    expect(failed).toBe(2);
     expect(d.store.values.supabaseSession).toBeUndefined();
 
     await endsOn(ctx, null);
