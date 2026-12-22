@@ -42,6 +42,9 @@ export const SETTINGS = {
     authAutoReauthEnabled: true, // Default: auto-reauth enabled (can be changed by user in popup)
     authTokenRefreshRetries: 3, // Number of retry attempts for token refresh before giving up
     authTokenRefreshTimeoutMs: 15000, // Deadline per refresh HTTP attempt (connect + body read); expiry is a transient failure and follows the retry path (issue #55)
+    // The stored session is renewed this often even when nothing else uses it: the sign-in service ends one left unused.
+    authSessionRenewalFirstMinutes: 5, // First check after Thunderbird starts
+    authSessionRenewalMinutes: 1440, // Then once a day
     // Consent gating (post-signin) configuration
     // After sign-in, TabMail requires an explicit 18+ + Terms/Privacy consent before features are enabled.
     authConsentTimeoutMs: 300000, // 5 minutes max to complete consent before we give up

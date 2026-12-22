@@ -14,7 +14,10 @@
 //
 // Red-before evidence: on pre-fix supabaseAuth.js the stalled fetch has no
 // deadline, so every stalled-refresh test below never settles its waiters and
-// times out; the healthy/4xx/5xx tests pass on both and pin preserved behaviour.
+// times out; the healthy and 5xx tests pass on both and pin preserved behaviour.
+//
+// Issue #573: only the sign-in service refusing the session (400 with an `error_code`)
+// signs the user out. Every other failed answer keeps the session for a later refresh.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -111,11 +114,20 @@ function healthyFetch(newToken) {
   }));
 }
 
-function rejectedFetch(status) {
+/** The sign-in service's own refusal of a session. */
+function refusedFetch(errorCode) {
+  return failedFetch(400, { code: 400, error_code: errorCode, msg: "Invalid Refresh Token" });
+}
+
+/** A failed answer; a string body is not JSON. */
+function failedFetch(status, body) {
   return vi.fn(async () => ({
     ok: false,
     status,
-    json: async () => ({ error: "invalid_grant" }),
+    json: async () => {
+      if (typeof body === "string") throw new SyntaxError("not JSON");
+      return body;
+    },
   }));
 }
 
@@ -212,17 +224,70 @@ describe("token refresh timeout (issue #55)", () => {
     return ms;
   }
 
-  it("still treats a definitive 4xx rejection as revocation (existing behaviour preserved)", async () => {
-    globalThis.fetch = rejectedFetch(401);
+  it.each(["refresh_token_not_found", "refresh_token_already_used", "session_expired", "session_not_found", "user_banned"])(
+    "clears the session when the sign-in service refuses it (%s)", async (errorCode) => {
+      globalThis.fetch = refusedFetch(errorCode);
+      const pending = auth.getAccessToken();
+      // The retry loop also backs off after a refusal; drain exactly that and no more,
+      // so a deadline forgotten on the error exit would still be armed here.
+      await vi.advanceTimersByTimeAsync(immediateFailureBudgetMs());
+      expect(await pending).toBeNull();
+      expect(globalThis.fetch).toHaveBeenCalledTimes(RETRIES);
+      expect(storageData.supabaseSession).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+  // Answers that say nothing about the session: none may sign the user out (#573).
+  it.each([
+    ["429 rate limit", 429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" }],
+    ["409 simultaneous refreshes", 409, { code: 409, error_code: "conflict", msg: "Too many concurrent token refresh requests" }],
+    ["408 timeout", 408, "<html>"],
+    ["401 public key refused by the gateway", 401, { message: "Invalid API key", hint: "Double check your API key." }],
+    ["403 page of a proxy or firewall", 403, "<html>"],
+    ["400 page of a proxy or firewall", 400, "<html>"],
+    ["400 JSON without an error_code", 400, { message: "Bad Request" }],
+    ["400 with an error_code that is not text", 400, { error_code: 1020 }],
+  ])("keeps the session after %s, and a later refresh uses it", async (_name, status, body) => {
+    globalThis.fetch = failedFetch(status, body);
     const pending = auth.getAccessToken();
-    // The existing retry loop also backs off after a 4xx; drain exactly that and no more,
-    // so a deadline forgotten on the error exit would still be armed here.
     await vi.advanceTimersByTimeAsync(immediateFailureBudgetMs());
-    const token = await pending;
-    expect(token).toBeNull();
+    expect(await pending).toBeNull();
     expect(globalThis.fetch).toHaveBeenCalledTimes(RETRIES);
-    expect(storageData.supabaseSession).toBeUndefined();
+    expect(storageData.supabaseSession).toEqual(expect.objectContaining({ refresh_token: "synthetic-refresh" }));
     expect(vi.getTimerCount()).toBe(0);
+
+    globalThis.fetch = healthyFetch("synthetic-new");
+    expect(await auth.getAccessToken()).toBe("synthetic-new");
+  });
+
+  it("keeps the session when a rate limit is followed by network errors", async () => {
+    const limited = failedFetch(429, { error_code: "over_request_rate_limit" });
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return limited();
+      throw new TypeError("NetworkError when attempting to fetch resource.");
+    });
+    const pending = auth.getAccessToken();
+    await vi.advanceTimersByTimeAsync(immediateFailureBudgetMs());
+    expect(await pending).toBeNull();
+    expect(storageData.supabaseSession).toEqual(expect.objectContaining({ refresh_token: "synthetic-refresh" }));
+  });
+
+  it.each([
+    ["a rate limit", async () => ({ ok: false, status: 429, json: async () => ({ error_code: "over_request_rate_limit" }) })],
+    ["network errors", async () => { throw new TypeError("NetworkError when attempting to fetch resource."); }],
+  ])("clears the session when one attempt is refused and the others meet %s", async (_name, others) => {
+    const refused = refusedFetch("refresh_token_not_found");
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls += 1;
+      return calls === 1 ? refused() : others();
+    });
+    const pending = auth.getAccessToken();
+    await vi.advanceTimersByTimeAsync(immediateFailureBudgetMs());
+    expect(await pending).toBeNull();
+    expect(storageData.supabaseSession).toBeUndefined();
   });
 
   it("still treats a 5xx as transient: session kept, no timer left behind (existing behaviour preserved)", async () => {
@@ -336,7 +401,7 @@ describe("token refresh timeout (issue #55)", () => {
   // ─── Round-1 gate findings T1–T3: stalled error bodies, healthy latency budget,
   // timeout-then-success, queued caller wakeup, live SSE heartbeat preservation.
 
-  for (const status of [401, 503]) {
+  for (const status of [400, 503]) {
     it(`settles waiters when HTTP ${status} headers arrive but its error body stalls`, async () => {
       let bodyReads = 0;
       const signals = [];
@@ -361,8 +426,7 @@ describe("token refresh timeout (issue #55)", () => {
       await Promise.all(requests);
       expect(bodyReads).toBe(RETRIES);
       expect(signals.every(s => s.aborted)).toBe(true);
-      if (status === 401) expect(storageData.supabaseSession).toBeUndefined();
-      else expect(storageData.supabaseSession).toEqual(originalSession);
+      expect(storageData.supabaseSession).toEqual(originalSession);
       expect(vi.getTimerCount()).toBe(0);
     });
   }
