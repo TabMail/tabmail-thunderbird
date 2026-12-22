@@ -344,6 +344,9 @@ describe("the answer", () => {
     const restored = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
     expect(restored).toMatchObject({ assistant: "Use 482193.", thinking: "Saw 482193", refined_kb: "- 482193" });
     expect(setThink).toHaveBeenLastCalledWith("Saw 482193");
+    // The form stored: its id in place, the entry beside it.
+    const id = sentCode(fetchMock);
+    expect(restored.thinking_encoded).toEqual({ text: `Saw ${id}`, values: [{ kind: "CODE", id: id.slice(6, -1), value: "482193" }] });
 
     fetchMock = stubFetch(json(200, { assistant: "Use [CODE_zz9zz].", thinking: "about [CODE_zz9zz]" }));
     const refused = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
@@ -356,6 +359,8 @@ describe("the answer", () => {
     const answer = await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true);
     expect(answer.assistant).toBe("fine");
     expect("thinking" in answer).toBe(false);
+    // The form that is stored and sent back keeps it whole.
+    expect(answer.thinking_encoded).toEqual({ text: "about [CODE_zz9zz]", values: [] });
 
     fetchMock = stubFetch(async () => json(200, { error: `failed on ${sentCode(fetchMock)}` }));
     expect((await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true)).err)
@@ -363,6 +368,14 @@ describe("the answer", () => {
     stubFetch(json(200, { error: "failed on [CODE_zz9zz]" }));
     expect((await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, null, true)).err)
       .toBe("Server error: the error text was withheld");
+  });
+
+  it("gives the reasoning of a request with nothing hidden in its stored form too", async () => {
+    stubFetch(json(200, { assistant: "Hello.", thinking: "A greeting." }));
+    expect(await sendChat([{ role: "user", content: "hello" }]))
+      .toMatchObject({ thinking: "A greeting.", thinking_encoded: { text: "A greeting.", values: [] } });
+    stubFetch(json(200, { assistant: "Hello." }));
+    expect("thinking_encoded" in await sendChat([{ role: "user", content: "hello" }])).toBe(false);
   });
 
   it("restores an error detail beside an answer, and drops one that does not resolve", async () => {
@@ -867,7 +880,9 @@ describe("a tool round", () => {
   });
 
   it.each(transports)("runs a flagged call with its arguments restored and keeps the call as written in the state (%s)", async (_name, reply) => {
-    const assistantRecord = (code) => ({ role: "assistant", tool_calls: [callOf("email_compose", { body: `Use ${code}` })] });
+    // The reasoning a provider signed, its signature and an opaque provider item go back exactly as they came.
+    const assistantRecord = (code) => ({ role: "assistant", thinking: `Send ${code}, not 771234.`, thinkingSignature: "c2ln+/=",
+      tool_calls: [{ ...callOf("email_compose", { body: `Use ${code}` }), extra_content: { openai: { reasoning: [{ type: "reasoning", encrypted_content: "ZW5j+/=" }] } } }] });
     let fetchMock = stubFetch(
       async () => reply(200, { tool_calls: [callOf("email_compose", { body: `Use ${sentCode(fetchMock)}`, count: 2 })],
         conversation_state: { harmony_messages: [assistantRecord(sentCode(fetchMock))] } }),
@@ -877,7 +892,7 @@ describe("a tool round", () => {
     await sendChatCompletions({ messages: [{ role: "user", content: CODE_TEXT }] }, null, onToolExecution, true);
     const [[calls]] = onToolExecution.mock.calls;
     expect(JSON.parse(calls[0].function.arguments)).toEqual({ body: "Use 482193", count: 2 });
-    expect(bodies(fetchMock)[1].conversation_state.harmony_messages[0]).toEqual(assistantRecord(sentCode(fetchMock)));
+    expect(JSON.stringify(bodies(fetchMock)[1].conversation_state.harmony_messages[0])).toBe(JSON.stringify(assistantRecord(sentCode(fetchMock))));
     expect(JSON.stringify(bodies(fetchMock))).not.toContain("482193");
   });
 

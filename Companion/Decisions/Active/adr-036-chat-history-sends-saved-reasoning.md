@@ -9,8 +9,13 @@ requests should carry it had been left open.
 
 **Decision:**
 - Every assistant turn sent to the model carries its saved reasoning. The add-on never drops, trims or withholds it.
-- If the reasoning needs any change before it reaches the model (its size, its form, its content), the backend makes
-  it.
+- The add-on changes it in one way only: private values in it are hidden before it is sent, as they are in a stored
+  answer. It is stored as stored AI text, `{ text, values }` (`thinking_encoded`: each hidden value as its id, with the
+  entries beside it), and sent as an encoded text. Reasoning that cannot be shown is stored and sent all the same.
+- Any other change it needs before it reaches the model (its size, its form), the backend makes.
+- Reasoning saved as a plain string by an earlier version is still sent, filtered as new text.
+- Reasoning a provider signed never comes from the store: it travels only in a turn's own conversation state, which goes
+  back as it came.
 - A turn left out of the context as a whole (`sendableTurn`) takes its reasoning with it.
 - The iOS app follows the same rule (`ChatStore.turnsToMessages`).
 
@@ -19,5 +24,7 @@ shapes the model's input for every client, so a change made there is made once a
 
 **Consequences:**
 - Requests are larger by the reasoning text.
+- A value whose cue stood only in an email of the earlier turn stays hidden in the reasoning of a later request, where no cue
+  is beside it (`chatPrivacyTurn.test.js`).
 - `persistentChatStore.test.js` ("turnsToLLMMessages includes thinking from IDB for assistant turns") pins it. A change
   that makes that test fail is a design change, not a cleanup.

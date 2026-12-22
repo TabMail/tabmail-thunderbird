@@ -17,6 +17,14 @@ globalThis.browser = {
   runtime: { getManifest: () => ({ version: '1.0.0' }), onMessage: { addListener: vi.fn() } },
 };
 
+// The reasoning store, in memory.
+const { idbRows } = vi.hoisted(() => ({ idbRows: new Map() }));
+vi.mock('../agent/modules/idbStorage.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  get: vi.fn(async (keys) => Object.fromEntries([keys].flat().filter((key) => idbRows.has(key)).map((key) => [key, structuredClone(idbRows.get(key))]))),
+  set: vi.fn(async (rows) => { for (const [key, value] of Object.entries(rows)) idbRows.set(key, structuredClone(value)); }),
+}));
+
 const { experimentFunctions } = await import('./helpers/experimentFunctions.js');
 const { PrivacyEngine, TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
 const loopModule = await import('../agent/modules/privacyLoop.js');
@@ -134,6 +142,42 @@ const taskResultBubble = () => experimentFunctions(resolve('chat/modules/init.js
 }).insertTaskResultBubble;
 
 const user = content => ({ role: 'user', content });
+
+/** A turn whose email holds a value, answered without it, its reasoning naming it twice with no cue; and the same chat
+ * opened again on a new session, the email gone, its history built from what was stored. */
+function savedReasoningHelpers() {
+  const keyedReasoning = async ({ emailText, viaTool }) => {
+    const { getAgentResponse } = converse();
+    ctx.chatMeta = {};
+    ctx.agentConverseMessages = [{ role: 'system', content: 'system_prompt_agent' }, user(viaTool ? 'read my last email' : emailText)];
+    let restored;
+    replies.push((call) => {
+      const loop = call.options.privacyLoop;
+      const sent = viaTool
+        ? loop.round([emailText], loop.recorder())
+        : call.sent;
+      const p = JSON.stringify(sent).match(PLACEHOLDER)[0];
+      restored = loop.restored({ assistant: 'I checked it.', thinking: `First ${p} came up. Then I compared ${p} again.` });
+      return restored;
+    });
+    await getAgentResponse(ctx.agentConverseMessages);
+    const turn = appendTurn.mock.calls.map(([turn]) => turn).find((turn) => turn.role === 'assistant');
+    return { restored, stored: { turn, thinking: saveThinking.mock.calls.at(-1)?.[1] } };
+  };
+  const resumedChat = async ({ turn, thinking }) => {
+    const store = await import('../chat/modules/persistentChatStore.js');
+    const { getAgentResponse } = converse();
+    ctx.privacySession = null;
+    replies.push({ assistant: 'Noted.' });
+    await store.saveThinking(turn._id, thinking);
+    ctx.agentConverseMessages = [{ role: 'system', content: 'system_prompt_agent' }, ...await store.turnsToLLMMessages([turn]), user('thanks')];
+    sends = [];
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(1);
+    return { sent: JSON.stringify(sends[0].sent), thinking: sends[0].sent[1].thinking };
+  };
+  return { keyedReasoning, resumedChat };
+}
 const codeOf = messages => JSON.stringify(messages).match(CODE)[0];
 
 beforeEach(() => {
@@ -309,7 +353,43 @@ describe("a chat turn's privacy chain", () => {
     expect(engine.decode(stored.content, stored.values)).toBe(`Yes, ${original}.`);
     // Its display snapshot is rendered from the stored text: the id, never the value (shown decoded, storedSnapshot.js).
     expect(stored._rendered).toBe(`<p>${stored.content}</p>`);
-    expect(saveThinking.mock.calls.at(-1)?.[1]).toBe(`Checked ${original}.`);
+    // The saved reasoning is kept the same way: its id in place, the entry beside it.
+    const savedThinking = saveThinking.mock.calls.at(-1)?.[1];
+    expect(savedThinking.text).toMatch(/^Checked \[[A-Z]+_[0-9a-z]{10}( [^\]]+)?\]\.$/);
+    expect(savedThinking.text).not.toContain(original);
+    expect(engine.decode(savedThinking.text, savedThinking.values)).toBe(`Checked ${original}.`);
+  });
+
+  // The value's cue stands only in the email the turn read, which is not part of a later request: the saved reasoning
+  // names the value with no cue beside it, so only its own entry can keep it hidden. All of the reasoning is sent.
+  describe.each([
+    ['a 6-digit code', 'Your verification code is 482193.', '482193'],
+    ['a card number', 'Card number: 4111 1111 1111 1111, expires soon.', '4111 1111 1111 1111'],
+  ])('saved reasoning naming %s from an email', (_name, emailText, value) => {
+    const { keyedReasoning, resumedChat } = savedReasoningHelpers();
+
+    it('is sent back whole, with the value hidden, in a chat opened again', async () => {
+      const shown = await keyedReasoning({ emailText, viaTool: false });
+      const { sent, thinking } = await resumedChat(shown.stored);
+      expect(shown.restored.thinking).toBe(`First ${value} came up. Then I compared ${value} again.`);
+      expect(sent).not.toContain(value);
+      expect(thinking).toMatch(/^First \[[A-Z]+_[0-9a-z]{10}( [^\]]+)?\] came up\. Then I compared \[[A-Z]+_[0-9a-z]{10}( [^\]]+)?\] again\.$/);
+    });
+
+    it('is sent back whole, with the value hidden, when a tool read the email', async () => {
+      const shown = await keyedReasoning({ emailText, viaTool: true });
+      const { sent, thinking } = await resumedChat(shown.stored);
+      expect(sent).not.toContain(value);
+      expect(thinking).toMatch(/^First \[.+\] came up\. Then I compared \[.+\] again\.$/);
+    });
+  });
+
+  it('saves reasoning that cannot be shown, so a later request still carries it', async () => {
+    const { getAgentResponse } = converse();
+    ctx.chatMeta = {};
+    replies.push((call) => call.options.privacyLoop.restored({ assistant: 'Done.', thinking: 'About [CODE_zz9zz].' }));
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(saveThinking.mock.calls.at(-1)?.[1]).toEqual({ text: 'About [CODE_zz9zz].', values: [] });
   });
 
   it('keeps Retry for any other error', async () => {

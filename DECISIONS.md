@@ -193,7 +193,7 @@
 
 ## ADR-036: Chat History Always Sends the Saved Reasoning Back
 
-- **[Full ADR](Companion/Decisions/Active/adr-036-chat-history-sends-saved-reasoning.md)** — 2026-12-21: saved reasoning / `thinking` / `saveThinking` / `loadThinkingBatch` / `turnsToLLMMessages`: every assistant turn sent to the model carries its reasoning; the client never drops, trims or withholds it, and any change it needs is made on the backend; iOS the same (`ChatStore.turnsToMessages`, `thinkingContent`)
+- **[Full ADR](Companion/Decisions/Active/adr-036-chat-history-sends-saved-reasoning.md)** — 2026-12-21: saved reasoning / `thinking` / `saveThinking` / `loadThinkingBatch` / `turnsToLLMMessages`: every assistant turn sent to the model carries its reasoning; the client never drops, trims or withholds it; stored encoded with its entries as answers are (`thinking_encoded`), so private values stay hidden when it is sent; any other change is made on the backend; iOS the same (`ChatStore.turnsToMessages`, `thinkingContent`)
 
 ## Template for New Decisions
 

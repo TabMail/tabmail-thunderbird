@@ -120,8 +120,8 @@ beforeEach(async () => {
   idb.data.clear();
   reminders.list = [];
   const store = await import('../chat/modules/persistentChatStore.js');
-  await store.saveThinking('old-assistant', 'old thinking');
-  await store.saveThinking('recent-assistant', 'recent thinking');
+  await store.saveThinking('old-assistant', { text: 'old thinking', values: [] });
+  await store.saveThinking('recent-assistant', { text: 'recent thinking', values: [] });
 });
 
 afterEach(() => {

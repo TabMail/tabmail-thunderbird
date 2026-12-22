@@ -319,6 +319,7 @@ All tools export `run(args, options) → Promise<result>`. Mock `browser.*` APIs
 | TB-229 | Headers that arrive late, then a body that never ends | Aborted at the one deadline counted from the request (no fresh deadline for the body); the retry step connects with a fresh pass | Connect |
 | TB-230 | A second connect while the first pass request is out | One pass request, one socket, with that pass | Connect |
 | TB-231 | A retry armed by a connect that could not start, before any socket or host exists, then disconnect or add-on shutdown (`deviceSyncTransport.test.js`) | No wake at its time or later; a later start makes a host and opens | Connect |
+| TB-236 | A chat's saved reasoning naming a code or a card number whose cue stood only in an email (in the message, or read by a tool), sent back in a chat opened again (`chatPrivacyTurn.test.js`); reasoning that cannot be shown; reasoning saved as plain text earlier (`persistentChatStore.test.js`); a tool round whose state holds signed reasoning (`privacyLoop.test.js`) | All of the reasoning is sent, each value as its own id and never in clear; the unshown reasoning is stored whole; the plain text is sent and filtered as new text; the signed state goes back byte for byte | Privacy |
 
 ---
 

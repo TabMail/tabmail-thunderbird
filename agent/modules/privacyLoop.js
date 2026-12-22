@@ -296,8 +296,9 @@ export class PrivacyToolLoop {
   /** The chain's final answer with its real values back, when the chain was flagged; an unflagged answer is read as
    * today. `assistant` read as text and `refined_kb` must resolve, or this throws `unresolvedAnswer`; an answer a JSON
    * reader reads is only checked here and restored after the reader's own decode (`restoredAnswer`). A text answer also
-   * comes as `assistant_encoded` (`encodedAnswer`), the form stored; `refined_kb` also comes as `refined_kb_encoded`. The texts no
-   * caller relies on (`thinking`, `error`, `error_detail`) are restored for display and dropped when unresolved. */
+   * comes as `assistant_encoded` (`encodedAnswer`), the form stored; `refined_kb` also comes as `refined_kb_encoded`, and
+   * `thinking` as `thinking_encoded`, whole whether or not it resolves. The texts no caller relies on (`thinking`, `error`,
+   * `error_detail`) are restored for display and dropped when unresolved. */
   restored(data) {
     if (!this.flagged) return data;
     const restore = this.scope.engine.restore;
@@ -319,6 +320,7 @@ export class PrivacyToolLoop {
       // The form a KB writer stores, as `assistant_encoded` is for an answer.
       out.refined_kb_encoded = restore.encode(data.refined_kb, this.carried);
     }
+    if (typeof data.thinking === "string") out.thinking_encoded = restore.encode(data.thinking, this.carried);
     for (const key of ["thinking", "error", "error_detail"]) {
       if (typeof data[key] !== "string") continue;
       const shown = this.shown(data[key]);

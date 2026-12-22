@@ -1825,6 +1825,9 @@ export async function sendChat(
     // entries when it was flagged (`restored`), else its text with none.
     if (json && typeof json.refined_kb === "string" && !json.refined_kb_encoded) json.refined_kb_encoded = { text: json.refined_kb, values: [] };
 
+    // The reasoning's stored form, the same way.
+    if (json && typeof json.thinking === "string" && !json.thinking_encoded) json.thinking_encoded = { text: json.thinking, values: [] };
+
     // Normalize assistant text if present. A JSON answer is normalized in model form, then decoded by the caller's
     // parse, each decoded string restored and the tree encoded again for the caller's own reader.
     if (json && typeof json.assistant === "string") {
