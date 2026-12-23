@@ -57,6 +57,7 @@ globalThis.browser = {
       get: vi.fn(async (defaults) => ({ ...(defaults || {}), ...store })),
       set: vi.fn(async (values) => { Object.assign(store, values); }),
     },
+    session: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}), remove: vi.fn(async () => {}) },
     onChanged: { addListener: vi.fn() },
   },
   runtime: { getManifest: () => ({ version: "1.0.0" }) },
@@ -276,12 +277,12 @@ describe("AI setting applies to every request", () => {
 });
 
 describe("rate-limit wait always ends", () => {
-  it("waits 1.5 times longer on each consecutive rate limit, at most five seconds, and ends the wait after the last", async () => {
+  it("waits the whole time each rate limit asks for, and ends the wait after the last", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const rateLimited = 5;
+    const asked = [2, 12, 1, 60, 0.5];
     const fetchMock = vi.fn(async () =>
-      fetchMock.mock.calls.length <= rateLimited
-        ? json(429, { retry_after_seconds: 2 })
+      fetchMock.mock.calls.length <= asked.length
+        ? json(429, { retry_after_seconds: asked[fetchMock.mock.calls.length - 1] })
         : json(200, { assistant: "hi" }),
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -290,8 +291,7 @@ describe("rate-limit wait always ends", () => {
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // 2 s, then 1.5 times longer each time, capped at 5 s.
-    const waits = [2000, 3000, 4500, 5000, 5000];
+    const waits = asked.map((seconds) => seconds * 1000);
     for (const [i, wait] of waits.entries()) {
       await vi.advanceTimersByTimeAsync(wait - 1);
       await settle();

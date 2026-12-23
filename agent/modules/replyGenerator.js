@@ -109,8 +109,9 @@ async function _persistReply(key, replyText, values) {
  * @param {string} [windowIdentityId] – The identity an open reply window sends from, when the reply is written for that
  *   window alone: signed as that identity and returned (`{ reply, values }`), never cached or taken from a peer,
  *   since a cached reply is one written for the message's account (#474).
+ * @param {{automatic: boolean, held: boolean}|null} [job] – The queue job this reply is for (`sendChat`'s `job`).
  */
-export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, ignoreSemaphore = false, windowIdentityId = "") {
+export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, ignoreSemaphore = false, windowIdentityId = "", job = null) {
 
     // Device sync probe: fire non-blocking early, race with body fetch + setup.
     // Don't block on the 2s WebSocket timeout — overlap device sync latency with body I/O.
@@ -220,6 +221,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     const response = await sendChat([systemMsg], {
         disableTools: false,
         ignoreSemaphore,
+        job,
         onToolExecution: scopedExecutor,
         privacyScope: (engine) => PrivacyLoopScope.job(engine),
         privacyReader: takesStructuredJson() ? STRUCTURED_JSON_READER : null,
@@ -301,8 +303,9 @@ const replyRequestsInFlight = new Set();
  * This can be triggered proactively or reactively with priority.
  * @param {number} messageId - The ID of the message to start from.
  * @param {boolean} isPriority - If true, tells the backend to prioritize this job.
+ * @param {{automatic: boolean, held: boolean}|null} [job] - See `cacheReply`.
  */
-export async function createReply(messageId, isPriority = false) {
+export async function createReply(messageId, isPriority = false, job = null) {
     if (replyRequestsInFlight.has(messageId)) {
         log(`- Info: Reply request for message ${messageId} is already in flight. Skipping.`);
         return;
@@ -357,7 +360,7 @@ export async function createReply(messageId, isPriority = false) {
 
         const messageHeader = await browser.messages.get(messageId);
 
-        await sendReplyRequest(messageId, messageHeader, isPriority);
+        await sendReplyRequest(messageId, messageHeader, isPriority, "", job);
 
     } catch (e) {
         log(`- Error preparing reply request for message ${messageId}: ${e}`);
@@ -372,12 +375,13 @@ export async function createReply(messageId, isPriority = false) {
  * @param {object} messageHeader - The header object of the message to reply to.
  * @param {boolean} isPriority - If true, the backend should prioritize this reply generation.
  * @param {string} [windowIdentityId] - See `cacheReply`.
+ * @param {{automatic: boolean, held: boolean}|null} [job] - See `cacheReply`.
  *
  * This function prepares all necessary metadata and context, then triggers the backend
  * to generate a reply draft using the full message content and relevant user/account info.
  * Logs are used throughout for debugging and traceability.
  */
-async function sendReplyRequest(messageId, messageHeader, isPriority = false, windowIdentityId = "") {
+async function sendReplyRequest(messageId, messageHeader, isPriority = false, windowIdentityId = "", job = null) {
     const preSessionKey = await getUniqueMessageKey(messageId);
     if (!preSessionKey) {
         log(`Could not generate a unique reply key for message ${messageId}. Aborting reply request.`);
@@ -441,7 +445,7 @@ async function sendReplyRequest(messageId, messageHeader, isPriority = false, wi
     log(`Generating in-addon reply for key: ${formatForLog(preSessionKey, SETTINGS.logTruncateLength)} (Priority: ${isPriority})`);
 
     try {
-        return await cacheReply(preSessionKey, messageHeader, details, isPriority, windowIdentityId);
+        return await cacheReply(preSessionKey, messageHeader, details, isPriority, windowIdentityId, job);
     } catch (e) {
         log(`CRITICAL: cacheReply failed for key ${preSessionKey}: ${e}`, 'error');
     }

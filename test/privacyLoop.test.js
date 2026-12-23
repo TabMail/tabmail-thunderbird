@@ -33,6 +33,7 @@ globalThis.window = globalThis.window || {};
 globalThis.browser = {
   storage: {
     local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) },
+    session: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}), remove: vi.fn(async () => {}) },
     onChanged: { addListener: vi.fn() },
   },
   runtime: { getManifest: () => ({ version: "9.8.7" }) },

@@ -5,8 +5,10 @@
 import { $ } from "./dom.js";
 import { getBackendUrl } from "../../agent/modules/config.js";
 import { getAccessToken } from "../../agent/modules/supabaseAuth.js";
+import { carriesRejectedKey, clearRejectedKeys } from "../../agent/modules/aiRequestLimits.js";
 import {
   TIERS,
+  buildByokPayload,
   getTierProvider,
   setTierProvider,
   getTierModel,
@@ -428,6 +430,12 @@ async function refreshTierKeyHint(tier, provider) {
   hint.textContent = `⚠ Add your ${PROVIDER_LABELS[provider] || provider} key below`;
 }
 
+/** Shows the line saying the key in use was rejected, while automatic AI waits for it. */
+export async function refreshRejectedKeyLine() {
+  const line = $("byok-key-rejected");
+  if (line) line.style.display = (await carriesRejectedKey(await buildByokPayload())) ? "" : "none";
+}
+
 function updateCostWarningVisibility(providers) {
   const warn = $("byok-cost-warning");
   if (warn) warn.style.display = providers.some((p) => p !== "tabmail") ? "" : "none";
@@ -512,6 +520,7 @@ export async function loadByokSettings(log) {
     await renderApiKeysSection();
     const providers = await Promise.all(TIERS.map((t) => getTierProvider(t.ui)));
     updateCostWarningVisibility(providers);
+    await refreshRejectedKeyLine();
     log?.("[Config] BYOK settings loaded");
   } catch (e) {
     log?.(`[Config] loadByokSettings failed: ${e}`, "error");
@@ -532,6 +541,7 @@ function providerFromKeyId(id) {
 /** Refresh every place a provider's key state is reflected (cards + tier hints). */
 async function refreshProviderState(provider, log) {
   await refreshKeyCard(provider);
+  await refreshRejectedKeyLine();
   for (const tier of TIERS) {
     if ((await getTierProvider(tier.ui)) === provider) {
       await refreshTierKeyHint(tier, provider);
@@ -558,6 +568,7 @@ export async function handleByokChange(e, log) {
     const provider = await getTierProvider(tier.ui);
     await setTierModel(tier.ui, provider, e.target.value);
   }
+  await refreshRejectedKeyLine();
 }
 
 /** Delegated `input` handler (a provider key field — persist as typed). */
@@ -674,6 +685,8 @@ async function runConnectivityTest(provider, log) {
     catalogModelsFor,
     log,
   });
+  // The provider takes the key again: automatic AI goes on.
+  if (failures.length === 0) await clearRejectedKeys();
 
   if (!resultEl) return;
   if (failures.length === 0) {
