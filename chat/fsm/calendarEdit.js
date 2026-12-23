@@ -8,7 +8,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { formatCardTime, streamText } from "../modules/helpers.js";
+import { cardGuest, cardText, formatCardTime, streamText } from "../modules/helpers.js";
 import { shownEventTimesIso } from "../tools/calendar_event_read.js";
 import { restatedFields } from "../tools/calendar_event_edit.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
@@ -60,14 +60,14 @@ async function formatEventDetailsForDisplay(details, editArgs) {
       const mapped = d.transparency === "free" ? "free" : "busy";
       lines.push(`Transparency: ${mapped}`);
     }
-    if (Number.isFinite(d.attendees)) lines.push(`Attendees: ${d.attendees}`);
-    if (d.description) {
-      const preview =
-        d.description.length > 100
-          ? d.description.slice(0, 100) + "..."
-          : d.description;
-      lines.push(`Description: ${preview}`);
+    if (Number.isFinite(d.attendees)) {
+      // The details carry the series' guests, also when the edit names one
+      // occurrence, which can have its own.
+      const whose = d.isRecurring && editArgs?.recurrence_id ? " of the whole series" : "";
+      lines.push(`Attendees${whose}: ${d.attendees}`);
+      if (d.attendeeList?.length > 0) lines.push(cardText(d.attendeeList.map(cardGuest).join("\n")));
     }
+    if (d.description) lines.push("Description:", cardText(d.description));
     return lines.join("\n");
   } catch (e) {
     return "(Failed to format event details)";
@@ -123,18 +123,9 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
       lines.push(`  ${d.location || "(empty)"} → **${a.location || "(cleared)"}**`);
     }
     if (typeof a.description === "string" && !restated.includes("description")) {
-      const oldDesc = d.description
-        ? d.description.length > 50
-          ? d.description.slice(0, 50) + "..."
-          : d.description
-        : "(empty)";
-      const newDesc = !a.description
-        ? "(cleared)"
-        : a.description.length > 50
-          ? a.description.slice(0, 50) + "..."
-          : a.description;
+      // The current text is above, with the event.
       lines.push(`**Description:**`);
-      lines.push(`  ${oldDesc} → **${newDesc}**`);
+      lines.push(a.description ? cardText(a.description) : `  **(cleared)**`);
     }
     if (typeof a.transparency === "string" && !restated.includes("transparency")) {
       const oldT =
@@ -157,15 +148,10 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
       lines.push(`**Attendees:**`);
       const adds = (a.add_attendees || []).filter((p) => p && p.email && p.email !== "*");
       const removes = (a.remove_attendees || []).filter((p) => p && p.email);
-      adds.slice(0, 3).forEach((att) => {
-        const label = att.name || att.email;
-        lines.push(`    + ${label}`);
-      });
-      if (adds.length > 3) lines.push(`    + ... and ${adds.length - 3} more`);
-      removes.slice(0, 3).forEach((att) => {
-        lines.push(`    − ${att.email === "*" ? "(all attendees)" : att.email}`);
-      });
-      if (removes.length > 3) lines.push(`    − ... and ${removes.length - 3} more`);
+      lines.push(cardText([
+        ...adds.map((att) => `+ ${cardGuest(att)}`),
+        ...removes.map((att) => `- ${att.email === "*" ? "(all attendees)" : cardGuest(att)}`),
+      ].join("\n")));
     }
     if (a.recurrence) {
       lines.push(`**Recurrence:** *(updated)*`);

@@ -163,7 +163,8 @@ async function confirmEdit(item, edit) {
   expect(sess.failReason).toBeUndefined();
   const text = streamText.mock.calls.map((c) => String(c[1])).find((t) => t.includes('Proposed changes:'));
   expect(text).toBeTruthy();
-  return { card: String(text).split('Proposed changes:')[1], before, after: await shown(loaded.api), stored: loaded.calendar.items, reported };
+  const [current, card] = String(text).split('Proposed changes:');
+  return { current, card, before, after: await shown(loaded.api), stored: loaded.calendar.items, reported };
 }
 
 // The tool reported the edit as made.
@@ -184,12 +185,13 @@ describe('a one-off event: "" removes the location or the notes', () => {
   });
 
   it('description "": the event has no notes, the card shows the old ones going, and the reported success matches the calendar', async () => {
-    const { card, before, after, stored, reported } = await confirmEdit(oneOff(), { description: '' });
+    const { current, card, before, after, stored, reported } = await confirmEdit(oneOff(), { description: '' });
     expectReportedDone(reported);
     expect(before.get(oneOffKey).description).toBe('Bring the forms');
     expect(after.get(oneOffKey)).toEqual({ ...before.get(oneOffKey), description: '' });
     expect(stored[0].getProperty('DESCRIPTION')).toBeNull();
-    expect(card).toMatch(/\*\*Description:\*\*\n\s+Bring the forms → \*\*\(cleared\)\*\*/);
+    expect(current).toMatch(/Description:\n.*\nBring the forms\n/);
+    expect(card).toMatch(/\*\*Description:\*\*\n\s+\*\*\(cleared\)\*\*/);
   });
 
   it('description "" on notes with HTML copies: no HTML copy is left', async () => {

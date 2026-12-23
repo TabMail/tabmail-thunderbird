@@ -8,7 +8,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { formatCardTime, streamText } from "../modules/helpers.js";
+import { cardGuest, cardText, formatCardTime, streamText } from "../modules/helpers.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 
 async function formatEventArgsForDisplay(args) {
@@ -46,33 +46,9 @@ async function formatEventArgsForDisplay(args) {
     if (typeof a.all_day !== "undefined")
       lines.push(`All-day: ${a.all_day ? "yes" : "no"}`);
     if (a.location) lines.push(`Location: ${a.location}`);
-    if (a.description) {
-      const preview =
-        a.description.length > 100
-          ? a.description.slice(0, 100) + "..."
-          : a.description;
-      lines.push(`Description: ${preview}`);
-    }
+    if (a.description) lines.push("Description:", cardText(a.description));
     if (Array.isArray(a.attendees) && a.attendees.length > 0) {
-      lines.push(`Attendees: ${a.attendees.length} invitee(s)`);
-      a.attendees.slice(0, 3).forEach((att) => {
-        const name = att.name || "";
-        const email = String(att.email || "").replace(/^mailto:/i, "").trim();
-        let display = "";
-        if (name && email) {
-          display = `${name} <${email}>`;
-        } else if (email) {
-          display = `<${email}>`;
-        } else if (name) {
-          display = name;
-        } else {
-          display = "(unknown)";
-        }
-        lines.push(`  - ${display}`);
-      });
-      if (a.attendees.length > 3) {
-        lines.push(`  ... and ${a.attendees.length - 3} more`);
-      }
+      lines.push(`Attendees: ${a.attendees.length} invitee(s)`, cardText(a.attendees.map(cardGuest).join("\n")));
     }
     if (a.recurrence) {
       lines.push(`Recurrence: ${JSON.stringify(a.recurrence)}`);

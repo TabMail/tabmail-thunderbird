@@ -1033,6 +1033,28 @@ export function formatCardTime(naiveIso, { allDay = false, endAfter = null, time
   return `${CARD_WEEKDAYS[utcDay(day).getUTCDay()]} ${day.replaceAll("-", "/")}`;
 }
 
+/**
+ * Text a calendar confirmation card shows whole and as plain text: a guest list
+ * or a description. As a code block, nothing in it is read as Markdown, a
+ * link or a line of the card itself; `card-text` wraps it (chat.css). A run of
+ * fence characters inside would end the block, so an invisible word joiner
+ * splits it.
+ */
+export function cardText(text) {
+  return `\`\`\`card-text\n${String(text).replace(/([`~])(?=\1\1)/g, "$1\u2060")}\n\`\`\``;
+}
+
+/**
+ * A guest as a calendar confirmation card names them: the name and always the
+ * address, on one line. Line breaks and direction marks in either are dropped,
+ * so a name cannot pass for another line or turn the address around.
+ */
+export function cardGuest({ name, email } = {}) {
+  const line = (value) => String(value || "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+  const address = line(email).replace(/^mailto:/i, "").trim();
+  return [line(name), address && `<${address}>`].filter(Boolean).join(" ") || "(unknown)";
+}
+
 // Ensures an internal container for bubble content, so we can prepend inline icons without
 // interfering with markdown rendering and streaming.
 function _ensureBubbleContentElement(element) {
