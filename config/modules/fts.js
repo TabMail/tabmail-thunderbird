@@ -558,7 +558,7 @@ export async function ftsDebugSample() {
       cmd: "debugSample",
     });
 
-    console.log("=== FTS DEBUG SAMPLE ===", result);
+    console.log("=== FTS DEBUG SAMPLE ===", result?.count);
 
     if (result?.samples?.length > 0) {
       $("status").textContent = `Found ${result.count} sample records - check console for details`;
@@ -568,7 +568,6 @@ export async function ftsDebugSample() {
         weMsgId: first.weMsgId,
         type: typeof first.weMsgId,
         headerMessageId: first.headerMessageId,
-        subject: first.subject,
       });
     } else {
       $("status").textContent = "No records found in database";

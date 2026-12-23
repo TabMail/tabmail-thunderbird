@@ -319,7 +319,7 @@ Object.assign(TabMail, {
           ? TabMail.withoutAddedSignature(editor, originalUserMessage, correctionData.suggestion) || null
           : null;
         backendUserText = correctionData.usertext || backendUserText;
-        TabMail.log.info('core', `✓ Request #${requestId} returned suggestion: ${correctedMessage ? correctedMessage.substring(0, 50) + '...' : 'NULL'}`
+        TabMail.log.info('core', `✓ Request #${requestId} returned suggestion: ${correctedMessage ? `${correctedMessage.length} chars` : 'NULL'}`
         );
       } else {
         TabMail.log.warn('core', `⚠️ Request #${requestId} returned NO correction data`
@@ -444,7 +444,7 @@ Object.assign(TabMail, {
         if (currentText !== originalUserMessage) {
           TabMail.log.info('core',
             `Text changed while ${isLocal ? 'LOCAL' : 'GLOBAL'} request was in flight. Re-triggering. ` +
-            `(was: "${originalUserMessage.substring(0, 50)}...", now: "${currentText.substring(0, 50)}...")`
+            `(was: ${originalUserMessage.length} chars, now: ${currentText.length} chars)`
           );
           // Use setTimeout to avoid deep call stack and let the UI breathe
           setTimeout(() => TabMail.triggerCorrection(editor, !isLocal), 0);
@@ -510,10 +510,10 @@ Object.assign(TabMail, {
       if (!isSubset) {
         TabMail.log.info('core', "❌ SUBSET CHECK FAILED: Current edits deviate from backend suggestion; discarding suggestion.");
         TabMail.log.info('core', "Current diffs vs original:",
-          diffsOriginalCurrent.map(d => `[${d[0]}] "${d[1].substring(0, 30)}"`).join(", ")
+          diffsOriginalCurrent.map(d => `[${d[0]}] ${d[1].length} chars`).join(", ")
         );
         TabMail.log.info('core', "Corrected diffs vs original:",
-          diffsOriginalCorrected.map(d => `[${d[0]}] "${d[1].substring(0, 30)}"`).join(", ")
+          diffsOriginalCorrected.map(d => `[${d[0]}] ${d[1].length} chars`).join(", ")
         );
         return false;
       } else {

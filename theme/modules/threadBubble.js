@@ -62,7 +62,7 @@
           messageId: id,
         })
         .then((res) => {
-          console.log(`[TabMail ThreadBubble] Compose action result action=${action} id=${id}:`, res);
+          console.log(`[TabMail ThreadBubble] Compose action result action=${action} id=${id} ok=${!!res?.ok}`);
         })
         .catch((e) => {
           console.log(`[TabMail ThreadBubble] Compose action failed action=${action} id=${id}: ${e}`);
@@ -83,7 +83,7 @@
           reason: String(reason || ''),
         })
         .then((res) => {
-          console.log(`[TabMail ThreadBubble] markRead result id=${id}:`, res);
+          console.log(`[TabMail ThreadBubble] markRead result id=${id} ok=${!!res?.ok}`);
         })
         .catch((e) => {
           console.log(`[TabMail ThreadBubble] markRead failed id=${id}: ${e}`);
@@ -139,7 +139,7 @@
   function requestAttachmentDownload(messageId, partName, filename) {
     try {
       const id = typeof messageId === 'number' ? messageId : Number(messageId);
-      console.log(`[TabMail ThreadBubble] Attachment download: messageId=${id} partName=${partName} filename=${filename}`);
+      console.log(`[TabMail ThreadBubble] Attachment download: messageId=${id} partName=${partName}`);
       if (!Number.isFinite(id) || !partName) {
         console.log('[TabMail ThreadBubble] Attachment download ignored: invalid messageId or partName');
         return;
@@ -152,7 +152,7 @@
           filename: String(filename || 'attachment'),
         })
         .then((res) => {
-          console.log(`[TabMail ThreadBubble] Attachment download result messageId=${id}:`, res);
+          console.log(`[TabMail ThreadBubble] Attachment download result messageId=${id} ok=${!!res?.ok}`);
         })
         .catch((e) => {
           console.log(`[TabMail ThreadBubble] Attachment download failed messageId=${id}: ${e}`);
@@ -523,7 +523,7 @@
 
         bubble.appendChild(bodyWrap);
         container.appendChild(bubble);
-        console.log(`[TabMail ThreadBubble] Rendered message ${idx + 1}/${reversedMessages.length} from ${msg.from}`);
+        console.log(`[TabMail ThreadBubble] Rendered message ${idx + 1}/${reversedMessages.length}`);
       } catch (e) {
         console.error(`[TabMail ThreadBubble] Error rendering message ${idx}:`, e);
       }

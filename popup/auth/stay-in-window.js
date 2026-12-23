@@ -17,7 +17,7 @@
     
     const data = event.data;
     if (data && data.type === "TABMAIL_RESIZE_REQUEST") {
-      console.log("[TabMail Auth] Received resize request:", data);
+      console.log("[TabMail Auth] Received resize request:", data.width, data.height);
       
       // Relay to background script
       try {
@@ -43,7 +43,7 @@
     configurable: true,
     writable: true,
     value: function (url, target, features) {
-      console.log("[TabMail Auth] ⚠️ window.open intercepted!", { url, target, features });
+      console.log("[TabMail Auth] ⚠️ window.open intercepted!");
       console.log("[TabMail Auth] Navigating in-place instead of opening new window");
       try {
         if (typeof url === "string" && url) {
@@ -64,12 +64,12 @@
 
   // 2) Intercept ALL clicks at capture phase and prevent default
   addEventListener("click", (e) => {
-    console.log("[TabMail Auth] Click detected:", e.target);
+    console.log("[TabMail Auth] Click detected:", e.target?.tagName);
     
     // Check for links
     const a = e.target && e.target.closest && e.target.closest("a[href]");
     if (a && a.href) {
-      console.log("[TabMail Auth] Link clicked:", a.href, "target:", a.target);
+      console.log(`[TabMail Auth] Link clicked, external=${a.dataset.external === "true"}`);
       
       // Allow links marked with data-external="true" to open in browser
       if (a.dataset.external === "true") {
@@ -84,7 +84,7 @@
       e.stopImmediatePropagation();
       
       console.log("[TabMail Auth] Prevented default link behavior");
-      console.log("[TabMail Auth] Navigating programmatically to:", a.href);
+      console.log("[TabMail Auth] Navigating programmatically");
       
       // Navigate programmatically instead (this stays in the window)
       window.location.href = a.href;
@@ -96,7 +96,7 @@
     // Check for buttons that might trigger window.open
     const button = e.target && e.target.closest && e.target.closest("button");
     if (button) {
-      console.log("[TabMail Auth] Button clicked:", button);
+      console.log("[TabMail Auth] Button clicked:", button.tagName);
     }
   }, true);
 
