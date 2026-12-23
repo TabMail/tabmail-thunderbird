@@ -371,7 +371,7 @@ describe("runProviderSmoke", () => {
     const diag = failures.find((f) => f.startsWith("↳"));
     expect(diag).toBeDefined();
     expect(diag).toContain("len=44");        // diagnostic surfaces the actual length, no judgment
-    expect(diag).toContain('first4="AIza"');
+    expect(diag).not.toContain("AIza");
     expect(diag).toContain('model="gemini-3.5-flash"');
     expect(diag).toContain("gemini-3.5-flash"); // catalog list
     expect(diag).toContain("catalog");          // points at the catalog as the now-only-remaining cause

@@ -94,7 +94,7 @@ export async function handleNotificationChange(e) {
     if (e.target.value !== String(clamped)) e.target.value = clamped;
     try {
       await browser.storage.local.set({ [STORAGE.INTERVAL]: clamped });
-      console.log(`[Config] Proactive check-in interval set to ${clamped} min`);
+      console.log("[Config] Proactive check-in interval saved");
       $("status").textContent = `Check interval set to ${clamped} min`;
     } catch (err) {
       console.error("[Config] Failed to save check interval:", err);
@@ -110,7 +110,7 @@ export async function handleNotificationChange(e) {
     try {
       const res = await changeSettingRun({ setting: "notifications.due_reminder_advance_minutes", value: clamped });
       if (res?.ok) {
-        console.log(`[Config] Advance minutes set to ${clamped}`);
+        console.log("[Config] Advance minutes saved");
         $("status").textContent = `Advance minutes set to ${clamped}`;
       } else {
         $("status").textContent = res?.error || "Error saving advance minutes";
@@ -129,7 +129,7 @@ export async function handleNotificationChange(e) {
     try {
       const res = await changeSettingRun({ setting: "notifications.new_reminder_window_days", value: clamped });
       if (res?.ok) {
-        console.log(`[Config] New reminder window set to ${clamped} days`);
+        console.log("[Config] New reminder window saved");
         $("status").textContent = `Reminder window set to ${clamped} days`;
       } else {
         $("status").textContent = res?.error || "Error saving reminder window";
@@ -148,7 +148,7 @@ export async function handleNotificationChange(e) {
     try {
       const res = await changeSettingRun({ setting: "notifications.grace_minutes", value: clamped });
       if (res?.ok) {
-        console.log(`[Config] Grace minutes set to ${clamped}`);
+        console.log("[Config] Grace minutes saved");
         $("status").textContent = `Grace minutes set to ${clamped}`;
       } else {
         $("status").textContent = res?.error || "Error saving grace minutes";

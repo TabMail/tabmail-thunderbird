@@ -230,7 +230,7 @@ export async function initConfigPage({
 
   // Setup document change handler
   configDOMListeners.documentChangeHandler = async (e) => {
-    console.log(`[TMDBG Config] CHANGE EVENT: target.tagName=${e.target.tagName}, target.name="${e.target.name}", target.id="${e.target.id}", target.value="${e.target.value}"`);
+    console.log(`[TMDBG Config] CHANGE EVENT: target.tagName=${e.target.tagName}, target.name="${e.target.name}", target.id="${e.target.id}"`);
     try {
       console.log(`[TMDBG Config] Calling handleAppearanceChange...`);
       await handleAppearanceChange(e, SETTINGS);

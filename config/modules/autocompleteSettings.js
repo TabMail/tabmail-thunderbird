@@ -66,7 +66,7 @@ export async function handleAutocompleteSettingsChange(e) {
     v = Math.max(MIN_AUTOCOMPLETE_IDLE_MS, Math.min(MAX_AUTOCOMPLETE_IDLE_MS, v));
     e.target.value = v;
     await browser.storage.local.set({ AUTOCOMPLETE_IDLE_MS: v });
-    console.log(`[TMDBG Config] Autocomplete suggestion delay -> ${v}ms`);
+    console.log("[TMDBG Config] Autocomplete suggestion delay saved");
     flashStatus(`✓ Suggestion delay set to ${v} ms`);
   }
 }
