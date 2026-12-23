@@ -57,11 +57,15 @@ export async function handlePrivacyChange(e, setPrivacyOptOutAllAiEnabled) {
   if (e.target.id === "privacy-device-sync") {
     const enabled = e.target.checked === true;
     updateDeviceSyncUI(enabled);
+    // What the line says of the choice before is over.
+    $("status").textContent = "";
     const result = await browser.runtime.sendMessage({
       command: enabled ? "device-sync-enable" : "device-sync-disable",
     });
     if (!result?.ok) throw new Error(result?.error || "Could not change Device Sync");
     console.log(`[TMDBG Config] Device sync ${enabled ? "enabled" : "disabled"}`);
+    // Turning it on answers only once its connection settles: the user may have changed the choice since.
+    if (e.target.checked !== enabled) return;
     $("status").textContent = enabled
       ? "Device sync enabled."
       : "Device sync disabled: AI results will not sync between devices.";
