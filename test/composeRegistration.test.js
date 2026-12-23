@@ -11,6 +11,11 @@ vi.mock('../agent/modules/utils.js',()=>({getUniqueMessageKey:vi.fn()}));
 vi.mock('../compose/modules/autocompleteGenerator.js',()=>({generateCorrection:vi.fn()}));
 vi.mock('../compose/modules/edit.js',()=>({runComposeEdit:vi.fn()}));
 
+// The background page's modules, loaded once with the file: their first load takes far longer than any
+// later one, too much for one test's time on a busy machine.
+await import('../agent/modules/storedText.js');
+await import('../chat/modules/helpers.js');
+
 const recoveryCases = ['inline','ime','inline-ime'].flatMap(mode =>
   [false,true].flatMap(repeat => [20,120].flatMap(delay =>
     ['none','details','delivery-after-cleanup'].map(failure =>

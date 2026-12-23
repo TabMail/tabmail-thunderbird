@@ -7,6 +7,10 @@ import { runInContext, runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
+// The compose modules print from timers and page events, some as this file ends, and a line still on its way
+// to Vitest then fails the whole run. No test here reads what they print.
+for (const method of ['debug', 'info', 'log', 'warn', 'error']) vi.spyOn(console, method).mockImplementation(() => {});
+
 const windows = [];
 function setup(html = '') {
   const dom = new JSDOM(`<body contenteditable="true">${html}</body>`, { runScripts: 'outside-only', pretendToBeVisual: true });

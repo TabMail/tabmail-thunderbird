@@ -45,6 +45,9 @@ async function clickEventLink() {
 }
 
 beforeEach(() => {
+  // A shown tooltip starts listening for clicks a moment later. That timer waits here, and goes at the
+  // teardown, so it never fires once the page is gone.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   dom = new JSDOM('<body><div id="chat"></div></body>', { pretendToBeVisual: true });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -53,6 +56,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
   restoreLocale();
   dom.window.close();
   delete globalThis.window;

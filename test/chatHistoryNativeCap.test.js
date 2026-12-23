@@ -26,6 +26,11 @@ vi.mock('../fts/nativeEngine.js', () => ({
   nativeMemorySearch: { indexBatch: rows => globalThis.browser.runtime.sendMessage({ type: 'fts', cmd: 'memoryIndexBatch', rows }) },
 }));
 
+// The page's modules, loaded once with the file: their first load takes far longer than any later one, too
+// much for one test's time on a busy machine.
+await import('../agent/modules/storedText.js');
+await import('../chat/modules/persistentChatStore.js');
+
 const NATIVE_MESSAGE_CAP_BYTES = 1024 * 1024;
 // A page that never stops asking fails here, not by exhausting the worker.
 const MAX_HELPER_REQUESTS = 20_000;
@@ -52,6 +57,12 @@ function entriesOf(count, chars, newestMs = Date.now() - 60_000, word = 'plannin
 
 function fakeHelper(entries, { removes = true } = {}) {
   const stored = [...entries];
+  // Each entry's text in lower case, made once: a search reads every entry, and they are large.
+  const lowered = new WeakMap();
+  const lower = e => {
+    if (!lowered.has(e)) lowered.set(e, e.content.toLowerCase());
+    return lowered.get(e);
+  };
   const replies = { overCap: 0, largest: 0, calls: [] };
   const reply = result => {
     const bytes = Buffer.byteLength(JSON.stringify({ id: 1, result }), 'utf8');
@@ -88,7 +99,7 @@ function fakeHelper(entries, { removes = true } = {}) {
         const to = msg.ignoreDate || msg.to === undefined || msg.to === '' ? Infinity : msg.to;
         const found = stored
           .filter(e => e.dateMs >= from && e.dateMs <= to)
-          .filter(e => !query || words.some(w => e.content.toLowerCase().includes(w)))
+          .filter(e => !query || words.some(w => lower(e).includes(w)))
           .sort((a, b) => b.dateMs - a.dateMs)
           .slice(0, msg.limit)
           .map(e => ({ ...e, content: cut(e.content, msg.previewChars), snippet: query ? cut(e.content, msg.previewChars) : null, rank: 0 }));

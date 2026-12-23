@@ -112,13 +112,15 @@ const ParentTransport = runInNewContext(parentSource + '\n tmDeviceSync;', {
 });
 const parentTransport = new ParentTransport({});
 const transportApi = parentTransport.getAPI({}).tmDeviceSync;
+/** What Device Sync is doing with each event the parent gave it: settled once it has handled that event. */
+let handledEvents = [];
 browserMock.tmDeviceSync = {
   connect: async url => transportApi.connect(url),
   retryConnect: async () => transportApi.retryConnect(),
   getState: async () => transportApi.getState(),
   send: async data => transportApi.send(data),
   disconnect: async () => transportApi.disconnect(),
-  onEvent: { addListener: listener => parentTransport.PERSISTENT_EVENTS.onEvent({ fire: { async: event => Promise.resolve(listener(event)) } }) },
+  onEvent: { addListener: listener => parentTransport.PERSISTENT_EVENTS.onEvent({ fire: { async: event => { const handled = Promise.resolve(listener(event)); handledEvents.push(handled); return handled; } } }) },
 };
 
 
@@ -349,16 +351,18 @@ async function openLatestSocket() {
 }
 
 /**
- * Send a message through the socket's onmessage handler (simulates server push).
+ * Send a message through the socket's onmessage handler (simulates server push), and wait until Device Sync
+ * has handled it: everything it sends or stores for it is then done.
  */
 async function sendSocketMessage(ws, msg) {
-  if (ws && ws.onmessage) {
-    // onmessage calls handleMessage which is async; we need to await it
-    // but onmessage doesn't return a promise. We use a small delay.
-    ws.onmessage({ data: JSON.stringify(msg) });
-    // Give async handlers time to complete
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  await sendSocketData(ws, JSON.stringify(msg));
+}
+
+/** The same with the message's raw text. A message the parent answers itself (a pong) gives no event. */
+async function sendSocketData(ws, data) {
+  handledEvents = [];
+  ws.onmessage({ data });
+  await Promise.all(handledEvents);
 }
 
 // ─── Import the module under test ────────────────────────────────────────────
@@ -1299,11 +1303,7 @@ describe('Device Sync', () => {
     it('handles malformed JSON gracefully', async () => {
       const ws = await establishConnection();
 
-      // Send non-JSON data directly through onmessage
-      if (ws && ws.onmessage) {
-        ws.onmessage({ data: 'this is not JSON{{{' });
-        await new Promise((r) => setTimeout(r, 50));
-      }
+      await sendSocketData(ws, 'this is not JSON{{{');
       // Should not throw — error is caught internally
     });
   });

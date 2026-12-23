@@ -22,6 +22,8 @@ export const SIGNED_IN = { access_token: 'synthetic-access', refresh_token: 'syn
 const CATALOG_FILE = 'agent/modules/device-sync-default-catalog.json';
 export const PROMPT_KEYS = { kb: 'user_prompts:user_kb.md', composition: 'user_prompts:user_composition.md', action: 'user_prompts:user_action.md' };
 export const DEFAULT_BUDGET = 126976;
+/** How long after an edit the add-on records it in the prompt history. */
+const HISTORY_QUIET_MS = 2000;
 
 export const defaultCatalog = JSON.parse(readFileSync(new URL(CATALOG_FILE, ROOT), 'utf8'));
 
@@ -247,6 +249,7 @@ function stubsFor(stubs, files) {
  * files (more of the add-on's modules to load, such as the writers), stubs (more stubs, or
  * replacements, by path), settings (more SETTINGS), browser (more browser APIs, for the background and
  * its pages), globals (more globals), fetch(url, init, bundled) (in place of the bundled files' fetch),
+ * editHistory (false: an edit is never recorded in the history),
  * groupFor(url) → the relay a connect to `url` joins (the Device Sync group of the account its pass was
  * asked for: `tokenOfPass`) }
  * Given agent/modules/supabaseAuth.js as a file, the background stores the session, as background.js
@@ -306,6 +309,10 @@ export class BulletDevice {
     // A module the device is given as a file runs for real, in place of its default stub.
     const defaults = this.stubs();
     for (const file of device.options.files ?? []) delete defaults[file];
+    // An edit's history record waits HISTORY_QUIET_MS of real time, so whether it lands inside a test depends
+    // on how fast the machine is. `editHistory: false` keeps it out of a test that compares whole stores.
+    const startTimer = setTimeout;
+    const timer = (run, ms, ...args) => (ms === HISTORY_QUIET_MS && device.options.editHistory === false ? undefined : startTimer(run, ms, ...args));
     const realm = createRealm({
       files: [...FILES, ...(device.options.files ?? [])],
       stubs: { ...defaults, ...device.options.stubs },
@@ -317,7 +324,7 @@ export class BulletDevice {
         AbortController,
         TextEncoder,
         atob, btoa,
-        setTimeout, clearTimeout, setInterval, clearInterval,
+        setTimeout: timer, clearTimeout, setInterval, clearInterval,
         console: { log() {}, warn() {}, error() {} },
         ...device.options.globals,
       },
@@ -349,7 +356,7 @@ export class BulletDevice {
       'agent/modules/utils.js': { log: (message, level = 'info') => device.logs.push({ level, message: String(message) }) },
       'agent/modules/config.js': {
         SETTINGS: {
-          deviceSync: { broadcastDebounceMs: 500, busyReapplyMs: device.options.busyReapplyMs ?? 20, maxWaitingReceives: device.options.maxWaitingReceives ?? 256, historyDebounceMs: 2000, passRequestTimeoutMs: 15000, get messageMaxBytes() { return device.options.budget ?? DEFAULT_BUDGET; } },
+          deviceSync: { broadcastDebounceMs: 500, busyReapplyMs: device.options.busyReapplyMs ?? 20, maxWaitingReceives: device.options.maxWaitingReceives ?? 256, historyDebounceMs: HISTORY_QUIET_MS, passRequestTimeoutMs: 15000, get messageMaxBytes() { return device.options.budget ?? DEFAULT_BUDGET; } },
           promptSemaphore: { leaseMs: device.options.leaseMs ?? 15000, acquireWaitMs: device.options.acquireWaitMs ?? 1000 },
           actionCompaction: { defaultRules: 200, minRules: 100, maxRules: 500, stepRules: 10, defaultChars: 32000, minChars: 16000, maxChars: 80000, stepChars: 1000, legacyDefaultRules: 100, legacyDefaultChars: 16000 },
           ...device.options.settings,

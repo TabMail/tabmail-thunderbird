@@ -11,10 +11,11 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS, SIGNED_IN } from './support/bulletDevices.js';
+import { passTime, stopTheClock, until } from './support/stoppedClock.js';
 
 const HISTORY = 'prompt_history';
-/** A timer can fire up to this much before `Date.now()` shows its delay passed. */
-const TIMER_SLACK_MS = 2;
+
+stopTheClock();
 
 async function device(options = {}) {
   const relay = new BulletRelay();
@@ -38,7 +39,7 @@ async function holdOn(d, label = 'a slow writer') {
     store = hold;
     await promise;
   }, { label });
-  await vi.waitFor(() => expect(store).toBeDefined(), { interval: 1 });
+  await until(() => expect(store).toBeDefined());
   return { open, done, store: () => store };
 }
 
@@ -100,7 +101,7 @@ describe('the prompt semaphore never blocks forever', () => {
     const before = await a.prompts.readBeforeAI('kb', 'refine');
     const { open, done, store } = await holdOn(a);
     const read = await store().read('kb');
-    await vi.waitFor(() => expect(a.prompts.holder).toBeNull(), { timeout: 2000 });
+    await until(() => expect(a.prompts.holder).toBeNull(), { stepMs: 1 });
     expect(a.logs.some(({ level, message }) => level === 'error' && message.includes('held the prompt semaphore past its lease'))).toBe(true);
 
     await expect(store().write('kb', read.captured, `${read.content}\n- Late note`)).rejects.toMatchObject({ changed: true });
@@ -117,13 +118,13 @@ describe('the prompt semaphore never blocks forever', () => {
     const { a } = await device({ acquireWaitMs: 30 });
     const outcome = await a.prompts.withPromptStore(async (store) => {
       const started = Date.now();
-      const inner = await a.prompts.withPromptStore((nested) => nested.read('kb')).catch((e) => e);
+      const inner = await passTime(a.prompts.withPromptStore((nested) => nested.read('kb')).catch((e) => e));
       const waited = Date.now() - started;
       const after = await store.read('kb');
       return { inner, waited, after };
     }, { label: 'outer' });
     expect(outcome.inner).toMatchObject({ busy: true, message: 'the prompt store is busy (outer)' });
-    expect(outcome.waited).toBeGreaterThanOrEqual(30 - TIMER_SLACK_MS);
+    expect(outcome.waited).toBeGreaterThanOrEqual(30);
     expect(outcome.after.captured).not.toBeNull();
     expect(a.prompts.holder).toBeNull();
     expect(a.prompts.waiting).toEqual([]);
@@ -133,7 +134,7 @@ describe('the prompt semaphore never blocks forever', () => {
     const { a } = await device({ acquireWaitMs: 2000 });
     const { open, done } = await holdOn(a);
     const waiting = a.prompts.withPromptStore((store) => store.text('kb'), { label: 'waiting reader' });
-    await vi.waitFor(() => expect(a.prompts.waiting.map(({ label }) => label)).toEqual(['waiting reader']), { interval: 1 });
+    await until(() => expect(a.prompts.waiting.map(({ label }) => label)).toEqual(['waiting reader']));
     open();
     await done;
     expect(typeof (await waiting)).toBe('string');
@@ -143,8 +144,8 @@ describe('the prompt semaphore never blocks forever', () => {
     const { a } = await device({ acquireWaitMs: 30 });
     const { open, done } = await holdOn(a, 'a stuck writer');
     const started = Date.now();
-    await expect(a.prompts.readText('kb')).rejects.toMatchObject({ busy: true, message: 'the prompt store is busy (a stuck writer)' });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(30 - TIMER_SLACK_MS);
+    await expect(passTime(a.prompts.readText('kb'))).rejects.toMatchObject({ busy: true, message: 'the prompt store is busy (a stuck writer)' });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(30);
     expect(a.prompts.waiting).toEqual([]);
     open();
     await done;
@@ -156,7 +157,7 @@ describe('callers wait in line for the semaphore, first come first served (DS-SE
    * { done }, its promise (wrapped, so awaiting this does not wait for it). */
   async function inLine(d, run, n) {
     const done = run();
-    await vi.waitFor(() => expect(d.prompts.waiting).toHaveLength(n), { interval: 1 });
+    await until(() => expect(d.prompts.waiting).toHaveLength(n));
     return { done };
   }
 
@@ -199,9 +200,9 @@ describe('callers wait in line for the semaphore, first come first served (DS-SE
     const { a } = await device({ acquireWaitMs: 40 });
     const { open, done } = await holdOn(a, 'a slow writer');
     const started = Date.now();
-    const refused = await a.prompts.withPromptStore(() => 'ran', { label: 'impatient' }).catch((e) => e);
+    const refused = await passTime(a.prompts.withPromptStore(() => 'ran', { label: 'impatient' }).catch((e) => e));
     expect(refused).toMatchObject({ busy: true, message: 'the prompt store is busy (a slow writer)' });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(40 - TIMER_SLACK_MS);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(40);
     expect(a.prompts.waiting).toEqual([]);
     open();
     await done;
@@ -218,10 +219,10 @@ describe('callers wait in line for the semaphore, first come first served (DS-SE
     const first = await closed('a closed page');
     expect(first).toMatchObject({ ok: true, outcome: 'acquired' });
     const second = closed('another closed page');
-    await vi.waitFor(() => expect(a.prompts.waiting).toHaveLength(1), { interval: 1 });
+    await until(() => expect(a.prompts.waiting).toHaveLength(1));
     const started = Date.now();
-    expect(await a.prompts.withPromptStore(() => 'ran', { label: 'live caller' })).toBe('ran');
-    expect(Date.now() - started).toBeGreaterThanOrEqual(leaseMs - TIMER_SLACK_MS);
+    expect(await passTime(a.prompts.withPromptStore(() => 'ran', { label: 'live caller' }))).toBe('ran');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(leaseMs);
     expect(await second).toMatchObject({ ok: true, outcome: 'acquired' });
     expect(a.logs.filter(({ message }) => message.includes('held the prompt semaphore past its lease')).map(({ message }) => message.split(' held')[0]))
       .toEqual([expect.stringContaining('a closed page'), expect.stringContaining('another closed page')]);
@@ -254,15 +255,15 @@ describe('a caller whose lease ran out releases nothing when it finally finishes
     let currentStarted = false;
     const events = [];
     const old = a.prompts.withPromptStore(async () => { expiredStarted = true; await expired.promise; }, { label: 'expired caller' });
-    await vi.waitFor(() => expect(expiredStarted).toBe(true), { interval: 1 });
-    await vi.waitFor(() => expect(a.prompts.holder).toBeNull(), { interval: 2 });
+    await until(() => expect(expiredStarted).toBe(true));
+    await until(() => expect(a.prompts.holder).toBeNull(), { stepMs: 1 });
     const now = a.prompts.withPromptStore(async () => { currentStarted = true; events.push('current started'); await current.promise; events.push('current finished'); }, { label: 'current caller' });
-    await vi.waitFor(() => expect(currentStarted).toBe(true), { interval: 1 });
+    await until(() => expect(currentStarted).toBe(true));
     const last = a.prompts.withPromptStore(async () => { events.push('last writer'); }, { label: 'last writer' });
     try {
       expired.open();
       await old.catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await vi.advanceTimersByTimeAsync(10);
       expect(events).toEqual(['current started']);
     } finally {
       current.open();
@@ -376,13 +377,13 @@ describe('a sync message received while the semaphore stays busy', () => {
     const { open, done } = await holdOn(a, 'a long writer');
     await b.add('kb', '', 'Peer note');
     const delivered = deliverAll(relay);
-    await vi.waitFor(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { timeout: 2000 });
+    await until(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { stepMs: 1 });
     expect(await texts(a)).not.toContain('Peer note');
 
     open();
     await done;
-    await delivered;
-    await vi.waitFor(async () => expect(await texts(a)).toContain('Peer note'), { timeout: 2000 });
+    await passTime(delivered);
+    await until(async () => expect(await texts(a)).toContain('Peer note'), { stepMs: 1 });
     // A's merge sends its state on, so both hold the same.
     await deliverAll(relay);
     expect((await texts(b)).sort()).toEqual((await texts(a)).sort());
@@ -393,12 +394,12 @@ describe('a sync message received while the semaphore stays busy', () => {
     const { open, done } = await holdOn(a, 'a long writer');
     await b.add('kb', '', 'Peer note');
     const delivered = deliverAll(relay);
-    await vi.waitFor(() => expect(a.logs.filter(({ message }) => message.includes('is applied again shortly')).length).toBeGreaterThan(2), { timeout: 2000 });
+    await until(() => expect(a.logs.filter(({ message }) => message.includes('is applied again shortly')).length).toBeGreaterThan(2), { stepMs: 1 });
     expect(await texts(a)).not.toContain('Peer note');
     open();
     await done;
-    await delivered;
-    await vi.waitFor(async () => expect(await texts(a)).toContain('Peer note'), { timeout: 2000 });
+    await passTime(delivered);
+    await until(async () => expect(await texts(a)).toContain('Peer note'), { stepMs: 1 });
   });
 
   it("a newer snapshot from the same peer waits behind the older one, and both peers' notes arrive", async () => {
@@ -406,14 +407,14 @@ describe('a sync message received while the semaphore stays busy', () => {
     const { open, done } = await holdOn(a, 'a long writer');
     await b.add('kb', '', 'First peer note');
     const first = deliverAll(relay);
-    await vi.waitFor(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { timeout: 2000 });
+    await until(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { stepMs: 1 });
     await b.add('kb', '', 'Second peer note');
     const second = deliverAll(relay);
     open();
     await done;
-    await Promise.all([first, second]);
+    await passTime(Promise.all([first, second]));
     await deliverAll(relay);
-    await vi.waitFor(async () => expect(await texts(a)).toEqual(expect.arrayContaining(['First peer note', 'Second peer note'])), { timeout: 2000 });
+    await until(async () => expect(await texts(a)).toEqual(expect.arrayContaining(['First peer note', 'Second peer note'])), { stepMs: 1 });
   });
 
   it('is dropped when the connection ends: the next connect sends every state again', async () => {
@@ -421,12 +422,12 @@ describe('a sync message received while the semaphore stays busy', () => {
     const { open, done } = await holdOn(a, 'a long writer');
     await b.add('kb', '', 'Peer note');
     const delivered = deliverAll(relay);
-    await vi.waitFor(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { timeout: 2000 });
+    await until(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { stepMs: 1 });
     await a.disconnect();
-    await vi.waitFor(() => expect(a.logs.some(({ message }) => message.includes('was dropped: its connection ended'))).toBe(true), { timeout: 2000 });
+    await until(() => expect(a.logs.some(({ message }) => message.includes('was dropped: its connection ended'))).toBe(true), { stepMs: 1 });
     open();
     await done;
-    await delivered;
+    await passTime(delivered);
     expect(await texts(a)).not.toContain('Peer note');
     await a.connect();
     await b.disconnect();
@@ -439,12 +440,12 @@ describe('a sync message received while the semaphore stays busy', () => {
     const { a } = await connected();
     const { open, done } = await holdOn(a, 'a long writer');
     const received = a.receive({ type: 'prompt_state', data: { kb: '- Released device note', kb_updated_at: new Date().toISOString() } });
-    await vi.waitFor(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { timeout: 2000 });
+    await until(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { stepMs: 1 });
     expect(await texts(a)).not.toContain('Released device note');
     open();
     await done;
-    await received;
-    await vi.waitFor(async () => expect(await texts(a)).toContain('Released device note'), { timeout: 2000 });
+    await passTime(received);
+    await until(async () => expect(await texts(a)).toContain('Released device note'), { stepMs: 1 });
   });
 });
 
@@ -466,7 +467,7 @@ describe('a chunked sync message received while the semaphore stays busy', () =>
     await relay.deliver(older[0].snapshot.id, 'A', older[0].part);
     const { open, done } = await holdOn(a, 'a long writer');
     const waiting = relay.deliver(older[1].snapshot.id, 'A', older[1].part);
-    await vi.waitFor(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { timeout: 2000 });
+    await until(() => expect(a.logs.some(({ message }) => message.includes('is applied again shortly'))).toBe(true), { stepMs: 1 });
     open();
     await done;
     relay.drop(older[0].snapshot.id);
@@ -476,7 +477,7 @@ describe('a chunked sync message received while the semaphore stays busy', () =>
     const newer = toA();
     expect(newer.length).toBeGreaterThan(1);
     const rest = deliverAll(relay);
-    await Promise.all([waiting, rest]);
+    await passTime(Promise.all([waiting, rest]));
 
     const texts = (await a.state('kb')).bullets.map((bullet) => bullet.text);
     expect(texts).toEqual(expect.arrayContaining(['First peer note', 'Second peer note']));
