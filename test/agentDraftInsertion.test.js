@@ -67,7 +67,7 @@ async function producerSystem(rows, generatedReply = null, decodedText = async t
  loadScript('agent/modules/idbStorage.js',idb);
  await idb.set(rows);
  const common={browser,messenger:browser,idb,console:inert,performance,Date,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,clearInterval(){},getUniqueMessageKey:async()=> 'synthetic-account:synthetic-message',log(){},formatForLog:x=>x};
- const tracker=createContext({...common,createReply:async()=>{ if (!generatedReply) throw Error('unexpected generator'); await idb.set({'reply:synthetic-account:synthetic-message': generatedReply}); },STORAGE_PREFIX:'reply:',applyPriorityTag:async()=>{},ACTIONS:{},getActionForWeId:async()=>null,getSentFoldersForAccount:async()=>[]});
+ const tracker=createContext({...common,createReply:async()=>{ if (!generatedReply) throw Error('unexpected generator'); await idb.set({'reply:synthetic-account:synthetic-message': generatedReply}); },cachedReplyFitsIdentity:async()=>true,createReplyForWindow:async()=>{throw Error('unexpected generator');},STORAGE_PREFIX:'reply:',applyPriorityTag:async()=>{},ACTIONS:{},getActionForWeId:async()=>null,getSentFoldersForAccount:async()=>[]});
  loadScript('agent/modules/composeTracker.js',tracker);tracker.initComposeHandlers();
  const created=events.created,removed=events.removed;
  const bg=createContext({...common,decodedText,encodedText:t=>t,generateCorrection:async()=>{throw Error('unexpected LLM call');},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;

@@ -4,7 +4,7 @@
 
 import { ACTIONS, getActionForWeId } from "./actionCache.js";
 import * as idb from "./idbStorage.js";
-import { createReply, STORAGE_PREFIX } from "./replyGenerator.js";
+import { cachedReplyFitsIdentity, createReply, createReplyForWindow, STORAGE_PREFIX } from "./replyGenerator.js";
 import { applyPriorityTag } from "./tagHelper.js";
 import { formatForLog, getSentFoldersForAccount, getUniqueMessageKey, log } from "./utils.js";
 
@@ -328,7 +328,15 @@ export function initComposeHandlers() {
             try {
                 const replyKey = STORAGE_PREFIX + uniqueMessageKey;
                 const replyEntry = await idb.getAndClearFlag(replyKey, "directReplace");
-                if (replyEntry && replyEntry[replyKey]) {
+                // A draft the chat wrote for this window (directReplace) is the user's own choice and always fits.
+                if (!replyEntry?.[replyKey]?.directReplace && !(await cachedReplyFitsIdentity(relatedMessageId, composeDetails.identityId))) {
+                    log(`Info: Window ${tab.id} sends under another name than the cached reply for key ${uniqueMessageKey}. Writing its reply.`);
+                    const written = await createReplyForWindow(relatedMessageId, composeDetails.identityId);
+                    // A window closed meanwhile has been cleaned up: a reply stored now would wait for a later window.
+                    if (written && composeWindowIds.has(tab.id)) {
+                        await idb.set({ ["activePrecompose:" + tab.id]: { content: written.reply, values: written.values, directReplace: false } });
+                    }
+                } else if (replyEntry && replyEntry[replyKey]) {
                     log(`Info: Reply for key ${uniqueMessageKey} found. Activating cached reply.`);
                     const replyData = replyEntry[replyKey];
                     const reply = replyData.reply;
@@ -355,7 +363,8 @@ export function initComposeHandlers() {
                         const replyData = postGenEntry[replyKey];
                         const rep = replyData?.reply;
                         const directReplace = replyData?.directReplace || false;
-                        if (typeof rep === "string" && rep.trim()) {
+                        // Not for a window closed meanwhile, as above.
+                        if (typeof rep === "string" && rep.trim() && composeWindowIds.has(tab.id)) {
                             // Store in the new format that includes directReplace flag
                             const precomposeData = {
                                 content: rep,
