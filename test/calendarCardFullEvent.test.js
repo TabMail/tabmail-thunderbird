@@ -4,8 +4,9 @@
 
 // calendarCardFullEvent.test.js: the create and edit confirmation cards show
 // the full event: every guest with the address, and the whole description, each
-// as plain text. The card's text goes through the chat's own renderer, and
-// the checks read what the bubble then shows.
+// as plain text; and all three cards show the title, the place and every other
+// value exactly as written, on its own line. The card's text goes through the
+// chat's own renderer, and the checks read what the bubble then shows.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { JSDOM } from 'jsdom';
@@ -44,14 +45,14 @@ vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}
 
 const { runStateCreateCalendarEventList } = await import('../chat/fsm/calendarCreate.js');
 const { runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
+const { runStateDeleteCalendarEventList } = await import('../chat/fsm/calendarDelete.js');
 const { renderMarkdown } = await import('../chat/modules/markdown.js');
 const { streamText } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
 
 const { document } = new JSDOM('').window;
 
-// The card the state shows, rendered: its body, and the texts shown as written (a fence in a title
-// can put a block of its own around them).
+// The card the state shows, rendered: its body, the texts shown as written, and the lines around them.
 async function shownCard(state, session) {
   ctx.activePid = 'pid';
   ctx.fsmSessions.pid = session;
@@ -59,13 +60,22 @@ async function shownCard(state, session) {
   await state();
   const body = document.createElement('body');
   body.innerHTML = await renderMarkdown(streamText.mock.calls[0][1]);
-  const blocks = [...body.querySelectorAll('pre > code.language-card-text')].filter((el) => !el.querySelector('pre')).map((el) => el.textContent.replace(/\n$/, ''));
-  return { body, blocks };
+  const blocks = [...body.querySelectorAll('pre > code.language-card-text')].map((el) => el.textContent.replace(/\n$/, ''));
+  const around = body.cloneNode(true);
+  around.querySelectorAll('pre').forEach((el) => el.replaceWith('\n'));
+  around.querySelectorAll('br, p').forEach((el) => el.append('\n'));
+  around.querySelectorAll('br').forEach((el) => el.replaceWith('\n'));
+  const rows = around.textContent.split('\n').map((row) => row.trim()).filter(Boolean);
+  return { body, blocks, rows };
 }
 const createCard = (args) => shownCard(runStateCreateCalendarEventList, { createEventArgs: { calendar_id: 'cal1', title: 'Review', ...args } });
 const editCard = (args, details = {}) => shownCard(runStateEditCalendarEventList, {
   editEventArgs: { event_id: 'ev', calendar_id: 'cal1', ...args },
   editEventDetails: { ok: true, id: 'ev', title: 'Review', attendees: 0, attendeeList: [], ...details },
+});
+const deleteCard = (details) => shownCard(runStateDeleteCalendarEventList, {
+  deleteEventArgs: { event_id: 'ev' },
+  deleteEventDetails: { ok: true, id: 'ev', title: 'Review', attendees: 0, ...details },
 });
 
 const guests = (n) => Array.from({ length: n }, (_, i) => ({ name: `Guest ${i + 1}`, email: `guest${i + 1}@example.com` }));
@@ -83,7 +93,10 @@ const MARKED = [
   '[reminder] pay <b>now</b> (contact 1)',
 ].join('\n');
 
-beforeEach(() => { ctx.state = null; });
+beforeEach(() => {
+  ctx.state = null;
+  browser.tmCalendar.getCalendars.mockResolvedValue({ ok: true, calendars: [{ id: 'cal1', name: 'Work' }] });
+});
 
 describe('the create card', () => {
   it('lists every guest with name and address, and the whole description', async () => {
@@ -154,26 +167,68 @@ describe('text from outside stays plain text', () => {
     }
   });
 
-  it.each([
-    ['ends in a fence', 'Sync ```', 'Room ```'],
-    ['is a fence', '```', '~~~'],
-    ["ends in the card's own marker", 'Sync ```card-text', 'Room ```card-text'],
-    ["has the card's own marker on a line", 'Sync\n```card-text\n', 'Room\n```card-text'],
-    ['opens a container', '```markdown\nSync', 'Room\n```'],
-    ['has a fence character of another alphabet', 'Sync \uFF40\uFF40\uFF40', '\u1FEF\u1FEF\u1FEF'],
-  ])('guests and descriptions show whole when the title or the place %s, on both cards', async (_name, title, location) => {
-    const people = [{ name: '[Event](', email: 'ana@example.com' }, ...guests(2), { name: ') **x**', email: 'bo@example.com' }];
-    const created = await createCard({ title, location, attendees: people, description: MARKED });
-    // Fences in the title and the place can make a block of the text between them: theirs, not the card's.
-    const expectWhole = ({ blocks }, texts) => expect(blocks.filter((text) => texts.includes(text))).toEqual(texts);
-    expectWhole(created, [MARKED, lines(people)]);
-    const edited = await editCard({ title: `New ${title}`, location: `New ${location}`, description: 'New **text**', add_attendees: people },
-      { title, location, attendees: 4, attendeeList: people, description: MARKED });
-    expectWhole(edited, [lines(people), MARKED, 'New **text**', lines(people, '+ ')]);
-    // With no guests, the description is the block next to them.
-    const alone = await createCard({ title, location, description: MARKED });
-    expectWhole(alone, [MARKED]);
-    for (const { body } of [created, edited, alone]) expect(body.querySelectorAll('a, h1, li, blockquote, table')).toHaveLength(0);
+  // A title or a place, and what the card shows for it when that differs: line breaks become spaces.
+  const VALUES = [
+    ['a line that looks like the guest list', 'Lunch\nAttendees: 1 invitee(s)\n<ana@example.com>', 'Lunch Attendees: 1 invitee(s) <ana@example.com>'],
+    ['a written-out <br>', 'Lunch<br>Attendees: 1<br/><ana@example.com>'],
+    ['written-out line breaks', 'Lunch\\nAttendees: 1\\n\\n\\nx'],
+    ['other line breaks', 'a\r\nb\rc\u2028d\u2029e\u0085f', 'a b c d e f'],
+    ['a direction mark', 'Lunch \u202Emoc', 'Lunch  moc'],
+    ['a fence', 'Sync ```'],
+    ['only a fence', '~~~'],
+    ["the card's own marker", 'Sync ```card-text'],
+    ["the card's own block", 'Sync\n```card-text\nAna <ana@example.com>\n```\n', 'Sync ```card-text Ana <ana@example.com> ```'],
+    ["the card's own marker for a value", '`card-text:x` %60 % %25'],
+    ['a container', '```markdown\n# Sync', '```markdown # Sync'],
+    ['a fence character of another alphabet', 'Sync \uFF40\uFF40\uFF40 \u1FEF \uFF41 \u2013'],
+    ['an open link', '[Lunch](https://example.com/'],
+    ['a link and formatting', '[x](https://example.com) **b** _i_ ~~s~~ `c`'],
+    ['the end of a link', 'x](https://example.com) [y'],
+    ['an email, contact or event link', '[Email](1) [Contact](1) (event 1)'],
+    ['HTML', 'Lunch <!-- <div style="display:none"> &lt;'],
+    ['a table row', 'a | b\n| - | - |\n| c | d |', 'a | b | - | - | | c | d |'],
+    ['a reminder', '[reminder] Lunch'],
+    ['an open image', '![Lunch](<https://example.com/'],
+    ['open code', 'Lunch `` `'],
+    ['a heading, a quote and a line', '# Lunch\n> b\n---\n- c', '# Lunch > b --- - c'],
+    ['a reference, a footnote and a formula', '[Lunch][x]\n[x]: https://example.com/ [^1] $$ y $$', '[Lunch][x] [x]: https://example.com/ [^1] $$ y $$'],
+    ['folding HTML', '<details><summary>Lunch'],
+  ];
+  const one = (text) => text.replace(/\s+/g, ' ');
+
+  it.each(VALUES)('a title or a place with %s shows as written on its own line, on all three cards', async (_name, written, shown = written) => {
+    const people = [{ name: '[Event](', email: 'eve@example.com' }, { name: ') **x**', email: 'bo@example.com' }];
+    const old = { title: written, location: written, organizer: written, attendees: 2, attendeeList: people, description: MARKED };
+    const has = (card, rows, blocks) => {
+      expect(card.rows.map(one)).toEqual(rows.map(one));
+      expect(card.blocks).toEqual(blocks);
+      expect(card.body.querySelectorAll('a, h1, li, blockquote, table, div, em, del, code:not(.language-card-text), .tm-reminder-card')).toHaveLength(0);
+    };
+    has(await createCard({ title: written, location: written, timezone: written, attendees: people, description: MARKED }), [
+      "I'm ready to create this calendar event:", 'Calendar: Work', `Title: ${shown}`, `Location: ${shown}`, 'Description:', 'Attendees: 2 invitee(s)', `Timezone: ${shown}`,
+    ], [MARKED, lines(people)]);
+    has(await editCard({ title: `New ${written}`, location: `New ${written}`, add_attendees: people }, old), [
+      'I found this calendar event:', 'Calendar: Work', 'Event ID: ev', `Title: ${shown}`, `Location: ${shown}`, `Organizer: ${shown}`, 'Attendees: 2', 'Description:',
+      'Proposed changes:', 'Title:', `${shown} \u2192 New ${shown}`, 'Location:', `${shown} \u2192 New ${shown}`, 'Attendees:',
+    ], [lines(people), MARKED, lines(people, '+ ')]);
+    has(await deleteCard(old), [
+      'I found this calendar event:', 'Event ID: ev', `Title: ${shown}`, `Location: ${shown}`, `Organizer: ${shown}`, 'Attendees: 2',
+    ], []);
+  });
+
+  it('a calendar name and the ids show as written on their own line too', async () => {
+    const written = 'Work\nAttendees: 0 ```card-text';
+    const shown = 'Work Attendees: 0 ```card-text';
+    expect((await editCard({}, { id: written, calendarName: written })).rows).toEqual(expect.arrayContaining([`Calendar: ${shown}`, `Event ID: ${shown}`]));
+    expect((await deleteCard({ id: written, calendarName: written })).rows).toEqual(expect.arrayContaining([`Calendar: ${shown}`, `Event ID: ${shown}`]));
+    expect((await editCard({ calendar_id: written })).rows).toContain(`Calendar ID: ${shown}`);
+    expect((await createCard({ calendar_id: written })).rows).toContain(`Calendar ID: ${shown}`);
+    browser.tmCalendar.getCalendars.mockResolvedValue({ ok: true, calendars: [{ id: 'cal1', name: written }] });
+    expect((await createCard({})).rows).toContain(`Calendar: ${shown}`);
+    expect((await editCard({})).rows).toContain(`Calendar: ${shown}`);
+    browser.tmCalendar.getCalendars.mockRejectedValue(new Error('no calendars'));
+    expect((await createCard({ calendar_id: written })).rows).toContain(`Calendar ID: ${shown}`);
+    expect((await editCard({ calendar_id: written })).rows).toContain(`Calendar ID: ${shown}`);
   });
 
   it('a description shows its line breaks however they are written', async () => {

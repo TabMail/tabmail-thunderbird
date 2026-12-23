@@ -8,7 +8,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { formatCardTime, streamText } from "../modules/helpers.js";
+import { cardValue, formatCardTime, streamText } from "../modules/helpers.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 import { recurrenceInWords } from "../modules/recurrence.js";
 import { shownEventTimesIso } from "../tools/calendar_event_read.js";
@@ -42,9 +42,9 @@ function formatEventDetailsForDisplay(details, scope = null) {
   try {
     const d = details || {};
     const lines = [];
-    if (d.calendarName) lines.push(`Calendar: ${d.calendarName}`);
-    if (d.id) lines.push(`Event ID: ${d.id}`);
-    if (d.title) lines.push(`Title: ${d.title}`);
+    if (d.calendarName) lines.push(`Calendar: ${cardValue(d.calendarName)}`);
+    if (d.id) lines.push(`Event ID: ${cardValue(d.id)}`);
+    if (d.title) lines.push(`Title: ${cardValue(d.title)}`);
     // The stored times as the read tools show them: an all-day DATE from its
     // own day digits, never its epoch (UTC midnight, the day before west of UTC).
     const shown = shownEventTimesIso(d);
@@ -68,8 +68,8 @@ function formatEventDetailsForDisplay(details, scope = null) {
         if (words) lines.push(`Repeats ${words}`);
       }
     }
-    if (d.location) lines.push(`Location: ${d.location}`);
-    if (d.organizer) lines.push(`Organizer: ${d.organizer}`);
+    if (d.location) lines.push(`Location: ${cardValue(d.location)}`);
+    if (d.organizer) lines.push(`Organizer: ${cardValue(d.organizer)}`);
     if (Number.isFinite(d.attendees)) lines.push(`Attendees: ${d.attendees}`);
     return lines.join("\n");
   } catch (e) {

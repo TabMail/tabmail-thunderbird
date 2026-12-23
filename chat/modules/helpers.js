@@ -1034,26 +1034,28 @@ export function formatCardTime(naiveIso, { allDay = false, endAfter = null, time
   return `${CARD_WEEKDAYS[utcDay(day).getUTCDay()]} ${day.replaceAll("-", "/")}`;
 }
 
+const cardWritten = (text) => text.replace(/[%`]/g, (c) => (c === "%" ? "%25" : "%60"));
+const cardLine = (value) => String(value || "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+
 /**
  * Text a calendar confirmation card shows whole and exactly as written: a guest
  * list or a description. `renderMarkdown` sets the block aside before anything
  * else, so nothing in it is read as Markdown, a link or a line of the card. A
  * backtick, which could end the block, is written as %60 and put back there.
- * `card-text` wraps it (chat.css).
+ * `card-text` wraps it (chat.css). Every value on a card that the calendar or
+ * the reply supplies goes through this or `cardValue`, so none holds a backtick.
  */
-export function cardText(text) {
-  const written = String(text).replace(/\r\n?/g, "\n").replace(/[%`]/g, (c) => (c === "%" ? "%25" : "%60"));
-  return `\`\`\`card-text\n${written}\n\`\`\``;
-}
+export const cardText = (text) => `\`\`\`card-text\n${cardWritten(String(text))}\n\`\`\``;
 
-const cardLine = (value) => String(value || "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+/** A title, a place or another short value on a calendar card: as `cardText`, in its own line of the card. */
+export const cardValue = (value) => `\`card-text:${cardWritten(cardLine(value))}\``;
 
 /** A guest's address as a calendar confirmation card shows it. */
 export const cardAddress = (email) => cardLine(email).replace(/^(mailto:\s*)+/i, "");
 
 /**
  * A guest as a calendar confirmation card names them: the name and always the
- * address, on one line. Line breaks and direction marks in either are dropped,
+ * address, on one line. Line breaks and direction marks in either become spaces,
  * so a name cannot pass for another line or turn the address around.
  */
 export function cardGuest({ name, email } = {}) {

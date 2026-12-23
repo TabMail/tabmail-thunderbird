@@ -29,6 +29,7 @@
 process.env.TZ = 'America/Vancouver';
 
 import { describe, it, expect, vi } from 'vitest';
+import { withCardValues } from './helpers/cardValues.js';
 import { fileURLToPath } from 'node:url';
 
 globalThis.browser = {
@@ -348,7 +349,7 @@ describe('a field the edit only restates is no change', () => {
       ctx.activePid = was;
     }
     expect(sess.failReason).toBeUndefined();
-    const text = streamText.mock.calls.map((c) => String(c[1])).find((t) => t.includes('Proposed changes:'));
+    const text = streamText.mock.calls.map((c) => withCardValues(c[1])).find((t) => t.includes('Proposed changes:'));
     expect(text).toBeTruthy();
     const [current, card] = String(text).split('Proposed changes:');
     return { current, card, before, after: await shown(loaded.api), calendar: loaded.calendar };

@@ -364,13 +364,12 @@ export async function renderMarkdown(mdText) {
     // shown can stand for a placeholder (#231). Real ids, put in further down, are not stripped.
     src = src.replace(/[\uE000\uE001]/g, "");
 
-    // A calendar card's guests and descriptions (cardText in helpers.js) are set aside before anything else
-    // changes or reads the text: they show as written, whatever they or the lines around them hold.
-    // Their text holds no backtick, so a marker written in a title never reaches past the next block's opening.
+    // What a calendar card shows as written (cardText and cardValue in helpers.js) is set aside before anything
+    // else changes or reads the text. It holds no backtick, so it always ends at its own marker.
     const codeBlockHtml = [];
-    src = src.replace(/```card-text\n([^`]*)\n```(?!card-text)/g, (_, written) => {
-      const text = written.replace(/%(25|60)/g, (_, code) => (code === "25" ? "%" : "`"));
-      codeBlockHtml.push(`<pre><code class="language-card-text">${escapeHtml(text)}</code></pre>`);
+    src = src.replace(/```card-text\n([^`]*)\n```|`card-text:([^`]*)`/g, (_, block, value) => {
+      const html = escapeHtml((block ?? value).replace(/%(25|60)/g, (_, code) => (code === "25" ? "%" : "`")));
+      codeBlockHtml.push(block === undefined ? `<span>${html}</span>` : `<pre><code class="language-card-text">${html}</code></pre>`);
       return `\uE000CODEBLOCK_${codeBlockHtml.length - 1}\uE001`;
     });
 
@@ -1013,9 +1012,7 @@ export async function renderMarkdown(mdText) {
     // not split by newlines and treated as paragraph content.
     if (codeBlockHtml.length > 0) {
       const beforeRestore = (out.match(/\uE000CODEBLOCK_\d+\uE001/g) || []).length;
-      // A code block written around a card's text holds that text's placeholder, so a block's own are restored too
-      const restore = (html) => html.replace(/\uE000CODEBLOCK_(\d+)\uE001/g, (_, i) => restore(codeBlockHtml[Number(i)] || ""));
-      out = restore(out);
+      out = out.replace(/\uE000CODEBLOCK_(\d+)\uE001/g, (_, i) => codeBlockHtml[Number(i)] || "");
       const afterRestore = (out.match(/\uE000CODEBLOCK_\d+\uE001/g) || []).length;
       log(`[TMDBG Markdown] Restored ${beforeRestore - afterRestore} code block placeholders (${beforeRestore} -> ${afterRestore} remaining, ${codeBlockHtml.length} available)`);
     }
