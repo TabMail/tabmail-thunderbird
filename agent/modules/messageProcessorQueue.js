@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { carriesRejectedKey } from "./aiRequestLimits.js";
+import { buildByokPayload } from "./byokStorage.js";
 import { SETTINGS } from "./config.js";
 import { isInboxFolder } from "./folderUtils.js";
 import { beginAutomaticWork, finishAutomaticWork } from "./actionCache.js";
@@ -372,6 +374,21 @@ function _dropPendingItem(item) {
   if (_pending.get(item.uniqueKey)?.token === item.token) _pending.delete(item.uniqueKey);
 }
 
+/** Whether the queue starts this item's AI work on its own: everything but the first try of a recompute the user asked for. */
+function _isAutomatic(item) {
+  return !(item?.opts?.isPriority && !item.attempts);
+}
+
+/**
+ * Whether automatic AI work waits because the user's own key was rejected. With Device Sync connected it goes on, since
+ * another device may have the answer; no request is sent for it (`sendChat`).
+ */
+async function _automaticAIHeld() {
+  if (!(await carriesRejectedKey(await buildByokPayload()))) return false;
+  const { isConnected } = await import("./deviceSync.js");
+  return !isConnected();
+}
+
 /**
  * Process a single queued item. Returns result for aggregation.
  * The result includes `operationType` so the drain loop can gate post-processing hooks.
@@ -561,11 +578,12 @@ async function _processOneItem(it) {
   }
 
   // Attempt processing; only remove from queue when processMessage reports ok=true.
+  const job = { automatic: _isAutomatic(it), held: false };
   const attemptNo = (Number(it?.attempts) || 0) + 1;
   _updatePendingItem(it, { ...it, attempts: attemptNo });
   try {
     log(`[TMDBG PMQ] Attempting processMessage: weId=${header.id} key=${key} attempt=${attemptNo}`);
-    const res = await processMessage(header, { ...it?.opts, token: it.token });
+    const res = await processMessage(header, { ...it?.opts, token: it.token, job });
     const ok = !!res?.ok;
     if (ok) {
       _dropPendingItem(it);
@@ -619,13 +637,15 @@ export async function drainProcessMessageQueue() {
     }
 
     const batchSize = _batchSize();
+    const aiHeld = await _automaticAIHeld();
     const items = Array.from(_pending.values())
       .filter(it => !_inFlight.has(it.uniqueKey))
+      .filter(it => !(aiHeld && it.opts?.operationType !== "tagCleanupOnLeaveInbox" && _isAutomatic(it)))
       .sort((a, b) => (Number(a?.timestamp) || 0) - (Number(b?.timestamp) || 0))
       .slice(0, batchSize);
 
     if (items.length === 0) {
-      log(`[TMDBG PMQ] All pending items are in-flight (${_inFlight.size}), skipping drain cycle`);
+      log(`[TMDBG PMQ] All pending items are in-flight (${_inFlight.size}) or held (aiHeld=${aiHeld}), skipping drain cycle`);
       return;
     }
 
