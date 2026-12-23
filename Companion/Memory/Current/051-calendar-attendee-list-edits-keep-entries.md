@@ -38,7 +38,7 @@ it, with one function, to each item the edit covers.
   `chat/modules/helpers.js`): every guest with name and address (a removed one's name from the event's list), one per
   line, and the whole description, exactly as written: `renderMarkdown` sets `cardText` blocks aside before any other step.
   Every other value from outside on the create, edit and delete cards (title, place, organizer, timezone, calendar name,
-  ids) goes through `cardValue`: the same step, on its own line, line breaks as spaces. A new line on a card uses one of
+  ids) goes through `cardValue`: the same step, on its own line, a run of spaces or line breaks as one space. A new line on a card uses one of
   the two for what the calendar or the assistant supplies: `renderMarkdown` relies on no backtick reaching it raw. The event's own list on the edit
   card is the series' list (`getCalendarEventDetails`), so an edit that names an occurrence labels it "Attendees of the
   whole series".

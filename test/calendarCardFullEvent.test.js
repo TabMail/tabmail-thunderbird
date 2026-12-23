@@ -172,13 +172,15 @@ describe('text from outside stays plain text', () => {
     }
   });
 
-  // A title or a place, and what the card shows for it when that differs: line breaks become spaces.
+  // A title or a place, and what the card shows for it when that differs: a run of spaces or line breaks is one space.
   const VALUES = [
     ['a line that looks like the guest list', 'Lunch\nAttendees: 1 invitee(s)\n<ana@example.com>', 'Lunch Attendees: 1 invitee(s) <ana@example.com>'],
     ['a written-out <br>', 'Lunch<br>Attendees: 1<br/><ana@example.com>'],
     ['written-out line breaks', 'Lunch\\nAttendees: 1\\n\\n\\nx'],
     ['other line breaks', 'a\r\nb\rc\u2028d\u2029e\u0085f', 'a b c d e f'],
-    ['a direction mark', 'Lunch \u202Emoc', 'Lunch  moc'],
+    ['a direction mark', 'Lunch \u202Emoc', 'Lunch moc'],
+    ['a long run of spaces', `Lunch${' '.repeat(400)}Bo`, 'Lunch Bo'],
+    ['a long run of wide spaces', `Lunch${'\u3000'.repeat(400)}Bo`, 'Lunch Bo'],
     ['a fence', 'Sync ```'],
     ['only a fence', '~~~'],
     ["the card's own marker", 'Sync ```card-text'],
@@ -199,13 +201,12 @@ describe('text from outside stays plain text', () => {
     ['a reference, a footnote and a formula', '[Lunch][x]\n[x]: https://example.com/ [^1] $$ y $$', '[Lunch][x] [x]: https://example.com/ [^1] $$ y $$'],
     ['folding HTML', '<details><summary>Lunch'],
   ];
-  const one = (text) => text.replace(/\s+/g, ' ');
 
   it.each(VALUES)('a title or a place with %s shows as written on its own line, on all three cards', async (_name, written, shown = written) => {
     const people = [{ name: '[Event](', email: 'eve@example.com' }, { name: ') **x**', email: 'bo@example.com' }];
     const old = { title: written, location: written, organizer: written, attendees: 2, attendeeList: people, description: MARKED };
     const has = (card, rows, blocks) => {
-      expect(card.rows.map(one)).toEqual(rows.map(one));
+      expect(card.rows).toEqual(rows);
       expect(card.blocks).toEqual(blocks);
       expect(card.body.querySelectorAll('a, h1, li, blockquote, table, div, em, del, code:not(.language-card-text), .tm-reminder-card')).toHaveLength(0);
     };
@@ -243,6 +244,12 @@ describe('text from outside stays plain text', () => {
   it('a guest whose name holds written-out line breaks is one line', async () => {
     const name = 'Ana <ana@example.com>\\nBo\\nCy\\nDi';
     expect((await createCard({ attendees: [{ name, email: 'eve@example.com' }] })).blocks).toEqual([`${name} <eve@example.com>`]);
+  });
+
+  it.each([['spaces', ' '], ['wide spaces', '\u3000'], ['no-break spaces', '\u00A0'], ['tabs', '\t']])('a guest whose name holds a long run of %s shows one space there', async (_name, space) => {
+    const people = [{ name: `Ana${space.repeat(400)}Bo`, email: 'cy@example.com' }];
+    expect((await createCard({ attendees: people })).blocks).toEqual(['Ana Bo <cy@example.com>']);
+    expect((await editCard({ add_attendees: people }, { attendees: 1, attendeeList: people })).blocks).toEqual(['Ana Bo <cy@example.com>', '+ Ana Bo <cy@example.com>']);
   });
 
   it('a guest is one line with the address readable, whatever the name holds', async () => {

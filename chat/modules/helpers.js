@@ -1035,7 +1035,8 @@ export function formatCardTime(naiveIso, { allDay = false, endAfter = null, time
 }
 
 const cardWritten = (text) => text.replace(/[%`]/g, (c) => (c === "%" ? "%25" : "%60"));
-const cardLine = (value) => String(value || "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+// One line: a run of white space, line breaks, control characters and direction marks is one space.
+const cardLine = (value) => String(value || "").replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, " ").trim();
 
 /**
  * Text a calendar confirmation card shows whole and exactly as written: a guest
@@ -1055,8 +1056,7 @@ export const cardAddress = (email) => cardLine(email).replace(/^(mailto:\s*)+/i,
 
 /**
  * A guest as a calendar confirmation card names them: the name and always the
- * address, on one line. Line breaks and direction marks in either become spaces,
- * so a name cannot pass for another line or turn the address around.
+ * address, each through `cardLine`, so each guest is one line with a readable address.
  */
 export function cardGuest({ name, email } = {}) {
   const address = cardAddress(email);
