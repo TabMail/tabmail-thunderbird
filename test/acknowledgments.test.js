@@ -235,6 +235,7 @@ describe("the Acknowledgments dialog on the settings page", () => {
   let dom;
   let stubs;
   let browserApi;
+  let storageListeners;
   let log;
 
   beforeEach(async () => {
@@ -269,6 +270,7 @@ describe("the Acknowledgments dialog on the settings page", () => {
       getPrivacyOptOutAllAiEnabled: () => false,
       setPrivacyOptOutAllAiEnabled: () => {},
     });
+    storageListeners = browserApi.storage.onChanged.addListener.mock.calls.map(([listener]) => listener);
     // Start each test from what a click does, not from what loading the page did.
     vi.clearAllMocks();
   });
@@ -302,6 +304,17 @@ describe("the Acknowledgments dialog on the settings page", () => {
     // The listener opens it after its earlier handlers have run.
     await vi.waitFor(() => expect(browserApi.windows.openDefaultBrowser.mock.calls).toEqual([["https://tabmail.ai/pricing"]]));
     expect(browserApi.tabs.create).not.toHaveBeenCalled();
+  });
+
+  // Not the dialog's either: the line saying the user's own key was rejected follows the background (#552).
+  it("the rejected-key line is refreshed when the background marks a key, and by no other change", () => {
+    const changed = (changes, area) => { for (const listener of storageListeners) listener(changes, area); };
+    changed({ "aiRequestLimits.rateLimitedUntil": { newValue: 1 } }, "session");
+    changed({ "aiRequestLimits.rejected.abc": { newValue: true } }, "local");
+    expect(stubs.refreshRejectedKeyLine).not.toHaveBeenCalled();
+    changed({ "aiRequestLimits.rejected.abc": { newValue: true } }, "session");
+    expect(stubs.refreshRejectedKeyLine).toHaveBeenCalledTimes(1);
+    expect($("byok-key-rejected").style.display).toBe("none"); // hidden until the page finds a rejected key in use
   });
 
   it("sits at the bottom of the page, after every settings section", () => {

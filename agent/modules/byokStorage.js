@@ -93,7 +93,7 @@ export function isModelAvailable(catalogModel, available) {
 
 /**
  * Read the saved config from storage.local and build the wire payload. Called
- * by llm.js on each /completions/chat request (when no explicit `payload.byok`
+ * by llm.js once per request, for all its rounds (when no explicit `payload.byok`
  * was supplied by the smoke).
  * @returns {Promise<Object>} byok payload ({} when nothing configured)
  */

@@ -7,14 +7,14 @@ the same way before every AI send).
 
 ## The rule (`sendChatCompletions` in `agent/modules/llm.js`)
 
-- `assertAiBackendAllowed` runs at the start of the request (the earliest refusal, no work done) and again right
+- `assertAiBackendAllowed` runs at the start of each round of the request (the earliest refusal, no work done) and again right
   before each of its three sends: the first send, each resend after a rate limit (429), and the resend after
   signing in again (401/403).
 - Each send's check runs after every wait before it (its `getAccessToken()` lookup, the rate-limit wait, signing in
   again), and nothing is awaited between the check and the `fetch`.
 - The first send's check sits outside the request's `try`, so its refusal never reaches the catch that records "no
   response = server unreachable" and arms no connect timer. The rate-limit loop catches
-  only an unreadable 429 answer, so the resends' refusals, like any other error there, end the request as themselves.
+  only an unreadable 429 answer (how long it waits: topic 059), so the resends' refusals, like any other error there, end the request as themselves.
 - A refusal ends the request with the `PrivacyOptOutError` the check throws. `retryWithBackoff` does not retry it.
 - The rate-limit wait signals its end (`'end'`) only to the callback it signalled the start to (`throttleCallback`,
   captured at `'start'`), once, on every exit, and clears the waiting message on every exit.

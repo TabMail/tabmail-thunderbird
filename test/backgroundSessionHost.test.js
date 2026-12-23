@@ -33,8 +33,9 @@ function session(account, expiresInS) {
 }
 
 /** background.js's runtime-message listener as the background registers it, its session writes going to
- * `auth` (the background's supabaseAuth). Returns `request(message)` → the reply. */
-function backgroundListener(auth) {
+ * `auth` (the background's supabaseAuth). `globals` adds what a command uses. Returns `request(message)` → the
+ * reply. */
+function backgroundListener(auth, globals = {}) {
   const node = AST.body.find((n) => n.type === 'FunctionDeclaration' && n.id.name === 'setupRuntimeMessageListener');
   let listener;
   const context = vm.createContext({
@@ -42,6 +43,7 @@ function backgroundListener(auth) {
     handleStoreSessionMessage: auth.handleStoreSessionMessage,
     browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
     __import: async (path) => { throw new Error(`unexpected import ${path}`); },
+    ...globals,
   });
   vm.runInContext(SOURCE.slice(node.start, node.end).replaceAll('import(', '__import('), context);
   vm.runInContext('setupRuntimeMessageListener()', context);
@@ -90,5 +92,21 @@ describe('the background stores the session for every page', () => {
     expect(groups.A.isConnected('D')).toBe(false);
     await vi.waitFor(() => expect(groups.B.isConnected('D')).toBe(true));
     await d.sync.cleanupDeviceSync();
+  });
+});
+
+describe('a sign-out asked for by the popup', () => {
+  it.each([
+    ['done', true, async () => {}],
+    ['not done, its session could not be removed (#202)', false, async () => {}],
+    ['done, though the icon could not be updated', true, async () => { throw new Error('synthetic icon failure'); }],
+  ])('answers how it went, with the icon following: %s', async (_name, success, updateIcon) => {
+    const icon = [];
+    const request = backgroundListener({}, {
+      signOut: async () => success,
+      updateIconBasedOnAuthState: (signedIn) => { icon.push(signedIn); return updateIcon(); },
+    });
+    expect(await request({ command: 'start-signout' })).toEqual({ ok: success });
+    expect(icon).toEqual([!success]);
   });
 });
