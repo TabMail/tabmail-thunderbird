@@ -14,9 +14,10 @@ vi.mock('../agent/modules/config.js', async importOriginal => ({ ...(await impor
 vi.mock('../agent/modules/utils.js', async importOriginal => ({ ...(await importOriginal()), log: vi.fn() }));
 vi.mock('../agent/modules/thinkBuffer.js', () => ({ setThink: vi.fn() }));
 vi.mock('../chat/modules/privacySettings.js', async importOriginal => ({ ...(await importOriginal()), assertAiBackendAllowed: vi.fn() }));
-vi.mock('../config/modules/webSearch.js', () => ({ getWebSearchEnabled: async () => false }));
+vi.mock('../config/modules/webSearch.js', () => ({ getWebSearchEnabled: vi.fn(async () => false) }));
 vi.mock('../agent/modules/byokStorage.js', () => ({ buildByokPayload: async () => null }));
 vi.mock('../agent/modules/supabaseAuth.js', () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: vi.fn(async () => 'access-token'),
   isAuthError: response => response.status === 401 || response.status === 403,
   handleAuthError: vi.fn(async () => true),
@@ -41,6 +42,7 @@ const { _executeTask } = _testExports;
 const { getUserKBPrompt } = await import('../agent/modules/promptGenerator.js');
 const { buildReminderList, remindersForRequest } = await import('../agent/modules/reminderBuilder.js');
 const { encoded } = await import('./helpers/storedFields.js');
+const { getWebSearchEnabled } = await import('../config/modules/webSearch.js');
 
 const CODE = /\[CODE_[a-z0-9]+\]/g;
 const task = { instruction: 'Remind me that my verification code is 482193.', timezone: 'UTC' };
@@ -128,6 +130,14 @@ describe('a scheduled task run', () => {
     expect(result.content).not.toMatch(/482193|771234/);
     expect(result.values.map(({ kind, value }) => [kind, value]).sort()).toEqual([['CODE', '482193'], ['CODE', '771234']]);
     expect((await bundledEngine()).decode(result.content, result.values)).toBe('Your code is 482193; the email said 771234.');
+  });
+
+  it('sends every request of a run with the settings it started with', async () => {
+    getWebSearchEnabled.mockResolvedValueOnce(true);
+    stubFetch(json({ tool_calls: [call('c1', 'date_to_day', {})] }), json({ assistant: 'It is Monday.' }));
+    executeToolsHeadless.mockImplementationOnce(async calls => calls.map(c => ({ call_id: c.id, output: 'Monday' })));
+    await _executeTask({ instruction: 'Say what day it is.', timezone: 'UTC' }, 'synthetic-settings');
+    expect(bodies().map(body => body.web_search_enabled)).toEqual([true, true]);
   });
 
   it('flags every request of a run, even one whose texts hold no value, and refuses a placeholder it never sent', async () => {

@@ -8,6 +8,7 @@
 
 import { getActionForWeId } from "../../agent/modules/actionCache.js";
 import { SETTINGS } from "../../agent/modules/config.js";
+import { sendToDisplayedMessage } from "../../agent/modules/displayedMessage.js";
 import { unwrapMarkdownLinks } from "../../agent/modules/markdownLinks.js";
 import { readAddressFields } from "../../agent/modules/senderFilter.js";
 import { getIdentityForMessage, safeGetFull, stripHtml } from "../../agent/modules/utils.js";
@@ -68,10 +69,10 @@ function formatSenderDisplayName(sender, fallbackText, identityEmailToName) {
         }
         // If we can't resolve, at least remove the Identity prefix for readability.
         if (email) {
-            console.log(`[TabMail ThreadConv] Identity author not resolved to name: raw="${s}" email="${email}"`);
+            console.log("[TabMail ThreadConv] Identity author not resolved to name");
             return email;
         }
-        console.log(`[TabMail ThreadConv] Identity author format unexpected: raw="${s}"`);
+        console.log("[TabMail ThreadConv] Identity author format unexpected");
         return "Me";
     }
 
@@ -173,7 +174,7 @@ export async function handleThreadDownloadAttachment(messageId, partName, filena
     const msgId = typeof messageId === "number" ? messageId : Number(messageId);
     const part = String(partName || "");
     const fname = String(filename || "attachment");
-    console.log(`[TabMail ThreadConv] Thread bubble: downloading attachment messageId=${msgId} partName="${part}" filename="${fname}"`);
+    console.log(`[TabMail ThreadConv] Thread bubble: downloading attachment messageId=${msgId} partName="${part}"`);
 
     if (!Number.isFinite(msgId) || !part) {
         return { ok: false, error: "invalid_parameters" };
@@ -198,7 +199,7 @@ export async function handleThreadDownloadAttachment(messageId, partName, filena
             saveAs: true,
         });
 
-        console.log(`[TabMail ThreadConv] Thread bubble: ✓ download initiated downloadId=${downloadId} filename="${fname}"`);
+        console.log(`[TabMail ThreadConv] Thread bubble: ✓ download initiated downloadId=${downloadId}`);
 
         // Clean up blob URL after a delay (give browser time to start the download)
         setTimeout(() => {
@@ -315,12 +316,12 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
 
         try {
             console.log(
-                `[TabMail ThreadConv] related-messages result: source=${result?.source} success=${!!result?.success} threadId=${result?.threadId} threadParent=${result?.threadParent} totalInThread=${result?.totalInThread} messages=${result?.messages?.length || 0} error="${result?.error || ""}"`
+                `[TabMail ThreadConv] related-messages result: source=${result?.source} success=${!!result?.success} threadId=${result?.threadId} threadParent=${result?.threadParent} totalInThread=${result?.totalInThread} messages=${result?.messages?.length || 0}`
             );
         } catch (_) {}
         
         if (!result.success) {
-            console.log(`[TabMail ThreadConv] Failed to get thread messages: ${result.error}`);
+            console.log(`[TabMail ThreadConv] Failed to get thread messages (error of ${String(result.error || "").length} chars)`);
             return;
         }
         
@@ -331,7 +332,7 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
         
         try {
             const previewMax = threadConfig.previewLogSampleMax;
-            const preview = result.messages.slice(0, previewMax).map(m => ({ weId: m?.weId, date: m?.date, from: m?.from }));
+            const preview = result.messages.slice(0, previewMax).map(m => ({ weId: m?.weId, date: m?.date }));
             console.log(`[TabMail ThreadConv] Thread messages preview (first ${previewMax}):`, JSON.stringify(preview));
         } catch (_) {}
 
@@ -389,7 +390,7 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
         // This prevents duplicates caused by multiple folder copies (Inbox/All Mail/Sent, etc).
         const seen = new Map(); // headerMessageId -> first message
         const threadMessages = [];
-        const dropped = new Map(); // headerMessageId -> [{weId, folderUri}, ...]
+        const dropped = new Map(); // headerMessageId -> [{weId}, ...]
         for (const m of excluded) {
             if (!m || !m.weId) continue;
             const mid = normalizeHeaderMessageId(m.headerMessageId || "");
@@ -402,7 +403,7 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
                 threadMessages.push(m);
             } else {
                 const arr = dropped.get(mid) || [];
-                arr.push({ weId: m.weId, folderUri: m.folderUri || "" });
+                arr.push({ weId: m.weId });
                 dropped.set(mid, arr);
             }
         }
@@ -414,7 +415,7 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
                     const kept = seen.get(mid);
                     sample.push({
                         headerMessageId: mid,
-                        kept: { weId: kept?.weId ?? null, folderUri: kept?.folderUri ?? "" },
+                        kept: { weId: kept?.weId ?? null },
                         dropped: arr,
                     });
                     if (sample.length >= sampleMax) break;
@@ -455,8 +456,6 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
                                     weId: m?.weId ?? null,
                                     date: m?.date ?? null,
                                     headerMessageId: m?.headerMessageId ?? "",
-                                    subject: m?.subject ?? "",
-                                    folderUri: m?.folderUri ?? "",
                                 });
                             }
                         } catch (_) {}
@@ -583,11 +582,11 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
 
         // Send to the content script
         try {
-            await browser.tabs.sendMessage(tabId, {
+            const sent = await sendToDisplayedMessage(tabId, weMsgId, {
                 command: "displayThreadConversation",
                 messages: messagesWithBody,
             });
-            console.log(`[TabMail ThreadConv] Thread conversation sent to tab ${tabId}`);
+            console.log(`[TabMail ThreadConv] Thread conversation ${sent ? "sent to" : "not sent, another message is shown in"} tab ${tabId}`);
         } catch (sendErr) {
             console.log(`[TabMail ThreadConv] Failed to send thread conversation to tab: ${sendErr}`);
         }

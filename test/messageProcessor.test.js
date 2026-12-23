@@ -111,7 +111,7 @@ describe("processMessage", () => {
     const token = { epoch: 7, seq: 4 };
     const header = makeHeader();
     await processMessage(header, { token });
-    expect(getAction).toHaveBeenCalledWith(header, { forceRecompute: false, token });
+    expect(getAction).toHaveBeenCalledWith(header, { forceRecompute: false, token, job: null });
     expect(getAction.mock.calls[0][1].token).toBe(token);
   });
   beforeEach(() => {

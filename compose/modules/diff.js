@@ -800,7 +800,7 @@ Object.assign(TabMail, {
               console.warn("[TabMail Diff] Non-numeric sentence indices encountered in filtering; coercing.", {
                 sOrigType: typeof sOrig,
                 sNewType: typeof sNew,
-                diff: diff,
+                op: diff[0],
               });
             } catch (_) {}
           }

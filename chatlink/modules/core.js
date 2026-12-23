@@ -478,11 +478,11 @@ const CHATLINK_PRIVACY_WARNING = `ChatLink relays your messages between WhatsApp
  */
 export async function generateLinkingCode() {
   try {
-    const { getAccessToken } = await import("../../agent/modules/supabaseAuth.js");
+    const { getAccessToken, noTokenText } = await import("../../agent/modules/supabaseAuth.js");
     const accessToken = await getAccessToken();
 
     if (!accessToken) {
-      return { ok: false, error: "Not logged in" };
+      return { ok: false, error: await noTokenText("Not logged in") };
     }
 
     // Get persistent device ID for multi-device detection

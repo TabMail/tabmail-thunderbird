@@ -70,10 +70,11 @@ async function start({ refreshRetries = 1 } = {}) {
   // refreshAs: the session a token refresh answers (null: refused), or a function of the refresh token
   // sent. refreshGate: a promise every refresh's reply waits for (a slow refresh), or a function of the
   // refresh token sent returning one. refreshes: how many refreshes were sent; sent: their refresh tokens.
-  // atDone: called when the sign-in reaches its last step.
+  // atDone: called when the sign-in reaches its last step. windows: sign-in windows opened. whoami: how the backend
+  // answers instead of refusing the session.
   // holdPasses: each connect pass request waits in `held` ({ token, release(refuse) }) until the test
   // releases it; release(true) answers it with a refusal.
-  const world = { signInAs: null, refreshAs: null, refreshGate: null, refreshes: 0, sent: [], atDone: null, holdPasses: false, held: [] };
+  const world = { signInAs: null, windows: 0, whoami: null, refreshAs: null, refreshGate: null, refreshes: 0, sent: [], atDone: null, holdPasses: false, held: [] };
   const fetch = async (url, init, bundled) => {
     const href = String(url);
     if (href.endsWith('/ws/pass') && world.holdPasses) {
@@ -88,17 +89,18 @@ async function start({ refreshRetries = 1 } = {}) {
       if (world.refreshGate) await (typeof world.refreshGate === 'function' ? world.refreshGate(sent) : world.refreshGate);
       const answer = typeof world.refreshAs === 'function' ? world.refreshAs(sent) : world.refreshAs;
       if (answer === null) return { ok: false, status: 400, json: async () => ({ code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' }) };
-      return { ok: true, status: 200, json: async () => answer };
+      return { ok: true, status: 200, json: async () => ({ ...answer, expires_in: HOUR_S }) };
     }
     // A sign-out ends the session it cleared.
     if (href === `${SUPABASE}/auth/v1/logout?scope=local`) return { ok: true, status: 204 };
     // The backend: this session is no longer accepted (an expired subscription or session).
+    if (href.startsWith('https://backend.example.com/') && world.whoami) return world.whoami();
     if (href.startsWith('https://backend.example.com/')) return { ok: false, status: 401, headers: { get: () => 'application/json' }, json: async () => ({}) };
     return bundled(url, init);
   };
   // The sign-in window: the provider page reaches its last step at once, with `world.signInAs`.
   const browser = {
-    windows: { create: async () => ({ id: 41 }), get: async () => ({ id: 41 }), remove: async () => {} },
+    windows: { create: async () => { world.windows += 1; return { id: 41 }; }, get: async () => ({ id: 41 }), remove: async () => {} },
     tabs: {
       query: async () => [{ id: 42 }],
       get: async () => {
@@ -646,7 +648,8 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
     { where: 'background', reply: 'refused' },
     { where: 'page', reply: 'refused' },
   ])('callers of a refresh in the $where ($reply) that finishes after a sign-in whose session is about to expire get that session refreshed, or no token: never the expired one', async (path) => {
-    const ctx = await start();
+    // Two attempts: the newer session's refresh finds the older one's under way, and tries again after it (#600).
+    const ctx = await start({ refreshRetries: 2 });
     const { groups, world, d } = ctx;
     const slow = gate();
     world.refreshGate = slow.promise;
@@ -702,22 +705,26 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
   });
 
   it.each(['background', 'page'])('in the %s, a call that arrives after an older refresh finishes joins the newer session\'s refresh already under way', async (where) => {
-    const { world, d } = await start();
+    // Two attempts: the newer session's refresh finds the older one's under way, and tries again after it (#600).
+    const { world, d } = await start({ refreshRetries: 2 });
     const slowA1 = gate();
     const slowA2 = gate();
     world.refreshGate = (sent) => ({ 'refresh-A-1': slowA1.promise, 'refresh-A-2': slowA2.promise })[sent] ?? null;
     world.refreshAs = (sent) => ({ 'refresh-A-1': session('A', 3), 'refresh-A-2': session('A', 4) })[sent] ?? null;
     expiring(d);
     const auth = authIn(d, where);
-    // A1's refresh is under way; a newer A2 that needs refreshing is stored, and a call starts its refresh.
+    // A1's refresh is under way; a newer A2 that needs refreshing is stored, and a call asks for its refresh. One
+    // refresh is sent at a time (#600), so it waits for A1's.
     const older = auth.getAccessToken();
     await vi.waitFor(() => expect(world.sent).toEqual(['refresh-A-1']));
     await storeExpiringA2(d);
     const early = auth.getAccessToken();
-    await vi.waitFor(() => expect(world.sent).toEqual(['refresh-A-1', 'refresh-A-2']));
-    // A1's refresh finishes (not stored: A2 replaced its session); then another call for A2 arrives.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(world.sent).toEqual(['refresh-A-1']);
+    // A1's refresh finishes (not stored: A2 replaced its session) and A2's starts; then another call for A2 arrives.
     slowA1.open();
     expect(await within(older, 5000)).toBe(null);
+    await vi.waitFor(() => expect(world.sent).toEqual(['refresh-A-1', 'refresh-A-2']), { timeout: 5000 });
     const late = auth.getAccessToken();
     await new Promise((resolve) => setTimeout(resolve, 50));
     // It joined: A2 was sent once.
@@ -753,6 +760,86 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
     expect(await callers(d.auth)).toEqual([token('A', 3), token('A', 3), token('A', 3)]);
     expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
     expect(world.refreshes).toBe(1);
+  });
+});
+
+describe('an AI call refused while a session is stored asks the sign-in service, and only its refusal opens the sign-in window (#598)', () => {
+  const offline = () => { throw new TypeError('Failed to fetch'); };
+  const answers = (status, body) => () => ({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body });
+  const BACKENDS = [
+    ['cannot be reached', offline],
+    ['answers 500', answers(500, {})],
+    ['refuses the session', answers(401, {})],
+    ['answers that nobody is signed in', answers(200, { logged_in: false })],
+  ];
+
+  it.each(BACKENDS)('our server %s and the sign-in service cannot be reached: no window, the session stays, no retry', async (_name, whoami) => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami, refreshAs: offline, signInAs: session('B') });
+    const before = structuredClone(d.store.values.supabaseSession);
+    expect(await d.auth.handleAuthError(refused())).toBe(false);
+    expect(world.windows).toBe(0);
+    expect(world.refreshes).toBe(1);
+    expect(d.store.values.supabaseSession).toEqual(before);
+  });
+
+  it.each(BACKENDS)('our server %s and the sign-in service renews the session: no window, and the call is sent again', async (_name, whoami) => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami, refreshAs: session('A', 2), signInAs: session('B') });
+    expect(await d.auth.handleAuthError(refused())).toBe(true);
+    expect(world.windows).toBe(0);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('A', 2));
+  });
+
+  it('the sign-in service refuses the session: one window opens', async () => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami: offline, refreshAs: null, signInAs: session('A', 3) });
+    expect(await d.auth.handleAuthError(refused())).toBe(true);
+    expect(world.windows).toBe(1);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
+  });
+
+  it('an expired session the sign-in service already refused while our server was asked: one window opens', async () => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami: offline, refreshAs: null, signInAs: session('A', 3) });
+    expiring(d);
+    expect(await d.auth.handleAuthError(refused())).toBe(true);
+    expect([world.refreshes, world.windows]).toEqual([1, 1]);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
+  });
+
+  it('another account signs in while the sign-in service is asked: the call is sent again as that account, with no window of its own', async () => {
+    const { d, world } = await start();
+    const slow = gate();
+    Object.assign(world, { whoami: offline, refreshAs: null, refreshGate: slow.promise });
+    const call = d.auth.handleAuthError(refused());
+    await vi.waitFor(() => expect(world.refreshes).toBe(1));
+    world.signInAs = session('B', 2);
+    expect(await d.auth.ensureSignedIn()).toBe(true);
+    slow.open();
+    expect(await call).toBe(true);
+    expect(world.windows).toBe(1);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('B', 2));
+  });
+});
+
+describe('a session write a page asks for that fails in the background is a failure in the page (#202)', () => {
+  it.each([
+    { name: 'a sign-out (the options page, before it switches debug mode)', run: (page) => page.signOut() },
+    { name: 'an automatic re-sign-in after an AI call is refused (a chat window)', run: (page) => page.handleAuthError(refused()) },
+  ])('$name answers false, and the stored session stays', async ({ run }) => {
+    const { d, world } = await start();
+    world.signInAs = session('B');
+    const before = structuredClone(d.store.values.supabaseSession);
+    let asked = 0;
+    const fail = () => { asked += 1; throw new Error('synthetic storage failure'); };
+    d.store.beforeSet = async (values) => { if (Object.hasOwn(values, 'supabaseSession')) fail(); };
+    d.store.beforeRemove = async (keys) => { if ([keys].flat().includes('supabaseSession')) fail(); };
+
+    expect(await run(d.page([AUTH]).require(AUTH))).toBe(false);
+
+    expect(asked).toBe(1);
+    expect(d.store.values.supabaseSession).toEqual(before);
   });
 });
 

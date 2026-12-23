@@ -256,10 +256,14 @@ describe("a chat turn's privacy chain", () => {
     expect(sent).not.toContain('482193');
   });
 
-  it('resumes a cut-off turn on its own chain: its messages as sent, a nudge pushed since filtered as new text', async () => {
+  it.each([
+    ['a lost connection', { err: 'SSE stream failed: Failed to fetch' }, 'Connection lost. Please retry later.'],
+    ['the rate limit', { err: 'Too many requests.', rate_limited: true }, 'Too many requests.'],
+  ])('resumes a turn cut off by %s on its own chain: its messages as sent, a nudge pushed since filtered as new text', async (_name, answer, said) => {
     const { getAgentResponse, retryLastMessage } = converse();
-    replies.push({ connection_lost: true, resume_conversation_state: { round: 2 } }, { assistant: 'Done.' });
+    replies.push({ ...answer, connection_lost: true, resume_conversation_state: { round: 2 } }, { assistant: 'Done.' });
     await getAgentResponse(ctx.agentConverseMessages);
+    expect(systemBubbles.map(({ content }) => content.textContent)).toEqual([said]);
     const turnLoop = sends[0].options.privacyLoop;
     expect(ctx.resumeState).toEqual({ conversationState: { round: 2 }, privacyLoop: turnLoop });
     expect(ctx.canRetry).toBe(true);

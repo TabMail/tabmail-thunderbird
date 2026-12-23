@@ -772,7 +772,7 @@ describe('getAction privacy stops', () => {
     expect(await getAction(makeHeader())).toBeNull();
     const once = mockSendChat.mock.calls.length;
     expect(once).toBeGreaterThan(0);
-    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything() });
+    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything(), job: null });
     expect(await getAction(makeHeader())).toBeNull();
     expect(await getAction(makeHeader())).toBeNull();
     expect(mockSendChat.mock.calls.length).toBe(once);

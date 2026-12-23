@@ -20,12 +20,13 @@ let _handleAuthErrorReturn = false;
 
 vi.mock("../agent/modules/config.js", () => ({
   getBackendUrl: vi.fn(async () => "https://test.api"),
-  SETTINGS: { sseMaxTimeoutSec: 600, sseToolListenTimeoutSec: 600 },
+  SETTINGS: { sseMaxTimeoutSec: 600, sseToolListenTimeoutSec: 600, aiRequestLimits: {} },
 }));
 vi.mock("../agent/modules/utils.js", () => ({ log: vi.fn(), normalizeUnicode: (s) => s }));
 vi.mock("../agent/modules/thinkBuffer.js", () => ({ setThink: vi.fn() }));
 vi.mock("../chat/modules/privacySettings.js", () => ({ assertAiBackendAllowed: vi.fn(async () => {}) }));
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: vi.fn(async () => "test-token"),
   isAuthError: vi.fn(() => _isAuthErrorReturn),
   handleAuthError: vi.fn(async () => _handleAuthErrorReturn),

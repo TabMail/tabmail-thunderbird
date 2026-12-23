@@ -10,7 +10,7 @@
 // parallel calls on one context has no counterpart (a transaction is synchronous). The test at the working map's bound
 // measures time only; its heap reading stays on iOS.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { makeDetection } from "../agent/modules/privacyFilter/detection.js";
 import { jsonReplacing, jsonStrings, PACKED_FIELD_STRUCTURAL_KEYS } from "../agent/modules/privacyFilter/jsonValues.js";
@@ -24,7 +24,10 @@ import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilt
 import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
 import {
-  boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, pad6, sameMap, seeded, timed, TEST_KEY, countingContext } from "./helpers/privacyFilter.js";
+  BOUND_TEST_TIMEOUT_MS, boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, pad6, sameMap, seeded, timed, TEST_KEY, countingContext } from "./helpers/privacyFilter.js";
+
+// The bounds here are on CPU time (`timed`); a busy machine only takes longer on the clock.
+vi.setConfig({ testTimeout: BOUND_TEST_TIMEOUT_MS });
 
 
 describe("the context", () => {

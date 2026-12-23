@@ -51,7 +51,7 @@ beforeEach(async()=>{
  const {SETTINGS}=await import('../agent/modules/config.js');
  SETTINGS.actionGenerationParallelCalls=1;
  SETTINGS.agentQueues={processMessage:{watchIntervalMs:0,kickDelayMs:-1,persistDebounceMs:0,batchSize:100,retryDelayMs:10000,itemTimeoutMs:120000}};
- browser.storage={local:{get:async()=>({}),set:async()=>{}}};
+ browser.storage={local:{get:async()=>({}),set:async()=>{}},session:{get:async()=>({})}};
 });
 const waitStarted=async f=>{for(let n=0;n<250&&!f();n++)await Promise.resolve();expect(f()).toBeTruthy();};
 it('clear-all overrides an older user recompute on a cache miss; fresh user work remains usable',async()=>{

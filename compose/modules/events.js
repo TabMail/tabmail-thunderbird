@@ -504,7 +504,7 @@ Object.assign(TabMail, {
     TabMail.state.editorRef = editor;
     editor.contentEditable = "true";
     TabMail._eventListeners.attachedEditor = editor;
-    TabMail.log.info('events', "Attaching autocomplete listeners to editor:", editor);
+    TabMail.log.info('events', "Attaching autocomplete listeners to editor:", editor.tagName);
 
     // ------------------------------------------------------------------
     // Compose wrapping fix:

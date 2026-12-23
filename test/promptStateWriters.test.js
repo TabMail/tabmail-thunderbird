@@ -119,7 +119,7 @@ function holdIO(store, k = 1) {
 
 /** supabaseAuth.js on the device's background, for its sign-out. */
 function auth(d) {
-  return createRealm({
+  const module = createRealm({
     files: ['agent/modules/supabaseAuth.js', 'agent/modules/ownServerFetch.js', 'agent/modules/signinEnvelope.js'],
     stubs: {
       'agent/modules/config.js': { SETTINGS: {}, getBackendUrl: async () => 'https://backend.example.com' },
@@ -129,6 +129,9 @@ function auth(d) {
     },
     globals: { browser: { storage: d.store.api() }, setTimeout, clearTimeout },
   }).require('agent/modules/supabaseAuth.js');
+  // As the background page, the one place the session is stored.
+  module.initSessionHost();
+  return module;
 }
 
 /** A released peer's prompt_state, a minute old: newer than this device's stored state, older than an

@@ -100,7 +100,7 @@ Object.assign(TabMail, {
                 statusEl.style.display = "none";
                 statusEl.textContent = "";
               }
-              console.log(`[TabMail InlineEdit] Status update: ${text || "(cleared)"}`);
+              console.log(`[TabMail InlineEdit] Status update: ${text.length} chars`);
             }
           } catch (e) {
             console.error('[TabMail InlineEdit] Error updating status:', e);

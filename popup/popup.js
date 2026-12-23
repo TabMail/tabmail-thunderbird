@@ -190,11 +190,12 @@ function showServerStatusWarning(show) {
   serverHealthy = !show;
 }
 
+async function updateServerStatusWarning() {
+  showServerStatusWarning(!(await checkServerHealth()));
+}
+
 // Initial health check on popup open
-(async () => {
-  const healthy = await checkServerHealth();
-  showServerStatusWarning(!healthy);
-})();
+updateServerStatusWarning();
 
 // Quota usage display will be updated after whoami check
 
@@ -489,6 +490,39 @@ async function updateBillingBanner(whoamiData) {
   );
 }
 
+/** Nobody is signed in. */
+function showSignedOut() {
+  const statusText = document.getElementById("auth-status-text");
+  const actionBtn = document.getElementById("auth-action-btn");
+  statusText.textContent = "Not logged in";
+  statusText.className = "logged-out";
+  actionBtn.style.display = "block";
+  actionBtn.textContent = "Sign in";
+  actionBtn.dataset.action = "signin";
+  actionBtn.disabled = false;
+  updateQuotaDisplay(null);
+  updateBillingBanner(null);
+  showConsentWarning(false);
+}
+
+/** The account could not be checked. With a session stored the user is signed in, and the server is what is missing. */
+async function showNotChecked() {
+  const { getSession, SERVER_UNREACHABLE } = await import("../agent/modules/supabaseAuth.js");
+  if (!(await getSession())) {
+    showSignedOut();
+    return;
+  }
+  const statusText = document.getElementById("auth-status-text");
+  const actionBtn = document.getElementById("auth-action-btn");
+  statusText.textContent = SERVER_UNREACHABLE;
+  statusText.className = "";
+  actionBtn.style.display = "block";
+  actionBtn.textContent = "Sign out";
+  actionBtn.dataset.action = "signout";
+  actionBtn.disabled = false;
+  updateQuotaDisplay(null);
+}
+
 // Check authentication status and update UI
 async function updateAuthStatus() {
   const statusText = document.getElementById("auth-status-text");
@@ -537,31 +571,7 @@ async function updateAuthStatus() {
         return;
       }
       
-      // Normal "not logged in" state
-      statusText.textContent = "Not logged in";
-      statusText.className = "logged-out";
-      actionBtn.style.display = "block";
-      actionBtn.textContent = "Sign in";
-      actionBtn.dataset.action = "signin";
-      actionBtn.disabled = false;
-      console.log("[Auth] No access token, not logged in");
-      
-      // Clear quota display
-      updateQuotaDisplay(null);
-      updateBillingBanner(null);
-
-      // No auth → no consent warning
-      showConsentWarning(false);
-      
-      // Notify background script to update icon
-      try {
-        await browser.runtime.sendMessage({ 
-          command: "update-icon-auth-state",
-          authState: false 
-        });
-      } catch (e) {
-        console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-      }
+      await showNotChecked();
       return;
     }
 
@@ -607,39 +617,19 @@ async function updateAuthStatus() {
     // Check if response is JSON
     const contentType = resp.headers.get("content-type") || "";
     if (!resp.ok || !contentType.includes("application/json")) {
-      // Not authenticated or invalid response
-      statusText.textContent = "Not logged in";
-      statusText.className = "logged-out";
-      actionBtn.style.display = "block";
-      actionBtn.textContent = "Sign in";
-      actionBtn.dataset.action = "signin";
-      actionBtn.disabled = false;
-      console.log("[Auth] Not logged in");
-      
-      // Clear quota display
-      updateQuotaDisplay(null);
-      
-      // Notify background script to update icon
-      try {
-        await browser.runtime.sendMessage({ 
-          command: "update-icon-auth-state",
-          authState: false 
-        });
-      } catch (e) {
-        console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-      }
+      await showNotChecked();
       return;
     }
     
     const data = await resp.json();
-    console.log(`[Auth] /whoami response data:`, data);
+    console.log(`[Auth] /whoami answered: status=${resp.status}, plan_tier=${data.plan_tier ?? "?"}`);
     console.log(`[Auth] /whoami pending_cancellation:`, data.pending_cancellation);
     console.log(`[Auth] /whoami pending_downgrade:`, data.pending_downgrade);
     
     // Check if authenticated (new Supabase format: logged_in, has_subscription, etc.)
     const loggedIn = data.logged_in === true;
     const email = data.email || data.user || "";
-    console.log(`[Auth] updateAuthStatus: loggedIn=${loggedIn}, email=${email || "null"}`);
+    console.log(`[Auth] updateAuthStatus: loggedIn=${loggedIn}`);
     
     if (loggedIn) {
       let emailTrimmed = email.trim();
@@ -668,7 +658,7 @@ async function updateAuthStatus() {
       actionBtn.textContent = "Sign out";
       actionBtn.dataset.action = "signout";
       actionBtn.disabled = false;
-      console.log(`[Auth] Logged in as ${displayText}`);
+      console.log("[Auth] Logged in");
       
       // Update quota usage display
       updateQuotaDisplay(data);
@@ -696,41 +686,13 @@ async function updateAuthStatus() {
         SETTINGS.sseToolListenTimeoutSec = data.sse_tool_listen_timeout_sec;
       }
     } else {
-      statusText.textContent = "Not logged in";
-      statusText.className = "logged-out";
-      actionBtn.style.display = "block";
-      actionBtn.textContent = "Sign in";
-      actionBtn.dataset.action = "signin";
-      actionBtn.disabled = false;
-      console.log("[Auth] Not logged in");
-      
-      // Clear quota display for non-logged-in users
-      updateQuotaDisplay(null);
-      updateBillingBanner(null);
-
-      showConsentWarning(false);
+      await showNotChecked();
     }
     
-    // Notify background script to update icon with auth state to avoid redundant /whoami call
-    try {
-      await browser.runtime.sendMessage({ 
-        command: "update-icon-auth-state",
-        authState: loggedIn 
-      });
-    } catch (e) {
-      console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-    }
   } catch (e) {
-    statusText.textContent = "Signin check failed";
-    statusText.className = "logged-out";
-    actionBtn.style.display = "block";
-    actionBtn.textContent = "Sign in";
-    actionBtn.dataset.action = "signin";
-    actionBtn.disabled = false;
     console.error(`[Auth] Failed to check signin status: ${e}`);
     
-    // Clear quota display
-    updateQuotaDisplay(null);
+    await showNotChecked();
     
     // If there was a network/connection error, check server health
     // This helps distinguish between auth issues and server outages
@@ -744,19 +706,9 @@ async function updateAuthStatus() {
     
     if (isNetworkError) {
       console.log("[Auth] Network error detected, checking server health...");
-      const healthy = await checkServerHealth();
-      showServerStatusWarning(!healthy);
+      await updateServerStatusWarning();
     }
     
-    // Notify background script to update icon (assume not logged in on error)
-    try {
-      await browser.runtime.sendMessage({ 
-        command: "update-icon-auth-state",
-        authState: false 
-      });
-    } catch (e) {
-      console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-    }
   }
 }
 
@@ -775,15 +727,15 @@ async function handleAuthAction() {
     
     try {
       console.log("[Auth] Requesting sign-out from background script");
-      // Send message to background script to handle sign-out
-      // The storage listener will automatically refresh the UI when sign-out completes
-      await browser.runtime.sendMessage({ command: "start-signout" });
-      console.log("[Auth] Sign-out request sent to background");
+      // The background signs out and answers how it went. After a sign-out the storage listener refreshes the UI.
+      const answer = await browser.runtime.sendMessage({ command: "start-signout" });
+      if (!answer?.ok) throw new Error("the session could not be removed");
+      console.log("[Auth] Signed out by the background");
     } catch (e) {
       statusText.textContent = "Sign-out failed";
       statusText.className = "logged-in";
       actionBtn.disabled = false;
-      console.error(`[Auth] Failed to send sign-out request: ${e}`);
+      console.error(`[Auth] Sign-out failed: ${e}`);
     }
   } else if (action === "check-status") {
     // Handle check status - open status page in default browser
@@ -824,6 +776,10 @@ browser.storage.onChanged.addListener((changes, areaName) => {
     console.log("[Popup] Supabase session changed, refreshing auth status");
     updateAuthStatus();
   }
+});
+window.addEventListener("online", () => {
+  updateServerStatusWarning();
+  updateAuthStatus();
 });
 
 // Initialize auto-reauth checkbox

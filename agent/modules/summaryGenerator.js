@@ -143,12 +143,14 @@ export async function getSummaryWithHeaderId(headerId) {
  * @param {Object} messageHeader - The header object of the message.
  * @param {boolean} [highPriority=false] - Whether to prioritize the summary generation.
  * @param {boolean} [cacheOnly=false] - Whether to only return cached data without generating a new summary.
+ * @param {{automatic: boolean, held: boolean}|null} [job=null] - The queue job this summary is for (`sendChat`'s `job`).
  * @returns {Promise<Object|null>} The summary object if found or generated, or null if not found and cacheOnly is true.
  */
 export async function getSummary(
   messageHeader,
   highPriority = false,
-  cacheOnly = false
+  cacheOnly = false,
+  job = null
 ) {
   // Pass the full header object (not .id) to avoid an unnecessary browser.messages.get() IPC call.
   const uniqueKey = await getUniqueMessageKey(messageHeader);
@@ -207,7 +209,7 @@ export async function getSummary(
   try {
     // Heavy path – fetch full message and generate summary.
     try {
-      const res = await generateSummary(messageHeader, highPriority);
+      const res = await generateSummary(messageHeader, highPriority, job);
       if (res) {
         indexHeader(messageHeader);
         return res;
@@ -222,7 +224,7 @@ export async function getSummary(
   return null;
 }
 
-export async function generateSummary(messageHeader, highPriority = false) {
+export async function generateSummary(messageHeader, highPriority = false, job = null) {
   const uniqueKey = await getUniqueMessageKey(messageHeader);
   const cacheKey = SUMMARY_PREFIX + uniqueKey;
   const metaKey = SUMMARY_TS_PREFIX + uniqueKey;
@@ -385,6 +387,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
   const resp = await sendChat([systemMsg], {
     ignoreSemaphore: highPriority,
     disableTools: false,
+    job,
     ...(structured && { privacyReader: STRUCTURED_JSON_READER }),
   });
   if (resp?.[PRIVACY_REFUSED]) privacyRefusedJobs.add("summary", uniqueKey);

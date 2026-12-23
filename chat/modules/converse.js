@@ -964,7 +964,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       // armed below via ctx.canRetry + tmUpdateRetryVisibility (awaitUserInput flips
       // the button to retry mode once the turn ends). No inline link: desktop has no
       // "tap", and the user needn't know resume-vs-resend — the retry button covers both.
-      bubbleContent.textContent = "Connection lost. Please retry later.";
+      // A later round that gave up on the rate limit resumes the same way, and says that instead.
+      bubbleContent.textContent = resp.rate_limited ? resp.err : "Connection lost. Please retry later.";
       ctx.canRetry = true;
       if (window.tmUpdateRetryVisibility) window.tmUpdateRetryVisibility();
       log(`[CONVERSE] Connection lost — armed resume (has_state=${!!resp.resume_conversation_state})`);

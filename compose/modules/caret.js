@@ -82,8 +82,6 @@ Object.assign(TabMail, {
       sentencesCount: sentences.length,
       currentSentenceIndex,
       suggestedSentenceIndex,
-      currentSentence: sentences[currentSentenceIndex]?.substring(0, 50),
-      suggestedSentence: sentences[suggestedSentenceIndex]?.substring(0, 50),
     });
 
     if (currentSentenceIndex === suggestedSentenceIndex) {
@@ -151,8 +149,8 @@ Object.assign(TabMail, {
       editor.textContent.length
     );
     console.log(
-      "[CURSOR_DEBUG] Editor HTML:",
-      editor.innerHTML.substring(0, 200) + "..."
+      "[CURSOR_DEBUG] Editor HTML length:",
+      editor.innerHTML.length
     );
 
     // Build a collapsed range at the requested character offset
@@ -169,7 +167,7 @@ Object.assign(TabMail, {
         const newCount = charCount + text.length;
 
         console.log("[CURSOR_DEBUG] TEXT_NODE:", {
-          text: `\"${text.substring(0, 30)}\"`,
+          textLength: text.length,
           charCount,
           newCount,
           position,

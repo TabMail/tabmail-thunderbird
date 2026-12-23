@@ -75,6 +75,25 @@ export function updatePlanStatusDisplay(data) {
   console.log(`[Config] Plan status updated: ${planTier}${trialSuffix}`);
 }
 
+/** No usage to show, only `text`: nothing of a plan shown before stays. */
+function showNoUsage(progressBar, label, text) {
+  progressBar.style.display = "";
+  progressBar.value = 0;
+  label.textContent = text;
+  label.style.color = "";
+  const resetLabel = $("usage-reset");
+  if (resetLabel) resetLabel.textContent = "";
+}
+
+/** The plan could not be read: signed out, or our server could not be reached. */
+async function showNotChecked(progressBar, label) {
+  const { getSession, noTokenText } = await import("../../agent/modules/supabaseAuth.js");
+  showNoUsage(progressBar, label, await noTokenText("Monthly usage: N/A (Not logged in)"));
+  updatePlanStatusDisplay(null);
+  const planStatusLabel = $("plan-status-label");
+  if (planStatusLabel && (await getSession())) planStatusLabel.textContent = "Plan: N/A";
+}
+
 // Update quota usage display
 export async function updateQuotaDisplay(getBackendUrl) {
   try {
@@ -89,10 +108,7 @@ export async function updateQuotaDisplay(getBackendUrl) {
     const accessToken = await getAccessToken();
 
     if (!accessToken) {
-      progressBar.value = 0;
-      label.textContent = "Monthly usage: N/A (Not logged in)";
-      label.style.color = "";
-      updatePlanStatusDisplay(null);
+      await showNotChecked(progressBar, label);
       return;
     }
 
@@ -109,22 +125,21 @@ export async function updateQuotaDisplay(getBackendUrl) {
     });
 
     if (!resp.ok) {
-      progressBar.value = 0;
-      label.textContent = "Monthly usage: N/A";
-      label.style.color = "";
-      updatePlanStatusDisplay(null);
+      await showNotChecked(progressBar, label);
       return;
     }
 
     const data = await resp.json();
+    if (!data.logged_in) {
+      await showNotChecked(progressBar, label);
+      return;
+    }
 
     // Update plan status display
     updatePlanStatusDisplay(data);
 
-    if (!data.logged_in || !data.has_subscription) {
-      progressBar.value = 0;
-      label.textContent = "Monthly usage: N/A (No subscription)";
-      label.style.color = "";
+    if (!data.has_subscription) {
+      showNoUsage(progressBar, label, "Monthly usage: N/A (No subscription)");
       return;
     }
 
@@ -144,12 +159,10 @@ export async function updateQuotaDisplay(getBackendUrl) {
     console.log(
       `[TMDBG Config] Received from whoami - percentage: ${quotaPercentage}, mode: ${queueMode}, billing_period_end: ${billingPeriodEnd}, zeroQuota: ${zeroQuota}`,
     );
-    console.log(`[TMDBG Config] Full whoami data:`, data);
+    console.log(`[TMDBG Config] whoami plan_tier: ${data.plan_tier ?? "?"}`);
 
     if (!zeroQuota && quotaPercentage === null) {
-      progressBar.value = 0;
-      label.textContent = "Monthly usage: Loading...";
-      label.style.color = "";
+      showNoUsage(progressBar, label, "Monthly usage: Loading...");
       return;
     }
 
@@ -237,11 +250,7 @@ export async function updateQuotaDisplay(getBackendUrl) {
     );
   } catch (e) {
     console.warn("[TMDBG Config] Failed to update quota display", e);
-    const label = $("usage-label");
-    if (label) {
-      label.textContent = "Monthly usage: Error loading";
-    }
-    updatePlanStatusDisplay(null);
+    await showNotChecked($("usage-bar"), $("usage-label"));
   }
 }
 

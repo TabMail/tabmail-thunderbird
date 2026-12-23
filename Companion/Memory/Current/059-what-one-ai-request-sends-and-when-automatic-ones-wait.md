@@ -1,0 +1,39 @@
+# 059 — What one AI request sends again, and when automatic requests wait
+
+2026-12-23 (#476, #468, #552).
+
+## Rounds and tries (`sendChatCompletions`, `agent/modules/llm.js`)
+
+- A request is a loop of rounds. Each round (`sendRound`) is one send and has its own tries (`retryWithBackoff`): a
+  dropped connection in round two sends round two again, never round one, whose tools already ran.
+- A round that carries finished rounds (`conversation_state`) and still cannot be sent never throws and never becomes
+  null: it returns `connection_lost` with `resume_conversation_state`. After the rate limit it also carries `rate_limited` and the text the chat shows. The chat asks a null answer again from round one,
+  so a null here would run the tools twice. The user's Stop and "turn off all AI" still throw as themselves.
+- `requestSettings()` is read once per request (web search and the user's keys) and used by every round and try. A
+  scheduled task's run reads it once for all its turns. Not in it: "turn off all AI" (topic 055), and the server's
+  address, which goes with the signed-in session (switching it signs out first).
+
+## The limits (`agent/modules/aiRequestLimits.js`, the iPhone app's `AIRequestLimits`)
+
+Automatic = what the message queue sends, except the first try of a recompute the user asked for. Every other request
+is the user's: always sent, and it shows its own error.
+
+- **The user's key was rejected** (`byok_key_rejected`): the queue holds its AI items (a tag clean-up still runs), until
+  the provider, model or key changes, a good answer comes with that key, or a connectivity test passes. With Device Sync
+  connected the items still run, because another device may have the answer; nothing is sent for them.
+- **429:** a request waits the whole time the backend asks, `rateLimitMaxWaitSeconds` in all, then ends with a message.
+  An automatic request whose first round gets a 429 ends at once and sends nothing until the time is over; it waits
+  holding no worker slot. In a later round it waits in place, so its finished tools are kept.
+- The state is in `storage.session`: in memory only, shared by the add-on's pages, kept while the background sleeps. A
+  rejected key is one entry per provider, model and key, named by a SHA-256 digest. The key itself is never in it.
+
+**`job.held`:** `createReply` writing nothing counts as a finished reply, so a refused request alone would lose the
+reply. The queue passes one `{automatic, held}` object per job, the user's recomputes too, through the generators to
+`sendChat`, which sets `held` whenever one of the limits stops a request, in a later round too; `processMessage` is then
+not ok and the queue keeps the job. A new generator the queue runs must pass `job` on.
+
+## Tests
+
+`test/aiRequestLimits.test.js` runs the real queue, processor, generators and request code and counts what the server is
+asked; `test/aiRequestRounds.test.js` the rounds and the settings. Two requests loading the same mocked module at once
+can get the real one (Vitest), which is why the first uses the real sign-in module with a stored session.

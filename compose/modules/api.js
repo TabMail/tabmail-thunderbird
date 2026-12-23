@@ -72,7 +72,7 @@ Object.assign(TabMail, {
     const rejectedText = rejectedSpan.textContent;
     const fullSentence = TabMail.extractSentenceAroundSpan(rejectedSpan, diffType);
 
-    TabMail.log.info('backend', `Notifying background script of rejection for session ${sessionId}: "${rejectedText}" in sentence "${fullSentence}"`);
+    TabMail.log.info('backend', `Notifying background script of rejection for session ${sessionId}: ${rejectedText.length} chars, diffType=${diffType}`);
 
     browser.runtime.sendMessage({
       type: 'rejectSuggestion',

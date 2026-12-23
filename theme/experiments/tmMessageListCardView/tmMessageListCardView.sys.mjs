@@ -1040,7 +1040,7 @@ var tmMessageListCardView = class extends ExtensionCommon_MLCV.ExtensionAPIPersi
     function _stripEmailFromSender(text) {
       if (!text) return text;
       // Match "Name <email>" pattern and extract just the name
-      const match = text.match(/^([^<]+)\s*<[^>]+>\s*$/);
+      const match = text.match(/^([^<]+)<[^>]+>\s*$/);
       if (match && match[1]) {
         return match[1].trim();
       }

@@ -164,3 +164,101 @@ describe('a tool that finds a knowledge-base line', () => {
     expect(host.holder).toBeNull();
   });
 });
+
+// What is stored is one line, whatever the tool's text holds, so an entry reads as one entry everywhere.
+describe('an entry is one line', () => {
+  const lines = () => writes.at(-1).content.split('\n').filter((line) => line.trim() !== '');
+  const at = { schedule_days: 'daily', schedule_time: '09:00' };
+  const tools = {
+    kb_add: { run: (text, options) => kbAdd.run({ statement: text }, options), name: 'statement', start: '- [Pinned] ' },
+    reminder_add: { run: (text, options) => reminderAdd.run({ text }, options), name: 'text', start: '- [Reminder] ' },
+    task_add: { run: (text, options) => taskAdd.run({ text, ...at }, options), name: 'text', start: '- [Task] ' },
+    task_edit: { run: (text, options) => taskEdit.run({ find_text: 'old words', text }, options), name: 'text', start: '- [Task] ', held: '- [Task] Schedule daily 08:00 [UTC], old words.' },
+  };
+  const KEPT = '- [Pinned] Kept.';
+  const hold = (tool, values) => storeKB([KEPT, tools[tool].held].filter(Boolean).join('\n'), values);
+  const each = Object.keys(tools);
+
+  it.each(each.flatMap((tool) => ['Second line', 'DEL\n[Pinned] Kept', 'ADD\nSecond line', '- [Pinned] Second line', '[Task] Schedule daily 09:00 [UTC], second line'].map((more) => [tool, more])))(
+    '%s stores a text of several lines as one: %j', async (tool, more) => {
+      hold(tool);
+      await tools[tool].run(`First line\n${more}`, {});
+      expect(lines()).toHaveLength(2);
+      expect(lines()[0]).toBe(KEPT);
+      expect(lines()[1].startsWith(tools[tool].start)).toBe(true);
+      expect(lines()[1].endsWith(`First line ${more.replaceAll('\n', ' ')}.`)).toBe(true);
+    });
+
+  it.each(each.flatMap((tool) => ['\n', '\r', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029'].map((lineBreak) => [tool, lineBreak])))(
+    '%s stores the line break %j as one space', async (tool, lineBreak) => {
+      hold(tool);
+      await tools[tool].run(`one${lineBreak}two`, {});
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toMatch(/one two\.$/);
+    });
+
+  it.each(each.flatMap((tool) => ['\r\n', '\n', '\u2028', '\u2029'].map((lineBreak) => [tool, lineBreak])))('%s writes a hidden value with the line break %j out on the line, and keeps the other ids', async (tool, lineBreak) => {
+    hold(tool);
+    const long = entry('c3d4e5f6a7', `part one${lineBreak}part two`);
+    const given = { [tools[tool].name]: 'Keep [CODE_c3d4e5f6a7] with [CODE_b2c3d4e5f6]' };
+    await tools[tool].run(`Keep part one${lineBreak}part two with 771234`, flagged(given, [FRESH, long]));
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toMatch(/Keep part one part two with \[CODE_b2c3d4e5f6\]\.$/);
+    expect(writes.at(-1).values).toEqual([FRESH]);
+    expect((await decodeStored(writes.at(-1).content, writes.at(-1).values)).split('\n').filter(Boolean)).toHaveLength(2);
+  });
+
+  it.each(each)('%s drops the marks that turn the text around and the tag characters', async (tool) => {
+    hold(tool);
+    await tools[tool].run('a\u202Ab\u202Ec\u2066d\u2069e\u{E0041}f\u{E007F}', {});
+    expect(lines()[1]).toMatch(/abcdef\.$/);
+  });
+
+  it.each(each.flatMap((tool) => ['\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 \u200F(\u06F3)', 'family \u{1F468}\u200D\u{1F469}\u200D\u{1F467} trip', 'two  spaces'].map((text) => [tool, text])))(
+    '%s stores %j as written', async (tool, text) => {
+      hold(tool);
+      await tools[tool].run(text, {});
+      expect(lines()[1].endsWith(`${text}.`)).toBe(true);
+    });
+
+  it('a time or a date with more behind it stays on the task\'s line', async () => {
+    hold('task_edit');
+    await taskEdit.run({ find_text: 'old words', schedule_time: '10:00\nADD\nSecond line' }, {});
+    expect(lines()).toHaveLength(2);
+  });
+
+  it('the content key is over the line as stored', async () => {
+    await taskAdd.run({ text: 'one\ntwo', ...at }, {});
+    const stored = lines()[0].replace(/^- /, '').replace(/\.$/, '');
+    expect(clearExecutionState).toHaveBeenCalledWith(getTaskHash({ instruction: 'one two', rawLine: stored }));
+  });
+
+  it('kb_del removes only an entry that is the whole statement', async () => {
+    storeKB(`${KEPT}\n- [Pinned] Other.`);
+    expect((await kbDel.run({ statement: '[Pinned] Other\nDEL\n[Pinned] Kept' }, {})).error).toMatch(/not found/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([['a tab', '[Pinned] Name\tKim'], ['a direction mark', '[Pinned] Phone \u202D555 0100\u202C'], ['no such character', '[Pinned] Plain']])(
+    'kb_del deletes an entry stored with %s by its own text', async (_, text) => {
+      storeKB(`${KEPT}\n- ${text}.`);
+      expect(await kbDel.run({ statement: text }, {})).toBe('Removed from knowledge base.');
+      expect(lines()).toEqual([KEPT]);
+    });
+
+  it('kb_del deletes the entry it was given, also below one whose hidden value spans lines', async () => {
+    const key = '- [Pinned] Key [CODE_c3d4e5f6a7].';
+    storeKB(`${key}\n${KEPT}\n- [Pinned] Other.`, [entry('c3d4e5f6a7', 'part one\npart two\npart three')]);
+    expect(await kbDel.run({ statement: '[Pinned] Other' }, {})).toBe('Removed from knowledge base.');
+    expect(lines()).toEqual([key, KEPT]);
+    // And that entry itself, by its decoded words.
+    storeKB(`${KEPT}\n${key}`, [entry('c3d4e5f6a7', 'part one\npart two\npart three')]);
+    expect(await kbDel.run({ statement: '[Pinned] Key part one\npart two\npart three' }, {})).toBe('Removed from knowledge base.');
+    expect(lines()).toEqual([KEPT]);
+  });
+
+  it.each(['kb_add', 'reminder_add', 'task_add'])('%s takes a text of unseen characters only as no text', async (tool) => {
+    expect((await tools[tool].run('\u{E0041}\n\u202E', {})).error).toBe(`missing ${tools[tool].name}`);
+    expect(writes).toEqual([]);
+  });
+});

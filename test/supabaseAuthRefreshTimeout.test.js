@@ -109,9 +109,14 @@ function healthyFetch(newToken) {
     json: async () => ({
       access_token: newToken,
       refresh_token: "synthetic-refresh-2",
-      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      expires_in: 3600,
     }),
   }));
+}
+
+/** The session stored from the service's answer: its lifetime counts on this computer's clock. */
+function storedFrom({ expires_in: _lifetime, ...tokens }) {
+  return { ...tokens, expires_at: expect.any(Number) };
 }
 
 /** The sign-in service's own refusal of a session. */
@@ -316,7 +321,7 @@ describe("token refresh timeout (issue #55)", () => {
 
   for (const lateAt of ["headers", "body"]) {
     it(`a healthy response whose ${lateAt} land just inside the deadline is not aborted; one landing at the deadline is`, async () => {
-      const next = { access_token: "synthetic-late", refresh_token: "synthetic-rotated", expires_at: Math.floor(Date.now() / 1000) + 3600 };
+      const next = { access_token: "synthetic-late", refresh_token: "synthetic-rotated", expires_in: 3600 };
       const signals = [];
       const makeFetch = (delayMs) => vi.fn((_url, { signal }) => {
         signals.push(signal);
@@ -335,7 +340,7 @@ describe("token refresh timeout (issue #55)", () => {
       await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS - 1);
       expect(await inside).toBe("synthetic-late");
       expect(signals[0].aborted).toBe(false);
-      expect(storageData.supabaseSession).toEqual(next);
+      expect(storageData.supabaseSession).toEqual(storedFrom(next));
       expect(vi.getTimerCount()).toBe(0);
 
       // At the deadline: aborted as transient, retried, session from the successful call kept.
@@ -362,7 +367,7 @@ describe("token refresh timeout (issue #55)", () => {
 
   for (const status of [200, 503]) {
     it(`one deadline spans headers AND body: ${status} headers inside the budget plus a body that overruns it is aborted`, async () => {
-      const next = { access_token: "synthetic-late", refresh_token: "synthetic-rotated", expires_at: Math.floor(Date.now() / 1000) + 3600 };
+      const next = { access_token: "synthetic-late", refresh_token: "synthetic-rotated", expires_in: 3600 };
       const half = Math.ceil(REFRESH_TIMEOUT_MS / 2);
       const signals = [];
       const makeFetch = (headersMs, bodyMs) => vi.fn((_url, { signal }) => {
@@ -392,7 +397,7 @@ describe("token refresh timeout (issue #55)", () => {
         const inside = auth.getAccessToken();
         await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS - 1);
         expect(await inside).toBe("synthetic-late");
-        expect(storageData.supabaseSession).toEqual(next);
+        expect(storageData.supabaseSession).toEqual(storedFrom(next));
         expect(vi.getTimerCount()).toBe(0);
       }
     });
@@ -434,7 +439,7 @@ describe("token refresh timeout (issue #55)", () => {
   it('allows a healthy response inside the configured deadline and persists its rotated credentials', async () => {
     let signal;
     const started = [];
-    const next = { access_token: 'synthetic-new', refresh_token: 'synthetic-rotated', expires_at: Math.floor(Date.now()/1000)+3600 };
+    const next = { access_token: 'synthetic-new', refresh_token: 'synthetic-rotated', expires_in: 3600 };
     globalThis.fetch = vi.fn((_url, opts) => {
       signal = opts.signal; started.push(Date.now());
       return new Promise((resolve, reject) => {
@@ -448,13 +453,13 @@ describe("token refresh timeout (issue #55)", () => {
     expect(started).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(await promise).toBe('synthetic-new');
-    expect(storageData.supabaseSession).toEqual(next);
+    expect(storageData.supabaseSession).toEqual(storedFrom(next));
     expect(vi.getTimerCount()).toBe(0);
   });
 
   for (const [attemptNo, lateAt] of [[2, "headers"], [2, "body"], [3, "headers"], [3, "body"]]) {
     it(`attempt ${attemptNo} gets its own full deadline: a healthy response with late ${lateAt} after earlier timeouts still succeeds`, async () => {
-      const next = { access_token: "synthetic-late-retry", refresh_token: "synthetic-rotated", expires_at: Math.floor(Date.now() / 1000) + 3600 };
+      const next = { access_token: "synthetic-late-retry", refresh_token: "synthetic-rotated", expires_in: 3600 };
       const signals = [];
       let calls = 0;
       const stalled = stalledFetch("connect", signals);
@@ -475,7 +480,7 @@ describe("token refresh timeout (issue #55)", () => {
       expect(await Promise.all(waiters)).toEqual(Array(5).fill("synthetic-late-retry"));
       expect(calls).toBe(attemptNo);
       expect(signals[attemptNo - 1].aborted).toBe(false);
-      expect(storageData.supabaseSession).toEqual(next);
+      expect(storageData.supabaseSession).toEqual(storedFrom(next));
       expect(browser.storage.local.remove).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
     });

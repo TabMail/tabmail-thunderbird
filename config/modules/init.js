@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { touchesRejectedKeys } from "../../agent/modules/aiRequestLimits.js";
 import { handleAcknowledgmentsClick } from "./acknowledgments.js";
 import { handleAppearanceChange, loadAppearanceSettings } from "./appearance.js";
 import { handleAutocompleteSettingsChange, loadAutocompleteSettings } from "./autocompleteSettings.js";
@@ -70,6 +71,7 @@ import {
     handleByokClick,
     handleByokInput,
     loadByokSettings,
+    refreshRejectedKeyLine,
 } from "./byokSettings.js";
 import {
     clearWelcomeStatus,
@@ -172,6 +174,7 @@ export async function initConfigPage({
   // Clean up any existing listeners and set up page cleanup
   cleanupAllConfigListeners();
   window.addEventListener("beforeunload", cleanupAllConfigListeners);
+  window.addEventListener("online", () => updateQuotaDisplay(getBackendUrl));
 
   // Listen for runtime message indicating prompts were updated elsewhere
   try {
@@ -187,10 +190,14 @@ export async function initConfigPage({
   // Listen for storage changes to refresh maintenance log
   try {
     configStorageListener = (changes, areaName) => {
+      if (areaName === "local" && changes.supabaseSession) updateQuotaDisplay(getBackendUrl);
       // Both compose bubbles can change placement while Appearance is open.
       if (areaName === "local" && changes.composeBubblePlacement) {
         const placement = $("compose-bubble-placement");
         if (placement) placement.value = changes.composeBubblePlacement.newValue === "bottom" ? "bottom" : "cursor";
+      }
+      if (areaName === "session" && touchesRejectedKeys(changes)) {
+        refreshRejectedKeyLine().catch((e) => console.warn("[TMDBG Config] Failed to refresh the rejected key line:", e));
       }
       if (areaName === "local" && changes.fts_maintenance_log) {
         loadMaintenanceLog().catch((e) => {

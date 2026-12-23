@@ -40,6 +40,7 @@ const PAGES = [
     stubs: {
       'agent/modules/utils.js': { log: noop },
       'agent/modules/config.js': { getTemplateWorkerUrl: async () => 'https://templates.example.com' },
+      'agent/modules/supabaseAuth.js': { getAccessToken: async () => null },
       'agent/modules/templateManager.js': { TEMPLATES_BUSY_ERROR: 'busy' },
       'theme/palette/palette.js': { injectPaletteIntoDocument: async () => {} },
     },
@@ -53,6 +54,7 @@ const PAGES = [
     stubs: {
       'agent/modules/utils.js': { log: noop },
       'agent/modules/config.js': { getTemplateWorkerUrl: async () => 'https://templates.example.com' },
+      'agent/modules/supabaseAuth.js': { getAccessToken: async () => null },
       'theme/palette/palette.js': { injectPaletteIntoDocument: async () => {} },
     },
     showing: (el) => el.classList.contains('visible'),
@@ -430,6 +432,7 @@ function openPopup(results) {
   createRealm({
     files: ['popup/popup.js', 'agent/modules/statusLine.js', 'agent/modules/ownServerFetch.js'],
     stubs: {
+      'agent/modules/supabaseAuth.js': { getAccessToken: async () => null, getSession: async () => null },
       'agent/modules/config.js': { getBackendUrl: async () => 'https://backend.example.com', SETTINGS: {} },
       'theme/palette/palette.js': { injectPaletteIntoDocument: async () => {} },
       'agent/modules/setupChecks.js': { checkSetupConfiguration: async () => ({}) },

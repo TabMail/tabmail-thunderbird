@@ -188,7 +188,7 @@ async function handleRuntimeMessage(message, sender) {
     );
     try {
       // For now just log; no backend
-      console.log("[TabMail BG] Rejection info:", message);
+      console.log(`[TabMail BG] Rejection info: diffType=${message.diffType}`);
     } catch (error) {
       console.warn(
         `[TabMail BG] Could not handle rejection for session ${message.sessionId}:`,
@@ -258,7 +258,7 @@ async function handleRuntimeMessage(message, sender) {
       const toRecipient = (s) => {
         const str = String(s || "").trim();
         if (!str) return null;
-        const m = str.match(/^(.*?)\s*<([^<>]+)>\s*$/);
+        const m = str.match(/^(.*?)(?<!\s)\s*<([^<>]+)>\s*$/);
         if (m) {
           let name = (m[1] || "").trim();
           if (name.startsWith('"') && name.endsWith('"') && name.length >= 2) {
@@ -401,7 +401,7 @@ async function handleRuntimeMessage(message, sender) {
       );
       if (composeDetails.subject && composeDetails.subject.trim() !== "") {
         console.log(
-          `[TabMail BG] Subject is "${composeDetails.subject}". Sending command to trigger correction.`
+          `[TabMail BG] Subject is ${composeDetails.subject.length} chars. Sending command to trigger correction.`
         );
         await messenger.tabs.sendMessage(sender.tab.id, {
           command: "triggerInitialCorrection",

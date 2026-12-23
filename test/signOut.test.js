@@ -91,7 +91,7 @@ vi.mock("../agent/modules/deviceSync.js", () => ({
 
 // ─── Import after mocks ─────────────────────────────────────────────────────
 
-const { signOut, getSession, initSessionHost } = await import(
+const { signOut, getAccessToken, getSession, initSessionHost } = await import(
   "../agent/modules/supabaseAuth.js"
 );
 // As the background page, the one place the session is stored.
@@ -184,6 +184,29 @@ describe("signOut (R34)", () => {
     expect(mockChangeAccount).toHaveBeenCalledTimes(1);
     expect(await getSession()).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("a sign-out whose session cannot be removed (#202)", () => {
+  it("reports failure and leaves the user signed in: the session stays, here and at the sign-in service", async () => {
+    clearStorage();
+    vi.clearAllMocks();
+    fetchMock.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+    const before = {
+      supabaseSession: { access_token: "tok", refresh_token: "ref", expires_at: Math.floor(Date.now() / 1000) + 3600 },
+      tabmailConsentRequired: true,
+    };
+    setStorage(before);
+    browserMock.storage.local.remove.mockRejectedValueOnce(new Error("storage unavailable"));
+
+    expect(await signOut()).toBe(false);
+
+    expect(storageData).toEqual(before);
+    expect(await getAccessToken()).toBe("tok");
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Asked for again, it signs out.
+    expect(await signOut()).toBe(true);
+    expect(storageData).toEqual({});
   });
 });
 

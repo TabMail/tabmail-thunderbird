@@ -115,8 +115,10 @@ async function exerciseFirstToggle(enabled,failFirst) {
  let stored=!enabled;
  browser.storage.local.get=async()=>({tagByThreadEnabled:stored});
  const listeners=new Set();
- browser.storage.onChanged={addListener:vi.fn(fn=>listeners.add(fn)),removeListener:vi.fn(fn=>listeners.delete(fn))};
- if(failFirst)browser.storage.onChanged.addListener.mockImplementationOnce(()=>{throw new Error('synthetic first registration failure');});
+ // The toolbar icon's own listener, which follows the session, is not the thread watcher.
+ const watch=vi.fn(fn=>listeners.add(fn));
+ browser.storage.onChanged={addListener:fn=>String(fn).includes('supabaseSession')?undefined:watch(fn),removeListener:vi.fn(fn=>listeners.delete(fn))};
+ if(failFirst)watch.mockImplementationOnce(()=>{throw new Error('synthetic first registration failure');});
  await owner.setAction(one,'none');await owner.setAction(two,'reply');await owner.setAction(unrelated,'delete');
  expect([h.store[actionFor(one)],h.store[actionFor(two)],h.native.get(1),h.native.get(2)]).toEqual(['none','reply','none','reply']);
  expect(h.store['threadTags:acc:/INBOX:glodaConv:synthetic-thread']).toBeUndefined();
@@ -131,7 +133,7 @@ async function exerciseFirstToggle(enabled,failFirst) {
  expect(h.store[actionFor(unrelated)]).toBe('delete');expect(h.native.get(9)).toBe('delete');
  expect(app.originalBrowser.messages.update).not.toHaveBeenCalled();expect(app.originalBrowser.messages.move).not.toHaveBeenCalled();expect(app.originalBrowser.messages.delete).not.toHaveBeenCalled();
  expect(listeners.size).toBe(1);
- expect(app.originalBrowser.storage.onChanged.addListener).toHaveBeenCalledTimes(failFirst?2:1);
+ expect(watch).toHaveBeenCalledTimes(failFirst?2:1);
  const before=JSON.stringify(h.store);app.releaseStartup();await settle();
  expect(listeners.size).toBe(1);expect(JSON.stringify(h.store)).toBe(before);
  globalThis.browser=app.originalBrowser;

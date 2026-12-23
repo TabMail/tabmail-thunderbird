@@ -5,13 +5,14 @@
 import { getPrivacyOptOutAllAiEnabled } from "../../chat/modules/privacySettings.js";
 import { getAction } from "./actionGenerator.js";
 import { SETTINGS } from "./config.js";
+import { sendToDisplayedMessage } from "./displayedMessage.js";
 import { isInboxFolder } from "./folderUtils.js";
 import { isAutoEnabled } from "./deviceSync.js";
 import { isInternalSender } from "./senderFilter.js";
 import { getShowAiSummariesEnabled } from "./summaryDisplaySettings.js";
 import { decodedSummary } from "./storedText.js";
 import { getSummary } from "./summaryGenerator.js";
-import { getAccessToken } from "./supabaseAuth.js";
+import { getAccessToken, noTokenText } from "./supabaseAuth.js";
 import { runThreadAggregation } from "./tagHelper.js";
 import { getUniqueMessageKey, log } from "./utils.js";
 
@@ -131,7 +132,8 @@ function isReceivingEndDoesNotExistError(err) {
   }
 }
 
-async function sendBannerMessageWithRetry(tabId, payload, contextLabel) {
+/** Sends `payload` to a tab's message scripts. With a `messageId`, only while the tab shows that message. */
+async function sendBannerMessageWithRetry(tabId, payload, contextLabel, messageId) {
   const delays = getSummaryBannerSendRetryDelaysMs();
   const t0 = Date.now();
 
@@ -153,7 +155,12 @@ async function sendBannerMessageWithRetry(tabId, payload, contextLabel) {
     const attemptLabel = `${contextLabel || "banner"}#${attempt}/${Math.max(1, delays.length)}`;
     try {
       const tAttempt = Date.now();
-      await browser.tabs.sendMessage(tabId, enrichedPayload);
+      if (messageId === undefined) {
+        await browser.tabs.sendMessage(tabId, enrichedPayload);
+      } else if (!(await sendToDisplayedMessage(tabId, messageId, enrichedPayload))) {
+        log(`[TMDBG Banner] Not sent ${attemptLabel}: the tab shows another message now`);
+        return { ok: false, attempts: attempt, dtMs: Date.now() - t0, error: "another message" };
+      }
       log(
         `[TMDBG Banner] sendMessage ok ${attemptLabel} dtAttempt=${Date.now() - tAttempt}ms dtTotal=${Date.now() - t0}ms cmd=${enrichedPayload?.command}`
       );
@@ -244,7 +251,8 @@ async function processVisibleMessages(tab, messages) {
             blurb: cached.blurb || "",
             todos: cached.todos || "",
           },
-          "cacheFirst:displaySummary"
+          "cacheFirst:displaySummary",
+          messages[0].id
         );
       } else {
         // Cache MISS: show spinner immediately so the gate opens.
@@ -253,7 +261,8 @@ async function processVisibleMessages(tab, messages) {
         await sendBannerMessageWithRetry(
           tab.id,
           { command: "summaryProcessing" },
-          "cacheMiss:summaryProcessing"
+          "cacheMiss:summaryProcessing",
+          messages[0].id
         );
       }
     } catch (e) {
@@ -261,19 +270,21 @@ async function processVisibleMessages(tab, messages) {
       await sendBannerMessageWithRetry(
         tab.id,
         { command: "summaryProcessing" },
-        "cacheCheck:summaryProcessing:catch"
+        "cacheCheck:summaryProcessing:catch",
+        messages[0].id
       );
     }
 
     // Auth check AFTER the gate is open — never blocks the preview.
     const accessToken = await getAccessToken();
     if (!accessToken) {
-      log(`[TMDBG Banner] User not logged in, showing signin prompt in bubble for tab ${tab.id}`);
-      const notLoggedInMessage = SETTINGS?.summaryBanner?.notLoggedInMessage || "Not logged in, please signin from the toolbar menu on the top-right";
+      const notLoggedInMessage = await noTokenText(SETTINGS?.summaryBanner?.notLoggedInMessage || "Not logged in, please signin from the toolbar menu on the top-right");
+      log(`[TMDBG Banner] No access token, saying so in bubble for tab ${tab.id}`);
       await sendBannerMessageWithRetry(
         tab.id,
         { command: "displaySummary", blurb: notLoggedInMessage, todos: "", isWarning: true },
-        "notLoggedIn:displaySummary"
+        "notLoggedIn:displaySummary",
+        messages[0].id
       );
       return; // Skip further processing when not logged in
     }
@@ -344,7 +355,8 @@ async function processVisibleMessages(tab, messages) {
             blurb: summaryForBanner.blurb,
             todos: summaryForBanner.todos || "",
           },
-          "summary:displaySummary"
+          "summary:displaySummary",
+          messages[0].id
         );
       } else {
         log(`Could not find summary for the first message to display in banner.`);
@@ -550,49 +562,12 @@ export function initSummaryFeatures() {
   // Banner registration is now handled in theme/background.js
 }
 
-/**
- * Refreshes the summary bubble for the currently displayed message.
- * Called after signin to update the bubble from "not logged in" warning to actual summary.
- */
-export async function refreshCurrentMessageSummary() {
+/** Runs the summary pipeline again for the message displayed in `tab`, whose bubble has no summary yet. */
+export async function retrySummary(tab) {
   try {
-    log("[Summary] refreshCurrentMessageSummary called - refreshing after signin");
-    
-    // Get the active mail tab
-    const [activeMailTab] = await browser.mailTabs.query({ active: true });
-    if (!activeMailTab) {
-      log("[Summary] No active mail tab found for refresh");
-      return;
-    }
-    
-    // Get the tab ID (TB 145 MailTab uses tabId or id)
-    const tabId = activeMailTab.tabId ?? activeMailTab.id;
-    if (!tabId) {
-      log("[Summary] Could not get tab ID from active mail tab");
-      return;
-    }
-    
-    // Get the tab object for passing to processVisibleMessages
-    const tab = await browser.tabs.get(tabId);
-    if (!tab) {
-      log("[Summary] Could not get tab object for refresh");
-      return;
-    }
-    
-    // Get the selected messages
-    const selection = await browser.mailTabs.getSelectedMessages(tabId);
-    if (!selection || !selection.messages || selection.messages.length === 0) {
-      log("[Summary] No messages selected in active mail tab");
-      return;
-    }
-    
-    log(`[Summary] Refreshing summary for ${selection.messages.length} message(s) in tab ${tabId}`);
-    
-    // Re-run the summary pipeline for the current message(s)
-    await processVisibleMessages(tab, selection.messages);
-    
-    log("[Summary] Summary refresh complete");
+    const { messages } = await browser.messageDisplay.getDisplayedMessages(tab.id);
+    if (messages.length > 0) await processVisibleMessages(tab, messages);
   } catch (e) {
-    log(`[Summary] refreshCurrentMessageSummary failed: ${e}`, "error");
+    log(`[Summary] Retry failed for tab ${tab.id}: ${e}`, "error");
   }
 }
