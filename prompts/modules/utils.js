@@ -36,6 +36,26 @@ export function showStatus(message, isError = false) {
 }
 
 /**
+ * Turns `entries` on or off as `stored` says, the stored map of reminders and tasks ({hash: {enabled, ts}}; one not in
+ * it is on), and shows it on their rows in `list`. The rows stay in place, and an entry already so is left alone: its
+ * checkbox may hold a click still being saved. `title` is a checkbox's title when its entry is on or off.
+ */
+export function showOnOff(entries, list, stored, title) {
+    const isOn = (hash) => stored[hash]?.enabled !== false;
+    const changed = entries.filter((entry) => (entry.enabled !== false) !== isOn(entry.hash));
+    for (const entry of changed) entry.enabled = isOn(entry.hash);
+    const hashes = new Set(changed.map((entry) => entry.hash));
+    for (const row of list.querySelectorAll("[data-hash]")) {
+        const { hash } = row.dataset;
+        if (!hashes.has(hash)) continue;
+        row.classList.toggle("disabled", !isOn(hash));
+        const checkbox = row.querySelector("input");
+        checkbox.checked = isOn(hash);
+        checkbox.title = title(isOn(hash));
+    }
+}
+
+/**
  * Flash button with color feedback
  */
 export function flashButton(button, color = null) {
