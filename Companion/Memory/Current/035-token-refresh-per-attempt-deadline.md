@@ -50,6 +50,22 @@ rationale: ADR-028, "The stored session is the only truth".
   created only when missing, because the background page loads again after every suspend. Tests:
   `sessionRenewal.test.js`, and the refused and kept answers in `supabaseAuthRefreshTimeout.test.js`.
 
+## Since #600: one refresh at a time in the whole add-on
+
+`_refreshes` joins callers inside one page only. The background and every open page run their own copy of
+`supabaseAuth.js`, so each sent the same refresh token at the same moment; the sign-in service takes a refresh token
+once and forgives a second use for about 10 seconds. Each attempt now runs inside the browser lock
+`tabmail-session-renewal` (`navigator.locks`) and first reads the stored session again: when it is no longer the one
+to refresh, nothing is sent. A page that finds the lock taken (`ifAvailable`) waits for it, and when the session is
+still the old one then, that attempt failed for both: it backs off and tries again like the page that sent it. So slow
+attempts never add up across pages, and the whole refresh takes as long as one page alone. The backoff is outside the
+lock. A holder is bounded by the deadline above plus the store of the session.
+
+Measured in Thunderbird 140.0 and 162 (headless, a throwaway profile, a test add-on with a background and two pages):
+one request for all three, also when it fails; a page closed while it holds the lock frees it at once.
+Tests: `oneSessionRenewal.test.js`. `createRealm` gives each realm its own locks; realms given the same `createLocks()`
+are pages of one Thunderbird.
+
 ## Not changed
 
 Heartbeat/SSE behaviour, the queue, the non-SSE JSON-body branch in `sendChatCompletions` (which

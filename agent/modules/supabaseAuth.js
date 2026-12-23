@@ -257,7 +257,18 @@ async function performTokenRefreshWithRetry(refreshToken) {
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     log(`[SupabaseAuth] Refresh attempt ${attempt}/${maxRetries}`);
-    const refreshed = await refreshAccessToken(refreshToken, project);
+    // One request at a time in the whole add-on: the service takes a refresh token once, and the background and every
+    // open page can need a new token at the same moment. Each attempt takes the lock anew, never while it backs off.
+    const attemptOnce = async (send) => {
+      // Renewed by another page, or replaced by a sign-in or a sign-out: that session is the answer.
+      if ((await getSession())?.refresh_token !== refreshToken) return REFRESH_ANSWERED;
+      return send ? refreshAccessToken(refreshToken, project) : REFRESH_NETWORK_ERROR;
+    };
+    let refreshed = await navigator.locks.request(SESSION_RENEWAL_LOCK, { ifAvailable: true }, (lock) => (lock ? attemptOnce(true) : REFRESH_ELSEWHERE));
+    if (refreshed === REFRESH_ELSEWHERE) {
+      // The page that holds the lock makes this attempt for both, so slow attempts never add up.
+      refreshed = await navigator.locks.request(SESSION_RENEWAL_LOCK, () => attemptOnce(false));
+    }
 
     if (refreshed === REFRESH_ANSWERED) return;
 
@@ -311,9 +322,13 @@ export async function consentPageUrl() {
 // Sentinel returned by refreshAccessToken for every failure that is not the sign-in
 // service refusing the session (network error, 5xx, rate limit, refused public key).
 const REFRESH_NETWORK_ERROR = Symbol("REFRESH_NETWORK_ERROR");
+// The browser lock every page and the background share, freed also when the page that holds it closes.
+const SESSION_RENEWAL_LOCK = "tabmail-session-renewal";
 // Sentinel returned by refreshAccessToken when the server answered with a new session: it was offered
 // to the stored session through the compare, and is not sent again.
 const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
+// Another page is making a refresh attempt: it holds the lock.
+const REFRESH_ELSEWHERE = Symbol("REFRESH_ELSEWHERE");
 
 /**
  * Refreshes the access token using the refresh token, and stores the new session through the compare
