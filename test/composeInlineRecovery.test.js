@@ -150,6 +150,46 @@ it.each(['new','reply','forward'])('asks for a %s window\'s edit signed as the i
  expect(runComposeEdit).toHaveBeenCalledTimes(1);
  expect(runComposeEdit).toHaveBeenCalledWith(expect.objectContaining({identityId:'id2',mode:type}));
 });
+it.each([
+ ['another name asks the edit again once, signed as that one',['id1'],['id2','id1'],'Edit 2'],
+ ['an identity with no name asks again as that one, never keeping the earlier name',['id4'],['id2','id4'],'Edit 2'],
+ ['an identity of the same name keeps the edit',['id3'],['id2'],'Edit 1'],
+ ['switched again during the repeat asks once more',['id1','id2'],['id2','id1','id2'],'Edit 3'],
+])('From switched while the edit is written: %s (#473)',async(_,switches,asked,kept)=>{
+ const {w,tm}=setup('<p>A synthetic draft ready to save.</p>');
+ const {api,current}=await wireBackground(w);
+ const names={id1:'First Person',id2:'Second Person',id3:'Second Person',id4:''};
+ api.identities={get:vi.fn(async id=>({id,name:names[id],email:id+'@example.com'}))};
+ current.identityId='id2';
+ tm.state.editChatHistory=[];
+ runComposeEdit.mockImplementation(async()=>{current.identityId=switches.shift()??current.identityId;return {body:'Edit '+runComposeEdit.mock.calls.length,chatHistory:[]};});
+ tm.showInlineEditDropdown();
+ await tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper:w.document.getElementById('tm-inline-edit')});
+ expect(runComposeEdit.mock.calls.map(([sent])=>sent.identityId)).toEqual(asked);
+ // A repeat differs from the first request only in who writes.
+ const [first,...later]=runComposeEdit.mock.calls.map(([sent])=>sent);
+ for(const sent of later)expect(sent).toEqual({...first,identityId:sent.identityId});
+ const sends=w.browser.runtime.sendMessage.mock;
+ const results=await Promise.all(sends.results.map(result=>result.value));
+ expect(results.filter(result=>result?.body).map(result=>result.body)).toEqual([kept]);
+});
+it('words typed while an edit is asked again for a switched From survive (#473)',async()=>{
+ const {w,tm,body}=setup('<p>Draft.</p>');
+ const {api,current}=await wireBackground(w);
+ api.identities={get:vi.fn(async id=>({id,name:id,email:id+'@example.com'}))};
+ current.identityId='id2';
+ tm.state.editChatHistory=[];
+ runComposeEdit.mockImplementation(async()=>{
+  current.identityId='id1';
+  if(runComposeEdit.mock.calls.length===2)body.querySelector('p').textContent='Draft with newer words.';
+  return {body:'An edit of the older draft.',chatHistory:[{userRequest:'Expand the draft'}]};
+ });
+ tm.showInlineEditDropdown();
+ await tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper:w.document.getElementById('tm-inline-edit')});
+ expect(runComposeEdit).toHaveBeenCalledTimes(2);
+ expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe('Draft with newer words.');
+ expect(tm.state.editChatHistory).toEqual([]);
+});
 it.each(['empty','whitespace'])('keeps %s recovery visible but outside serialized mail, then applies a retry',async outcome=>{
  const {w,tm,body}=setup('<p>A synthetic draft ready to save.</p>');
  const {api,current}=await wireBackground(w);

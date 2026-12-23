@@ -11,6 +11,7 @@ console.log("[TabMail BG] background.js LOADED (unified addon)");
 import * as idb from "../agent/modules/idbStorage.js";
 import { decodedText, encodedText } from "../agent/modules/storedText.js";
 import { getUniqueMessageKey } from "../agent/modules/utils.js";
+import { getSenderName } from "../chat/modules/helpers.js";
 import { generateCorrection } from "./modules/autocompleteGenerator.js";
 import { runComposeEdit } from "./modules/edit.js";
 
@@ -322,21 +323,29 @@ async function handleRuntimeMessage(message, sender) {
       // Pass chat history from the inline editor for continuous editing
       const chatHistory = message.chatHistory || [];
 
-      const result = await runComposeEdit({
-        recipients,
-        cc,
-        bcc,
-        subject,
-        body,
-        request,
-        selectedText,
-        relatedEmailId,
-        mode,
-        ignoreSemaphore: true,
-        chatHistory,
-        // Signed as the identity this window sends from (#472)
-        identityId: details.identityId,
-      });
+      // Signed as the identity this window sends from (#472). When its From was switched to
+      // another name meanwhile, the edit is asked again as that one (#473).
+      let identityId = details.identityId;
+      let result;
+      while (true) {
+        result = await runComposeEdit({
+          recipients,
+          cc,
+          bcc,
+          subject,
+          body,
+          request,
+          selectedText,
+          relatedEmailId,
+          mode,
+          ignoreSemaphore: true,
+          chatHistory,
+          identityId,
+        });
+        const { identityId: current } = await messenger.compose.getComposeDetails(senderTabId);
+        if (current === identityId || (await getSenderName(current)) === (await getSenderName(identityId))) break;
+        identityId = current;
+      }
       
       // Recipient proposals are committed only after the content editor accepts
       // this result. A model response alone must never mutate the draft.

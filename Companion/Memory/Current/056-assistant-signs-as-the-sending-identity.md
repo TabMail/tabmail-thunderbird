@@ -20,9 +20,9 @@ Recorded 2026-11-27.
     `nsMsgAccountManager::SetDefaultAccount` changes only the default pref and does not reorder the
     accounts (checked in comm-central source, 2026-11-27). So "first account, first identity" can
     differ from what a new window sends from.
-  - The chat's `send_email` opens a reply or forward with `getIdentityForMessage(replyToId |
-    forwardOfId)` (the message's account's identity whose address is the account's, else its first),
-    and a new email with no identity.
+  - The chat's `send_email` opens every window with the draft's `identityId` (#473, below): for a reply
+    or forward `getIdentityForMessage(replyToId | forwardOfId)` (the message's account's identity whose
+    address is the account's, else its first), for a new email the default account's default identity.
 - **Fix.** `getSendingIdentity(identityId)` in `chat/modules/helpers.js` is the identity an email
   is sent from: the one the id names, or with none the default account's default identity, which is
   Thunderbird's own rule above (a `MailAccount` lists its default identity first, so that is
@@ -31,11 +31,8 @@ Recorded 2026-11-27.
   `getUserName` also sends, never another identity's name. The request carries "there" as the
   user's name, so it does not guarantee an unsigned body). `runComposeEdit` and `buildComposeEditChat` take `identityId`:
   - the compose window's Cmd-K edit passes `details.identityId`;
-  - the chat's `email_reply` and `email_forward` pass `getIdentityForMessage` of the same id
-    `send_email` opens the window with. Each looks it up on its own, so a change of identity in the
-    seconds between writing and sending (or the window's From switched during a Cmd-K edit) can leave
-    the body naming the earlier identity: a rare timing window, thunderbird#473 (P4);
-  - the chat's `email_compose` passes none (`send_email` calls `beginNew` with none);
+  - the chat's `email_reply`, `email_forward` and `email_compose` pass the draft's `identityId` (next
+    point);
   - a prepared reply (`replyGenerator.cacheReply`) passes its message's `getIdentityForMessage`.
     It is written before any window exists; a reply window Thunderbird later opens from its own Reply
     button picks the identity from the message's recipients and folder, which can differ when the
@@ -53,11 +50,26 @@ Recorded 2026-11-27.
     offered none. A window closed before its reply is written gets nothing stored, on this path or
     the cache-miss path: tab ids start again with Thunderbird, so the row would reach a later window.
     Opening Reply again writes it again, and a window waits up to 8 s for it (`getSuggestion`). A draft the chat staged for the window
-    (`directReplace`) is always used. The From switched after the window opened is #473.
+    (`directReplace`) is always used.
+- **One lookup per chat draft (#473).** The tools and `send_email` each used to look the identity up, so
+  a default changed, or a lookup that failed once, in the seconds between them left the body naming one
+  identity and the window sending from another. `draftIdentityId(composeDraft)` (`chat/modules/helpers.js`)
+  now looks it up once, before the body is written; the tools keep it on `ctx.composeDraft.identityId`,
+  and the preview's From and every window the send step opens read it from there. A forward whose
+  message's account has no identity takes the default account's default identity, by name: a window
+  opened with none on a saved draft would take the draft's own. A reply with none keeps `""` and is
+  signed as the default identity: Thunderbird chooses its identity from the addresses the message was
+  sent to, and naming the default would override that better choice. So in that one case (a message in
+  Local Folders, say) the body can still name another identity than the window's, and the preview shows
+  no From line.
+- **From switched during a Cmd-K edit (#473).** When the answer arrives, `compose/background.js` reads the
+  window's identity again. If it signs with another name, the same edit is asked again as that identity
+  before anything reaches the draft, once per change; the same name keeps the answer. Words typed meanwhile
+  win as for any edit: the editor refuses an answer to an older draft. From switched after the edit is
+  applied changes nothing: the text is the user's by then.
 - **Same cause, same fix, in the chat's send step (`chat/fsm/emailCompose.js`).** It read
   `accounts.list()[0].identities[0]` twice more where the sending identity is meant:
-  - the preview's From line for a new email now shows `getSendingIdentity()`, the identity the
-    window opens with;
+  - the preview's From line shows the identity the window opens with;
   - the HTML or plain-text choice: every desktop `beginNew`, `beginReply` and `beginForward`
     (`runStateSendEmail`) forced `isPlainText` from the first identity's `composeHtml`. It now gives
     none, and
@@ -74,14 +86,14 @@ Recorded 2026-11-27.
     letting the identity choose HTML there would send without the body. The path is dormant
     (`headlessComposeEnabled` is false, and ChatLink is retired: its service no longer runs), so
     it is not maintained.
-- **Not changed.** Which identity any window opens with.
 - **Tests.** `test/preparedReplyIdentity.test.js` (#474: the real compose tracker and reply generator, one
   window per kind of identity), `test/assistantSignsAsSender.test.js` (the first account is never the sender, so a name
   taken from it fails every case; for the chat the real send step then opens the window, which must
-  send from the identity the body is signed as; an unresolved or failed lookup, or an identity with
+  send from the identity the body is signed as, also when the settings change while it is written; an unresolved or failed lookup, or an identity with
   neither name nor address, sends "there"; a retried edit keeps the name), `test/composeInlineRecovery.test.js` (a new, reply and forward
-  window's edit is asked for signed as the identity that window sends from), and `test/chatComposeSendingIdentity.test.js` (the
+  window's edit is asked for signed as the identity that window sends from, and again when From is switched to
+  another name meanwhile), and `test/chatComposeSendingIdentity.test.js` (the
   preview's From, a nameless identity's by its address alone, none when it cannot be read, and each desktop window's format under
   a fake of Thunderbird's own format rule, with the first account always preferring the other
-  format, the draft's body staged for it, and a reply or forward whose message's identity does not
-  resolve opened with none rather than an empty one).
+  format, the draft's body staged for it, and a draft with no identity opened with none rather than an
+  empty one).

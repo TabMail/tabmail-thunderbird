@@ -4,13 +4,12 @@
 
 // chatComposeSendingIdentity.test.js — the chat's send step follows the identity an email is
 // sent from, never simply the first account's first identity (#472):
-// - the preview of a new email shows, as From, the identity its window will send from: the
-//   default account's default identity, which Thunderbird gives a window opened with none;
+// - the preview shows, as From, the identity the window will send from: the draft's own
+//   (`identityId`, which the chat's tools look up once, #473);
 // - every window the desktop send step opens composes in HTML or plain text as that sending
 //   identity prefers, with the draft's body staged for it to insert.
 // The headless send step (ChatLink's, dormant) keeps its own format choice: its body writer
-// writes plain text only. Which identity each window opens with is unchanged: a reply or forward with the replied or
-// forwarded message's identity (getIdentityForMessage), a new email with none.
+// writes plain text only.
 //
 // The compose API below follows Thunderbird's own rule for the format (ext-compose.js
 // openComposeWindow, nsMsgCompose::Initialize and DetermineComposeHTML): a given isPlainText
@@ -20,14 +19,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const shared = vi.hoisted(() => ({ ctx: {}, streamed: [], relayed: [], stored: [], messageIdentity: null }));
+const shared = vi.hoisted(() => ({ ctx: {}, streamed: [], relayed: [], stored: [] }));
 vi.mock('../agent/modules/composeTracker.js', () => ({ trackComposeWindow: vi.fn(), consumeSendInitiated: () => true }));
 vi.mock('../agent/modules/idbStorage.js', () => ({ get: vi.fn(async () => ({})), set: vi.fn(async entry => { shared.stored.push(entry); }) }));
 vi.mock('../agent/modules/utils.js', () => ({
   log: vi.fn(),
   getUniqueMessageKey: async () => 'synthetic-key',
-  // The replied or forwarded message is in the second account, unless a test clears it.
-  getIdentityForMessage: async () => shared.messageIdentity,
+  // Read again here, the message's identity is another one by now: the draft's counts (#473).
+  getIdentityForMessage: async () => ({ identityId: 'id1', name: 'First Person', email: 'first@example.com' }),
 }));
 vi.mock('../agent/modules/replyGenerator.js', () => ({ STORAGE_PREFIX: 'reply:', TS_PREFIX: 'replyTs:' }));
 vi.mock('../agent/modules/senderFilter.js', () => ({ readAddressFields: async ids => ids.map(() => null) }));
@@ -93,9 +92,9 @@ function install(firstHtml) {
 }
 
 const DRAFTS = {
-  new: { recipients: [{ name: 'Recipient', email: 'recipient@example.com' }], cc: [], bcc: [], subject: 'Synthetic', body: 'Body.' },
-  reply: { replyToId: 3, recipients: [], cc: [], bcc: [], body: 'Body.' },
-  forward: { forwardOfId: 3, recipients: [{ name: 'Recipient', email: 'recipient@example.com' }], cc: [], bcc: [], body: 'Body.' },
+  new: { identityId: 'id2', recipients: [{ name: 'Recipient', email: 'recipient@example.com' }], cc: [], bcc: [], subject: 'Synthetic', body: 'Body.' },
+  reply: { identityId: 'id2', replyToId: 3, recipients: [], cc: [], bcc: [], body: 'Body.' },
+  forward: { identityId: 'id2', forwardOfId: 3, recipients: [{ name: 'Recipient', email: 'recipient@example.com' }], cc: [], bcc: [], body: 'Body.' },
 };
 
 function startWith(kind) {
@@ -107,16 +106,15 @@ beforeEach(() => {
   shared.streamed.length = 0;
   shared.relayed.length = 0;
   shared.stored.length = 0;
-  shared.messageIdentity = { identityId: 'id2', name: 'Second Person', email: 'second@example.com' };
 });
 afterEach(() => {
   delete globalThis.browser;
 });
 
 describe('the chat\'s send step follows the sending identity (#472)', () => {
-  it.each([true, false])('a new email\'s preview shows the identity its window sends from (first account HTML: %s)', async firstHtml => {
-    install(firstHtml);
-    startWith('new');
+  it.each(['new', 'reply', 'forward'])('the preview of a %s shows the identity its window sends from', async kind => {
+    install(true);
+    startWith(kind);
     await runStateSendEmailPreview();
     const from = shared.streamed[0].split('\n').find(line => line.startsWith('**From:**'));
     expect(from).toBe('**From:** Second Person <second@example.com>');
@@ -125,7 +123,7 @@ describe('the chat\'s send step follows the sending identity (#472)', () => {
 
   it('a new email\'s preview shows a sending identity with no name by its address alone', async () => {
     install(true);
-    browser.accounts.getDefault.mockResolvedValue({ id: 'account2', identities: [{ id: 'id2', name: '', email: 'second@example.com', composeHtml: false }] });
+    browser.identities.get.mockResolvedValue({ id: 'id2', name: '', email: 'second@example.com', composeHtml: false });
     startWith('new');
     await runStateSendEmailPreview();
     const from = shared.streamed[0].split('\n').find(line => line.startsWith('**From:**'));
@@ -135,7 +133,7 @@ describe('the chat\'s send step follows the sending identity (#472)', () => {
 
   it('a new email\'s preview whose sending identity cannot be read is still shown, with no From line', async () => {
     install(true);
-    browser.accounts.getDefault.mockRejectedValue(new Error('accounts unavailable'));
+    browser.identities.get.mockRejectedValue(new Error('identities unavailable'));
     startWith('new');
     await runStateSendEmailPreview();
     const lines = shared.streamed[0].split('\n');
@@ -155,9 +153,7 @@ describe('the chat\'s send step follows the sending identity (#472)', () => {
     expect(windows).toHaveLength(1);
     const [window] = windows;
     expect(window.kind).toBe(kind);
-    // The window still opens with the identity it did: none for a new email, the message's for a
-    // reply or forward. Either way the second account's identity sends.
-    expect(window.identityId).toBe(kind === 'new' ? null : 'id2');
+    expect(window.identityId).toBe('id2');
     expect(window.sendsFrom).toBe('id2');
     expect(window.html).toBe(!firstHtml);
     // The draft's body is staged for that window, whatever its format: a reply's in the reply
@@ -167,10 +163,20 @@ describe('the chat\'s send step follows the sending identity (#472)', () => {
     expect(entry).toMatchObject(kind === 'reply' ? { reply: 'Body.', directReplace: true } : { content: 'Body.', directReplace: true });
   });
 
-  it.each(['reply', 'forward'])('a %s whose message\'s identity does not resolve opens with no identity, not an empty one', async kind => {
+  it('a reply Thunderbird chooses the identity for has no From line in its preview', async () => {
     install(true);
-    shared.messageIdentity = null;
+    startWith('reply');
+    shared.ctx.composeDraft.identityId = '';
+    await runStateSendEmailPreview();
+    expect(shared.streamed[0]).toContain('**Reply**');
+    expect(shared.streamed[0]).not.toContain('**From:**');
+    expect(shared.relayed[0]).not.toContain('From:');
+  });
+
+  it.each(['new', 'reply', 'forward'])('a %s with no identity opens its window with none, not an empty one', async kind => {
+    install(true);
     startWith(kind);
+    shared.ctx.composeDraft.identityId = '';
     await runStateSendEmail();
     await vi.dynamicImportSettled();
     expect(windows).toHaveLength(1);
