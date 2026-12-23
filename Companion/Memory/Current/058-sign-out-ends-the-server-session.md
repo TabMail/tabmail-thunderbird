@@ -35,7 +35,7 @@ stored, otherwise that the server could not be reached. (A chat reply that faile
   page tells it the state.
 - The popup keeps its Sign out button and says that the server could not be reached; it asks again, and checks the
   server's health again, on the window's `online` event. The settings page's plan and usage lines load again then too.
-- A summary bubble without a summary (a notice, or a loading text whose summary failed) asks for it again (`tm-summary-retry`) on `online` and when a session was
+- A summary bubble without a summary (a notice, or the loading text) asks for it again (`tm-summary-retry`) on `online` and when a session was
   stored. The bubble does this, not the background, which sleeps while the message stays open.
 - `handleAuthError` asks the sign-in service with one refresh before it may open the sign-in window. A renewed session
   sends the AI call again; one that could not be asked about fails the call; only a refused one opens the window. The 403

@@ -191,7 +191,7 @@ function setupRuntimeMessageListener() {
         return; // no response needed
     }
 
-    // A summary bubble that shows a notice asks for its summary again (bubblesRenderer.js).
+    // A summary bubble without a summary asks for it again (bubblesRenderer.js).
     if (message.command === "tm-summary-retry") {
         if (sender?.tab) retrySummary(sender.tab);
         return; // no response needed

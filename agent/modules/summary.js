@@ -550,7 +550,7 @@ export function initSummaryFeatures() {
   // Banner registration is now handled in theme/background.js
 }
 
-/** Runs the summary pipeline again for the message displayed in `tab`, whose bubble shows a notice. */
+/** Runs the summary pipeline again for the message displayed in `tab`, whose bubble has no summary yet. */
 export async function retrySummary(tab) {
   try {
     const { messages } = await browser.messageDisplay.getDisplayedMessages(tab.id);

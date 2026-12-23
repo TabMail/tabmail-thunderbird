@@ -765,7 +765,7 @@ export async function ensureSignedIn() {
               }
               log("[SupabaseAuth] Sign-in complete, popup closed");
 
-              // NOTE: The icon and a bubble's notice follow the stored session by themselves.
+              // NOTE: The icon and a bubble without a summary follow the stored session by themselves.
 
               // Post-signin consent gating (opens consent page if required)
               try {
