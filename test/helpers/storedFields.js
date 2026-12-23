@@ -22,7 +22,7 @@ export const plain = (field) => (typeof field === 'string' ? field : field.text)
 export const encoded = (text, values = []) => new EncodedText(text, values);
 
 /** storedText.js in a realm test whose texts hold no ids: a request field is a { text, values } stand-in, a stored
- * text reads as it is, and a tool's argument is stored as the call gave it. */
+ * text reads as it is, and a tool's argument is stored as the call gave it (kbToolsStoredText.test.js covers the one line of an entry). */
 export const storedTextStub = () => ({
   encodedText: (text, values) => ({ text: typeof text === 'string' ? text : '', values: values ?? [] }),
   decodedText: async (text) => text,
@@ -30,5 +30,7 @@ export const storedTextStub = () => ({
   decoderFor: async () => (text) => text,
   storedPiece: (recorder, text) => text,
   storedArgument: (options, name, restored) => ({ text: restored, values: [] }),
+  oneLine: (text) => text.trim(),
+  entryLine: async (text, values) => ({ text, values }),
   encodedTyped: async (line) => ({ text: line, values: [] }),
 });

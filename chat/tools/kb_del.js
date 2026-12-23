@@ -7,7 +7,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
-import { decodedLines } from "../../agent/modules/storedText.js";
+import { decodedLines, oneLine } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 function buildDelPatch(statement) {
@@ -19,7 +19,7 @@ function buildDelPatch(statement) {
 export async function run(args = {}, options = {}) {
   try {
     const raw = typeof args?.statement === "string" ? args.statement : "";
-    const statement = normalizeUnicode(raw || "").trim();
+    const statement = oneLine(normalizeUnicode(raw || ""));
     if (!statement) {
       log(`[TMDBG Tools] kb_del: missing or empty 'statement'`, "error");
       return { error: "missing statement" };
