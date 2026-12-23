@@ -366,7 +366,7 @@ export async function renderMarkdown(mdText) {
     
     // Each part set aside below leaves a placeholder, its name and number between U+E000 and
     // U+E001 (private use). The reply's own are removed here, and a resolved name's where its link is built, so no text
-    // shown can stand for a placeholder (#231).
+    // shown can stand for a placeholder (#231). Real ids, put in further down, are not stripped.
     src = src.replace(/[\uE000\uE001]/g, "");
 
     // Unwrap ```markdown / ```md container fences so markdown content (tables, quotes, lists)

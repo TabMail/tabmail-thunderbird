@@ -148,7 +148,10 @@ describe('a part written inside another shows, never its placeholder (#229)', ()
     const card = (await show('[reminder] > 5 invoices need approval\n[reminder] Call Sam\n> [reminder] x'));
     expect(card.textContent).not.toMatch(/BLOCKQUOTE|REMINDER/);
     const cards = [...card.querySelectorAll('[data-reminder-index]')].filter(c => !c.parentElement.closest('[data-reminder-index]'));
+    // The number is the reminder its button hides.
+    expect(cards.map(c => c.getAttribute('data-reminder-index'))).toEqual(['0', '1']);
     expect(cards[0].textContent).toContain('> 5 invoices need approval');
+    expect(cards[1].textContent).toContain('Call Sam');
     expect(card.querySelector('blockquote').textContent).toBe('[reminder] x');
   });
 
@@ -181,6 +184,12 @@ describe('a part written inside another shows, never its placeholder (#229)', ()
     const hidden = await show('[docs]([`a`])');
     expect(hidden.querySelector('[data-tm-href]')).toBeNull();
     expect(hidden.textContent).toBe('[docs]([a])');
+    for (const [md, text] of [['[Contact](`7`)', '[Contact](7)'], ['(contact `7`)', '(contact 7)']]) {
+      const special = await show(md);
+      expect(special.querySelector('a')).toBeNull();
+      expect(special.querySelector('code').textContent).toBe('7');
+      expect(special.textContent).toBe(text);
+    }
   });
 });
 
