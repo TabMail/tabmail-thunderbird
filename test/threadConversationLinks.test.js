@@ -72,7 +72,7 @@ async function renderThread(related, messages, fulls, shown = async () => [{ id:
 describe('the thread of an email', () => {
   it.each([
     ['is not sent when the tab shows another email by the time it is read', [{ id: 2 }]],
-    ['is not sent when several emails are selected by then', [{ id: 1 }, { id: 2 }]],
+    ['is not sent when several other emails are selected by then', [{ id: 2 }, { id: 3 }]],
     ['is not sent when no email is shown by then', []],
   ])('%s', async (_name, shown) => {
     const messages = tbMessages();

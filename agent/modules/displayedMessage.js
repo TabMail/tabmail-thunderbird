@@ -11,7 +11,8 @@
  */
 export async function sendToDisplayedMessage(tabId, messageId, payload) {
   const { messages } = await browser.messageDisplay.getDisplayedMessages(tabId);
-  if (messages.length !== 1 || messages[0].id !== messageId) return false;
+  // More than one: a reply that just arrived made its row a collapsed thread, or the user selected several.
+  if (!messages.some((message) => message.id === messageId)) return false;
   await browser.tabs.sendMessage(tabId, payload);
   return true;
 }

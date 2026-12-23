@@ -8,7 +8,6 @@
 
 import { describe, expect, it } from 'vitest';
 import { createRealm } from './support/deviceRealm.js';
-import { settleMany } from './support/promptsPage.js';
 
 const SUMMARY = 'agent/modules/summary.js';
 const FIRST = { id: 1, folder: {} };
@@ -99,14 +98,16 @@ describe('what reaches the bubble above an email', () => {
   ])('is not what the email before it sends after its stored summary was looked for: %s', async (_name, read) => {
     const p = pane();
     const slow = held();
+    let looking = false;
     p.cached = async (id) => {
       if (id === 2) return { id: 'key-2', blurb: 'Summary 2', todos: '' };
+      looking = true;
       await slow.until;
       return read(id);
     };
     p.summaries[2] = { id: 'key-2', blurb: 'Summary 2', todos: '' };
     const first = p.select(FIRST);
-    await settleMany();
+    await until(() => looking);
     await p.select(SECOND);
     slow.open();
     await first;
@@ -126,16 +127,40 @@ describe('what reaches the bubble above an email', () => {
     expect(p.sent).toEqual(['summaryProcessing', 'Summary 2', 'Summary 2']);
   });
 
-  it('is nothing of that email once several are selected', async () => {
+  it('is nothing of that email once several others are selected', async () => {
     const p = pane();
     const slow = held();
     p.made = async (id) => { await slow.until; return { id: `key-${id}`, blurb: `Summary ${id}`, todos: '' }; };
     const first = p.select(FIRST);
     await until(() => p.sent.includes('summaryProcessing'));
-    p.shown = [FIRST, SECOND];
+    p.shown = [SECOND, { id: 3, folder: {} }];
     slow.open();
     await first;
     expect(p.sent).toEqual(['summaryProcessing']);
+  });
+
+  it('is still its summary when a reply to it arrives meanwhile, and Thunderbird lists the whole thread', async () => {
+    const p = pane();
+    const slow = held();
+    p.made = async (id) => { await slow.until; return { id: `key-${id}`, blurb: `Summary ${id}`, todos: '' }; };
+    const first = p.select(FIRST);
+    await until(() => p.sent.includes('summaryProcessing'));
+    p.shown = [SECOND, FIRST];
+    slow.open();
+    await first;
+    expect(p.sent).toEqual(['summaryProcessing', 'Summary 1']);
+  });
+
+  it('is its own on the next try, when its scripts were not ready for the first', async () => {
+    const p = pane();
+    let tries = 0;
+    p.deliver = async () => {
+      tries += 1;
+      if (tries % 2 === 1) throw new Error('Could not establish connection. Receiving end does not exist.');
+    };
+    await p.select(FIRST);
+    expect(p.sent).toEqual(['summaryProcessing', 'Summary 1']);
+    expect(tries).toBe(4);
   });
 
   it('is looked at again before each try', async () => {
