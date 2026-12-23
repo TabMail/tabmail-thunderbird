@@ -247,7 +247,7 @@ export async function runComposeEdit({
 
     // Handle error response
     if (response?.err) {
-      console.log(`[Compose/edit] LLM error: ${response.err}`, "error");
+      console.log(`[Compose/edit] LLM error (${String(response.err).length} chars)`);
       return { subject: undefined, body: "", raw: "", messages: [systemMsg], chatHistory, error: response.err };
     }
 

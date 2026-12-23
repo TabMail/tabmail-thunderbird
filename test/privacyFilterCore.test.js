@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeConfig, PrivacyFilterError } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { fold, folded, PrivacyCues, scalarText } from "../agent/modules/privacyFilter/cues.js";
@@ -20,7 +20,10 @@ import { fillableSpellings, idKey, makePlaceholder, placeholderKey, PrivacyPlace
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { siteForHost } from "../agent/modules/privacyFilter/site.js";
 import { deleteFrom } from "../agent/modules/privacyFilter/textDeletion.js";
-import { TEST_KEY } from "./helpers/privacyFilter.js";
+import { BOUND_TEST_TIMEOUT_MS, BUDGET_MS, TEST_KEY, timed } from "./helpers/privacyFilter.js";
+
+// The bounds here are on CPU time (`timed`); a busy machine only takes longer on the clock.
+vi.setConfig({ testTimeout: BOUND_TEST_TIMEOUT_MS });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const config = decodeConfig(fs.readFileSync(path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json"), "utf8")).config;
@@ -129,9 +132,9 @@ describe("placeholders", () => {
 
   it("scans a long host run with no closing bracket in linear time", () => {
     const text = "[LINK " + "a.".repeat(400_000);
-    const start = performance.now();
-    expect(patterns.holdsTagDroppedLink(text.repeat(2))).toBe(false);
-    expect(performance.now() - start).toBeLessThan(5000);
+    const { result, elapsed } = timed(() => patterns.holdsTagDroppedLink(text.repeat(2)));
+    expect(result).toBe(false);
+    expect(elapsed).toBeLessThan(BUDGET_MS);
   });
 });
 

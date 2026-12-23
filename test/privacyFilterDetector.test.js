@@ -10,11 +10,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeConfig } from "../agent/modules/privacyFilter/config.js";
 import { PrivacyDetector } from "../agent/modules/privacyFilter/detector.js";
 import { PrivacyReadingView } from "../agent/modules/privacyFilter/readingView.js";
 import { parseURL, percentDecoded, percentDecodedLeniently } from "../agent/modules/privacyFilter/urlParts.js";
+import { BOUND_TEST_TIMEOUT_MS, BUDGET_MS, timed } from "./helpers/privacyFilter.js";
+
+// The bounds here are on CPU time (`timed`); a busy machine only takes longer on the clock.
+vi.setConfig({ testTimeout: BOUND_TEST_TIMEOUT_MS });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const config = decodeConfig(fs.readFileSync(path.join(HERE, "../agent/modules/privacyFilter/privacy-filter-config.json"), "utf8")).config;
@@ -232,10 +236,8 @@ describe("time", () => {
     repeated("Bearer sk-Ab9 ", 7_000),
   ];
   it.each(hostile.map((text, index) => [index, text]))("finishes hostile text %i in linear time", (_index, text) => {
-    const started = performance.now();
-    detector.detectInSentText(text);
-    expect(performance.now() - started).toBeLessThan(5000);
-  }, 30_000);
+    expect(timed(() => detector.detectInSentText(text)).elapsed).toBeLessThan(BUDGET_MS);
+  });
   // One long run a credential rule keeps measuring: a key prefix whose body runs on through every later prefix,
   // recovery cues whose windows overlap, key headers with one end line after them all, and token starts back to back.
   // Each is found, so the run is measured, not skipped.
@@ -246,10 +248,9 @@ describe("time", () => {
     repeated("ey" + "Ja.", 20_000),
   ];
   it.each(credentialRuns.map((text, index) => [index, text]))("finds credential run %i in linear time", (_index, text) => {
-    const started = performance.now();
-    const found = detector.detectInSentText(text);
+    const { result: found, elapsed } = timed(() => detector.detectInSentText(text));
     // About 0.1 s here; a lost run memo makes the first run quadratic (about 6 s), so the bound is tighter than above.
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(elapsed).toBeLessThan(1000);
     expect(found.length).toBeGreaterThan(0);
-  }, 30_000);
+  });
 });

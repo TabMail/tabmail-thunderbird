@@ -632,14 +632,14 @@ async function updateAuthStatus() {
     }
     
     const data = await resp.json();
-    console.log(`[Auth] /whoami response data:`, data);
+    console.log(`[Auth] /whoami answered: status=${resp.status}, plan_tier=${data.plan_tier ?? "?"}`);
     console.log(`[Auth] /whoami pending_cancellation:`, data.pending_cancellation);
     console.log(`[Auth] /whoami pending_downgrade:`, data.pending_downgrade);
     
     // Check if authenticated (new Supabase format: logged_in, has_subscription, etc.)
     const loggedIn = data.logged_in === true;
     const email = data.email || data.user || "";
-    console.log(`[Auth] updateAuthStatus: loggedIn=${loggedIn}, email=${email || "null"}`);
+    console.log(`[Auth] updateAuthStatus: loggedIn=${loggedIn}`);
     
     if (loggedIn) {
       let emailTrimmed = email.trim();
@@ -668,7 +668,7 @@ async function updateAuthStatus() {
       actionBtn.textContent = "Sign out";
       actionBtn.dataset.action = "signout";
       actionBtn.disabled = false;
-      console.log(`[Auth] Logged in as ${displayText}`);
+      console.log("[Auth] Logged in");
       
       // Update quota usage display
       updateQuotaDisplay(data);

@@ -91,11 +91,10 @@ export async function loadAddressBooks(selector = "default-addressbook") {
     const books = await browser.addressBooks.list();
 
     // Log all address book properties for debugging
-    console.log("[TMDBG Config] Address books raw data:", books);
+    console.log(`[TMDBG Config] Address books: ${books?.length ?? 0}`);
     for (const ab of books || []) {
       console.log(
-        `[TMDBG Config] Address book: id=${ab?.id}, name=${ab?.name}, type=${ab?.type}, remote=${ab?.remote}, readOnly=${ab?.readOnly}`,
-        ab,
+        `[TMDBG Config] Address book: id=${ab?.id}, type=${ab?.type}, remote=${ab?.remote}, readOnly=${ab?.readOnly}`,
       );
     }
 
@@ -107,7 +106,7 @@ export async function loadAddressBooks(selector = "default-addressbook") {
         addressBookPrefs = await browser.tmPrefs.dumpBranch("ldap_2.servers.");
         console.log(
           "[TMDBG Config] Address book preferences (ldap_2.servers.*):",
-          addressBookPrefs,
+          Object.keys(addressBookPrefs || {}).length,
         );
       }
     } catch (e) {
@@ -131,7 +130,7 @@ export async function loadAddressBooks(selector = "default-addressbook") {
     }
     console.log(
       "[TMDBG Config] Parsed address book info by internal name:",
-      Object.fromEntries(abInfoByInternalName),
+      abInfoByInternalName.size,
     );
 
     // Now build a map from WebExtension API ID (UUID) to account info
@@ -142,14 +141,13 @@ export async function loadAddressBooks(selector = "default-addressbook") {
       if (uuid) {
         abInfoByUuid.set(uuid, { ...props, _internalName: internalName });
         console.log(
-          `[TMDBG Config] Mapped UUID ${uuid} -> internal name ${internalName}`,
-          props,
+          `[TMDBG Config] Mapped UUID ${uuid} to its preferences`,
         );
       }
     }
     console.log(
       "[TMDBG Config] Address book info by UUID:",
-      Object.fromEntries(abInfoByUuid),
+      abInfoByUuid.size,
     );
 
     select.innerHTML = '<option value="">Select an address book...</option>';
@@ -191,7 +189,7 @@ export async function loadAddressBooks(selector = "default-addressbook") {
       // Match the WebExtension API's UUID to the .uid property in prefs
       const abInfo = abInfoByUuid.get(id);
       if (abInfo) {
-        console.log(`[TMDBG Config] Found pref info for ${id}:`, abInfo);
+        console.log(`[TMDBG Config] Found pref info for ${id}`);
         // Check for CardDAV URL which often contains the account
         const carddavUrl = abInfo["carddav.url"] || abInfo["carddav.uri"] || "";
         const username = abInfo["carddav.username"] || abInfo["auth.dn"] || "";

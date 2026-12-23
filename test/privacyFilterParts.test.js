@@ -7,7 +7,7 @@
 // PrivacyCutTests, PrivacyExcerptTests, PrivacyPiecesTests and PrivacyFilterChainTests; the placeholder-safe cut tests
 // come with the answer check.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PrivacyFilterChain } from "../agent/modules/privacyFilter/chain.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { EncodedText } from "../agent/modules/privacyFilter/encoded.js";
@@ -19,7 +19,10 @@ import { filterParts, Pieces } from "../agent/modules/privacyFilter/parts.js";
 import { placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
 import {
-  boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, sameMap, seeded, timed, TEST_KEY } from "./helpers/privacyFilter.js";
+  BOUND_TEST_TIMEOUT_MS, boundConfig, BUDGET_MS, code, config, contextAtTheBound, expectContextBound, pad5, sameMap, seeded, timed, TEST_KEY } from "./helpers/privacyFilter.js";
+
+// The bounds here are on CPU time (`timed`); a busy machine only takes longer on the clock.
+vi.setConfig({ testTimeout: BOUND_TEST_TIMEOUT_MS });
 
 // The value sweeps walk every shared vector's values through every cut or window: a few seconds alone, more on a
 // loaded runner, so they get more than vitest's 5 s default (as the calendar sweeps do).

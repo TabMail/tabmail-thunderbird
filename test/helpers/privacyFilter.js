@@ -15,7 +15,11 @@ import { idKey, makePlaceholder } from "../../agent/modules/privacyFilter/placeh
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_TEXT = fs.readFileSync(path.join(HERE, "../../agent/modules/privacyFilter/privacy-filter-config.json"), "utf8");
 export const config = decodeConfig(CONFIG_TEXT).config;
+export { timed } from "./cpuTime.js";
+/** The CPU time a filter call at the bound may take (`timed`). */
 export const BUDGET_MS = 5000;
+/** The clock time a test at the bound may take: long, since the bound itself is on CPU time. */
+export const BOUND_TEST_TIMEOUT_MS = 60_000;
 /** A fixed account key for tests: the filter issues keyed ids with it. */
 export const TEST_KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
 
@@ -59,14 +63,6 @@ export function contextAtTheBound(withConfig, values) {
 export const code = (value) => `Your verification code is ${value}.`;
 export const pad6 = (number) => String(number).padStart(6, "0");
 export const pad5 = (number) => String(number).padStart(5, "0");
-
-/** `run()`'s result and how long it took, in milliseconds. */
-export const timed = (run) => {
-  const started = performance.now();
-  const result = run();
-  return { result, elapsed: performance.now() - started };
-};
-
 
 /** A context whose calls count the ids they issue, and can fail at the `failAt`th issue (0: never). */
 export function countingContext(withConfig, failAt = 0) {

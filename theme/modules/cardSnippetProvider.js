@@ -121,11 +121,7 @@ export function createCardSnippetProvider({ getNeeds, provideSnippets }) {
       if (state.logCount < CARD_SNIPPET_PROVIDER_CONFIG.diag.maxLogs) {
         _plog("[SnippetDiag] getNeedsReturned:", {
           count: Array.isArray(needs) ? needs.length : 0,
-          sample: Array.isArray(needs) ? needs.slice(0, 3).map(n => ({
-            hdrKey: n?.hdrKey?.slice(0, 40),
-            weId: n?.weId,
-            subject: n?.subject?.slice(0, 30),
-          })) : [],
+          sample: Array.isArray(needs) ? needs.slice(0, 3).map(n => ({ weId: n?.weId })) : [],
         });
       }
       
@@ -166,7 +162,6 @@ export function createCardSnippetProvider({ getNeeds, provideSnippets }) {
               state.lastMissingKeyLogMs = nowMissing;
               _plog("[TMDBG SnippetDiag][BG] missing uniqueKey for weId", {
                 weId,
-                hdrKey,
                 msgId: msgId.slice(0, 80),
               });
             }
@@ -198,7 +193,7 @@ export function createCardSnippetProvider({ getNeeds, provideSnippets }) {
         // Queue fetch for cache misses
         queued += 1;
         if (sample.length < CARD_SNIPPET_PROVIDER_CONFIG.diag.maxNeedSamples) {
-          sample.push({ hdrKey, msgId: msgId.slice(0, 80), weId, cacheKeyType });
+          sample.push({ msgId: msgId.slice(0, 80), weId, cacheKeyType });
         }
 
         // Fetch asynchronously (no concurrency limit - safeGetFull handles it)
@@ -248,11 +243,9 @@ export function createCardSnippetProvider({ getNeeds, provideSnippets }) {
                   state.emptyLogCount += 1;
                   state.lastEmptyLogMs = nowEmpty;
                   _plog("[TMDBG SnippetDiag][BG] empty snippet (cleared pending, will retry)", {
-                    hdrKey,
                     msgId: msgId.slice(0, 80),
                     weId,
                     cacheKeyType,
-                    cacheKey: String(cacheKey).slice(0, 80),
                     source,
                     getFullLen: getFullSnippet.length,
                   });
