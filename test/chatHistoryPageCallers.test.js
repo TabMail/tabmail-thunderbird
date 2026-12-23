@@ -40,11 +40,11 @@ function fakeHelper(entries) {
   const sendMessage = async msg => {
     calls.push(msg);
     if (msg.cmd === 'memoryStats') return { docs: stored.length, usedBytes: 1, dbBytes: 1 };
-    if (msg.cmd === 'memorySearch' && failure) return { error: failure };
+    if (msg.cmd === 'memorySearch' && failure) return failure;
     if (msg.cmd === 'memorySearch' && msg.q === '') return [...stored].sort((a, b) => b.dateMs - a.dateMs).slice(0, msg.limit);
     throw new Error(`unexpected helper command: ${msg.cmd}`);
   };
-  return { stored, calls, sendMessage, failWith: error => { failure = error; } };
+  return { stored, calls, sendMessage, answerWith: answer => { failure = answer; } };
 }
 
 async function openSettingsPage(helper) {
@@ -126,11 +126,22 @@ describe('Chat History is listed from the settings page controls (#153)', () => 
   it('Refresh whose listing fails says so in the list and the status line, never that it refreshed (#227)', async () => {
     const helper = fakeHelper(entriesOf(1, 'harbour'));
     const page = await openSettingsPage(helper);
-    helper.failWith('helper busy');
+    helper.answerWith({ error: 'helper busy' });
     page.document.getElementById('refresh-history').click();
     await flush();
     const said = "Couldn't list past conversations: helper busy";
     expect(page.document.getElementById('history-empty').textContent).toBe(said);
     expect(page.status()).toEqual({ text: said, error: true });
+  });
+
+  it('Refresh whose listing cannot be shown at all says that failed, never that it refreshed (#227)', async () => {
+    const helper = fakeHelper(entriesOf(1, 'harbour'));
+    const page = await openSettingsPage(helper);
+    helper.answerWith([null]);
+    page.document.getElementById('refresh-history').click();
+    await flush();
+    const { text, error } = page.status();
+    expect(text).toMatch(/^Chat History listing failed: /);
+    expect(error).toBe(true);
   });
 });

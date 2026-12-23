@@ -377,6 +377,7 @@ describe('Chat History says none is kept or found only when an answer said so', 
     helper.holdWith(() => null);
     expect(helper.stored.map(e => e.memId)).toEqual(['budget100']);
     expect(page.empty()).toBe('Removed every conversation shown.');
+    expect(page.stats()).toContain('(0 results)');
     await page.history.searchChatHistory('budget');
     expect(page.shown()).toEqual([requestOf('budget', 100)]);
   });
@@ -781,6 +782,28 @@ describe('Chat History keeps keyboard focus in the list after Remove (#226)', ()
     await settle();
     expect(page.shown()).not.toContain(requestOf('planning', pressed));
     expect(focus(page)).toBe(requestOf('planning', next));
+  });
+
+  it('a held Enter removes only the entry it was pressed on: its repeats press no button', async () => {
+    const page = await openPage(fakeHelper(entriesOf(3)));
+    // Whether the browser may act on the key, which is what presses the button.
+    const presses = init => page.d.activeElement.dispatchEvent(
+      new page.d.defaultView.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    page.removeButton(0).focus();
+    expect(presses({ key: 'Enter' })).toBe(true);
+    page.removeButton(0).click();
+    expect(focus(page)).toBe(requestOf('planning', 1));
+    expect(presses({ key: 'Enter', repeat: true })).toBe(false);
+    expect(presses({ key: 'Tab', repeat: true })).toBe(true);
+    expect(presses({ key: 'Enter' })).toBe(true);
+  });
+
+  it('stays on the list itself when the list has it, however often it is shown again', async () => {
+    const page = await openPage(fakeHelper(entriesOf(3)));
+    page.d.getElementById('history-list').focus();
+    await page.history.loadChatHistory();
+    expect(page.shown()).toHaveLength(3);
+    expect(focus(page)).toBe('history-list');
   });
 
   it('passes over an entry whose own removal is pending', async () => {

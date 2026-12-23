@@ -229,7 +229,7 @@ function renderList() {
         statsHtml += `
             <span class="history-stat">
                 <span class="history-stat-label">Search:</span>
-                <span class="history-stat-value">"${escapeHtml(currentSearchQuery)}" (${isSearchCapped ? "first " : ""}${displayData.length} results)</span>
+                <span class="history-stat-value">"${escapeHtml(currentSearchQuery)}" (${isSearchCapped && displayData.length > 0 ? "first " : ""}${displayData.length} results)</span>
             </span>
         `;
     }
@@ -392,6 +392,11 @@ function renderFtsEntries(container, entries) {
         removeBtn.setAttribute("aria-label", `${pending ? "Removing" : "Remove"} the conversation from ${dateStr}`);
         removeBtn.dataset.memId = entry.memId;
         removeBtn.addEventListener("click", () => removeEntry(entry.memId));
+        // The focus moves to the next entry's button after a press, so a held Enter would
+        // press that one too, and the next: a repeated key never presses the button.
+        removeBtn.addEventListener("keydown", event => {
+            if (event.repeat && event.key === "Enter") event.preventDefault();
+        });
         dateHeader.appendChild(removeBtn);
         entryDiv.appendChild(dateHeader);
 
@@ -607,7 +612,7 @@ function highlightSearchTerms(text, query) {
         parts.push(text.slice(at, found.index), mark);
         at = found.index + found[0].length;
     }
-    return [...parts, text.slice(at)].filter(part => part !== "");
+    return [...parts, text.slice(at)];
 }
 
 /**
