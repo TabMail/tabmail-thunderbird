@@ -17,12 +17,13 @@ vi.mock("../agent/modules/config.js", async (importOriginal) => ({
   getBackendUrl: async () => "https://backend.example.com",
 }));
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: async () => "access-token",
   isAuthError: () => false,
   handleAuthError: async () => false,
 }));
 vi.mock("../config/modules/webSearch.js", () => ({ getWebSearchEnabled: async () => false }));
-vi.mock("../agent/modules/byokStorage.js", () => ({ buildByokPayload: async () => null }));
+vi.mock("../agent/modules/byokStorage.js", async (importOriginal) => ({ ...(await importOriginal()), buildByokPayload: async () => null }));
 vi.mock("../agent/modules/promptStore.js", () => ({
   readBeforeAI: async () => ({ content: "- User has a dog", values: [] }),
   writeAfterRead: async () => ({ outcome: "saved" }),
@@ -39,6 +40,7 @@ globalThis.window = globalThis.window || {};
 globalThis.browser = {
   storage: {
     local: { get: async (defaults) => (typeof defaults === "object" ? { ...defaults } : {}), set: async () => {} },
+    session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
     onChanged: { addListener: () => {} },
   },
   runtime: { getManifest: () => ({ version: "1.0.0" }), sendMessage: async () => {} },
