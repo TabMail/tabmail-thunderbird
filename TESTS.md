@@ -2,6 +2,9 @@
 
 > The client-side extension is highly testable despite being a browser extension. ~50% of the codebase is pure logic.
 
+> A test that bounds how much work code does measures CPU time (`test/helpers/cpuTime.js`), never the clock: on a busy
+> machine the clock also counts other processes. Its own timeout is long.
+
 ---
 
 ## Test Files

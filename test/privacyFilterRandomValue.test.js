@@ -5,12 +5,15 @@
 // The random-value rule (the ID kind) beyond the shared vectors: its cost, and the context's bound for ids a request
 // sends and ids it only reads. Follows iOS PrivacyRandomValueTests.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { alignedExcerpt } from "../agent/modules/privacyFilter/excerpts.js";
 import { PrivacyRandomDetector } from "../agent/modules/privacyFilter/randomDetector.js";
 import { PrivacyRequestFilter } from "../agent/modules/privacyFilter/requestFilter.js";
-import { BUDGET_MS, config, expectContextBound, TEST_KEY, timed } from "./helpers/privacyFilter.js";
+import { BOUND_TEST_TIMEOUT_MS, BUDGET_MS, config, expectContextBound, TEST_KEY, timed } from "./helpers/privacyFilter.js";
+
+// The bounds here are on CPU time (`timed`); a busy machine only takes longer on the clock.
+vi.setConfig({ testTimeout: BOUND_TEST_TIMEOUT_MS });
 
 // A random-looking id the rule hides: 20 letters and digits in one piece with many switches.
 const id = (index) => {

@@ -11,6 +11,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { runInNewContext } from 'vm';
+import { timed } from './helpers/cpuTime.js';
 
 let QD;
 
@@ -813,9 +814,7 @@ describe('quoted fallback requires a TRAILING ">" run', () => {
     const lines = ['Reply.'];
     for (let n = 0; n < 16000; n++) lines.push('> a', '> b', '');
     const text = lines.join('\n');
-    const start = performance.now();
-    const result = QD.findBoundaryInPlainText(text);
-    const elapsed = performance.now() - start;
+    const { result, elapsed } = timed(() => QD.findBoundaryInPlainText(text));
     expect(result).not.toBeNull();
     expect(result.lineIndex).toBe(1);
     expect(elapsed).toBeLessThan(2000);
@@ -824,9 +823,7 @@ describe('quoted fallback requires a TRAILING ">" run', () => {
   it('processes a long ">" body in bounded time (no per-line suffix rescans)', () => {
     const lines = ['Reply.', ...tail(32000, '> quoted line')];
     const text = lines.join('\n');
-    const start = performance.now();
-    const result = QD.findBoundaryInPlainText(text);
-    const elapsed = performance.now() - start;
+    const { result, elapsed } = timed(() => QD.findBoundaryInPlainText(text));
     expect(result).not.toBeNull();
     expect(result.lineIndex).toBe(1);
     // Pre-fix candidate measured 17 s here; base 133 ms. Generous bound.

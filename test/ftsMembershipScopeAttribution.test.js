@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cpuTimer } from './helpers/cpuTime.js';
 
 const native = vi.hoisted(() => ({
   indexBatch: vi.fn(async () => ({ count: 0 })),
@@ -117,17 +118,17 @@ describe('native mutation wrappers attribute their folder scope', () => {
     const hot = makeFolderMembershipId('account1', '/H:x');
     registerFtsMembershipFolders([A, hot]);
     const batch = Array.from({ length: keys }, (_, n) => `account1:/H:x:${'a:'.repeat(pairs)}${n}@example.com`);
-    const started = performance.now();
+    const elapsed = cpuTimer();
     const removed = await touched(() => ftsSearch.removeBatch(batch));
     const indexed = await touched(() => ftsSearch.indexBatch(batch.map(msgId => ({ msgId, folderId: hot }))));
     const fenced = ftsMembershipUnchangedSince({ msgIds: batch }, getFtsMembershipEpoch() - 1);
-    const elapsedMs = performance.now() - started;
+    const elapsedMs = elapsed();
     expect(removed(hot)).toBe(true);
     expect(removed(A)).toBe(false);
     expect(indexed(hot)).toBe(true);
     expect(fenced).toBe(false);
-    // Trying every ":" hashes ~3 * 10^9 code units here.
-    expect(elapsedMs).toBeLessThan(1000);
+    // Trying every ":" hashes ~3 * 10^9 code units here (550 ms of CPU time measured); the bounded work takes 1 ms.
+    expect(elapsedMs).toBeLessThan(100);
   });
 
   it('a fenced wrapper call is attributed when the fence completes', async () => {
