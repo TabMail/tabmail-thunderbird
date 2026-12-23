@@ -119,7 +119,7 @@ describe('a table cell renders its text as the rest of the reply does', () => {
     }
   });
 
-  it('marker-shaped text naming no fragment the renderer made adds no markup to a cell', async () => {
+  it('text shaped like a placeholder shows as written in a cell', async () => {
     const inline = 'a @@CODE_9@@ b @@LINK_99@@ c @@SPECIAL_LINK_99@@ d';
     const { cell, paragraph } = await cellAndParagraph(inline);
     expect(cell.children).toHaveLength(0);
@@ -128,7 +128,7 @@ describe('a table cell renders its text as the rest of the reply does', () => {
     const table = parse(await renderMarkdown(`| ${local} | B |\n| --- | --- |\n| ${local} | x |`));
     for (const c of [table.querySelector('thead th'), table.querySelector('tbody td')]) {
       expect(c.children).toHaveLength(0);
-      expect(c.textContent).toBe('e  f  g');
+      expect(c.textContent).toBe(local);
     }
   });
 
@@ -145,7 +145,7 @@ describe('a table cell renders its text as the rest of the reply does', () => {
     const { cell, paragraph } = await cellAndParagraph('[`notes.txt`](https://example.com/n) and *x*');
     expect(cell.querySelector('a code')?.textContent).toBe('notes.txt');
     expect(cell.querySelector('a').getAttribute('href')).toBe('https://example.com/n');
-    expect(cell.textContent).not.toContain('@@');
+    expect(cell.textContent).toBe('notes.txt and x');
     expect(cell.innerHTML).toBe(paragraph.innerHTML);
   });
 

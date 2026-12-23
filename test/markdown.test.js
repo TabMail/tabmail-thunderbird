@@ -745,8 +745,13 @@ describe('renderMarkdown — table edge cases', () => {
     const result = await renderMarkdown(md);
     expect(result).toContain('<table');
     expect(result).toContain('<th>Header</th>');
-    expect(result).toContain('<td>Cell 1</td>');
-    expect(result).toContain('<td>Cell 2</td>');
+    // The divider is not a row (#222).
+    expect(result.match(/<td>.*?<\/td>/g)).toEqual(['<td>Cell 1</td>', '<td>Cell 2</td>']);
+  });
+
+  it.each(['|---|', '| :--- |', '|:-:|', '| ---: |'])('takes %s as a single column\'s divider', async (divider) => {
+    expect(await renderMarkdown(`| A |\n${divider}\n| x |`)).toBe(
+      '<table class="md-table"><thead><tr><th>A</th></tr></thead><tbody><tr><td>x</td></tr></tbody></table>');
   });
 
   it('renders table with many columns', async () => {
