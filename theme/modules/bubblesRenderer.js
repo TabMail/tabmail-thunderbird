@@ -53,7 +53,10 @@
     // ─────────────────────────────────────────────────────────────────────────
     // Summary Processing (loading indicator)
     // ─────────────────────────────────────────────────────────────────────────
+    // `__tabmailSummaryMissing`: the bubble has no summary yet, only the loading text or a notice (not signed in, or
+    // the server could not be reached). On the window: this script can be loaded again while the bubble stays.
     if (msg.command === 'summaryProcessing') {
+      window.__tabmailSummaryMissing = true;
       if (SummaryBubble && SummaryBubble.setProcessing) {
         try {
           SummaryBubble.setProcessing();
@@ -69,6 +72,7 @@
     // Display Summary
     // ─────────────────────────────────────────────────────────────────────────
     if (msg.command === 'displaySummary') {
+      window.__tabmailSummaryMissing = msg.isWarning === true;
       // Update summary bubble
       if (SummaryBubble) {
         try {
@@ -117,6 +121,22 @@
   };
 
   browser.runtime.onMessage.addListener(window.__tabmailBubblesRendererListener);
+
+  // A bubble without a summary corrects itself: it is asked for again when the connection is back and when a session was
+  // stored (signed in, or renewed). Here, not in the background, which sleeps while the message stays open.
+  if (window.__tabmailBubblesRetry) {
+    window.removeEventListener('online', window.__tabmailBubblesRetry.online);
+    browser.storage.onChanged.removeListener(window.__tabmailBubblesRetry.stored);
+  }
+  const retry = () => {
+    if (window.__tabmailSummaryMissing) browser.runtime.sendMessage({ command: 'tm-summary-retry' }).catch(() => {});
+  };
+  const stored = (changes, area) => {
+    if (area === 'local' && changes.supabaseSession?.newValue) retry();
+  };
+  window.__tabmailBubblesRetry = { online: retry, stored };
+  window.addEventListener('online', retry);
+  browser.storage.onChanged.addListener(stored);
 
   // Signal to background that the listener is ready.
   // Must match the command agent/background.js listens for ("tm-summary-bubble-ready")

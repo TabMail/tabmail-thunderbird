@@ -57,7 +57,6 @@ export async function handleDebugChange(e, getBackendUrl) {
         $("status").textContent = "Could not sign out, so debug mode was not changed.";
         return;
       }
-      browser.runtime.sendMessage({ command: "update-icon-auth-state", authState: false }).catch(() => {});
     }
     await browser.storage.local.set({ debugModeDevProject: enabled });
 

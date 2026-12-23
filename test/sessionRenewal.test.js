@@ -81,7 +81,7 @@ describe('the session is renewed while nothing else uses it', () => {
     renewals = [];
     globalThis.fetch = vi.fn(async (_url, init) => {
       renewals.push({ sent: JSON.parse(init.body).refresh_token, at: Date.now() });
-      return { ok: true, status: 200, json: async () => session(renewals.length, 3600) };
+      return { ok: true, status: 200, json: async () => ({ ...session(renewals.length, 3600), expires_in: 3600 }) };
     });
     return () => vi.useRealTimers();
   });

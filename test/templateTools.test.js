@@ -53,6 +53,7 @@ vi.mock('../agent/modules/config.js', () => ({
 
 // Mock supabaseAuth.js — getAccessToken returns token or null
 vi.mock('../agent/modules/supabaseAuth.js', () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: vi.fn(async () => {
     const session = storageData['supabaseSession'];
     return session?.access_token || null;

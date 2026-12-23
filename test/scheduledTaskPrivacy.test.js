@@ -17,6 +17,7 @@ vi.mock('../chat/modules/privacySettings.js', async importOriginal => ({ ...(awa
 vi.mock('../config/modules/webSearch.js', () => ({ getWebSearchEnabled: vi.fn(async () => false) }));
 vi.mock('../agent/modules/byokStorage.js', () => ({ buildByokPayload: async () => null }));
 vi.mock('../agent/modules/supabaseAuth.js', () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: vi.fn(async () => 'access-token'),
   isAuthError: response => response.status === 401 || response.status === 403,
   handleAuthError: vi.fn(async () => true),

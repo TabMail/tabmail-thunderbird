@@ -151,6 +151,7 @@ function openMessageWithRenderer({ bodyLater = false } = {}) {
       onMessage: { addListener: fn => listeners.push(fn), removeListener: () => {} },
       sendMessage: () => Promise.resolve(),
     },
+    storage: { onChanged: { addListener: () => {}, removeListener: () => {} } },
   };
   const ready = [];
   win.addEventListener('tabmail:summaryBubbleReady', e => ready.push(e.detail.reason));

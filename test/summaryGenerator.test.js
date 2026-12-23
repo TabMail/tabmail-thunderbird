@@ -273,6 +273,25 @@ describe("getSummaryWithHeaderId", () => {
 // getSummary
 // ═══════════════════════════════════════════════════════════════════════════
 describe("getSummary", () => {
+  // A bubble without a summary asks again when a session was stored, also while its first request is under way.
+  it.each([
+    ["the first succeeds: one AI call answers both", true, 1],
+    ["the first fails: the second makes its own", false, 2],
+  ])("runs two requests for the same message one after the other; %s", async (_name, firstSucceeds, calls) => {
+    const answer = { assistant: "text", assistant_encoded: { text: "text", values: [] } };
+    let finish;
+    sendChat.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const both = [getSummary(makeHeader()), getSummary(makeHeader())];
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sendChat).toHaveBeenCalledTimes(1);
+    finish(firstSucceeds ? answer : null);
+    const [first, second] = await Promise.all(both);
+    expect(first?.blurb ?? null).toBe(firstSucceeds ? "Test summary blurb" : null);
+    expect(second.blurb).toBe("Test summary blurb");
+    expect(sendChat).toHaveBeenCalledTimes(calls);
+  });
+
   it("returns cached summary on cache hit (fast path)", async () => {
     idbStore["summary:msg-abc-123"] = {
       blurb: "Cached blurb",

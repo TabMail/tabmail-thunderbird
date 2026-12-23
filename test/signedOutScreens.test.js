@@ -103,6 +103,7 @@ const POPUP = {
   files: ['popup/popup.js', 'agent/modules/statusLine.js', 'agent/modules/ownServerFetch.js'],
   stubs: {
     'agent/modules/config.js': { getBackendUrl: async () => 'https://backend.example.com', SETTINGS: {} },
+    'agent/modules/supabaseAuth.js': { getAccessToken: async () => null, getSession: async () => null },
     'agent/modules/setupChecks.js': { checkSetupConfiguration: async () => ({ ok: true, issues: [] }) },
     'agent/modules/billingBanner.js': { bannerFromWhoami: () => null, isZeroQuotaPlan: () => false },
     'agent/modules/byokStorage.js': { buildByokPayload: async () => null },
