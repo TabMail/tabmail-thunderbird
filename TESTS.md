@@ -71,6 +71,7 @@
 | `test/promptStoreFence.test.js` | 3 | The three fields are reached only through the prompt store |
 | `test/storageKeyOnlyReads.test.js` | 2 | Diagnostics read storage by key, never the whole of it |
 | `test/kbReminderGenerator.test.js` | 10 | Reminder parsing from KB content |
+| `test/kbToolsStoredText.test.js` | 102 | The knowledge-base chat tools on stored text: a writing tool stores the model's form with its entries, a removing tool matches decoded lines and deletes the stored one, content keys are over the decoded text; an entry is one line, whatever line break, hidden value or unseen character its text holds, and ordinary text stays as written |
 | `test/patchApplier.test.js` | 13 | Markdown patch application (add/remove lines) |
 | `test/utils.test.js` | 159 | normalizeUnicode, date formatting, isInboxFolder, the sender's address (`readSenderEmail`), escapeHtml |
 | `test/chatTools.test.js` | 46 | Chat tool interface, validation, specific tool behavior |

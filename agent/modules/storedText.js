@@ -101,6 +101,25 @@ export function storedArgument(options, name, restored) {
   return { text, values: options.privacyRound.values([text]) };
 }
 
+// Characters nobody sees: the marks that turn the reading direction of the text after them, and the tag characters. The
+// joiners and the marks inside a right-to-left word stay.
+const UNSEEN = /[\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
+const LINE_BREAK = /\r\n|[\p{Cc}\p{Zl}\p{Zp}]/gu;
+
+/** A chat tool's text as one line: each line break or other control character one space, unseen characters gone. */
+export function oneLine(text) {
+  return text.replace(UNSEEN, "").replace(LINE_BREAK, " ").trim();
+}
+
+/** A tool's finished knowledge-base entry as it is stored, { text, values }: one line, also once its ids are decoded. A
+ * hidden value that spans lines is written out on the line in place of its id; the request filter hides it again when
+ * the entry is sent. */
+export async function entryLine(text, values) {
+  const spansLines = ({ value }) => value.search(LINE_BREAK) !== -1;
+  const spanning = values.filter(spansLines);
+  return { text: oneLine(await decodedText(text, spanning)), values: values.filter((entry) => !spansLines(entry)) };
+}
+
 /** `decodedText` as a function, for a caller that matches many lines at once (an action patch against the stored rules):
  * `(text) => text as a person reads it`, each id with an entry in `values` decoded. With no entries a text reads as it is. */
 export async function decoderFor(values) {
