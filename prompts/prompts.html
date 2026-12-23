@@ -238,7 +238,7 @@
             <input type="text" id="history-search-input" placeholder="Search chat history…" />
             <button id="history-search-btn" class="reload-section-btn">Search</button>
           </div>
-          <div id="history-list">
+          <div id="history-list" tabindex="-1">
             <div class="history-loading">Loading chat history...</div>
           </div>
           <div id="history-pagination" class="history-pagination" style="display: none;">
@@ -246,7 +246,7 @@
             <span id="history-page-info" class="pagination-info">Page 1 of 1</span>
             <button id="history-next-page" class="pagination-btn" disabled>Next →</button>
           </div>
-          <p id="history-empty" class="history-empty" style="display: none;">
+          <p id="history-empty" class="history-empty" tabindex="-1" style="display: none;">
             No chat history stored. Chat sessions are saved when you close or renew a chat.
           </p>
         </div>

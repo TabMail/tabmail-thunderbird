@@ -40,14 +40,23 @@ const IDMAP_DEBOUNCE_MS = 500;
  */
 export async function loadTurns() {
   try {
-    const result = await browser.storage.local.get(TURNS_KEY);
-    const turns = Array.isArray(result[TURNS_KEY]) ? result[TURNS_KEY] : [];
+    const turns = await readTurns();
     log(`[PersistentChat] Loaded ${turns.length} turns from storage`, 'debug');
     return turns;
   } catch (e) {
     log(`[PersistentChat] Failed to load turns: ${e}`, "error");
   }
   return [];
+}
+
+async function readTurns() {
+  const result = await browser.storage.local.get(TURNS_KEY);
+  return Array.isArray(result[TURNS_KEY]) ? result[TURNS_KEY] : [];
+}
+
+/** How many turns are stored. Rejects when they cannot be read, so a failed read never counts as none. */
+export async function countTurns() {
+  return (await readTurns()).length;
 }
 
 /**
