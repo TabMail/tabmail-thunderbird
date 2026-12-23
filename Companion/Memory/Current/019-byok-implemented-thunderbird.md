@@ -14,3 +14,12 @@
 - **Smoke uses TB's real prompts (NOT iOS's).** iOS forces `system_prompt_compose/summary`, which are NOT registered for the Thunderbird platform — TB only registers `system_prompt_agent` (tier **heaviest** → BYOK `interactive`) and `system_prompt_fsm` (tier **medium** → BYOK `background`). The smoke validates the key + model access via `POST /byok/list-models`, then runs ONE real `/completions/chat` via `system_prompt_agent` forcing `date_to_day` and checks `byok_routed` + the day-name fragment. No backend changes, no `/byok/test`.
 - **Tests:** `test/byok.test.js` (payload shape, autocomplete-never-emitted, storage round-trip, model-access, smoke evaluate/run).
 <!-- END PRESERVED BLOCK -->
+
+## A refused request in the chat (#576, 2026-12-23)
+
+A provider's refusal comes as a `final` event with `error: null`, no text, and `error_code` / `error_detail`
+(`byok_key_rejected`, `byok_rate_limited`, `byok_provider_down`, `byok_other`), so it is not an empty answer.
+`chat/modules/providerFailure.js` reads it: the chat asks once and shows the provider's own message with a Retry; only
+`byok_provider_down` is asked again silently first. **`error_detail` is shown and nothing else:** a provider can repeat
+part of the key in it, so it is never logged and never put in the conversation, which goes to the model and into debug
+chat logs (`kept` is the text without it).
