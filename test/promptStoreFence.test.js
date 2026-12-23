@@ -35,6 +35,16 @@ function sourceFiles(dir) {
   });
 }
 
+/** Whether `text` spells a sync key, letters written as escapes included. A file that spells none has no write
+ * to find, and reading the whole source tree node by node takes seconds. */
+function mayNameSyncKey(text) {
+  const spelled = text.replace(/\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2}))/gi, (escape, braced, four, two) => {
+    const code = parseInt(braced ?? four ?? two, 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+  });
+  return /bullet_state:|user_prompts:user_/.test(spelled);
+}
+
 function parseSource(text) {
   try {
     return parse(text, { ecmaVersion: 'latest', sourceType: 'module' });
@@ -114,9 +124,11 @@ describe('the prompt store owns the bullet fields', () => {
     for (const file of sourceFiles(ROOT)) {
       const path = relative(ROOT, file);
       if (path === OWNER) continue;
+      const text = readFileSync(file, 'utf8');
+      if (!mayNameSyncKey(text)) continue;
       let writes;
       try {
-        writes = writesIn(readFileSync(file, 'utf8'));
+        writes = writesIn(text);
       } catch (e) {
         throw new Error(`${path}: ${e}`, { cause: e });
       }
@@ -136,7 +148,13 @@ describe('the prompt store owns the bullet fields', () => {
       list: 'async function clear() { await browser.storage.local.remove(["bullet_state:composition"]); }',
       template: 'async function save(field, value) { await browser.storage.local.set({ [`bullet_state:${field}`]: value }); }',
     };
-    for (const [shape, text] of Object.entries(shapes)) expect(writesIn(text), shape).not.toEqual([]);
+    for (const [shape, text] of Object.entries(shapes)) {
+      expect(mayNameSyncKey(text), shape).toBe(true);
+      expect(writesIn(text), shape).not.toEqual([]);
+    }
+    // The same key with a letter written as an escape.
+    for (const colon of ['\\u003a', '\\u{3A}', '\\x3a']) expect(mayNameSyncKey(shapes.table.replace('state:', `state${colon}`)), colon).toBe(true);
+    expect(mayNameSyncKey('const key = "user_templates"; const dash = "\\u2014";')).toBe(false);
     expect(writesIn('async function save(text) { await browser.storage.local.set({ user_templates: text }); }')).toEqual([]);
     expect(writesIn('const KEYS = { kb: "bullet_state:kb", templates: "user_templates" }; async function save(value) { await browser.storage.local.set({ [KEYS.templates]: value }); }')).toEqual([]);
     expect(writesIn('const KEYS = { kb: "bullet_state:kb", templates: "user_templates" }; async function save(value) { await browser.storage.local.set({ [KEYS.kb]: value }); }')).not.toEqual([]);

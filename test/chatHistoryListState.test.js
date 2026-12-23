@@ -9,7 +9,7 @@
 // shown says what was done). The page is the real one, against a fake memory
 // helper; any request can be held.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keyedId } from '../agent/modules/privacyFilter/keyedId.js';
 import { config, TEST_KEY } from './helpers/privacyFilter.js';
 import { sendToBackground } from './support/storedTurnsRoute.js';
@@ -23,6 +23,11 @@ vi.mock('../fts/nativeEngine.js', () => ({
   nativeMemorySearch: { indexBatch: rows => globalThis.browser.runtime.sendMessage({ type: 'fts', cmd: 'memoryIndexBatch', rows }) },
 }));
 
+// The page's modules, loaded once with the file: their first load takes far longer than any later one, too
+// much for one test's time on a busy machine.
+await import('../agent/modules/storedText.js');
+await import('../chat/modules/persistentChatStore.js');
+
 afterEach(() => {
   delete globalThis.browser;
   delete globalThis.document;
@@ -31,8 +36,13 @@ afterEach(() => {
 
 const NONE_KEPT = 'No conversations kept yet.';
 
+// The moment every entry of a test is dated from, read once: two sets of one
+// test that are not told apart by date tie, and list in the order given.
+let now;
+beforeEach(() => { now = Date.now(); });
+
 // Entries about `word`, a minute apart, newest first.
-function entriesOf(count, word = 'planning', newestMs = Date.now() - 60_000) {
+function entriesOf(count, word = 'planning', newestMs = now - 60_000) {
   return Array.from({ length: count }, (_, i) => ({
     memId: `${word}${i}`,
     sessionId: 'persistent_chat',
@@ -268,13 +278,13 @@ describe('Chat History says none is kept or found only when an answer said so', 
   });
 
   it('a removal that empties the listing while a later search is pending lists nothing over that search', async () => {
-    const helper = fakeHelper([...entriesOf(1), ...entriesOf(1, 'budget', Date.now() - 3_600_000)]);
+    const helper = fakeHelper([...entriesOf(1), ...entriesOf(1, 'budget', now - 3_600_000)]);
     const page = await openPage(helper);
     // The listing shows the one planning entry: the budget one is removed first.
     page.removeButton(1).click();
     await settle();
     expect(page.shown()).toEqual([requestOf('planning', 0)]);
-    helper.stored.push(...entriesOf(1, 'budget', Date.now() - 3_600_000));
+    helper.stored.push(...entriesOf(1, 'budget', now - 3_600_000));
     const removal = gate();
     const search = gate();
     helper.holdWith(msg => (msg.cmd === 'memoryRemoveBatch' ? { until: removal.until, atRelease: true } : msg.cmd === 'memorySearch' && msg.q === 'budget' ? { until: search.until } : null));
@@ -464,7 +474,7 @@ describe('Chat History keeps the latest answer and the pending state across requ
   });
 
   it('a removal pending while a search hides its entry keeps it out of the listing asked after it', async () => {
-    const helper = fakeHelper([...entriesOf(1), ...entriesOf(1, 'budget', Date.now() - 3_600_000)]);
+    const helper = fakeHelper([...entriesOf(1), ...entriesOf(1, 'budget', now - 3_600_000)]);
     const page = await openPage(helper);
     expect(page.shown()).toEqual([requestOf('planning', 0), requestOf('budget', 0)]);
     const removal = gate();
@@ -489,7 +499,7 @@ describe('Chat History keeps the latest answer and the pending state across requ
   });
 
   it('a listing asked while a search is pending waits for it, then shows as a listing, also once it renders again', async () => {
-    const helper = fakeHelper([...entriesOf(2), ...entriesOf(1, 'budget', Date.now() - 3_600_000)]);
+    const helper = fakeHelper([...entriesOf(2), ...entriesOf(1, 'budget', now - 3_600_000)]);
     const page = await openPage(helper);
     const held = gate();
     helper.holdWith(msg => (msg.cmd === 'memorySearch' && msg.q === 'budget' ? { until: held.until } : null));
@@ -749,7 +759,7 @@ describe('Chat History says when a search shows only the first matches (#242)', 
   });
 
   it('a listing after such a search, and a smaller search after it, are not called the first', async () => {
-    const helper = fakeHelper([...entriesOf(101), ...entriesOf(2, 'budget', Date.now() - 86_400_000)]);
+    const helper = fakeHelper([...entriesOf(101), ...entriesOf(2, 'budget', now - 86_400_000)]);
     const page = await openPage(helper);
     await page.history.searchChatHistory('planning');
     await page.history.searchChatHistory('budget');
@@ -1128,7 +1138,7 @@ describe('Chat History shows each stored entry decoded from its own entries', ()
   // A memory row is stored AI text: its hidden values stand as keyed ids, with the row's entries beside it.
   const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
   const stored = [{
-    memId: 'coded0', sessionId: 'persistent_chat', role: 'exchange', dateMs: Date.now() - 60_000,
+    memId: 'coded0', sessionId: 'persistent_chat', role: 'exchange', dateMs: now - 60_000,
     content: '[USER]: what was the planning code?\n\n[AGENT]: It is [CODE_a1b2c3d4e5].',
     privacyValues: [CODE],
   }];

@@ -69,8 +69,8 @@ const PAGE_WAIT_MS = 4000;
 async function devices({ connected = true, stored = {} } = {}) {
   const relay = new BulletRelay();
   const released = Object.fromEntries(Object.entries(stored).map(([field, text]) => [PROMPT_KEYS[field], text]));
-  const a = await new BulletDevice('A', new DeviceStore(released), relay, { name: (k) => `000000030000000${k}`, acquireWaitMs: PAGE_WAIT_MS }).start();
-  const b = await new BulletDevice('B', new DeviceStore(), relay, { name: (k) => `000000010000000${k}` }).start();
+  const a = await new BulletDevice('A', new DeviceStore(released), relay, { name: (k) => `000000030000000${k}`, acquireWaitMs: PAGE_WAIT_MS, editHistory: false }).start();
+  const b = await new BulletDevice('B', new DeviceStore(), relay, { name: (k) => `000000010000000${k}`, editHistory: false }).start();
   if (connected) {
     await a.connect();
     await b.connect();

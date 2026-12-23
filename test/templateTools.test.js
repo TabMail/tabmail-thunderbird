@@ -408,14 +408,10 @@ describe('idTranslator processToolCallLLMtoTB — template tools', () => {
 // ---------------------------------------------------------------------------
 // Tests: core.js tool registration
 // ---------------------------------------------------------------------------
+// Loaded with the file: core.js brings in every tool, too much for one test's time on a busy machine.
+const core = await import('../chat/tools/core.js');
+
 describe('core.js template tool registration', () => {
-  let core;
-
-  beforeEach(async () => {
-    // Need extra mocks for core.js imports
-    core = await import('../chat/tools/core.js');
-  });
-
   it('getToolActivityLabel returns correct labels for template tools', async () => {
     expect(await core.getToolActivityLabel('template_create')).toBe('Creating template…');
     expect(await core.getToolActivityLabel('template_edit')).toBe('Editing template…');

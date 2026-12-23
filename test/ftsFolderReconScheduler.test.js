@@ -34,22 +34,32 @@ const reconConfig = {
   hardFloorMaxElapsedMs: 10 * 60 * 1000,
 };
 
-// Capture real primitives before any test installs fake timers. Scheduler
-// slices can await native crypto or other event-loop work that advancing the
-// virtual clock alone cannot settle.
-const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+// Capture real primitives before any test installs fake timers.
+const realSetImmediate = globalThis.setImmediate.bind(globalThis);
 const realDateNow = Date.now.bind(Date);
-// Stay below Vitest's outer 5s default so a stuck helper reports this explicit
-// scheduler error instead of a generic test timeout.
-const SCHEDULER_SETTLE_REAL_DEADLINE_MS = 4_000;
-// Real thread-pool latency imposed on every membership digest in the retry
-// fixture. Large enough that the bounded real-loop turns granted by virtual
-// advancement alone cannot finish a tick; small enough to keep the test quick.
-const RETRY_DIGEST_REAL_LATENCY_MS = 50;
+// How many turns of the event loop a scheduler tick gets to settle. Nothing it
+// waits for here takes real time (the hashing below included), so a machine
+// under load gives it exactly the turns an idle one does.
+const SCHEDULER_SETTLE_TURNS = 2_000;
+// Turns each digest takes in the retry fixture: more than virtual advances
+// alone give a tick, so the fixture has to settle it.
+const RETRY_DIGEST_TURNS = 50;
 
 function yieldToRealEventLoop() {
-  return new Promise(resolve => realSetTimeout(resolve, 0));
+  return new Promise(resolve => realSetImmediate(resolve));
 }
+
+// WebCrypto hashes on the thread pool, so a digest lands when that pool gets
+// to it, while these tests advance only the virtual clock: under load the
+// clock ran out first. The same hash, answered in the same turn.
+Object.defineProperty(globalThis.crypto.subtle, 'digest', {
+  configurable: true,
+  writable: true,
+  value: async (algorithm, data) => {
+    if (algorithm !== 'SHA-256') throw new Error(`Unexpected digest ${algorithm}`);
+    return Uint8Array.from(createHash('sha256').update(data).digest()).buffer;
+  },
+});
 
 vi.mock('../agent/modules/config.js', () => ({
   SETTINGS: {
@@ -575,31 +585,36 @@ function expectOnlyBoundedFolderMembershipReads(fts) {
   )).toBe(true);
 }
 
+/** Runs `work` to its end, its pauses passing on the virtual clock. */
+async function onVirtualClock(work) {
+  let settled = false;
+  const observed = work.finally(() => { settled = true; });
+  observed.catch(() => {});
+  for (let turn = 0; !settled && turn < SCHEDULER_SETTLE_TURNS; turn++) {
+    await vi.advanceTimersByTimeAsync(_testExports.FOLDER_RECON_CHUNK_DELAY_MS);
+  }
+  expect(settled, 'the work ends').toBe(true);
+  return observed;
+}
+
 // A scheduler tick started by the retry timer callback cannot be awaited by
-// the test. Such a tick awaits WebCrypto digests that settle on the REAL event
-// loop at load-dependent latency, while a finite series of virtual advances
-// grants only a bounded number of real-loop turns (one per advance plus one
-// per fired fake timer). A fixed count of advances is therefore not enough
-// real-time progress for the tick to finish (TB #43). Yield to the real loop
-// until the in-flight tick releases its owner slot, under the same real
-// deadline as the direct helper below; on expiry disable the indexer so the
-// stalled continuation unwinds without committing proof. The caller owns
+// the test. Yield to the event loop until the in-flight tick releases its
+// owner slot, for a bounded number of turns; past them disable the indexer so
+// the stalled continuation unwinds without committing proof. The caller owns
 // virtual time: this helper drives no fake timers, so a tick that parks on a
 // fake timer (a multi-page folder scan) needs the caller's next advance.
 async function settleInFlightSchedulerTickWithFakeTimers(
-  deadlineMs = SCHEDULER_SETTLE_REAL_DEADLINE_MS,
+  maxTurns = SCHEDULER_SETTLE_TURNS,
   yieldToRealLoop = yieldToRealEventLoop,
 ) {
-  const startedAt = realDateNow();
-  while (_testExports._isFolderReconSchedulerActive()) {
+  for (let turn = 1; _testExports._isFolderReconSchedulerActive(); turn++) {
     await yieldToRealLoop();
-    // Re-read ownership AFTER the yield: work that completed during a long
-    // real-loop turn must win over a deadline that elapsed in the same turn.
-    if (_testExports._isFolderReconSchedulerActive()
-        && realDateNow() - startedAt >= deadlineMs) {
+    // Re-read ownership AFTER the yield: work that completed during the last
+    // turn must win over the bound that turn reached.
+    if (_testExports._isFolderReconSchedulerActive() && turn >= maxTurns) {
       _testExports._setIsEnabled(false);
       throw new Error(
-        `In-flight folder reconciliation tick did not settle within ${deadlineMs}ms real time`,
+        `In-flight folder reconciliation tick did not settle within ${maxTurns} turns`,
       );
     }
   }
@@ -623,16 +638,14 @@ async function settleSchedulerTickWithFakeTimers(fts) {
       settled = true;
     },
   );
-  const startedAt = realDateNow();
-  while (!settled) {
+  for (let turn = 1; !settled; turn++) {
     await vi.advanceTimersByTimeAsync(_testExports.FOLDER_RECON_CHUNK_DELAY_MS);
     if (settled) break;
     await yieldToRealEventLoop();
-    if (!settled
-        && realDateNow() - startedAt >= SCHEDULER_SETTLE_REAL_DEADLINE_MS) {
+    if (!settled && turn >= SCHEDULER_SETTLE_TURNS) {
       _testExports._setIsEnabled(false);
       throw new Error(
-        `Folder reconciliation tick did not settle within ${SCHEDULER_SETTLE_REAL_DEADLINE_MS}ms real time`,
+        `Folder reconciliation tick did not settle within ${SCHEDULER_SETTLE_TURNS} turns`,
       );
     }
   }
@@ -833,54 +846,61 @@ describe('cooperative folder reconcile production contracts', () => {
   });
 
   it('reuses one active proof across >10k keys and refreshes before verification', async () => {
-    const total = 10_001;
-    const rows = Array.from({ length: total }, (_, index) => ({
-      msgKey: index + 1,
-      headerMessageId: `m-${index + 1}@example.com`,
-    }));
-    installFolderRows(rows);
-    const expectedKeys = rows.map(row => `account1:/Archive:${row.headerMessageId}`);
-    const completeFingerprint = { count: total, sha256: framedDigest(expectedKeys) };
-    let nativeComplete = false;
-    const fts = {
-      fingerprintMsgIdRange: vi.fn(async () => nativeComplete
-        ? completeFingerprint
-        : { count: 0, sha256: emptyDigest() }),
-      countMsgIdRange: vi.fn(async () => ({ count: nativeComplete ? total : 0 })),
-      listMsgIdRange: vi.fn(async () => ({ msgIds: [], done: true })),
-      filterNewMessages: vi.fn(async () => ({ newMsgIds: [] })),
-      removeBatch: vi.fn(async () => ({ count: 0 })),
-      getMessageByMsgId: vi.fn(async () => null),
-      stats: vi.fn(async () => ({})),
-    };
-    _testExports._setFolderReconBudgetOverride({ scans: reconConfig.missingPageKeys });
+    // The indexer pauses between pages; the pauses run on the virtual clock.
+    vi.useFakeTimers();
+    try {
+      const total = 10_001;
+      const rows = Array.from({ length: total }, (_, index) => ({
+        msgKey: index + 1,
+        headerMessageId: `m-${index + 1}@example.com`,
+      }));
+      installFolderRows(rows);
+      const expectedKeys = rows.map(row => `account1:/Archive:${row.headerMessageId}`);
+      const completeFingerprint = { count: total, sha256: framedDigest(expectedKeys) };
+      let nativeComplete = false;
+      const fts = {
+        fingerprintMsgIdRange: vi.fn(async () => nativeComplete
+          ? completeFingerprint
+          : { count: 0, sha256: emptyDigest() }),
+        countMsgIdRange: vi.fn(async () => ({ count: nativeComplete ? total : 0 })),
+        listMsgIdRange: vi.fn(async () => ({ msgIds: [], done: true })),
+        filterNewMessages: vi.fn(async () => ({ newMsgIds: [] })),
+        removeBatch: vi.fn(async () => ({ count: 0 })),
+        getMessageByMsgId: vi.fn(async () => null),
+        stats: vi.fn(async () => ({})),
+      };
+      _testExports._setFolderReconBudgetOverride({ scans: reconConfig.missingPageKeys });
 
-    // Twenty slices account for the first 10,000 keys without repeating the
-    // 41-page parent-process header walk on every scheduler turn.
-    for (let slice = 0; slice < 20; slice++) {
-      const stats = await _testExports._runFolderReconcile(fts);
-      expect(stats.foldersBudgetPartial).toBe(1);
+      // Twenty slices account for the first 10,000 keys without repeating the
+      // 41-page parent-process header walk on every scheduler turn.
+      for (let slice = 0; slice < 20; slice++) {
+        const stats = await onVirtualClock(_testExports._runFolderReconcile(fts));
+        expect(stats.foldersBudgetPartial).toBe(1);
+      }
+      expect(storageData[_testExports.FOLDER_RECON_STORAGE_KEY]
+        .folders['account1:/Archive'].missingBackfillKey).toBe(10_000);
+      expect(globalThis.browser.tmMsgNotify.beginFolderMessageScan).toHaveBeenCalledTimes(1);
+
+      // Model the incremental/native path completing the final membership row.
+      // Equality against the retained working proof must trigger a second fresh
+      // scan; the retained proof itself is forbidden from minting verification.
+      nativeComplete = true;
+      const verified = await onVirtualClock(_testExports._runFolderReconcile(fts));
+
+      expect(verified.foldersClean).toBe(1);
+      expect(storageData[_testExports.FOLDER_RECON_STORAGE_KEY]
+        .folders['account1:/Archive'].verified).toBe(true);
+      expect(globalThis.browser.tmMsgNotify.beginFolderMessageScan).toHaveBeenCalledTimes(2);
+      expect(globalThis.browser.tmMsgNotify.readFolderMessageScanPage).toHaveBeenCalledTimes(82);
+      expect(_testExports._getFolderReconWorkingProofTelemetry()).toMatchObject({
+        reuses: 20,
+        scans: 2,
+        active: 0,
+      });
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
     }
-    expect(storageData[_testExports.FOLDER_RECON_STORAGE_KEY]
-      .folders['account1:/Archive'].missingBackfillKey).toBe(10_000);
-    expect(globalThis.browser.tmMsgNotify.beginFolderMessageScan).toHaveBeenCalledTimes(1);
-
-    // Model the incremental/native path completing the final membership row.
-    // Equality against the retained working proof must trigger a second fresh
-    // scan; the retained proof itself is forbidden from minting verification.
-    nativeComplete = true;
-    const verified = await _testExports._runFolderReconcile(fts);
-
-    expect(verified.foldersClean).toBe(1);
-    expect(storageData[_testExports.FOLDER_RECON_STORAGE_KEY]
-      .folders['account1:/Archive'].verified).toBe(true);
-    expect(globalThis.browser.tmMsgNotify.beginFolderMessageScan).toHaveBeenCalledTimes(2);
-    expect(globalThis.browser.tmMsgNotify.readFolderMessageScanPage).toHaveBeenCalledTimes(82);
-    expect(_testExports._getFolderReconWorkingProofTelemetry()).toMatchObject({
-      reuses: 20,
-      scans: 2,
-      active: 0,
-    });
   });
 
   it('admits more than the former per-run enqueue allowance through repeated bounded drain slices', async () => {
@@ -4126,20 +4146,17 @@ describe('strict reconciliation lifecycle contracts', () => {
   it('arms one normal in-session retry when the first post-init scheduler seed rejects', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-21T00:00:00Z'));
-    let digestSpy = null;
+    const digest = crypto.subtle.digest;
+    const digestSpy = vi.spyOn(crypto.subtle, 'digest');
     try {
       const fts = installEmptyFolders([['account1', '/A']]);
       globalThis.browser.accounts.list.mockRejectedValueOnce(new Error('inventory unavailable'));
       _testExports._setFtsSearch(fts);
-      // Impose real thread-pool latency on every membership digest. In
-      // production the digest settles at load-dependent latency; pinning a
-      // fixed latency makes the fixture deterministic instead of passing only
-      // when each digest happens to land within the bounded real-loop turns
-      // the virtual advances grant.
-      const realDigest = crypto.subtle.digest.bind(crypto.subtle);
-      digestSpy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
-        await new Promise(resolve => realSetTimeout(resolve, RETRY_DIGEST_REAL_LATENCY_MS));
-        return realDigest(...args);
+      // Every digest lands several turns after it was asked, as one from the
+      // thread pool does, so each tick has to be settled below.
+      digestSpy.mockImplementation(async (...args) => {
+        for (let turn = 0; turn < RETRY_DIGEST_TURNS; turn++) await yieldToRealEventLoop();
+        return digest(...args);
       });
 
       await _testExports.runPostInitReconcile(fts);
@@ -4169,14 +4186,14 @@ describe('strict reconciliation lifecycle contracts', () => {
       expect(globalThis.browser.tmMsgNotify.beginFolderMessageScan).toHaveBeenCalled();
       expect(await sessionSettled()).toBe(true);
     } finally {
-      digestSpy?.mockRestore();
+      digestSpy.mockRestore();
       _testExports._setIsEnabled(false);
       vi.clearAllTimers();
       vi.useRealTimers();
     }
   });
 
-  it('fails closed when an in-flight tick never settles within the real deadline', async () => {
+  it('fails closed when an in-flight tick never settles within its turns', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-21T00:00:00Z'));
     const gate = deferred();
@@ -4198,33 +4215,29 @@ describe('strict reconciliation lifecycle contracts', () => {
       expect(reconWorkOwed()).toBe(true);
       const memoBefore = structuredClone(storageData[_testExports.FOLDER_RECON_STORAGE_KEY] ?? null);
 
-      // Exercise the DEFAULT deadline the retry fixture relies on.
-      const deadlineMs = SCHEDULER_SETTLE_REAL_DEADLINE_MS;
-      const startedAt = realDateNow();
-      observed = settleInFlightSchedulerTickWithFakeTimers().then(
+      // Exercise the DEFAULT bound the retry fixture relies on.
+      let turns = 0;
+      observed = settleInFlightSchedulerTickWithFakeTimers(undefined, async () => {
+        turns++;
+        if (turns > SCHEDULER_SETTLE_TURNS) throw new Error('unbounded');
+        await yieldToRealEventLoop();
+      }).then(
         () => ({ kind: 'completed' }),
         error => ({ kind: 'error', message: error.message }),
       );
-      const outcome = await Promise.race([
-        observed,
-        new Promise(resolve => realSetTimeout(() => resolve({ kind: 'unbounded' }), deadlineMs + 1_000)),
-      ]);
-      const elapsedMs = realDateNow() - startedAt;
+      const outcome = await observed;
 
       // Release the stalled continuation and let it unwind before asserting.
       gate.resolve();
-      const cleanupStart = realDateNow();
-      while (_testExports._isFolderReconSchedulerActive()
-          && realDateNow() - cleanupStart < SCHEDULER_SETTLE_REAL_DEADLINE_MS) {
+      for (let turn = 0; turn < SCHEDULER_SETTLE_TURNS && _testExports._isFolderReconSchedulerActive(); turn++) {
         await yieldToRealEventLoop();
       }
-      await observed;
 
       expect(outcome).toEqual({
         kind: 'error',
-        message: `In-flight folder reconciliation tick did not settle within ${deadlineMs}ms real time`,
+        message: `In-flight folder reconciliation tick did not settle within ${SCHEDULER_SETTLE_TURNS} turns`,
       });
-      expect(elapsedMs).toBeGreaterThanOrEqual(deadlineMs);
+      expect(turns).toBe(SCHEDULER_SETTLE_TURNS);
       expect(_testExports._isFolderReconSchedulerActive()).toBe(false);
       // The disabled late continuation commits no proof: session evidence,
       // memo and native rows are untouched and no wake timer is left armed.
@@ -4240,9 +4253,9 @@ describe('strict reconciliation lifecycle contracts', () => {
       vi.clearAllTimers();
       vi.useRealTimers();
     }
-  }, SCHEDULER_SETTLE_REAL_DEADLINE_MS + 3_000);
+  });
 
-  it('accepts a tick that completes during the last real-loop turn even when the deadline elapsed in it', async () => {
+  it('accepts a tick that completes during its last turn', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-21T00:00:00Z'));
     const listStarted = deferred();
@@ -4262,21 +4275,17 @@ describe('strict reconciliation lifecycle contracts', () => {
       expect(_testExports._isFolderReconSchedulerActive()).toBe(true);
       expect(reconWorkOwed()).toBe(true);
 
-      const deadlineMs = 50;
-      let slowYields = 0;
-      // One real-loop turn that outlasts the deadline and during which the
-      // tick durably completes. Completion already observable before the
-      // deadline decision must win.
-      const slowYield = async () => {
-        slowYields++;
-        await new Promise(resolve => realSetTimeout(resolve, deadlineMs + 20));
+      let yields = 0;
+      // The only turn allowed, during which the tick durably completes.
+      // Completion already observable before the bound is checked must win.
+      const lastYield = async () => {
+        yields++;
         releaseList.resolve();
         await expect(tick).resolves.toMatchObject({ complete: true });
-        await yieldToRealEventLoop();
       };
-      await expect(settleInFlightSchedulerTickWithFakeTimers(deadlineMs, slowYield))
+      await expect(settleInFlightSchedulerTickWithFakeTimers(1, lastYield))
         .resolves.toBeUndefined();
-      expect(slowYields).toBe(1);
+      expect(yields).toBe(1);
       expect(_testExports._isFolderReconSchedulerActive()).toBe(false);
       expect(await sessionSettled()).toBe(true);
     } finally {
@@ -5511,9 +5520,8 @@ describe('volatile membership-state pass (memo storage churn)', () => {
 describe('reconciliation recovery wakes (native reconnect, folder topology)', () => {
   // Drives ONLY timers already armed by production code: no manual tick.
   async function driveTimersUntil(predicate, { stepMs = 250, maxVirtualMs = 180_000 } = {}) {
-    const startedAt = realDateNow();
     for (let virtualMs = 0; !(await predicate()); virtualMs += stepMs) {
-      if (virtualMs >= maxVirtualMs || realDateNow() - startedAt >= 15_000) return false;
+      if (virtualMs >= maxVirtualMs) return false;
       await vi.advanceTimersByTimeAsync(stepMs);
       await yieldToRealEventLoop();
     }
