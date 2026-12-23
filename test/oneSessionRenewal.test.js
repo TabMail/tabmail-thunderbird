@@ -87,7 +87,10 @@ describe('the background and the open pages, when all need a new token at once',
 
   it('make one request, and each gets the new token', async () => {
     const a = addOn(async () => { await settleMany(); return renewed(); });
+    const start = Date.now();
     expect(await done(tokens([...a.pages, a.background]))).toEqual(['new', 'new', 'new']);
+    // Those that waited use it at once, without the pause before another attempt.
+    expect(Date.now() - start).toBeLessThan(1000);
     expect(a.seen.sent).toEqual(['refresh-old']);
     expect(session(a).refresh_token).toBe('refresh-new');
   });
@@ -137,16 +140,19 @@ describe('the background and the open pages, when all need a new token at once',
     expect(session(a)).toBeUndefined();
   });
 
-  it('never send a session a new sign-in replaced while they waited', async () => {
-    const other = { access_token: 'other', refresh_token: 'refresh-other', expires_at: inSeconds(3600) };
+  const OTHER = { access_token: 'other', refresh_token: 'refresh-other', expires_at: inSeconds(3600) };
+  it.each([
+    ['a new sign-in replaced', OTHER, 'other'],
+    ['a sign-out ended', undefined, null],
+  ])('never send a session %s while they waited', async (_name, stored, token) => {
     let answerFirst;
     const a = addOn(() => new Promise((_, reject) => { answerFirst = () => reject(new TypeError('synthetic network off')); }));
     const waiting = tokens(a.pages);
     await settleMany();
-    a.store.values.supabaseSession = other;
+    if (stored) a.store.values.supabaseSession = stored; else delete a.store.values.supabaseSession;
     answerFirst();
-    expect(await done(waiting)).toEqual(['other', 'other']);
+    expect(await done(waiting)).toEqual([token, token]);
     expect(a.seen.sent).toEqual(['refresh-old']);
-    expect(session(a)).toEqual(other);
+    expect(session(a)).toEqual(stored);
   });
 });
