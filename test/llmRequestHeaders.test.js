@@ -136,4 +136,17 @@ describe("completions request headers", () => {
     expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
     expect(takesStructuredJson()).toBe(true);
   });
+
+  // The summary request carries the email's To, Cc, Sender and Reply-To; the backend shows them to the model from
+  // protocol 2.1.0. Below it, they are sent and not used.
+  it("asks for the summary text that shows every address header (protocol 2.1.0 or later)", () => {
+    const parts = (version) => version.split(".").map(Number);
+    const [major, minor, patch] = parts(SETTINGS.protocolVersion);
+    const [minMajor, minMinor, minPatch] = parts("2.1.0");
+    const atLeast =
+      major !== minMajor ? major > minMajor
+        : minor !== minMinor ? minor > minMinor
+          : patch >= minPatch;
+    expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
+  });
 });

@@ -441,6 +441,75 @@ describe("generateSummary", () => {
     expect("recipient_status" in messages[0]).toBe(false);
   });
 
+  const ADDRESS_FIELDS = ["email_to", "email_cc", "email_sender", "email_reply_to"];
+  const addressFields = () => {
+    const [message] = sendChat.mock.calls[0][0];
+    return Object.fromEntries(ADDRESS_FIELDS.filter((key) => key in message).map((key) => [key, message[key]]));
+  };
+
+  it("sends the email's To, Cc, Sender and Reply-To headers as Thunderbird decodes them, every value of a repeated one", async () => {
+    safeGetFull.mockResolvedValueOnce({
+      parts: [],
+      headers: {
+        from: ["Editor <editor@example.com>"],
+        to: ['"Example, Alex" <alex@example.com>, bo@example.com'],
+        cc: ["Cam <cam@example.com>", "dee@example.com"],
+        sender: ["system@journal.example.com"],
+        "reply-to": ["Office <office@example.com>"],
+      },
+    });
+    await generateSummary(makeHeader());
+
+    expect(addressFields()).toEqual({
+      email_to: '"Example, Alex" <alex@example.com>, bo@example.com',
+      email_cc: "Cam <cam@example.com>, dee@example.com",
+      email_sender: "system@journal.example.com",
+      email_reply_to: "Office <office@example.com>",
+    });
+    // The message itself was already read: no second read.
+    expect(safeGetFull).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves out an address header the email does not have or has empty, and an empty copy of a repeated one", async () => {
+    safeGetFull.mockResolvedValueOnce({ parts: [], headers: { cc: ["", "cam@example.com"], to: [""] } });
+    await generateSummary(makeHeader({ recipients: ["cam@example.com"] }));
+    expect(addressFields()).toEqual({ email_cc: "cam@example.com" });
+  });
+
+  it("reads the headers from the message itself when the first read came from the search index, and keeps its body", async () => {
+    // An email with no To: Thunderbird's recipients, and so the index copy's To, are its Cc.
+    const indexed = { __tmSynthetic: true, body: "indexed", headers: { to: ["cam@example.com"], cc: ["cam@example.com"] }, parts: [] };
+    safeGetFull.mockImplementation(async (_id, _header, options) => options?.skipIndex
+      ? { parts: [], headers: { cc: ["cam@example.com"], "reply-to": ["office@example.com"] } }
+      : indexed);
+    try {
+      const header = makeHeader({ id: 12 });
+      await generateSummary(header);
+
+      expect(addressFields()).toEqual({ email_cc: "cam@example.com", email_reply_to: "office@example.com" });
+      expect(safeGetFull.mock.calls).toEqual([[12, header], [12, header, { skipIndex: true }]]);
+      expect(extractBodyFromParts).toHaveBeenCalledWith(indexed, 12);
+    } finally {
+      safeGetFull.mockImplementation(async () => ({ parts: [] }));
+    }
+  });
+
+  it("still asks for the summary, without the address headers, when the message itself cannot be read", async () => {
+    safeGetFull.mockImplementation(async (_id, _header, options) => {
+      if (options?.skipIndex) throw new Error("Error while streaming message");
+      return { __tmSynthetic: true, headers: { to: ["cam@example.com"] }, parts: [] };
+    });
+    try {
+      const result = await generateSummary(makeHeader());
+
+      expect(safeGetFull).toHaveBeenCalledTimes(2);
+      expect(result.blurb).toBe("Test summary blurb");
+      expect(addressFields()).toEqual({});
+    } finally {
+      safeGetFull.mockImplementation(async () => ({ parts: [] }));
+    }
+  });
+
   it("returns null when LLM returns empty response", async () => {
     sendChat.mockResolvedValueOnce(null);
     const header = makeHeader();

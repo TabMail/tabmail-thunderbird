@@ -222,6 +222,38 @@ export async function getSummary(
   return null;
 }
 
+/** The summary request's fields for the email's other address headers, by header name. */
+const ADDRESS_HEADER_FIELDS = Object.freeze({
+  to: "email_to",
+  cc: "email_cc",
+  sender: "email_sender",
+  "reply-to": "email_reply_to",
+});
+
+/**
+ * The email's To, Cc, Sender and Reply-To for the summary request (protocol 2.1.0), each only when the email has it,
+ * as Thunderbird decodes the message's own headers. `full` is the message as already read. A copy served from the
+ * search index has no Sender or Reply-To, and its To is the Cc for an email with no To, so the message itself is
+ * read instead. When that read fails the summary is asked for without these fields.
+ */
+async function addressHeaderFields(messageHeader, full) {
+  let headers = full?.headers;
+  if (full?.__tmSynthetic) {
+    try {
+      headers = (await safeGetFull(messageHeader.id, messageHeader, { skipIndex: true }))?.headers;
+    } catch (e) {
+      log(`${PFX}Address headers of message ${messageHeader.id} not read; summary sent without them: ${e}`, "warn");
+      return {};
+    }
+  }
+  const fields = {};
+  for (const [name, field] of Object.entries(ADDRESS_HEADER_FIELDS)) {
+    const value = (headers?.[name] ?? []).filter(Boolean).join(", ");
+    if (value) fields[field] = value;
+  }
+  return fields;
+}
+
 export async function generateSummary(messageHeader, highPriority = false) {
   const uniqueKey = await getUniqueMessageKey(messageHeader);
   const cacheKey = SUMMARY_PREFIX + uniqueKey;
@@ -368,6 +400,7 @@ export async function generateSummary(messageHeader, highPriority = false) {
     user_kb_content: userKBContent,
     subject: (await getRealSubject(messageHeader)) || "Not Available",
     from_sender: messageHeader.author || "Unknown",
+    ...(await addressHeaderFields(messageHeader, full)),
     email_date: emailDateFormatted,
     email_day_of_week: emailDayOfWeek,
     body: plainBody,
