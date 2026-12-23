@@ -37,7 +37,7 @@ function stubsOf(server) {
       SETTINGS: { supabaseUrl: 'https://auth.example.com', supabaseAnonKey: 'key', authTokenRefreshRetries: 1, authTokenRefreshTimeoutMs: 5000, healthCheck: { endpoints: { api: '/health' }, timeoutMs: 5000 } },
       getBackendUrl: async () => 'https://backend.example.com',
     },
-    'agent/modules/ownServerFetch.js': { ownServerFetch: async (url) => { server.asked.push(new URL(url).pathname); return server.answer(url); } },
+    'agent/modules/ownServerFetch.js': { ownServerFetch: async (url, init) => { server.asked.push(new URL(url).pathname); return server.answer(url, init); } },
     'agent/modules/accessAuth.js': { isMaintenanceMode: async () => server.maintenance === true },
     'agent/modules/setupChecks.js': { checkSetupConfiguration: async () => ({ ok: true, issues: [] }) },
     'agent/modules/billingBanner.js': { bannerFromWhoami: () => null, isZeroQuotaPlan: () => false },
@@ -137,6 +137,22 @@ describe('the popup', () => {
   });
 });
 
+describe('the popup while the session is renewed, by it or by another page', () => {
+  it('says that it is checking, never that the user is signed out', async () => {
+    let answer;
+    const { server, shown } = await openPopup(EXPIRED, async (url) => {
+      if (!String(url).startsWith('https://auth.example.com/')) return SIGNED_IN();
+      await new Promise((resolve) => { answer = resolve; });
+      return json(200, { access_token: 'new', refresh_token: 'refresh-new', expires_in: 3600 })();
+    });
+    expect(server.asked).toContain('/auth/v1/token');
+    expect(shown().status).toBe('Checking signin...');
+    answer();
+    await settleMany();
+    expect(shown()).toMatchObject({ status: 'user@example.com', action: 'signout' });
+  });
+});
+
 describe('a computer whose clock is ahead', () => {
   it('renews an expired session once, though the time the service gives has already passed', async () => {
     const renewed = { access_token: 'new', refresh_token: 'refresh-new', expires_in: 3600, expires_at: inSeconds(-10) };
@@ -151,6 +167,55 @@ describe('a computer whose clock is ahead', () => {
     expect([await auth.getAccessToken(), await auth.getAccessToken()]).toEqual(['new', 'new']);
     expect(server.asked).toHaveLength(1);
     expect(Math.abs(store.values.supabaseSession.expires_at - inSeconds(3600))).toBeLessThan(5);
+  });
+
+  it('renews it once with the popup open, which looks at the session again whenever one is stored', async () => {
+    let n = 0;
+    const { server, shown } = await openPopup(EXPIRED, async (url) => {
+      if (!String(url).startsWith('https://auth.example.com/')) return SIGNED_IN();
+      n += 1;
+      // Renewing again and again would never end the test.
+      return n > 5 ? offline() : json(200, { access_token: `new-${n}`, refresh_token: `refresh-${n}`, expires_in: 3600, expires_at: inSeconds(-10) })();
+    });
+    expect(server.asked.filter((path) => path === '/auth/v1/token')).toHaveLength(1);
+    expect(shown()).toMatchObject({ status: 'user@example.com', action: 'signout' });
+  });
+});
+
+describe('a computer whose clock is wrong, or is set right while Thunderbird runs', () => {
+  // Hours the clock is off when the session is renewed, and later, when our server refuses its token as expired.
+  it.each([
+    ['stays behind', -2, -2],
+    ['stays ahead', 2, 2],
+    ['was ahead and is set right', 2, 0],
+    ['was behind and is set right', -2, 0],
+  ])('renews a refused token once and stays signed in when the clock %s', async (_name, first, later) => {
+    let off = first;
+    class Clock extends Date { static now() { return Date.now() + off * 3600_000; } }
+    let n = 0;
+    const server = {
+      asked: [],
+      answer: async (url, init) => {
+        // The server goes by its own clock: it refuses the first token by now.
+        if (!String(url).startsWith('https://auth.example.com/')) return init.headers.Authorization === 'Bearer new-1' ? json(401, {})() : SIGNED_IN();
+        n += 1;
+        return json(200, { access_token: `new-${n}`, refresh_token: `refresh-${n}`, expires_in: 3600, expires_at: inSeconds(3600) })();
+      },
+    };
+    const store = new DeviceStore({ supabaseSession: { ...EXPIRED, expires_at: 1 } });
+    const auth = createRealm({
+      files: AUTH_FILES,
+      stubs: { 'agent/modules/utils.js': { log() {} }, 'agent/modules/deviceSync.js': { changeAccount: async (write) => write() }, ...stubsOf(server) },
+      globals: { browser: { storage: store.api() }, atob, setTimeout, clearTimeout, AbortController, Date: Clock },
+    }).require(AUTH);
+    auth.initSessionHost();
+    expect(await auth.getAccessToken()).toBe('new-1');
+    off = later;
+    const refused = { status: 401, clone() { return this; }, headers: { get: () => 'application/json' }, json: async () => ({}) };
+    expect(await auth.handleAuthError(refused, { autoSignin: false })).not.toBe(false);
+    expect([await auth.getAccessToken(), await auth.getAccessToken()]).toEqual(['new-2', 'new-2']);
+    expect(store.values.supabaseSession.refresh_token).toBe('refresh-2');
+    expect(server.asked.filter((path) => path === '/auth/v1/token')).toHaveLength(2);
   });
 });
 
