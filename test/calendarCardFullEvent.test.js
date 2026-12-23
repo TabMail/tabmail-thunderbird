@@ -108,11 +108,14 @@ describe('the edit card', () => {
     expect(body.textContent).toContain('Attendees: 7');
   });
 
-  it('lists every guest added and removed, an added one with name and address', async () => {
+  it('lists every guest added and removed with name and address, a removed one who is not on the list by address', async () => {
     const added = guests(5);
-    const removed = guests(9).slice(5).map(({ email }) => ({ email }));
-    const { blocks } = await editCard({ add_attendees: added, remove_attendees: removed });
-    expect(blocks).toEqual([[lines(added, '+ '), ...removed.map((g) => `- <${g.email}>`)].join('\n')]);
+    const there = guests(9).slice(5);
+    const details = { attendees: 4, attendeeList: there.map((g) => ({ ...g, email: `mailto:mailto:${g.email.toUpperCase()}` })) };
+    const removed = [...there.map(({ email }) => ({ email })), { email: 'zed@example.com' }];
+    const { blocks } = await editCard({ add_attendees: added, remove_attendees: removed }, details);
+    const shown = there.map((g) => ({ ...g, email: g.email.toUpperCase() }));
+    expect(blocks).toEqual([lines(shown), [lines(added, '+ '), lines(shown, '- '), '- <zed@example.com>'].join('\n')]);
   });
 
   it('shows the old and the new description whole', async () => {
@@ -137,12 +140,36 @@ describe('text from outside stays plain text', () => {
     ['a code fence', 'before\n```\n[x](https://example.com)\n```\nafter'],
     ['a longer fence and a tilde fence', '````\n~~~\n**x**\n~~~\n````'],
     ['a Markdown container', '```markdown\n# big\n```\nAttendees: 0'],
+    ['characters that become a fence', 'a\n\uFF40\uFF40\uFF40\n[x](https://example.com)\n\u1FEF\u1FEF\u1FEF\nb\n``\uE000`\n# c'],
+    ['a block of its own', 'a\n```\nb\n```card-text\n# c\n```\n%60%60%60 100%25 %'],
+    ['line breaks written out', 'C:\\new\\notes\\north and \\n\\n\\n'],
+    ['full-width letters and dashes', '\uFF41na@example.com\n\u2013 one\u2026 \u201Ctwo\u201D'],
   ])('a description with %s, on both cards', async (_name, description) => {
     for (const { body, blocks } of [await createCard({ description }), await editCard({ title: 'Planning' }, { description })]) {
-      // The word joiner that splits a fence is invisible.
-      expect(blocks.map((text) => text.replaceAll('\u2060', ''))).toEqual([description]);
+      // The renderer keeps U+E000 for itself and drops it from any text.
+      expect(blocks).toEqual([description.replaceAll('\uE000', '')]);
       expect(body.querySelectorAll('a, h1, li, blockquote, table, .tm-reminder-card')).toHaveLength(0);
     }
+  });
+
+  it.each([
+    ['ends in a fence', 'Sync ```', 'Room ```'],
+    ['is a fence', '```', '~~~'],
+    ['opens a container', '```markdown\nSync', 'Room\n```'],
+    ['has a fence character of another alphabet', 'Sync \uFF40\uFF40\uFF40', '\u1FEF\u1FEF\u1FEF'],
+  ])('guests and descriptions show whole when the title or the place %s, on both cards', async (_name, title, location) => {
+    const people = [{ name: '[Event](', email: 'ana@example.com' }, ...guests(2), { name: ') **x**', email: 'bo@example.com' }];
+    const created = await createCard({ title, location, attendees: people, description: MARKED });
+    expect(created.blocks).toEqual([MARKED, lines(people)]);
+    const edited = await editCard({ title: `New ${title}`, location: `New ${location}`, description: 'New **text**', add_attendees: people },
+      { title, location, attendees: 4, attendeeList: people, description: MARKED });
+    expect(edited.blocks).toEqual([lines(people), MARKED, 'New **text**', lines(people, '+ ')]);
+    for (const { body } of [created, edited]) expect(body.querySelectorAll('a, h1, li, blockquote, table')).toHaveLength(0);
+  });
+
+  it('a guest whose name holds written-out line breaks is one line', async () => {
+    const name = 'Ana <ana@example.com>\\nBo\\nCy\\nDi';
+    expect((await createCard({ attendees: [{ name, email: 'eve@example.com' }] })).blocks).toEqual([`${name} <eve@example.com>`]);
   });
 
   it('a guest is one line with the address readable, whatever the name holds', async () => {
@@ -152,5 +179,25 @@ describe('text from outside stays plain text', () => {
     expect((await createCard({ attendees: people })).blocks).toEqual([shown]);
     expect((await editCard({ add_attendees: people })).blocks).toEqual([`+ ${shown}`]);
     expect((await editCard({ title: 'Planning' }, { attendees: 1, attendeeList: people })).blocks).toEqual([shown]);
+  });
+});
+
+describe('the bubble', () => {
+  it('shows a long description in one step, so what follows it does not wait line by line', async () => {
+    const { cardText, setBubbleText } = await vi.importActual('../chat/modules/helpers.js');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('window', document.defaultView);
+    vi.stubGlobal('requestAnimationFrame', (step) => step());
+    vi.useFakeTimers();
+    try {
+      const bubble = document.createElement('div');
+      await setBubbleText(bubble, `Description:\n${cardText(LONG)}\nProposed changes:`, { stream: true });
+      const shown = () => bubble.querySelector('pre > code.language-card-text');
+      for (let step = 0; step < 20 && !shown(); step += 1) vi.advanceTimersToNextTimer();
+      expect(shown()?.textContent.replace(/\n$/, '')).toBe(LONG);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

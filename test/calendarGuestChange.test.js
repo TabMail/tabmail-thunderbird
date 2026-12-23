@@ -448,7 +448,7 @@ describe('the confirmation card for a guest change', () => {
     expect(text).toContain('**Attendees:**');
     expect(text).toContain('+ Dee <dee@example.com>');
     expect(text).toContain('+ <eve@example.com>');
-    expect(text).toContain('- <bo@example.com>');
+    expect(text).toContain('- Bo <bo@example.com>');
     expect(text).not.toMatch(/invitee/i);
     expect(text).not.toMatch(/\d+\s*→/);
   });

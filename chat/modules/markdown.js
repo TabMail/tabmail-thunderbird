@@ -359,15 +359,24 @@ export async function renderMarkdown(mdText) {
     const hasCodeFence = src.includes("```");
     log(`[TMDBG Markdown] INPUT: len=${src.length}, realNewlines=${inputNewlines}, escapedNewlines=${inputEscapedNewlines}, hasCodeFence=${hasCodeFence}`);
     
-    src = normalizeUnicode(src);
-
-    // Store original markdown before translation for logging
-    const srcBeforeTranslation = src;
-    
     // Each part set aside below leaves a placeholder, its name and number between U+E000 and
     // U+E001 (private use). The reply's own are removed here, and a resolved name's where its link is built, so no text
     // shown can stand for a placeholder (#231). Real ids, put in further down, are not stripped.
     src = src.replace(/[\uE000\uE001]/g, "");
+
+    // A calendar card's guests and descriptions (cardText in helpers.js) are set aside before anything else
+    // changes or reads the text: they show as written, whatever they or the lines around them hold.
+    const codeBlockHtml = [];
+    src = src.replace(/```card-text\n([^`]*)\n```/g, (_, written) => {
+      const text = written.replace(/%(25|60)/g, (_, code) => (code === "25" ? "%" : "`"));
+      codeBlockHtml.push(`<pre><code class="language-card-text">${escapeHtml(text)}</code></pre>`);
+      return `\uE000CODEBLOCK_${codeBlockHtml.length - 1}\uE001`;
+    });
+
+    src = normalizeUnicode(src);
+
+    // Store original markdown before translation for logging
+    const srcBeforeTranslation = src;
 
     // Unwrap ```markdown / ```md container fences so markdown content (tables, quotes, lists)
     // renders as markdown instead of code. Also rewrites nested inner ``` fences to ~~~.
@@ -382,7 +391,6 @@ export async function renderMarkdown(mdText) {
     }
 
     // Collect fenced code blocks first to avoid formatting inside them
-    const codeBlockHtml = [];
     // Support both LF and CRLF newlines (we may receive CRLF from some providers / logs)
     // Tilde fences too (used when unwrapping nested fences inside ```markdown containers), in the same pass:
     // a fence written inside a block of the other kind is that block's text.
@@ -1004,7 +1012,9 @@ export async function renderMarkdown(mdText) {
     // not split by newlines and treated as paragraph content.
     if (codeBlockHtml.length > 0) {
       const beforeRestore = (out.match(/\uE000CODEBLOCK_\d+\uE001/g) || []).length;
-      out = out.replace(/\uE000CODEBLOCK_(\d+)\uE001/g, (_, i) => codeBlockHtml[Number(i)] || "");
+      // A code block written around a card's text holds that text's placeholder, so a block's own are restored too
+      const restore = (html) => html.replace(/\uE000CODEBLOCK_(\d+)\uE001/g, (_, i) => restore(codeBlockHtml[Number(i)] || ""));
+      out = restore(out);
       const afterRestore = (out.match(/\uE000CODEBLOCK_\d+\uE001/g) || []).length;
       log(`[TMDBG Markdown] Restored ${beforeRestore - afterRestore} code block placeholders (${beforeRestore} -> ${afterRestore} remaining, ${codeBlockHtml.length} available)`);
     }

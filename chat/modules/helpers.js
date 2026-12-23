@@ -383,7 +383,7 @@ export async function setBubbleText(element, text, options = {}) {
             });
           });
           steps.push(() => { try { delete contentEl.__tm_last_table; } catch(_) {} });
-        } else if (tag === 'pre') {
+        } else if (tag === 'pre' && !node.querySelector('code.language-card-text')) {
           // Stream code blocks line-by-line
           const preNode = node.cloneNode(true);
           const codeChild = preNode.querySelector('code');
@@ -481,7 +481,8 @@ export async function setBubbleText(element, text, options = {}) {
           });
           steps.push(() => { try { delete contentEl.__tm_last_p; } catch(_) {} });
         } else {
-          // Default: append the whole block at once
+          // Default: append the whole block at once, a card's text (cardText) too, however long: the
+          // rest of the card the user confirms does not wait for it
           steps.push(() => {
             const n = node.cloneNode(true);
             contentEl.appendChild(n);
@@ -1034,15 +1035,21 @@ export function formatCardTime(naiveIso, { allDay = false, endAfter = null, time
 }
 
 /**
- * Text a calendar confirmation card shows whole and as plain text: a guest list
- * or a description. As a code block, nothing in it is read as Markdown, a
- * link or a line of the card itself; `card-text` wraps it (chat.css). A run of
- * fence characters inside would end the block, so an invisible word joiner
- * splits it.
+ * Text a calendar confirmation card shows whole and exactly as written: a guest
+ * list or a description. `renderMarkdown` sets the block aside before anything
+ * else, so nothing in it is read as Markdown, a link or a line of the card. A
+ * backtick, which could end the block, is written as %60 and put back there.
+ * `card-text` wraps it (chat.css).
  */
 export function cardText(text) {
-  return `\`\`\`card-text\n${String(text).replace(/([`~])(?=\1\1)/g, "$1\u2060")}\n\`\`\``;
+  const written = String(text).replace(/\r\n?/g, "\n").replace(/[%`]/g, (c) => (c === "%" ? "%25" : "%60"));
+  return `\`\`\`card-text\n${written}\n\`\`\``;
 }
+
+const cardLine = (value) => String(value || "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+
+/** A guest's address as a calendar confirmation card shows it. */
+export const cardAddress = (email) => cardLine(email).replace(/^(mailto:\s*)+/i, "");
 
 /**
  * A guest as a calendar confirmation card names them: the name and always the
@@ -1050,9 +1057,8 @@ export function cardText(text) {
  * so a name cannot pass for another line or turn the address around.
  */
 export function cardGuest({ name, email } = {}) {
-  const line = (value) => String(value || "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
-  const address = line(email).replace(/^mailto:/i, "").trim();
-  return [line(name), address && `<${address}>`].filter(Boolean).join(" ") || "(unknown)";
+  const address = cardAddress(email);
+  return [cardLine(name), address && `<${address}>`].filter(Boolean).join(" ") || "(unknown)";
 }
 
 // Ensures an internal container for bubble content, so we can prepend inline icons without

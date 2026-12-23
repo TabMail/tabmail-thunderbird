@@ -8,7 +8,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { cardGuest, cardText, formatCardTime, streamText } from "../modules/helpers.js";
+import { cardAddress, cardGuest, cardText, formatCardTime, streamText } from "../modules/helpers.js";
 import { shownEventTimesIso } from "../tools/calendar_event_read.js";
 import { restatedFields } from "../tools/calendar_event_edit.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
@@ -148,9 +148,11 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
       lines.push(`**Attendees:**`);
       const adds = (a.add_attendees || []).filter((p) => p && p.email && p.email !== "*");
       const removes = (a.remove_attendees || []).filter((p) => p && p.email);
+      // A removal names the address alone; the event has the guest's name.
+      const guest = (att) => (d.attendeeList || []).find((g) => cardAddress(g.email).toLowerCase() === cardAddress(att.email).toLowerCase()) || att;
       lines.push(cardText([
         ...adds.map((att) => `+ ${cardGuest(att)}`),
-        ...removes.map((att) => `- ${att.email === "*" ? "(all attendees)" : cardGuest(att)}`),
+        ...removes.map((att) => `- ${att.email === "*" ? "(all attendees)" : cardGuest(guest(att))}`),
       ].join("\n")));
     }
     if (a.recurrence) {
