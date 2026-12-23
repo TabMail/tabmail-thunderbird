@@ -45,9 +45,7 @@ function writerStubs() {
     'agent/modules/utils.js': { log: () => {}, normalizeUnicode, saveChatLog: () => {} },
     'agent/modules/llm.js': { sendChat: backend, processJSONResponse: (text) => JSON.parse(text) },
     'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
-    'agent/modules/chatHistoryQueue.js': { addChatToQueue: async () => 'session-1', getUnrememberedSessions: async () => [], markSessionsAsRemembered: async () => {} },
-    'chat/modules/persistentChatStore.js': { loadTurns: async () => [], loadMeta: async () => ({}), getTurnsAfterCursor: (all) => all, advanceCursor: () => {}, saveMeta: () => {}, indexTurnToFTS: async () => {} },
-    'fts/memoryIndexer.js': { indexChatSession: async () => {} },
+    'chat/modules/persistentChatStore.js': {},
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
     'agent/modules/storedText.js': storedTextStub(),
   };

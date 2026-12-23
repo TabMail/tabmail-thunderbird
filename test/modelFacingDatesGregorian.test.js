@@ -38,17 +38,7 @@ vi.mock('../chat/modules/helpers.js', () => ({
   renderToPlainText: async (s) => s,
 }));
 
-const kbSessions = { list: [] };
-vi.mock('../agent/modules/chatHistoryQueue.js', () => ({
-  addChatToQueue: vi.fn(async () => 'session-1'),
-  getUnrememberedSessions: vi.fn(async () => kbSessions.list),
-  markSessionsAsRemembered: vi.fn(async () => {}),
-}));
-
-const sendChat = vi.fn(async () => ({}));
-vi.mock('../agent/modules/llm.js', () => ({
-  sendChat: (...args) => sendChat(...args),
-}));
+vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(async () => ({})) }));
 
 vi.mock('../agent/modules/promptStore.js', () => ({
   readBeforeAI: vi.fn(async () => ({ content: '' })),
@@ -80,7 +70,6 @@ globalThis.browser = {
 };
 
 const calendarSearch = await import('../chat/tools/calendar_search.js');
-const { kbUpdate } = await import('../agent/modules/knowledgebase.js');
 const { sendTestProactiveNudge } = await import('../agent/modules/proactiveCheckin.js');
 const { formatGregorianDate } = await import('../agent/modules/gregorianDate.js');
 
@@ -107,11 +96,6 @@ function englishDay(dayKey) {
 function englishTime(date) {
   const h = date.getHours();
   return `${h % 12 || 12}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())} ${h < 12 ? 'AM' : 'PM'}`;
-}
-
-/** "11/12/2026, 4:05:09 PM" (an English date and time) from a date's local clock. */
-function englishDateTime(date) {
-  return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}, ${englishTime(date)}`;
 }
 
 const LOCALES = ['th', 'fa'];
@@ -150,17 +134,6 @@ describe.each(LOCALES)('with the default locale %s', (locale) => {
       const dayKey = dayKeyFromToday(offset);
       expect(calendarSearch._testExports.formatDayHeader(dayKey, 'UTC').prettyDate).toBe(englishDay(dayKey));
     }
-  });
-
-  it('the knowledge base refine reads each chat session date as an English Gregorian date', async () => {
-    const when = new Date();
-    when.setDate(when.getDate() - 3);
-    when.setHours(16, 5, 9, 0);
-    kbSessions.list = [{ id: 's-old', timestamp: when.getTime(), messages: [{ role: 'user', content: 'Remind me about the review' }] }];
-    await kbUpdate([{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'hi' }]);
-    expect(sendChat).toHaveBeenCalledTimes(1);
-    const [[systemMsg]] = sendChat.mock.calls[0];
-    expect(systemMsg.chat_history).toContain(`--- Session from ${englishDateTime(when)} ---`);
   });
 
   it('the test nudge written into the chat states its time in English with Latin digits', async () => {

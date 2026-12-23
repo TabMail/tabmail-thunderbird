@@ -762,18 +762,6 @@ window.addEventListener("DOMContentLoaded", async () => {
     } catch (e) {
       log(`[TMDBG Chat] Failed to abort SSE request: ${e}`, "warn");
     }
-
-    // Trigger KB update for pending turns via background script
-    // Turns are already persisted — background will read from persistent store
-    try {
-      browser.runtime.sendMessage({
-        command: "kb-update-from-window-close",
-      }).catch((e) => {
-        log(`-- KB -- Failed to send KB update trigger to background: ${e}`, "warn");
-      });
-    } catch (e) {
-      log(`-- KB -- Failed to trigger KB update on close: ${e}`, "warn");
-    }
   });
 
   // Setup window keydown handler for Esc to stop

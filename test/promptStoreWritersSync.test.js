@@ -74,21 +74,13 @@ function writerStubs() {
       get: async (key) => (key.startsWith('summary:') ? { [key]: { subject: 'Synthetic', blurb: 'Synthetic blurb', todos: '' } } : {}),
     },
     'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
-    'agent/modules/chatHistoryQueue.js': {
-      addChatToQueue: async () => 'session-1',
-      getUnrememberedSessions: async () => [{ id: 'session-1', timestamp: Date.now(), messages: [{ role: 'user', content: 'Synthetic question' }] }],
-      markSessionsAsRemembered: async () => {},
-    },
     'chat/modules/persistentChatStore.js': {
-      loadTurns: async () => [1, 2, 3].flatMap((i) => [{ _id: `u${i}`, role: 'user', content: `Question ${i}` }, { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` }]),
-      loadMeta: async () => ({}),
       getTurnsAfterCursor: (all) => all,
       sendableTurn: () => true,
       advanceCursor: () => {},
       saveMeta: () => {},
       indexTurnToFTS: async () => {},
     },
-    'fts/memoryIndexer.js': { indexChatSession: async () => {} },
     'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
     'agent/modules/storedText.js': storedTextStub(),
   };
@@ -112,6 +104,8 @@ async function quiesce(relay) {
 
 const tool = (path, args) => (a) => a.realm.require(path).run(args);
 
+const CHAT_TURNS = [1, 2, 3].flatMap((i) => [{ _id: `u${i}`, role: 'user', content: `Question ${i}` }, { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` }]);
+
 /** Each writer, the field and section it writes, and what it needs stored first. */
 const WRITERS = {
   'kb_add': { field: 'kb', run: tool('chat/tools/kb_add.js', { statement: 'Unrelated fact' }) },
@@ -121,8 +115,7 @@ const WRITERS = {
   'task_add': { field: 'kb', run: tool('chat/tools/task_add.js', { text: 'Summarize new mail', schedule_days: 'mon', schedule_time: '08:00' }) },
   'task_del': { field: 'kb', run: tool('chat/tools/task_del.js', { text: 'weekly report' }) },
   'task_edit': { field: 'kb', run: tool('chat/tools/task_edit.js', { find_text: 'weekly report', schedule_time: '10:00' }) },
-  'a chat session refine': { field: 'kb', run: (a) => a.realm.require('agent/modules/knowledgebase.js').kbUpdate([{ role: 'user', content: 'Synthetic question' }]) },
-  'the periodic refine': { field: 'kb', run: (a) => a.realm.require('agent/modules/knowledgebase.js').periodicKbUpdate({ skipTimeGuard: true }) },
+  'the periodic refine': { field: 'kb', run: (a) => a.realm.require('agent/modules/knowledgebase.js').periodicKbUpdate(CHAT_TURNS, {}) },
   'a compress': { field: 'kb', run: (a) => a.realm.require('agent/modules/knowledgebase.js').kbCompress() },
   'an action-rule update': { field: 'action', run: (a) => a.realm.require('agent/modules/autoUpdateUserPrompt.js').autoUpdateUserPromptOnTag(1, 'archive') },
   'a compact': { field: 'action', run: (a) => a.realm.require('agent/modules/autoUpdateUserPrompt.js').compactActionRulesNow() },
