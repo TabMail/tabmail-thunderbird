@@ -409,6 +409,8 @@ async function handleRuntimeMessage(message, sender) {
       );
     }
     return; // No response payload needed
+  } else if (message.type === "openPricingPage") {
+    await browser.windows.openDefaultBrowser("https://tabmail.ai/pricing.html");
   }
 }
 
@@ -617,6 +619,7 @@ function setupRuntimeMessageListener() {
         case "runInlineComposeEdit":
         case "commitInlineComposeRecipients":
         case "initialTriggerCheck":
+        case "openPricingPage":
           // IMPORTANT: Only these return a Promise.
           return handleRuntimeMessage(message, sender);
         default:

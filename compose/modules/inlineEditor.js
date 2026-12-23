@@ -143,15 +143,14 @@ Object.assign(TabMail, {
                 "user-select: none",
               ].join(";");
               
-              // Add click handler to open pricing page in default browser
+              // The background opens the pricing page: a compose script has no API that can.
               const throttleLink = throttleMessageEl.querySelector('.throttle-link');
               if (throttleLink) {
                 throttleLink.addEventListener('click', async (e) => {
                   e.preventDefault();
                   e.stopPropagation();
                   try {
-                    const pricingUrl = "https://tabmail.ai/pricing.html";
-                    await browser.tabs.create({ url: pricingUrl });
+                    await browser.runtime.sendMessage({ type: "openPricingPage" });
                   } catch (err) {
                     console.error("[TabMail InlineEdit] Failed to open pricing page:", err);
                   }
