@@ -173,6 +173,17 @@ it.each([
  const results=await Promise.all(sends.results.map(result=>result.value));
  expect(results.filter(result=>result?.body).map(result=>result.body)).toEqual([kept]);
 });
+it('an edit is asked once while From stays the same, even when an identity lookup fails (#473)',async()=>{
+ const {w,tm}=setup('<p>A synthetic draft ready to save.</p>');
+ const {api,current}=await wireBackground(w);
+ api.identities={get:vi.fn(async id=>({id,name:'Second Person',email:id+'@example.com'})).mockRejectedValueOnce(new Error('synthetic failure'))};
+ current.identityId='id2';
+ tm.state.editChatHistory=[];
+ runComposeEdit.mockImplementation(async()=>({body:'Edit '+runComposeEdit.mock.calls.length,chatHistory:[]}));
+ tm.showInlineEditDropdown();
+ await tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper:w.document.getElementById('tm-inline-edit')});
+ expect(runComposeEdit).toHaveBeenCalledTimes(1);
+});
 it('words typed while an edit is asked again for a switched From survive (#473)',async()=>{
  const {w,tm,body}=setup('<p>Draft.</p>');
  const {api,current}=await wireBackground(w);

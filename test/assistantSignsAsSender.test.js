@@ -206,6 +206,15 @@ describe('an email the assistant writes is signed as its sender (#472)', () => {
     await expectWindowsSendFrom(['Second Person']);
   });
 
+  it('a new email is signed and opened as one identity when the default changes before it is written (#473)', async () => {
+    // Only the first look at the default account answers the second one.
+    browser.accounts.getDefault.mockResolvedValueOnce(structuredClone(ACCOUNTS[1]));
+    sendChat.mockResolvedValueOnce(EDIT);
+    await write('compose');
+    expect(signedAs()).toEqual(['Second Person']);
+    await expectWindowsSendFrom(['Second Person']);
+  });
+
   it.each(['reply', 'forward'])('a %s whose message\'s account has no identity goes from the default identity it is signed as, also when that changes meanwhile (#473)', async mode => {
     defaultAccountId = 'account2';
     browser.accounts.get.mockResolvedValue({ id: 'account2', identities: [] });
