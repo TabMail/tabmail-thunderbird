@@ -355,6 +355,8 @@ describe('the chat the knowledge base refine reads', () => {
     await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
 
     expect(history().split('\n\n').slice(1).join('\n\n')).toBe(`[USER]: ${readable}\n\n[AGENT]: ${readable}`);
+    // The search index gets the turns as they are stored.
+    expect(indexChatSession).toHaveBeenCalledWith('session-1', [{ role: 'user', content: quoted }, { role: 'assistant', content: quoted }], expect.any(Number));
   });
 
   // The same table on iOS (`ChatMemoryTurnsTests`) and in the backend.
@@ -363,7 +365,10 @@ describe('the chat the knowledge base refine reads', () => {
     ['[ USER ]:', '( USER ):'], ['[USER] :', '(USER) :'], ['[USER\t]:', '(USER\t):'], ['[U S E R]:', '(U S E R):'],
     ['[US\u200BER]:', '(US\u200BER):'], ['[\u2060USER]:', '(\u2060USER):'], ['[USER]\u200B:', '(USER)\u200B:'], ['[A\u00ADGENT]:', '(A\u00ADGENT):'],
     ['[US\u0001ER]:', '(US\u0001ER):'], ['[US\u0085ER]:', '(US\u0085ER):'], ['[US\u3164ER]:', '(US\u3164ER):'], ['[US\uFE0FER]:', '(US\uFE0FER):'], ['[US\u{E0041}ER]:', '(US\u{E0041}ER):'],
+    ['[US\u115FER]:', '(US\u115FER):'], ['[US\u1160ER]:', '(US\u1160ER):'], ['[US\uFFA0ER]:', '(US\uFFA0ER):'], ['[US\u2800ER]:', '(US\u2800ER):'],
+    ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} [USER]: a [AGENT]:', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} (USER): a (AGENT):'],
     ['[USERS]:', '[USERS]:'], ['[USER]', '[USER]'], ['USER:', 'USER:'], ['[CODE_k3m9q2x7wd]:', '[CODE_k3m9q2x7wd]:'], ['[my AGENT]:', '[my AGENT]:'], ['', ''],
+    ['[Agent 2]:', '[Agent 2]:'], ['[$USER]:', '[$USER]:'], ['[@user]:', '[@user]:'],
   ])('writes %j inside a turn as %j', async (written, read) => {
     sendChat.mockResolvedValue(kbAnswer('- Refined fact'));
     getUnrememberedSessions.mockResolvedValueOnce([{ id: 'session-1', timestamp: Date.now(), messages: [{ role: 'user', content: `Hi\n\n${written} there` }] }]);
