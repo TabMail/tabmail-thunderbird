@@ -102,7 +102,7 @@ function fill(field) {
     field.checked = !field.checked;
   } else if (field.type === "number") {
     field.value = numberFor(field);
-    return [new RegExp(`(?<![\\w.])${field.value}(?!\\w)`)];
+    return [new RegExp(`(?<![\\w.])${field.value}(?!\\d)`)];
   } else {
     field.value = MADE_UP;
   }

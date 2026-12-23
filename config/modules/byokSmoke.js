@@ -169,7 +169,7 @@ export async function runProviderSmoke({
     byok: { interactive: { provider, api_key: apiKey, model: completionModel } },
   };
 
-  // Diagnostic line (lengths only). When the
+  // Diagnostic line (of the entry its length only). When the
   // backend returns `tier_entry_invalid`, this is the difference between "I
   // can't tell why" and "your key length is 40 chars, regex wants 39".
   const keyDiag = apiKey ? `len=${apiKey.length}` : "(empty)";
