@@ -27,6 +27,20 @@ const KB_CONFIG = {
     defaultMaxBullets: 200,
 };
 
+// `[USER]:` or `[AGENT]:` as a reader could take it: any case, and white space or characters that show nothing anywhere in it
+// (the four letters named are blank ones). Same rule on iOS: `KBRefinementService.chatMark`.
+const CHAT_MARK = (() => {
+    const gap = String.raw`(?:[^\p{L}\p{N}\p{P}\p{S}]|[\u115F\u1160\u3164\uFFA0])*`;
+    const words = ["USER", "AGENT"].map((word) => [...word].join(gap)).join("|");
+    return new RegExp(String.raw`\[(${gap}(?:${words})${gap})\](?=${gap}:)`, "giu");
+})();
+
+/** One turn of the chat the refine reads. The backend and the model tell the turns apart by the mark in front of each, so
+ *  inside a turn that mark is written with round brackets. Only this copy changes, never the stored or shown chat. */
+function chatTurn(role, text) {
+    return `[${role}]: ${text.replace(CHAT_MARK, "($1)")}`;
+}
+
 /**
  * Load KB config from storage (set in prompts config page)
  */
@@ -136,9 +150,9 @@ async function _kbUpdateImpl(conversationHistory = []) {
 
                 const rendered = await renderToPlainText(msg.content);
                 if (msg.role === "user") {
-                    chatHistoryParts.push(`[USER]: ${rendered}`);
+                    chatHistoryParts.push(chatTurn("USER", rendered));
                 } else if (msg.role === "assistant") {
-                    chatHistoryParts.push(`[AGENT]: ${rendered}`);
+                    chatHistoryParts.push(chatTurn("AGENT", rendered));
                 }
             }
         }
@@ -507,8 +521,8 @@ async function _periodicKbUpdateImpl(options = {}) {
                 const userText = pair.user.user_message || pair.user.content || "";
                 // An answer stored before entries existed is left out (sendableTurn): the chunk keeps the user's line.
                 const assistantText = sendableTurn(pair.assistant) ? pair.assistant.content || "" : "";
-                if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
-                if (assistantText) chatHistoryParts.push(encodedText(`[AGENT]: ${await renderToPlainText(assistantText)}`, pair.assistant.values));
+                if (userText) chatHistoryParts.push(chatTurn("USER", await renderToPlainText(userText)));
+                if (assistantText) chatHistoryParts.push(encodedText(chatTurn("AGENT", await renderToPlainText(assistantText)), pair.assistant.values));
             }
             const chatHistory = EncodedText.joined(chatHistoryParts.flatMap((part, index) => (index === 0 ? [part] : ["\n\n", part])));
 
