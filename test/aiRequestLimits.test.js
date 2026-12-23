@@ -226,6 +226,10 @@ describe("a key its provider rejected holds automatic requests", () => {
     ["the key", () => saveKeys({ light: "the-fixed-key", heavy: "the-fixed-key" })],
     ["the model", () => { Object.assign(local, { "byok.light.openai.model": "other-model", "byok.heavy.anthropic.model": "other-model" }); respond = answered; }],
     ["the provider, to TabMail", () => { Object.assign(local, { "byok.light.provider": "tabmail", "byok.heavy.provider": "tabmail" }); respond = answered; }],
+    ["the provider alone, with the same model name and key", () => {
+      Object.assign(local, { "byok.light.provider": "tabmail", "byok.heavy.provider": "google", "byok.heavy.google.model": "large-model", "byok.key.google": OWN_KEY.interactive });
+      respond = answered;
+    }],
   ])("the held emails are done within a minute of changing %s", async (_name, change) => {
     saveKeys();
     respond = onlyKey("the-fixed-key");
@@ -432,6 +436,22 @@ describe("the backend's rate limit (429)", () => {
     expect(await outcome).toEqual({ err: "Automatic AI requests are held." });
     expect(job.held).toBe(true);
     expect(asked).toHaveLength(0);
+  });
+
+  it("an automatic request refused with a 429 ends at once, and its job sends nothing more, even once the limit is over", async () => {
+    respond = () => limited(20);
+    const job = { automatic: true, held: false };
+    const ended = vi.fn();
+    void userRequest({ job }).then(ended);
+    await pass(1000);
+    expect(ended).toHaveBeenCalledWith(expect.objectContaining({ rate_limited: true }));
+    expect(job.held).toBe(true);
+
+    respond = answered;
+    await pass(MINUTE);
+    expect(await limits.rateLimitWaitMs()).toBe(0);
+    expect(await userRequest({ job })).toEqual({ err: "Automatic AI requests are held." });
+    expect(asked).toHaveLength(1);
   });
 
   it("a shorter limit does not cut a longer one", async () => {
