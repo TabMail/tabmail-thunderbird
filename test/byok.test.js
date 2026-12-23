@@ -23,19 +23,23 @@ vi.mock("../agent/modules/config.js", () => ({
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
 }));
+vi.mock("../agent/modules/utils.js", () => ({ log: vi.fn() }));
 
 function makeStorageMock() {
   const store = {};
   return {
     get: vi.fn(async (defaults) => {
       const out = {};
-      if (defaults && typeof defaults === "object") {
+      if (defaults === null) return { ...store };
+      if (typeof defaults === "string" || Array.isArray(defaults)) {
+        for (const k of [defaults].flat()) if (k in store) out[k] = store[k];
+      } else if (defaults && typeof defaults === "object") {
         for (const k of Object.keys(defaults)) out[k] = k in store ? store[k] : defaults[k];
       }
       return out;
     }),
     set: vi.fn(async (obj) => { Object.assign(store, obj); }),
-    remove: vi.fn(async (k) => { delete store[k]; }),
+    remove: vi.fn(async (keys) => { for (const k of [keys].flat()) delete store[k]; }),
     _store: store,
   };
 }
@@ -51,7 +55,7 @@ function makeSyncSpy() {
   };
 }
 
-globalThis.browser = { storage: { local: makeStorageMock(), sync: makeSyncSpy() } };
+globalThis.browser = { storage: { local: makeStorageMock(), session: makeStorageMock(), sync: makeSyncSpy() } };
 
 const {
   assembleByokPayload,
@@ -73,12 +77,19 @@ const {
 
 const {
   _testExports: byokSettingsTestExports,
+  cleanupByokTimers,
+  handleByokChange,
   handleByokInput,
   handleByokClick,
+  loadByokSettings,
+  refreshRejectedKeyLine,
 } = await import("../config/modules/byokSettings.js");
+const { sendChatCompletions } = await import("../agent/modules/llm.js");
+const { carriesRejectedKey, noteAnswer } = await import("../agent/modules/aiRequestLimits.js");
 
 beforeEach(() => {
   globalThis.browser.storage.local = makeStorageMock();
+  globalThis.browser.storage.session = makeStorageMock();
   globalThis.browser.storage.sync = makeSyncSpy();
 });
 
@@ -918,5 +929,62 @@ describe("handleByokInput / handleByokClick — live-model refresh wiring", () =
     await handleByokClick(clickEvent, vi.fn());
 
     expect(byokSettingsTestExports._hasScheduledLiveModelsRefresh("openai")).toBe(false);
+  });
+});
+
+describe("the rejected-key line (#552)", () => {
+  const LIGHT = { provider: "openai", model: "model-a", api_key: "synthetic-key-a" };
+  let line;
+  let registry;
+  const shown = () => line.style.display === "";
+
+  beforeEach(async () => {
+    byokSettingsTestExports.resetCatalogCache();
+    byokSettingsTestExports.resetLiveModelsCache();
+    byokSettingsTestExports._setCatalogCache({ openai: { background: ["model-a", "model-b"] } });
+    registry = makeDomRegistry();
+    line = registry["byok-key-rejected"] = { style: { display: "none" } };
+    globalThis.fetch = vi.fn(async () => ({ json: async () => ({ ok: true, models: ["model-a"] }) }));
+    await setTierProvider("light", LIGHT.provider);
+    await setTierModel("light", LIGHT.provider, LIGHT.model);
+    await setProviderKey(LIGHT.provider, LIGHT.api_key);
+    await noteAnswer({ error_code: "byok_key_rejected", byok_tier: "background" }, { background: LIGHT });
+  });
+  afterEach(() => cleanupByokTimers());
+
+  it("shows on loading the page while the key in use is a rejected one, and only then", async () => {
+    await loadByokSettings(vi.fn());
+    expect(shown()).toBe(true);
+
+    browser.storage.session = makeStorageMock();
+    await loadByokSettings(vi.fn());
+    expect(shown()).toBe(false);
+  });
+
+  it.each([
+    ["another key", () => handleByokInput({ target: { id: "byok-key-openai-input", value: "synthetic-key-b" } }, vi.fn())],
+    ["no key", () => handleByokClick({ target: { id: "byok-key-openai-remove", closest: () => ({ id: "byok-key-openai-remove" }) } }, vi.fn())],
+    ["another model", () => handleByokChange({ target: { id: "byok-light-model", value: "model-b" } }, vi.fn())],
+    ["TabMail", () => handleByokChange({ target: { id: "byok-light-provider", value: "tabmail" } }, vi.fn())],
+  ])("goes away once the user changes to %s", async (_name, change) => {
+    await refreshRejectedKeyLine();
+    expect(shown()).toBe(true);
+    await change();
+    expect(shown()).toBe(false);
+  });
+
+  it("a passing connectivity test lets every key be tried again, and clears nothing else; a failing one does not", async () => {
+    await browser.storage.session.set({ "synthetic.other": 1 });
+    registry["byok-key-openai-test-result"] = { dataset: {} };
+    const test = () => handleByokClick({ target: { id: "byok-key-openai-test", closest: () => ({ id: "byok-key-openai-test" }) } }, vi.fn());
+    sendChatCompletions.mockResolvedValue({ error_code: "byok_key_rejected" });
+    await test();
+    expect(await carriesRejectedKey({ background: LIGHT })).toBe(true);
+
+    sendChatCompletions.mockResolvedValue({ byok_routed: true, assistant: "Sunday Monday Tuesday Wednesday Thursday Friday Saturday" });
+    await test();
+    expect(registry["byok-key-openai-test-result"].dataset.state).toBe("ok");
+    expect(await carriesRejectedKey({ background: LIGHT })).toBe(false);
+    expect(await browser.storage.session.get("synthetic.other")).toEqual({ "synthetic.other": 1 });
   });
 });

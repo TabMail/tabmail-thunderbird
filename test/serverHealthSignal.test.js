@@ -20,7 +20,7 @@ let _handleAuthErrorReturn = false;
 
 vi.mock("../agent/modules/config.js", () => ({
   getBackendUrl: vi.fn(async () => "https://test.api"),
-  SETTINGS: { sseMaxTimeoutSec: 600, sseToolListenTimeoutSec: 600 },
+  SETTINGS: { sseMaxTimeoutSec: 600, sseToolListenTimeoutSec: 600, aiRequestLimits: {} },
 }));
 vi.mock("../agent/modules/utils.js", () => ({ log: vi.fn(), normalizeUnicode: (s) => s }));
 vi.mock("../agent/modules/thinkBuffer.js", () => ({ setThink: vi.fn() }));

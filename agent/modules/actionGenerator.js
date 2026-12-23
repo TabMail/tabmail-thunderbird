@@ -74,7 +74,7 @@ async function _finalAction(header, action) {
   return action;
 }
 
-export async function getAction(messageHeader, { forceRecompute = false, token } = {}) {
+export async function getAction(messageHeader, { forceRecompute = false, token, job = null } = {}) {
   log(`${PFX}>>> getAction CALLED for message ${messageHeader.id} forceRecompute=${forceRecompute}`);
 
   const uniqueKey = await getUniqueMessageKey(messageHeader);
@@ -191,7 +191,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
       // Get summary data for additional context (todos and summary)
       let summaryData = null;
       try {
-        summaryData = await getSummary(messageHeader, false, false);
+        summaryData = await getSummary(messageHeader, false, false, job);
       } catch (e) {
         log(`${PFX}Failed to get summary data for ${uniqueKey}: ${e}`, "warn");
       }
@@ -240,7 +240,7 @@ export async function getAction(messageHeader, { forceRecompute = false, token }
         log(`${PFX}Action vote for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
         return null;
       }
-      const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg], { privacyReader: FENCED_JSON_READER }));
+      const promises = Array(parallelCalls).fill().map(() => sendChat([systemMsg], { privacyReader: FENCED_JSON_READER, job }));
       const responses = await Promise.all(promises);
       const privacyRefused = responses.some((resp) => resp?.[PRIVACY_REFUSED]);
 

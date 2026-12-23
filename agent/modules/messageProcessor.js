@@ -29,10 +29,12 @@ import { getUniqueMessageKey, log } from "./utils.js";
  * @param {object} opts
  *   @property {boolean} [isPriority=false] – set true for user-driven flows (e.g. compose-reply) to bypass semaphore limits
  *   @property {boolean} [forceRecompute=false] – set true to bypass "first compute wins" IMAP tag check (e.g. debug recompute)
+ *   @property {{automatic: boolean, held: boolean}} [job] – the queue job this work is for (`sendChat`'s `job`); one
+ *     whose requests were held or refused by a limit is not ok, so the queue keeps it
  */
 export async function processMessage(
   messageHeader,
-  { isPriority = false, forceRecompute = false, token } = {}
+  { isPriority = false, forceRecompute = false, token, job = null } = {}
 ) {
   if (!messageHeader) {
     log("processMessage called without a valid messageHeader — skipping.");
@@ -58,7 +60,7 @@ export async function processMessage(
       log(`[ProcessMessage] Internal/self-sent message ${messageHeader.id}: applying tm_none (skip action/reply)`);
 
       // Get summary for internal messages (useful for search/context)
-      const summaryObj = await getSummary(messageHeader, isPriority);
+      const summaryObj = await getSummary(messageHeader, isPriority, false, job);
       const summaryOk = !!summaryObj;
 
       // Apply tm_none tag to mark as processed
@@ -68,7 +70,7 @@ export async function processMessage(
 
       log(`[ProcessMessage] Completed internal message ${messageHeader.id} - Summary: ${summaryOk}, Tag: tm_none`);
       return {
-        ok: true,
+        ok: !job?.held,
         summaryOk,
         actionOk: true, // Considered "ok" since we intentionally skip action for internal
         replyOk: true,  // Considered "ok" since we intentionally skip reply for internal
@@ -84,14 +86,14 @@ export async function processMessage(
 
     // Launch SA (summary→action) and R (reply) in parallel.
     // R does NOT depend on summary/action output — only needs body text.
-    const saPromise = _processSA(messageHeader, { isPriority, forceRecompute, token });
+    const saPromise = _processSA(messageHeader, { isPriority, forceRecompute, token, job });
 
     let replyPromise;
     if (quickFilter.skipCachedReply) {
       log(`[ProcessMessage] Skipping cached reply for ${messageHeader.id} - isNoReply=${quickFilter.isNoReply}`);
       replyPromise = Promise.resolve(false);
     } else {
-      replyPromise = _processR(messageHeader, { isPriority });
+      replyPromise = _processR(messageHeader, { isPriority, job });
     }
 
     const [saResult, replySuccess] = await Promise.all([saPromise, replyPromise]);
@@ -101,7 +103,7 @@ export async function processMessage(
     const action = saResult.action;
     const replySkipped = !!quickFilter?.skipCachedReply;
     const replyOk = replySkipped ? true : !!replySuccess;
-    const ok = summaryOk && actionOk && replyOk;
+    const ok = summaryOk && actionOk && replyOk && !job?.held;
 
     // Final summary log
     log(`[ProcessMessage] Completed processing for ${messageHeader.id} - Summary: ${summaryOk}, Action: ${action || 'null'}, Reply: ${replySuccess}, Filtered: ${quickFilter.skipCachedReply}`);
@@ -169,20 +171,20 @@ export async function processMessage(
  * Action depends on summary output (uses blurb/todos as prompt vars).
  * @returns {{ summaryOk: boolean, actionOk: boolean, action: string|null }}
  */
-async function _processSA(messageHeader, { isPriority, forceRecompute, token }) {
+async function _processSA(messageHeader, { isPriority, forceRecompute, token, job }) {
   let summaryOk = false;
   let actionOk = false;
   let action = null;
 
   // Summary (cached inside summary.js)
-  const summaryObj = await getSummary(messageHeader, isPriority);
+  const summaryObj = await getSummary(messageHeader, isPriority, false, job);
   summaryOk = !!summaryObj;
   log(`[ProcessMessage] Summary result for ${messageHeader.id}: ${summaryObj ? 'SUCCESS' : 'FAILED/NULL'}`);
 
   // Action suggestion + tag application
   try {
     log(`[ProcessMessage] >>> Calling getAction for message ${messageHeader.id}`);
-    action = await getAction(messageHeader, { forceRecompute, token });
+    action = await getAction(messageHeader, { forceRecompute, token, job });
     log(`[ProcessMessage] <<< Action result for ${messageHeader.id}: ${action || 'FAILED/NULL'}`);
     actionOk = !!action;
 
@@ -206,10 +208,10 @@ async function _processSA(messageHeader, { isPriority, forceRecompute, token }) 
  * R job: reply precompute. Independent of summary/action — uses body text only.
  * @returns {boolean} true if reply was generated successfully
  */
-async function _processR(messageHeader, { isPriority }) {
+async function _processR(messageHeader, { isPriority, job }) {
   try {
     const { createReply } = await import("./replyGenerator.js");
-    await createReply(messageHeader.id, isPriority);
+    await createReply(messageHeader.id, isPriority, job);
     log(`[ProcessMessage] Reply result for ${messageHeader.id}: SUCCESS`);
     return true;
   } catch (repErr) {

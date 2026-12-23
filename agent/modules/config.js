@@ -63,6 +63,11 @@ export const SETTINGS = {
     },
     // Autocomplete and explicitly urgent requests can bypass this limit.
     maxAgentWorkers: 32,
+    // The backend's rate limit (429). It names how long to wait: normally 1 to 12 s, at most 60 s.
+    aiRequestLimits: {
+        rateLimitFallbackSeconds: 5, // For a 429 that names no time; the iPhone app's value.
+        rateLimitMaxWaitSeconds: 120, // All waits of one round together: two of the longest, then the request ends.
+    },
     // Cache cleanup debounce delay (ms) - triggered after message processing events
     // Replaces the old periodic scan cleanup; runs after a batch of messages is processed
     cacheCleanupDebounceMs: 10000, // 10 seconds

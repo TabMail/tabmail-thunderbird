@@ -747,7 +747,9 @@ async function _executeTask(task, taskHash) {
   log(`[ProActReach] Executing task ${taskHash} (instruction len=${task.instruction.length})`);
 
   try {
-    const { executedToolRound, sendChat, sendChatLoop } = await import("./llm.js");
+    const { executedToolRound, requestSettings, sendChat, sendChatLoop } = await import("./llm.js");
+    // One run is one request: every turn sends the settings it started with.
+    const settings = await requestSettings();
     const { bundledEngine, PrivacyLoopScope, privacyRefusal } = await import("./privacyLoop.js");
     const { PrivacyFilterError } = await import("./privacyFilter/config.js");
     const { TEXT_READER } = await import("./privacyFilter/exchange.js");
@@ -817,6 +819,7 @@ async function _executeTask(task, taskHash) {
         disableTools: false,
         onToolExecution: null,
         privacyLoop: loop,
+        settings,
       });
 
       if (!response) {

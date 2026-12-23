@@ -8,6 +8,7 @@
 // Thunderbird 142 MV3
 
 import { assertAiBackendAllowed } from "../../chat/modules/privacySettings.js";
+import { carriesRejectedKey, KEY_REJECTED, noteAnswer, noteRateLimited, rateLimitWaitMs } from "./aiRequestLimits.js";
 import { SETTINGS, getBackendUrl } from "./config.js";
 import { setThink } from "./thinkBuffer.js";
 import { log, normalizeUnicode } from "./utils.js";
@@ -554,13 +555,15 @@ export async function executedToolRound(toolCalls, tokenUsage, onToolExecution, 
  *
  * @param {Object} payload - The request payload for the level that failed.
  * @param {Error} error - The thrown stream error.
- * @returns {{err: string, connection_lost: true, resume_conversation_state: Object|null}}
+ * @returns {{err: string, connection_lost: true, resume_conversation_state: Object|null, rate_limited?: true}}
  */
 function buildConnectionLostResult(payload, error) {
+  const limited = error instanceof RateLimitError;
   return {
-    err: `SSE stream failed: ${error?.message || String(error)}`,
+    err: limited ? error.message : `SSE stream failed: ${error?.message || String(error)}`,
     connection_lost: true,
     resume_conversation_state: payload?.conversation_state || null,
+    ...(limited && { rate_limited: true }),
   };
 }
 
@@ -575,9 +578,60 @@ function resendStop(privacy) {
   }
 }
 
+/** The request gave up on the backend's rate limit: it waited as long as it may, or it is an automatic one. */
+class RateLimitError extends Error {
+  constructor() {
+    super("TabMail is getting too many requests right now. Please try again in a few minutes.");
+    this.name = "RateLimitError";
+  }
+}
+
+/** Waits `ms`, or until the user's Stop, which ends the request. */
+function waitOrStop(ms, abortSignal) {
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new DOMException("User stopped execution", "AbortError"));
+    };
+    if (abortSignal?.aborted) return stop();
+    timer = setTimeout(() => {
+      abortSignal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    abortSignal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * The settings a request sends, read once at its start and used by every round and every try of it (#468): web search,
+ * and the user's own keys per tier (none on TabMail's models). Not among them: "turn off all AI", checked before every
+ * send, and the server, which goes with the signed-in session's token (switching it signs out first).
+ */
+export async function requestSettings() {
+  const settings = { webSearchEnabled: false, byok: null };
+  try {
+    const { getWebSearchEnabled } = await import("../../config/modules/webSearch.js");
+    settings.webSearchEnabled = await getWebSearchEnabled();
+    log(`[COMPLETIONS] Web search enabled: ${settings.webSearchEnabled}`);
+  } catch (e) {
+    log(`[COMPLETIONS] Failed to get web search setting, defaulting to disabled: ${e}`, "warn");
+  }
+  try {
+    const { buildByokPayload } = await import("./byokStorage.js");
+    const byok = await buildByokPayload();
+    if (byok && Object.keys(byok).length > 0) settings.byok = byok;
+  } catch (e) {
+    log(`[COMPLETIONS] BYOK config read failed (continuing on pool): ${e}`, "warn");
+  }
+  return settings;
+}
+
 /**
  * Send a turn-based chat request.
- * Handles tool execution loop automatically.
+ * Handles tool execution loop automatically: each round is one send, tried again on its own when the network fails, so a
+ * round whose tools already ran is never sent again (#476). A round that carries finished tool rounds and still fails
+ * ends the request as a lost connection, which keeps them (`buildConnectionLostResult`).
  *
  * @param {Object} payload - Request payload
  * @param {Array} payload.messages - Chat messages
@@ -588,13 +642,19 @@ function resendStop(privacy) {
  * @param {Function|null} onToolExecution - Optional callback when tools need execution: `(calls, tokenUsage, round)`,
  *   where `round` is the round's privacy scope (its recorder at `round.recorder`), passed to each call as
  *   `options.privacyRound`
- * @param {boolean} [_internal_no_retry] - Internal flag to disable retry (for recursive calls)
+ * @param {boolean} [noRetry] - Send each round once
+ * @param {Object} [options.settings] - The request's settings (`requestSettings`), read here when not given; a
+ *   `payload.byok` (the connectivity test's) stands in for the saved keys
+ * @param {boolean} [options.automatic] - A request the user did not start: a 429 to its first round ends it
  * @returns {Promise<Object>} - Final response with assistant, token_usage, etc.
  */
-export async function sendChatCompletions(payload, abortSignal = null, onToolExecution = null, _internal_no_retry = false, privacy = null) {
-  // The privacy loop alone marks the outermost call: it is made here when none is given, and every re-entry below (each
-  // retry attempt, the 429 and re-auth resends, each tool round) gets the same one, so the request's own texts are
-  // filtered once and resent as filtered. A config that cannot be read stops the request; nothing is sent.
+export async function sendChatCompletions(payload, abortSignal = null, onToolExecution = null, noRetry = false, privacy = null, { settings = null, automatic = false } = {}) {
+  settings ??= await requestSettings();
+  if (payload.byok) settings = { ...settings, byok: payload.byok };
+
+  // The request's one privacy loop, made here when none is given: every send below (each round, each try, the 429 and
+  // re-auth resends) gets the same one, so the request's own texts are filtered once and resent as filtered. A config
+  // that cannot be read stops the request; nothing is sent.
   if (!privacy) {
     try {
       privacy = await singleLoop(TEXT_READER);
@@ -604,16 +664,25 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     }
   }
 
-  // Wrap in retry logic for network errors (unless this is a recursive call from tool execution)
-  if (!_internal_no_retry) {
-    return retryWithBackoff(
-      () => sendChatCompletions(payload, abortSignal, onToolExecution, true, privacy),
-      3, // max retries
-      1000, // base delay ms
-      abortSignal
-    );
+  for (let round = payload, first = true; ; first = false) {
+    const send = () => sendRound(round, { abortSignal, onToolExecution, privacy, settings, endsOnRateLimit: automatic && first });
+    let answer;
+    try {
+      answer = await (noRetry ? send() : retryWithBackoff(send, 3, 1000, abortSignal));
+    } catch (e) {
+      // The user's Stop and AI turned off end the request as themselves.
+      if (e.name === "AbortError" || e.name === "PrivacyOptOutError") throw e;
+      if (round.conversation_state) return buildConnectionLostResult(round, e);
+      if (e instanceof RateLimitError) return { err: e.message, rate_limited: true };
+      throw e;
+    }
+    if (!answer.nextRound) return answer;
+    round = answer.nextRound;
   }
-  
+}
+
+/** One round of `sendChatCompletions`: its final answer, or `{ nextRound }`, the next round's payload, once its tools ran. */
+async function sendRound(payload, { abortSignal, onToolExecution, privacy, settings, endsOnRateLimit }) {
   // Check 403 backoff before doing any work
   checkForbiddenBackoff();
 
@@ -636,39 +705,14 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   const base = await getBackendUrl(endpointType);
   const url = `${base}/${endpointType}/completions/chat`;
   
-  // Get web search setting (disabled by default)
-  let webSearchEnabled = false;
-  try {
-    const { getWebSearchEnabled } = await import("../../config/modules/webSearch.js");
-    webSearchEnabled = await getWebSearchEnabled();
-    log(`[COMPLETIONS] Web search enabled: ${webSearchEnabled}`);
-  } catch (e) {
-    log(`[COMPLETIONS] Failed to get web search setting, defaulting to disabled: ${e}`, "warn");
-  }
-  
-  // Add web_search_enabled to payload (backend will filter tools accordingly)
+  // The backend filters its tools by web_search_enabled, and picks the tier that applies from the system prompt; a
+  // default install carries no `byok`.
   const payloadWithOptions = {
     ...sendPayload,
-    web_search_enabled: webSearchEnabled,
+    web_search_enabled: settings.webSearchEnabled,
     ...(privacy.flagged && { [FLAG_KEY]: true }),
+    ...(settings.byok && { byok: settings.byok }),
   };
-
-  // BYOK: attach the user's per-tier provider keys.
-  // The connectivity smoke passes an explicit `payload.byok` (already spread
-  // above); otherwise read the saved config. The backend resolves which tier
-  // applies from the system prompt and ignores `byok` entirely when nothing is
-  // configured — so a default install sends a byte-identical request.
-  if (!payloadWithOptions.byok) {
-    try {
-      const { buildByokPayload } = await import("./byokStorage.js");
-      const byok = await buildByokPayload();
-      if (byok && Object.keys(byok).length > 0) {
-        payloadWithOptions.byok = byok;
-      }
-    } catch (e) {
-      log(`[COMPLETIONS] BYOK config read failed (continuing on pool): ${e}`, "warn");
-    }
-  }
 
   log(`[COMPLETIONS] Sending request to ${url}`);
   log(`[COMPLETIONS] Payload keys: ${Object.keys(payloadWithOptions).join(', ')}`);
@@ -738,8 +782,10 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
       connectTimer = null;
     }
     
-    // Handle throttling (429) - retry indefinitely with exponential backoff (capped at 5s)
+    // Handle throttling (429): wait as long as the backend asks, up to `rateLimitMaxWaitSeconds` in all.
+    const { rateLimitFallbackSeconds, rateLimitMaxWaitSeconds } = SETTINGS.aiRequestLimits;
     let throttleRetryCount = 0;
+    let waitedSeconds = 0;
     let throttleBubble = null;
     // The throttle callback that was sent 'start'; it alone is sent 'end'.
     let throttleCallback = null;
@@ -757,7 +803,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
         let limit;
         try {
           const errorData = JSON.parse(body);
-          retryAfter = errorData.retry_after_seconds || 0.5;
+          retryAfter = errorData.retry_after_seconds > 0 ? errorData.retry_after_seconds : rateLimitFallbackSeconds;
           currentRate = errorData.current_rate || 0;
           limit = errorData.limit || 0;
         } catch (jsonError) {
@@ -765,6 +811,10 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
           // If we can't parse the 429 response, break to avoid infinite loop
           throw new Error("Rate limit active but unable to determine retry parameters. Please try again later.");
         }
+
+        await noteRateLimited(retryAfter);
+        if (endsOnRateLimit || waitedSeconds + retryAfter > rateLimitMaxWaitSeconds) throw new RateLimitError();
+        waitedSeconds += retryAfter;
 
         throttleRetryCount++;
         log(`[COMPLETIONS] [THROTTLE] Rate limited (${currentRate}/${limit} tokens/min) - retry #${throttleRetryCount} after ${retryAfter}s`, "info");
@@ -791,12 +841,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
           log(`[COMPLETIONS] Failed to update throttle UI: ${e}`, "warn");
         }
         
-        // Wait before retry with exponential backoff capped at 5s
-        const backoffMultiplier = Math.pow(1.5, throttleRetryCount - 1);
-        const uncappedWait = retryAfter * backoffMultiplier * 1000;
-        const waitTime = Math.min(uncappedWait, 5000); // Cap at 5 seconds
-        log(`[COMPLETIONS] [THROTTLE] Waiting ${(waitTime/1000).toFixed(1)}s before retry (uncapped: ${(uncappedWait/1000).toFixed(1)}s)`, "info");
-        await new Promise(resolve => setTimeout(resolve, waitTime));
+        await waitOrStop(retryAfter * 1000, abortSignal);
 
         // Retry request
         log(`[COMPLETIONS] [THROTTLE] Retrying after throttle wait...`, "info");
@@ -920,10 +965,10 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     noteServerHealth(true);
   } catch (e) {
     // Check if this is a throttling-related error (normal behavior, not an error)
-    const isThrottleError = e && e.message && (
+    const isThrottleError = e instanceof RateLimitError || (e && e.message && (
       e.message.includes("Rate limit active") ||
       e.message.includes("retry parameters")
-    );
+    ));
 
     if (isThrottleError) {
       log(`[COMPLETIONS] [THROTTLE] ${e.message}`, "warn");
@@ -960,6 +1005,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     
     try {
       let data = await readSSEStream(response, abortSignal, onToolExecution, privacy);
+      await noteAnswer(data, settings.byok);
       
       log(`[COMPLETIONS] SSE stream completed, processing final response`);
   
@@ -1017,10 +1063,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
             conversationState.harmony_messages = harmonyMessages;
             
             // Continue to next turn with tool results
-      return sendChatCompletions({
-        ...payload,
-              conversation_state: conversationState,
-      }, abortSignal, onToolExecution, true, privacy); // Pass true to disable retry for recursive calls
+            return { nextRound: { ...payload, conversation_state: conversationState } };
           } catch (e) {
             if (e instanceof PrivacyFilterError) {
               log(`[COMPLETIONS] Privacy filter stopped the tool round: ${e.code}`, "debug");
@@ -1099,6 +1142,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     throw new Error(`Failed to parse server response: ${e.message || String(e)}`);
   }
   
+  await noteAnswer(data, settings.byok);
   log(`[COMPLETIONS] Response keys: ${Object.keys(data).join(', ')}`);
   
   // Check for errors
@@ -1155,10 +1199,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
         conversationState.harmony_messages = harmonyMessages;
         
         // Continue to next turn with tool results
-        return sendChatCompletions({
-          ...payload,
-          conversation_state: conversationState,
-        }, abortSignal, onToolExecution, true, privacy); // Pass true to disable retry for recursive calls
+        return { nextRound: { ...payload, conversation_state: conversationState } };
       } catch (e) {
         if (e instanceof PrivacyFilterError) {
           log(`[COMPLETIONS] Privacy filter stopped the tool round: ${e.code}`, "debug");
@@ -1740,6 +1781,11 @@ export function sendChatLoop(scope, reader) {
  * @param {Function} options.privacyScope - `(engine) => scope` (`PrivacyLoopScope`): this request starts a chain of its
  *   own on that scope, read with `privacyReader`, flagged as a continuing scope is (a reply job, a compose edit, the FSM
  *   planner). A config that cannot be read returns the privacy stop, as for a request with no scope.
+ * @param {{automatic: boolean, held: boolean}} options.job - The queue job this request belongs to. A request that a
+ *   limit refuses (its key was rejected, or it gave up on the rate limit) sets `held`, so the queue keeps the job. An
+ *   `automatic` job, one the user did not start, sends nothing with a key its provider rejected and nothing once held;
+ *   its request waits out the backend's rate limit once, holding no worker slot, and ends at its own first 429.
+ * @param {Object} options.settings - The settings of the operation this request is a part of (`requestSettings`)
  * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
  */
 export async function sendChat(
@@ -1753,6 +1799,8 @@ export async function sendChat(
     privacyReader = null,
     privacyLoop = null,
     privacyScope = null,
+    job = null,
+    settings = null,
   } = {}
 ) {
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1773,9 +1821,23 @@ export async function sendChat(
 
   let acquired = false;
   try {
-    if (!ignoreSemaphore) {
-      await _acquire();
-      acquired = true;
+    settings ??= await requestSettings();
+
+    for (let waited = false; ; waited = true) {
+      if (!ignoreSemaphore) {
+        await _acquire();
+        acquired = true;
+      }
+      if (!job?.automatic) break;
+      const wait = await rateLimitWaitMs();
+      if (job.held || (wait > 0 && waited) || (await carriesRejectedKey(settings.byok))) {
+        job.held = true;
+        return { err: "Automatic AI requests are held." };
+      }
+      if (wait === 0) break;
+      if (acquired) _release();
+      acquired = false;
+      await waitOrStop(wait, null);
     }
 
     // The caller's chain, or one fresh loop for this request. A text answer's normalize step below is the loop's
@@ -1795,9 +1857,11 @@ export async function sendChat(
       abortController?.signal || null,
       onToolExecution,
       false,
-      privacy
+      privacy,
+      { settings, automatic: !!job?.automatic }
     );
 
+    if (job && (json.rate_limited || json.error_code === KEY_REJECTED)) job.held = true;
     if (json.err) {
       // A privacy stop is logged only with debug logging on.
       log(`sendChat error (len=${String(json.err).length})`, json[PRIVACY_REFUSED] ? "debug" : "error");

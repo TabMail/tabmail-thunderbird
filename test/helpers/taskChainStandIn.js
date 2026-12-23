@@ -15,3 +15,8 @@ export function sendChatLoop() {
 export async function executedToolRound(toolCalls, tokenUsage, onToolExecution) {
   return onToolExecution(toolCalls, tokenUsage, null);
 }
+
+/** The run's settings: none of the user's own. */
+export async function requestSettings() {
+  return { webSearchEnabled: false, byok: null };
+}

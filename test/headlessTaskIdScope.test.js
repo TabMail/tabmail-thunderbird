@@ -36,7 +36,7 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
     'agent/modules/reminderBuilder.js': 'export async function buildReminderList(){return {reminders:[]}}; export function remindersForRequest(r, translated){return translated}',
     // The run's privacy chain stands in as no filter (test/helpers/taskChainStandIn.js); test/scheduledTaskPrivacy.test.js
     // runs the real one.
-    'agent/modules/llm.js': 'export const sendChat = globalThis.sendChat; export function sendChatLoop() { return { handBack: (m) => m }; }; export async function executedToolRound(calls, usage, run) { return run(calls, usage, null); }',
+    'agent/modules/llm.js': 'export const sendChat = globalThis.sendChat; export async function requestSettings() { return { webSearchEnabled: false, byok: null }; } export function sendChatLoop() { return { handBack: (m) => m }; }; export async function executedToolRound(calls, usage, run) { return run(calls, usage, null); }',
     'agent/modules/privacyLoop.js': 'export const PRIVACY_REFUSED = "privacy_refused"; export async function decodeStored(text) { return text; }; export async function storedDecoder() { return (text) => text; }; export async function bundledEngine() { return {}; }; export const PrivacyLoopScope = { job: () => ({}) }; export function privacyRefusal(e) { return { err: String(e), [PRIVACY_REFUSED]: true }; }',
     'agent/modules/privacyFilter/config.js': 'export class PrivacyFilterError extends Error {}',
     'agent/modules/privacyFilter/exchange.js': 'export const TEXT_READER = {}',
