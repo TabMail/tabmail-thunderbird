@@ -21,7 +21,7 @@ import { checkAndShowArchivePrompt, setDefaultSortForLargeInbox } from "./module
 import { purgeExpiredActionEntries } from "./modules/actionGenerator.js";
 import { purgeOlderThanByPrefixes } from "./modules/idbStorage.js";
 import { compactActionRulesNow } from "./modules/autoUpdateUserPrompt.js";
-import { kbCompress, kbUpdate } from "./modules/knowledgebase.js";
+import { kbCompress } from "./modules/knowledgebase.js";
 import { scanAllInboxes } from "./modules/messageProcessor.js";
 import { invalidateUserEmailCache } from "./modules/senderFilter.js";
 import { enqueueProcessMessage, initProcessMessageQueue } from "./modules/messageProcessorQueue.js";
@@ -382,17 +382,6 @@ function setupRuntimeMessageListener() {
                 return { ok: false, error: String(e) };
             }
         })();
-    }
-
-    if (message.command === "kb-update-from-window-close") {
-        log("-- KB -- Received window close KB update request in background script");
-        if (Array.isArray(message.conversationHistory) && message.conversationHistory.length > 0) {
-            // Run KB update asynchronously in background - no timing constraints here!
-            kbUpdate(message.conversationHistory).catch(e => {
-                log(`-- KB -- Background update failed: ${e}`, "warn");
-            });
-        }
-        return { ok: true }; // Immediate response, KB update continues async
     }
 
     if (message.command === "action-compact-now") {

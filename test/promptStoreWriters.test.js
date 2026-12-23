@@ -20,37 +20,29 @@ const host = promptStoreHost();
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), normalizeUnicode: (text) => text, saveChatLog: vi.fn() }));
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { events: {}, promptSemaphore: { leaseMs: 15000, acquireWaitMs: 20 } } }));
 vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn() }));
-vi.mock('../agent/modules/chatHistoryQueue.js', () => ({
-  addChatToQueue: vi.fn(async () => 'session-1'),
-  getUnrememberedSessions: vi.fn(async () => [{ id: 'session-1', timestamp: Date.now(), messages: [{ role: 'user', content: 'Synthetic question' }] }]),
-  markSessionsAsRemembered: vi.fn(async () => {}),
-}));
 vi.mock('../chat/modules/helpers.js', () => ({ formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text }));
 const cursor = { advanced: [] };
+// Answers stored with their entries; `oldAnswers` lists the pairs whose answer was stored before entries existed.
+const storedTurns = () => {
+  const all = [];
+  for (let i = 1; i <= pairCount; i++) {
+    const answer = { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` };
+    if (!oldAnswers.includes(i)) answer.values = [];
+    all.push({ _id: `u${i}`, role: 'user', content: `Question ${i}` }, answer);
+  }
+  return all;
+};
 let oldAnswers = [];
 vi.mock('../chat/modules/persistentChatStore.js', async (importOriginal) => {
   const { sendableTurn } = await importOriginal();
-  // Answers stored with their entries; `oldAnswers` lists the pairs whose answer was stored before entries existed.
-  const turns = () => {
-    const all = [];
-    for (let i = 1; i <= pairCount; i++) {
-      const answer = { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` };
-      if (!oldAnswers.includes(i)) answer.values = [];
-      all.push({ _id: `u${i}`, role: 'user', content: `Question ${i}` }, answer);
-    }
-    return all;
-  };
   return {
     sendableTurn,
-    loadTurns: vi.fn(async () => turns()),
-    loadMeta: async () => ({}),
     getTurnsAfterCursor: (all) => all,
     advanceCursor: (meta, id) => cursor.advanced.push(id),
     saveMeta: () => {},
     indexTurnToFTS: async () => {},
   };
 });
-vi.mock('../fts/memoryIndexer.js', () => ({ indexChatSession: vi.fn(async () => {}) }));
 vi.mock('../agent/modules/kbReminderGenerator.js', () => ({ generateKBReminders: vi.fn(async () => {}) }));
 vi.mock('../agent/modules/actionCompactConfig.js', () => ({ readActionConfig: vi.fn(), ACTION_CONFIG_KEY: 'user_prompts:action_config' }));
 
@@ -60,11 +52,8 @@ globalThis.browser = {
 };
 
 const { sendChat } = await import('../agent/modules/llm.js');
-const { loadTurns } = await import('../chat/modules/persistentChatStore.js');
-const { markSessionsAsRemembered } = await import('../agent/modules/chatHistoryQueue.js');
-const { indexChatSession } = await import('../fts/memoryIndexer.js');
 const { editText, KB_BUSY_ERROR, readBeforeAI, readView, withPromptStore, writeAfterRead } = await import('../agent/modules/promptStore.js');
-const { KB_CHANGED_MEANWHILE, kbCompress, kbUpdate, periodicKbUpdate } = await import('../agent/modules/knowledgebase.js');
+const { KB_CHANGED_MEANWHILE, kbCompress, periodicKbUpdate } = await import('../agent/modules/knowledgebase.js');
 const { editShown, resetWholeField } = await import('../prompts/modules/storage.js');
 
 /** The writes the host saved: those carrying the change current when they arrived. */
@@ -173,8 +162,7 @@ describe('the one way to the prompt fields (withPromptStore, DS-SEMAPHORE)', () 
 
 describe('the knowledge base refines', () => {
   const refines = {
-    'a chat session': () => kbUpdate([{ role: 'user', content: 'Synthetic question' }]),
-    'the periodic refine': () => periodicKbUpdate({ skipTimeGuard: true }),
+    'the periodic refine': () => periodicKbUpdate(storedTurns(), {}),
     'a compress': () => kbCompress(),
   };
 
@@ -239,7 +227,7 @@ describe('the knowledge base refines', () => {
       return kbAnswer(`${plain(request.current_user_kb_md)}\n- Refine ${sendChat.mock.calls.length}`);
     });
 
-    await Promise.all([kbCompress(), periodicKbUpdate({ skipTimeGuard: true }), kbUpdate([{ role: 'user', content: 'Synthetic question' }])]);
+    await Promise.all([kbCompress(), periodicKbUpdate(storedTurns(), {}), kbCompress()]);
 
     expect(saved().map((write) => write.content)).toEqual([
       '- Stored fact\n- Refine 1',
@@ -257,39 +245,6 @@ describe('the knowledge base refines', () => {
     expect(await kbCompress()).toEqual({ ok: false, error: KB_CHANGED_MEANWHILE });
   });
 
-  it('a chat session dropped because the knowledge base changed neither indexes nor marks its sessions remembered', async () => {
-    sendChat.mockImplementation(async () => {
-      host.move();
-      return kbAnswer('- Refined fact');
-    });
-
-    await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
-
-    expect(indexChatSession).not.toHaveBeenCalled();
-    expect(markSessionsAsRemembered).not.toHaveBeenCalled();
-  });
-
-  it('a chat session whose write found the semaphore busy through every try neither indexes nor marks its sessions remembered', async () => {
-    sendChat.mockImplementation(async () => {
-      host.hold('a stuck writer');
-      return kbAnswer('- Refined fact');
-    });
-
-    await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
-
-    expect(host.writes).toEqual([]);
-    expect(markSessionsAsRemembered).not.toHaveBeenCalled();
-  });
-
-  it('a chat session whose save failed for another reason still marks its sessions remembered', async () => {
-    host.writeOutcome = 'unsaved';
-    sendChat.mockResolvedValue(kbAnswer('- Refined fact'));
-
-    await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
-
-    expect(markSessionsAsRemembered).toHaveBeenCalledOnce();
-  });
-
   it('the periodic refine stops at a chunk dropped because the knowledge base changed: no later chunk is sent, the cursor stays', async () => {
     pairCount = 12; // two chunks
     sendChat.mockImplementation(async ([request]) => {
@@ -297,7 +252,7 @@ describe('the knowledge base refines', () => {
       return kbAnswer(`${plain(request.current_user_kb_md)}\n- From ${plain(request.chat_history).split('\n')[0]}`);
     });
 
-    await periodicKbUpdate({ skipTimeGuard: true });
+    await periodicKbUpdate(storedTurns(), {});
 
     expect(sendChat).toHaveBeenCalledOnce();
     expect(host.writes).toHaveLength(1);
@@ -314,7 +269,7 @@ describe('the knowledge base refines', () => {
       if (savedWrites.size === 1) host.move(); // a sync lands between the chunks
     };
 
-    await periodicKbUpdate({ skipTimeGuard: true });
+    await periodicKbUpdate(storedTurns(), {});
 
     expect(sendChat).toHaveBeenCalledTimes(2);
     expect(saved().map((write) => write.content)).toEqual(['- First chunk', '- Second chunk']);
@@ -329,7 +284,7 @@ describe('the periodic refine and answers stored before entries', () => {
     oldAnswers = [2];
     sendChat.mockImplementation(async ([request]) => kbAnswer(`${plain(request.current_user_kb_md)}\n- Seen`));
 
-    await periodicKbUpdate({ skipTimeGuard: true });
+    await periodicKbUpdate(storedTurns(), {});
 
     expect(sendChat).toHaveBeenCalledOnce();
     const history = plain(sendChat.mock.calls[0][0][0].chat_history);

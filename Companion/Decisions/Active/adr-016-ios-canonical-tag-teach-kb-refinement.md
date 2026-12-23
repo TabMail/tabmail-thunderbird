@@ -21,3 +21,10 @@
 - `kbUpdate()` retains future value once the chat-close path is rewired to pass session turns; the merge logic is correct regardless.
 - Deviates from "TB is reference" for these flows only. All other AI processing parity rules (ADR-IOS-008) continue to treat TB as canonical.
 <!-- END PRESERVED BLOCK -->
+
+**Amendment (thunderbird#531):**
+- `kbUpdate()` (change 3 above) and the window-close message that never reached it are deleted. The session break the chat window inserts is the one trigger: it covers a closed window (at its next opening) and an idle one.
+- `periodicKbUpdate(turns, meta)` gets the stored turns as they were BEFORE the break is stored. Storing the break ends the protection of the session before it, and the store trims to its limits, so an update that read the store after it missed a long session's first turns.
+- `meta` is the window's own `ctx.chatMeta`. The metadata is saved whole, so a cursor kept in a second copy was put back by the window's next save, and every later update read the stored turns again.
+- A failed request (no answer, an error answer, a timeout) stops the run with the cursor before its chunk, as a dropped write does. The next session's end asks again.
+- Known limit: nothing is kept for an update that is skipped (minimum, cooldown), fails, or ends with its window, so turns the store trims before the next one are not refined. Nor are those a scheduled task's result trims: it stores a session break of its own, from the background, and starts no update. All stay in chat search, which indexes each exchange as it is answered.

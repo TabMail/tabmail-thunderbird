@@ -31,7 +31,7 @@ async function writerDevice(kb) {
   const counts = { calls: 0, indexed: 0 };
   const reply = (fact, rule) => (kb ? kbAnswer(`- ${fact}`) : textAnswer(JSON.stringify({ patch: `ADD\narchive\n${rule}` })));
   const d = await new BulletDevice('A', new DeviceStore(), new BulletRelay(), {
-    files: ['agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js', 'agent/modules/autoUpdateUserPrompt.js', 'agent/modules/patchApplier.js'],
+    files: ['agent/modules/knowledgebase.js', 'agent/modules/autoUpdateUserPrompt.js', 'agent/modules/patchApplier.js'],
     stubs: {
       'agent/modules/llm.js': {
         sendChat: async () => {
@@ -44,11 +44,8 @@ async function writerDevice(kb) {
         },
         processJSONResponse: JSON.parse,
       },
-      'agent/modules/chatHistoryQueue.js': { addChatToQueue: async () => '', getUnrememberedSessions: async () => [], markSessionsAsRemembered: async () => {} },
       'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
       'chat/modules/persistentChatStore.js': {
-        loadTurns: async () => [1, 2, 3].flatMap((i) => [{ role: 'user', _id: `u${i}`, content: 'Question' }, { role: 'assistant', _id: `a${i}`, content: 'Answer' }]),
-        loadMeta: async () => ({}),
         getTurnsAfterCursor: (turns) => turns,
         sendableTurn: () => true,
         advanceCursor() {},
@@ -67,9 +64,11 @@ async function writerDevice(kb) {
   return { d, counts, open: stop.open };
 }
 
+const CHAT_TURNS = [1, 2, 3].flatMap((i) => [{ role: 'user', _id: `u${i}`, content: 'Question' }, { role: 'assistant', _id: `a${i}`, content: 'Answer' }]);
+
 const WRITERS = [
   { kind: 'compress', field: 'kb', run: (m) => m.knowledge.kbCompress() },
-  { kind: 'periodic refine', field: 'kb', run: (m) => m.knowledge.periodicKbUpdate({ skipTimeGuard: true }), first: (m) => m.knowledge.kbCompress() },
+  { kind: 'periodic refine', field: 'kb', run: (m) => m.knowledge.periodicKbUpdate(CHAT_TURNS, {}), first: (m) => m.knowledge.kbCompress() },
   { kind: 'tag learning', field: 'action', run: (m) => m.action.autoUpdateUserPromptOnTag(1, 'reply') },
   { kind: 'compact', field: 'action', run: (m) => m.action.compactActionRulesNow() },
 ];

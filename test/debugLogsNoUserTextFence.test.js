@@ -122,7 +122,6 @@ const ALLOWED = [
   // The search helper's own error: a status, never the text it indexes.
   ['fts/diagnostics.js', 'ftsResp?.error || "No response"'],
   ['fts/engine.js', 'Embedding rebuild failed: ${result?.error'],
-  ['fts/memoryIndexer.js', 'Failed to index session ${sessionId}: ${result.error}'],
   ['fts/memoryIndexer.js', 'Failed to index turn ${turnId}: ${result.error}'],
   ['fts/memoryIndexer.js', 'Migration: session ${session.id} failed: ${result.error}'],
   // The AI opt-out setting, a boolean.
