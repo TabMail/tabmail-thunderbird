@@ -42,10 +42,18 @@ Recorded 2026-11-27.
     message was sent to another identity than its account's default, or when it sits in a folder
     whose account has no identity of its own (Local Folders, a POP account's global inbox):
     Thunderbird answers that from the identity the message was addressed to, while the body is
-    signed as the default account's identity. The cache is keyed by the
-    message alone, so that window is offered the body signed as the account's identity; a reply
-    window that finds no cached reply has one written then, also as the account's identity
-    (thunderbird#474, P3: store the signing identity's address with each cached reply).
+    signed as the default account's identity.
+  - **A reply window that sends under another name (#474).** The reply cache holds only replies written
+    for the message's account's identity, so nothing records who signed one. (A peer's reply is taken as
+    one too, though a peer that holds the message in another account signed it as that account's.) When a
+    reply window opens, `cachedReplyFitsIdentity` compares the name its `identityId` signs with to the
+    name that identity signs with. The same name takes the cached path as before. Another name has a
+    reply written then for that window alone (`createReplyForWindow`), signed as the window's identity:
+    it is not cached, not shared and not taken from a peer, and if it cannot be written the window is
+    offered none. A window closed before its reply is written gets nothing stored, on this path or
+    the cache-miss path: tab ids start again with Thunderbird, so the row would reach a later window.
+    Opening Reply again writes it again, and a window waits up to 8 s for it (`getSuggestion`). A draft the chat staged for the window
+    (`directReplace`) is always used. The From switched after the window opened is #473.
 - **Same cause, same fix, in the chat's send step (`chat/fsm/emailCompose.js`).** It read
   `accounts.list()[0].identities[0]` twice more where the sending identity is meant:
   - the preview's From line for a new email now shows `getSendingIdentity()`, the identity the
@@ -67,7 +75,8 @@ Recorded 2026-11-27.
     (`headlessComposeEnabled` is false, and ChatLink is retired: its service no longer runs), so
     it is not maintained.
 - **Not changed.** Which identity any window opens with.
-- **Tests.** `test/assistantSignsAsSender.test.js` (the first account is never the sender, so a name
+- **Tests.** `test/preparedReplyIdentity.test.js` (#474: the real compose tracker and reply generator, one
+  window per kind of identity), `test/assistantSignsAsSender.test.js` (the first account is never the sender, so a name
   taken from it fails every case; for the chat the real send step then opens the window, which must
   send from the identity the body is signed as; an unresolved or failed lookup, or an identity with
   neither name nor address, sends "there"; a retried edit keeps the name), `test/composeInlineRecovery.test.js` (a new, reply and forward

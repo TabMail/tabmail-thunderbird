@@ -46,7 +46,7 @@ const HELPERS = {
 const WRITERS = {
   "agent/modules/actionCache.js": { kinds: ["none"], writes: { "idb.set [tsKey(key)]": 1 } },
   // The reply record's text with its entries, into the active precompose.
-  "agent/modules/composeTracker.js": { kinds: ["carry"], writes: { 'idb.set ["activePrecompose:" + tab.id]': 2 } },
+  "agent/modules/composeTracker.js": { kinds: ["carry"], writes: { 'idb.set ["activePrecompose:" + tab.id]': 3 } },
   "agent/modules/onMoved.js": { kinds: ["none"], writes: { "idb.set [newKey]": 1 } },
   // A task run's stored answer with its entries.
   "agent/modules/proactiveCheckin.js": { kinds: ["stored"], writes: { setCachedResult: 1 } },

@@ -130,7 +130,7 @@ const READERS = {
   "agent/background.js": { kinds: ["decode", "none"], calls: { replyKey: 2, precomposeKey: 1, buildReminderList: 1 } },
   "agent/modules/actionGenerator.js": { kinds: ["encode"], calls: { getSummary: 1, getUserActionPrompt: 1 } },
   "agent/modules/autoUpdateUserPrompt.js": { kinds: ["encode"], calls: { summaryKey: 1, readBeforeAI: 2 } },
-  "agent/modules/composeTracker.js": { kinds: ["carry", "none"], calls: { replyKey: 1, precomposeKey: 3 } },
+  "agent/modules/composeTracker.js": { kinds: ["carry", "none"], calls: { replyKey: 1, precomposeKey: 4 } },
   "agent/modules/contextMenus.js": { kinds: ["none"], calls: { getSummary: 1 } },
   "agent/modules/inboxContext.js": { kinds: ["carry"], calls: { getSummary: 1 } },
   "agent/modules/kbReminderGenerator.js": { kinds: ["carry"], calls: { getUserKBPrompt: 1 } },

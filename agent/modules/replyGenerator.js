@@ -106,13 +106,16 @@ async function _persistReply(key, replyText, values) {
  * @param {string} preSessionKey – Cache key to save the result under.
  * @param {Array<object>} threadHistory – Array of messages (most recent last).
  * @param {object} details – Additional fields: { subject, from, to, cc }
+ * @param {string} [windowIdentityId] – The identity an open reply window sends from, when the reply is written for that
+ *   window alone: signed as that identity and returned (`{ reply, values }`), never cached or taken from a peer,
+ *   since a cached reply is one written for the message's account (#474).
  */
-export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, ignoreSemaphore = false) {
+export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, ignoreSemaphore = false, windowIdentityId = "") {
 
     // Device sync probe: fire non-blocking early, race with body fetch + setup.
     // Don't block on the 2s WebSocket timeout — overlap device sync latency with body I/O.
     let deviceSyncProbePromise = null;
-    try {
+    if (!windowIdentityId) try {
         const { probeAIEntry } = await import("./deviceSync.js");
         deviceSyncProbePromise = probeAIEntry(messageHeader.headerMessageId, "reply");
     } catch (probeErr) {
@@ -132,9 +135,8 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
         userKBContent = ""; // fallback to empty if loading fails
     }
 
-    // Signed as the identity a reply to this message goes from: its account's (#472)
-    const identity = await getIdentityForMessage(messageHeader);
-    const userName = await getSenderName(identity?.identityId);
+    // Signed as the identity the reply goes from: its window's, or before any window exists, the message's account's (#472)
+    const userName = await getSenderName(windowIdentityId || (await getIdentityForMessage(messageHeader))?.identityId);
 
     // Get the body from the full message to send to the LLM
     const full = await safeGetFull(messageHeader.id, messageHeader);
@@ -256,7 +258,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     }
 
     // Persist final reply only.
-    await _persistReply(uniqueMessageKey, replyBody, answer.values);
+    if (!windowIdentityId) await _persistReply(uniqueMessageKey, replyBody, answer.values);
 
     // Save chat log for debugging/auditing.
     try {
@@ -267,6 +269,23 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
 
     // Final confirmation
     log(`${PFX}Reply generation completed for key ${uniqueMessageKey}`);
+    if (windowIdentityId) return { reply: replyBody, values: readValues(answer.values) };
+}
+
+/**
+ * True when a reply window sending from `identityId` signs with the name cached replies to this message are signed
+ * with, its account's (#474). Thunderbird's own Reply picks the identity the message was addressed to.
+ */
+export async function cachedReplyFitsIdentity(messageId, identityId) {
+    if (!identityId) return true;
+    const own = await getIdentityForMessage(messageId);
+    if (own?.identityId === identityId) return true;
+    return (await getSenderName(own?.identityId)) === (await getSenderName(identityId));
+}
+
+/** Writes a reply for one open window, signed as the identity it sends from; `{ reply, values }`, or nothing on failure. */
+export async function createReplyForWindow(messageId, identityId) {
+    return await sendReplyRequest(messageId, await browser.messages.get(messageId), true, identityId);
 }
 
 /**
@@ -352,12 +371,13 @@ export async function createReply(messageId, isPriority = false) {
  * @param {number} messageId - The ID of the message to generate a reply for.
  * @param {object} messageHeader - The header object of the message to reply to.
  * @param {boolean} isPriority - If true, the backend should prioritize this reply generation.
+ * @param {string} [windowIdentityId] - See `cacheReply`.
  *
  * This function prepares all necessary metadata and context, then triggers the backend
  * to generate a reply draft using the full message content and relevant user/account info.
  * Logs are used throughout for debugging and traceability.
  */
-async function sendReplyRequest(messageId, messageHeader, isPriority = false) {
+async function sendReplyRequest(messageId, messageHeader, isPriority = false, windowIdentityId = "") {
     const preSessionKey = await getUniqueMessageKey(messageId);
     if (!preSessionKey) {
         log(`Could not generate a unique reply key for message ${messageId}. Aborting reply request.`);
@@ -421,7 +441,7 @@ async function sendReplyRequest(messageId, messageHeader, isPriority = false) {
     log(`Generating in-addon reply for key: ${formatForLog(preSessionKey, SETTINGS.logTruncateLength)} (Priority: ${isPriority})`);
 
     try {
-        await cacheReply(preSessionKey, messageHeader, details, isPriority);
+        return await cacheReply(preSessionKey, messageHeader, details, isPriority, windowIdentityId);
     } catch (e) {
         log(`CRITICAL: cacheReply failed for key ${preSessionKey}: ${e}`, 'error');
     }
