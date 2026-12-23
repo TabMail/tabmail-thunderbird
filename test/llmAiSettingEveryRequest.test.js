@@ -368,6 +368,33 @@ describe("rate-limit wait always ends", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("a resend that gets no answer times out as a connection does, and is tried again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fetchMock = vi.fn((_url, { signal }) => {
+      if (fetchMock.mock.calls.length === 1) return Promise.resolve(json(429, { retry_after_seconds: 0.001 }));
+      if (fetchMock.mock.calls.length > 2) return Promise.resolve(json(200, { assistant: "Synthetic answer." }));
+      return new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))); });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = sendChatCompletions(request());
+    await settle();
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The connection's 15 seconds, then the retry's own wait.
+    await vi.advanceTimersByTimeAsync(14_990);
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect((await outcome).assistant).toBe("Synthetic answer.");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(throttleSignals).toEqual(["start", "end"]);
+  });
+
   it.each([
     ["a sign-in lookup that fails", () => { getAccessToken.mockImplementationOnce(async () => "access-token").mockImplementationOnce(async () => { throw new Error("synthetic sign-in failure"); }); }, "synthetic sign-in failure"],
     ["a sign-in that is gone", () => { getAccessToken.mockImplementationOnce(async () => "access-token").mockImplementationOnce(async () => null); }, "Lost authentication during throttle retry"],

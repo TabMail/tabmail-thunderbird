@@ -15,6 +15,7 @@ describe("a provider's refusal", () => {
     ['an OpenAI body', JSON.stringify({ error: { message: 'Synthetic reason.', type: 'invalid_request_error' } }), 'Synthetic reason.'],
     ['an Anthropic body', JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'Synthetic reason.' } }), 'Synthetic reason.'],
     ['a Google body, a list', JSON.stringify([{ error: { code: 400, message: 'Synthetic reason.', details: [{ message: 'Another.' }] } }], null, 2), 'Synthetic reason.'],
+    ['a body on one line with a second message', '{"error":{"message":"Synthetic reason.","details":[{"message":"Another."}]}}', 'Synthetic reason.'],
     ['a body cut after the message', '{"error":{"message":"Synthetic reason.","details":[{"quota… [truncated]', 'Synthetic reason.'],
     ['quotes, a line break and a letter written as an escape', '{"message":"The \\"small\\" model\\nis \\u0061way."}', 'The "small" model\nis away.'],
     ['plain text', ' upstream status 418 ', 'upstream status 418'],
