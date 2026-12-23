@@ -19,9 +19,9 @@ const inSeconds = (s) => Math.floor(Date.now() / 1000) + s;
 const OLD = { access_token: 'old', refresh_token: 'refresh-old', expires_at: inSeconds(-10) };
 const NEW = { access_token: 'new', refresh_token: 'refresh-new', expires_at: inSeconds(3600) };
 
-/** Opens `page` on a device whose stored session is `session`. Returns the device's stored values and every
- * request the page made to the template server, with its token. */
-async function open(page, session) {
+/** Opens `page` on a device whose stored session is `session`; a refresh is answered by `refresh`. Returns the
+ * device's stored values and every request the page made to the template server, with its token. */
+async function open(page, session, refresh = async () => ({ ok: true, status: 200, json: async () => NEW })) {
   const a = await new BulletDevice('A', new DeviceStore({ supabaseSession: session }), new BulletRelay()).start();
   const refreshes = [];
   const calls = [];
@@ -35,7 +35,7 @@ async function open(page, session) {
       ownServerFetch: async (url, init) => {
         if (url.startsWith('https://auth.example.com/')) {
           refreshes.push(JSON.parse(init.body).refresh_token);
-          return { ok: true, status: 200, json: async () => NEW };
+          return refresh();
         }
         calls.push([new URL(url).pathname, init.headers.Authorization]);
         return { ok: true, status: 200, json: async () => ({ templates: [], pagination: { has_more: false, offset: 0 }, limits: { max_templates: 20, current_count: 0 } }) };
@@ -89,6 +89,18 @@ describe("the template pages' calls", () => {
     expect(p.calls.length).toBeGreaterThan(0);
     expect(new Set(p.calls.map(([, bearer]) => bearer))).toEqual(new Set(['Bearer valid']));
     expect(p.refreshes).toEqual([]);
+  });
+
+  it.each(PAGES)('are not made when the refresh fails offline: the page asks for a sign-in and the session stays: %s', async (_name, page, button) => {
+    const p = await open(page, OLD, async () => { throw new TypeError('synthetic network off'); });
+    if (button) {
+      p.document.querySelector(button).click();
+      await settleMany();
+    }
+    expect(p.refreshes.length).toBeGreaterThan(0);
+    expect(p.calls).toEqual([]);
+    expect(p.document.body.textContent).toContain('Please sign in');
+    expect(p.values.supabaseSession).toEqual(OLD);
   });
 
   // The other calls (install, share, unshare) use the same reader: neither page reads the stored session.
