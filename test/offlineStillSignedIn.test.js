@@ -277,7 +277,7 @@ describe('the toolbar icon', () => {
   });
 });
 
-describe('a summary bubble that shows a notice', () => {
+describe('a summary bubble that shows no summary', () => {
   const RENDERER = readFileSync(new URL('theme/modules/bubblesRenderer.js', ROOT), 'utf8');
 
   /** bubblesRenderer.js in a displayed message; `load` runs it once more, as a repeated injection does. */
@@ -298,6 +298,7 @@ describe('a summary bubble that shows a notice', () => {
     load();
     return {
       load,
+      processing: () => listeners.forEach((fn) => fn({ command: 'summaryProcessing' })),
       show: (message) => listeners.forEach((fn) => fn({ command: 'displaySummary', blurb: 'Text', todos: '', ...message })),
       online: () => window.dispatchEvent(new window.Event('online')),
       retries: () => asked.filter((command) => command === 'tm-summary-retry').length,
@@ -318,10 +319,26 @@ describe('a summary bubble that shows a notice', () => {
     expect(message.retries()).toBe(2);
   });
 
+  it.each([
+    ['its first summary failed', () => {}],
+    ['the summary asked for again after a notice failed too', (message) => message.show({ isWarning: true })],
+  ])('asks again while it shows the loading text: %s', async (_name, before) => {
+    const store = new DeviceStore({ supabaseSession: VALID });
+    const message = openMessage(store);
+    before(message);
+    message.processing();
+    message.online();
+    expect(message.retries()).toBe(1);
+    await store.api().local.set({ supabaseSession: { ...VALID, access_token: 'renewed' } });
+    await settleMany(2);
+    expect(message.retries()).toBe(2);
+  });
+
   it('asks for nothing once a summary is shown', async () => {
     const store = new DeviceStore({ supabaseSession: EXPIRED });
     const message = openMessage(store);
     message.show({ isWarning: true });
+    message.processing();
     message.show({ isWarning: false });
     message.online();
     await store.api().local.set({ supabaseSession: VALID });
@@ -349,7 +366,7 @@ describe('the summary of a displayed message', () => {
   async function summaries(session, server) {
     const a = await device(session);
     const sent = [];
-    const summary = async (_message, _force, cacheOnly) => (cacheOnly ? null : { id: 'key', blurb: 'The summary', todos: '' });
+    const summary = async (_message, _force, cacheOnly) => (cacheOnly || server.summaryFails ? null : { id: 'key', blurb: 'The summary', todos: '' });
     const realm = createRealm({
       files: [SUMMARY, ...AUTH_FILES],
       stubs: {
@@ -398,6 +415,17 @@ describe('the summary of a displayed message', () => {
     const before = sent.length;
     await retry(8); // no message displayed there
     expect(sent).toHaveLength(before);
+  });
+
+  it('replaces the loading text of one that failed, when it is asked for again', async () => {
+    const server = { answer: offline, asked: [], summaryFails: true };
+    const { retry, sent } = await summaries(VALID, server);
+    await retry(7);
+    // The loading text stays: nothing but the error, which the bubble does not show, follows it.
+    expect(sent.map(([, command]) => command)).toEqual(['summaryProcessing', 'summaryError']);
+    server.summaryFails = false;
+    await retry(7);
+    expect(sent.at(-1).slice(0, 3)).toEqual([7, 'displaySummary', 'The summary']);
   });
 
   it('is asked for again by the background for the tab whose bubble asks', () => {

@@ -798,6 +798,29 @@ describe('an AI call refused while a session is stored asks the sign-in service,
     expect(world.windows).toBe(1);
     expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
   });
+
+  it('an expired session the sign-in service already refused while our server was asked: one window opens', async () => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami: offline, refreshAs: null, signInAs: session('A', 3) });
+    expiring(d);
+    expect(await d.auth.handleAuthError(refused())).toBe(true);
+    expect([world.refreshes, world.windows]).toEqual([1, 1]);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
+  });
+
+  it('another account signs in while the sign-in service is asked: the call is sent again as that account, with no window of its own', async () => {
+    const { d, world } = await start();
+    const slow = gate();
+    Object.assign(world, { whoami: offline, refreshAs: null, refreshGate: slow.promise });
+    const call = d.auth.handleAuthError(refused());
+    await vi.waitFor(() => expect(world.refreshes).toBe(1));
+    world.signInAs = session('B', 2);
+    expect(await d.auth.ensureSignedIn()).toBe(true);
+    slow.open();
+    expect(await call).toBe(true);
+    expect(world.windows).toBe(1);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('B', 2));
+  });
 });
 
 describe('a session write a page asks for that fails in the background is a failure in the page (#202)', () => {

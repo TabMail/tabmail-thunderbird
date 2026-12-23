@@ -53,7 +53,10 @@
     // ─────────────────────────────────────────────────────────────────────────
     // Summary Processing (loading indicator)
     // ─────────────────────────────────────────────────────────────────────────
+    // `__tabmailSummaryMissing`: the bubble has no summary yet, only the loading text or a notice (not signed in, or
+    // the server could not be reached). On the window: this script can be loaded again while the bubble stays.
     if (msg.command === 'summaryProcessing') {
+      window.__tabmailSummaryMissing = true;
       if (SummaryBubble && SummaryBubble.setProcessing) {
         try {
           SummaryBubble.setProcessing();
@@ -69,9 +72,7 @@
     // Display Summary
     // ─────────────────────────────────────────────────────────────────────────
     if (msg.command === 'displaySummary') {
-      // A notice (not signed in, or the server could not be reached) in place of a summary. On the window: this
-      // script can be loaded again while the bubble stays.
-      window.__tabmailNoticeShown = msg.isWarning === true;
+      window.__tabmailSummaryMissing = msg.isWarning === true;
       // Update summary bubble
       if (SummaryBubble) {
         try {
@@ -121,14 +122,14 @@
 
   browser.runtime.onMessage.addListener(window.__tabmailBubblesRendererListener);
 
-  // A notice corrects itself: the summary is asked for again when the connection is back and when a session was
+  // A bubble without a summary corrects itself: it is asked for again when the connection is back and when a session was
   // stored (signed in, or renewed). Here, not in the background, which sleeps while the message stays open.
   if (window.__tabmailBubblesRetry) {
     window.removeEventListener('online', window.__tabmailBubblesRetry.online);
     browser.storage.onChanged.removeListener(window.__tabmailBubblesRetry.stored);
   }
   const retry = () => {
-    if (window.__tabmailNoticeShown) browser.runtime.sendMessage({ command: 'tm-summary-retry' }).catch(() => {});
+    if (window.__tabmailSummaryMissing) browser.runtime.sendMessage({ command: 'tm-summary-retry' }).catch(() => {});
   };
   const stored = (changes, area) => {
     if (area === 'local' && changes.supabaseSession?.newValue) retry();
