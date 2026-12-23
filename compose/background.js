@@ -258,7 +258,7 @@ async function handleRuntimeMessage(message, sender) {
       const toRecipient = (s) => {
         const str = String(s || "").trim();
         if (!str) return null;
-        const m = str.match(/^(.*?)\s*<([^<>]+)>\s*$/);
+        const m = str.match(/^(.*?)(?<!\s)\s*<([^<>]+)>\s*$/);
         if (m) {
           let name = (m[1] || "").trim();
           if (name.startsWith('"') && name.endsWith('"') && name.length >= 2) {

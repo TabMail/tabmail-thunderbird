@@ -9,6 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { tbMessages, withTbAddressFields } from './helpers/tbAddressParser.js';
+import { cpuTimer } from './helpers/cpuTime.js';
 
 // ---------------------------------------------------------------------------
 // Mocks — utils.js imports config.js (SETTINGS) and thinkBuffer.js
@@ -580,6 +581,37 @@ describe('stripHtml', () => {
       delete globalThis.Node;
     }
     delete globalThis.DOMParser;
+  });
+
+  describe('an HTML body with no text of its own', () => {
+    beforeEach(() => {
+      globalThis.DOMParser = class { parseFromString() { return { body: { nodeType: 1, tagName: 'BODY', childNodes: [] } }; } };
+    });
+    let savedBrowser;
+    beforeEach(() => { savedBrowser = globalThis.browser; });
+    afterEach(() => { globalThis.browser = savedBrowser; });
+    // The body as the message gives it, and as read from its part when the message leaves it out.
+    const inline = (body) => extractBodyFromParts([{ contentType: 'text/html', body }], 1);
+    const fetched = (body) => {
+      globalThis.browser = { messages: { getAttachmentFile: async () => ({ text: async () => body }) } };
+      return extractBodyFromParts([{ contentType: 'text/html', partName: '1', size: body.length }], 1);
+    };
+
+    describe.each([['in the message', inline], ['read from its part', fetched]])('%s', (_name, textOf) => {
+      it.each([
+        ['<p>one</p>\n<b>two</b>', 'one two'], ['a < b > c', 'a c'], ['<i>x</i> 1 < 2', 'x 1 < 2'], ['<> x', '<> x'], ['no tag', 'no tag'],
+        ['<!-- <<b>> -->', '> -->'], ['<<<', '<<<'],
+      ])('gives the text without its tags: %j', async (body, text) => {
+        expect(await textOf(body)).toBe(text);
+        expect(body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toBe(text);
+      });
+
+      it('reads a long one in time that grows with its length', async () => {
+        const elapsed = cpuTimer();
+        expect(await textOf('<p>x</p>' + '<'.repeat(60000))).toBe('x ' + '<'.repeat(60000));
+        expect(elapsed()).toBeLessThan(500);
+      });
+    });
   });
 
   it('returns empty string for falsy input', () => {

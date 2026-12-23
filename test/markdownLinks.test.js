@@ -7,6 +7,7 @@
 
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cpuTimer } from './helpers/cpuTime.js';
 
 vi.mock('../agent/modules/config.js', () => ({
   SETTINGS: { verboseLogging: false, debugLogging: false, debugMode: false, logTruncateLength: 100, getFullDiag: {} },
@@ -54,6 +55,23 @@ describe('stripHtml writes a link as [label](address)', () => {
 
   it('trims the address before writing it', () => {
     expect(stripHtml('<a href="\n  https://example.com/a&#xA0; ">x</a>')).toBe('[x](https://example.com/a)');
+  });
+
+  it('trims an address as Unicode white space, a next-line character included, and keeps a byte-order mark', () => {
+    const edges = [' ', '\t', '\n', '\v', '\f', '\r', '\u0085', '\u00A0', '\u1680', '\u2003', '\u2028', '\u2029', '\u202F', '\u205F', '\u3000', '\uFEFF', '\u200B', 'x'];
+    for (const one of edges) for (const two of edges) {
+      const address = 'a' + one + 'b';
+      expect(markdownLink('x', two + one + address + one + two))
+        .toBe(markdownLink('x', (two + one + address + one + two).replace(/^\p{White_Space}+/u, '').replace(/\p{White_Space}+$/u, '')));
+    }
+    expect(markdownLink('x', '\u0085a\u0085')).toBe('[x](a)');
+    expect(markdownLink('x', '\uFEFFa\uFEFF')).toBe('[x](%EF%BB%BFa%EF%BB%BF)');
+  });
+
+  it('reads an address with many blanks inside in time that grows with its length', () => {
+    const elapsed = cpuTimer();
+    expect(markdownLink('x', 'a' + ' '.repeat(100000) + 'b')).toBe(`[x](a${'%20'.repeat(100000)}b)`);
+    expect(elapsed()).toBeLessThan(1000);
   });
 
   it('leaves the label alone when the href is missing, empty or only whitespace', () => {
@@ -126,6 +144,34 @@ describe('markdownLink', () => {
 
   it('percent-encodes an astral format character as its UTF-8 bytes', () => {
     expect(markdownLink('a', 'https://example.com/\u{E0041}')).toBe('[a](https://example.com/%F3%A0%81%81)');
+  });
+});
+
+describe('a link inside a link: the innermost one is written, as on iOS', () => {
+  const cell = (href, inner) => `<a href="${href}"><table><tr><td>${inner}</td></tr></table></a>`;
+
+  it.each([
+    ['the text around the inner link stays', cell('https://example.com/out', 'before <a href="https://example.com/in">label</a> after'), 'before [label](https://example.com/in) after'],
+    ['three levels', cell('https://example.com/1', cell('https://example.com/2', cell('https://example.com/3', 'x'))), '[x](https://example.com/3)'],
+    ['two inner links', cell('https://example.com/out', '<a href="https://example.com/1">one</a> <a href="https://example.com/2">two</a>'), '[one](https://example.com/1) [two](https://example.com/2)'],
+    ['an inner link with no address is only text', cell('https://example.com/out', 'a <a name="n">b</a> <a href=" ">c</a>'), '[a b c](https://example.com/out)'],
+    ['a hidden inner link does not count', cell('https://example.com/out', 'a <a style="display:none" href="https://example.com/in">b</a>'), '[a](https://example.com/out)'],
+    ['a link after a nested one is written', `${cell('https://example.com/1', cell('https://example.com/2', 'x'))}<a href="https://example.com/3">y</a>`, '[x](https://example.com/2)\n[y](https://example.com/3)'],
+  ])('%s', (_name, html, text) => {
+    expect(stripHtml(html).replace(/ *\n */g, '\n')).toBe(text);
+  });
+
+  it('writes the label alone when addresses are left out', () => {
+    expect(stripHtml(cell('https://example.com/1', cell('https://example.com/2', '[x]')), { linkAddresses: false })).toBe('[x]');
+  });
+
+  // One test, small sizes first: it ends at the first size that is wrong.
+  it('writes one link however deep the links are nested', () => {
+    for (const levels of [1, 2, 4, 8, 16, 100, 300]) {
+      const elapsed = cpuTimer();
+      expect(stripHtml('<a href="https://example.com/a"><table><tr><td>'.repeat(levels) + '[x]')).toBe('[\\[x\\]](https://example.com/a)');
+      expect(elapsed()).toBeLessThan(3000);
+    }
   });
 });
 

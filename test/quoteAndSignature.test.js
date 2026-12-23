@@ -830,3 +830,87 @@ describe('quoted fallback requires a TRAILING ">" run', () => {
     expect(elapsed).toBeLessThan(2000);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Attribution lines: each pattern reads its line in one pass
+// ---------------------------------------------------------------------------
+describe('attribution lines', () => {
+  // The patterns before each became one pass, in the order of the list: the same lines must match.
+  const BEFORE = [
+    /^On\s+.+$/i, /^On\s+.+\s+wrote:\s*$/i, /^Am\s+.+\s+schrieb\s+.+:\s*$/i, /^Le\s+.+\s+a\s+écrit\s*:\s*$/i,
+    /^El\s+.+\s+escribió\s*:\s*$/i, /^Il\s+.+\s+ha\s+scritto\s*:\s*$/i, /^Em\s+.+\s+.+\s+escreveu\s*:\s*$/i,
+    /^.+님이\s*작성\s*:\s*$/, /^.+\u4E8E.+\u5199\u9053[：:]\s*$/, /^.+$/,
+  ];
+  const JOINED_BEFORE = [
+    /^.+\u4E8E.+\u5199\u9053[：:]\s*$/, /^.+님이\s*작성\s*:\s*$/, /^.+\s+wrote:\s*$/i, /^Am\s+.+\s+schrieb\s+.+:\s*$/i,
+    /^Le\s+.+\s+a\s+écrit\s*:\s*$/i, /^El\s+.+\s+escribió\s*:\s*$/i, /^Em\s+.+\s+escreveu\s*:\s*$/i,
+  ];
+  const joinedBefore = (line, next) => !!line && !!next && !JOINED_BEFORE.some((re) => re.test(next))
+    && JOINED_BEFORE.some((re) => re.test(line + ' ' + next));
+
+  // Small seeded generator: the same lines on every run.
+  function random(seed) {
+    let a = seed;
+    return (n) => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+  }
+  const WORDS = ['On', 'Am', 'Le', 'El', 'Il', 'Em', 'on', 'wrote:', 'WROTE:', 'wrote', 'schrieb', 'schrieb:', 'a', 'a écrit', 'écrit :',
+    'écrit:', 'escribió:', 'escribió', 'ha', 'ha scritto:', 'scritto :', 'escreveu:', 'escreveu', '于', '写道：', '写道:', '님이', '작성:',
+    '님이 작성 :', 'x', '2026', ':', 'Kim <kim@example.com>'];
+  const STARTS = ['On', 'Am', 'Le', 'El', 'Il', 'Em', 'Kim', 'Kim 于', ''];
+  const ENDS = [' wrote:', ' schrieb Kim:', ' a écrit :', ' escribió:', ' ha scritto:', ' escreveu:', '写道：', '님이 작성:', ''];
+  const BLANKS = ['', ' ', ' ', '  ', '   ', '\t', '\u00a0', ' \u00a0'];
+
+  it('match the same lines as before', () => {
+    const pick = random(7);
+    const line = () => {
+      let text = STARTS[pick(STARTS.length)] + BLANKS[pick(BLANKS.length)];
+      for (let n = pick(4); n > 0; n--) text += WORDS[pick(WORDS.length)] + BLANKS[pick(BLANKS.length)];
+      return (text + ENDS[pick(ENDS.length)]).trim();
+    };
+    const entries = QD.patterns.replyBoundaryPatterns.filter((e) => e.type === 'attribution');
+    expect(entries).toHaveLength(BEFORE.length);
+    const joined = entries.at(-1);
+    const matched = BEFORE.map(() => 0);
+    let joinedMatched = 0;
+    for (let n = 0; n < 40000; n++) {
+      const [first, second] = [line(), line()];
+      BEFORE.forEach((before, i) => {
+        if (before.test(first) !== entries[i].pattern.test(first)) expect.fail(`${entries[i].comment}: ${JSON.stringify(first)}`);
+        if (before.test(first)) matched[i]++;
+      });
+      const expected = joinedBefore(first, second);
+      if (expected !== joined.multiLineCheck([first, second], 0, QD.config)) expect.fail(`joined: ${JSON.stringify([first, second])}`);
+      if (expected) joinedMatched++;
+    }
+    // Control: the lines reach every pattern.
+    expect(Math.min(...matched, joinedMatched)).toBeGreaterThan(50);
+  });
+
+  it.each(['\r', '\u2028'])('no text is lost when a line holds %j', (separator) => {
+    for (const first of [`On${separator}Monday, Kim wrote:`, `Kim ${separator}于 2026 写道：`, `On Monday,${separator} Kim wrote:`]) {
+      const { main, quote, signature } = QD.splitPlainTextForQuote(`Noon works.\n\n${first}\n> When?\n> Where?`);
+      const all = [main, quote, signature].join(' ');
+      for (const word of ['Noon works.', first.trim(), 'When?', 'Where?']) expect(all).toContain(word);
+    }
+    // An answer in front of the separator stays with the answer.
+    expect(QD.splitPlainTextForQuote(`Hi\n\nMy answer.${separator}Kim 于 2026 写道：\n> When?`).main).toContain('My answer.');
+  });
+
+  it.each(['On', 'Am', 'Le', 'El', 'Il', 'Em', 'Kim 于', 'Kim님이', 'Hello', '> On'].flatMap((start) =>
+    [' ', '\u00a0', '\t', '\n', 'x ', '于', ' schrieb ', ' a ', ' wrote: ', ': '].map((part) => [start, part])))(
+    'read a long line in time that grows with its length: %j, then %j again and again', (start, part) => {
+      // Twice as long each time, so that a slow pattern fails here at a short length.
+      for (let length = 125; length <= 128000; length *= 2) {
+        for (const end of ['x', 'x\u2028y', 'x\ry']) {
+          const text = `Hi\n${start}${part.repeat(Math.ceil(length / part.length))}${end}\nbye`;
+          const { elapsed } = timed(() => QD.splitPlainTextForQuote(text));
+          expect(elapsed, `${length} characters`).toBeLessThan(100 + length / 100);
+        }
+      }
+    });
+});

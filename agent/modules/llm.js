@@ -1437,7 +1437,7 @@ export function splitCommaRespectingQuotes(raw) {
 /** Split `Name <email>` / `<email>` / `email` into `{ name, email }`. */
 export function splitNameAndEmail(entry) {
   const trimmed = String(entry || "").trim();
-  const m = trimmed.match(/^(.*?)\s*<([^<>]+)>\s*$/);
+  const m = trimmed.match(/^(.*?)(?<!\s)\s*<([^<>]+)>\s*$/);
   if (m) {
     let name = (m[1] || "").trim();
     if (name.startsWith('"') && name.endsWith('"') && name.length >= 2) {

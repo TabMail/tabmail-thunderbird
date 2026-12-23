@@ -225,9 +225,12 @@
 
     // =========================================================================
     // ATTRIBUTION LINES ("On ... wrote:")
+    //
+    // Each pattern reads the line in one pass: `.+` also covers further blanks, so the blank on
+    // either side of it is a single `\s`. Two open-ended parts never stand side by side.
     // =========================================================================
     {
-      pattern: /^On\s+.+$/i,
+      pattern: /^On\s.+$/i,
       type: "attribution",
       comment:
         "Two-line English attribution: 'On Tue, 6 Jan 2026 ...' then next non-empty line ends with 'wrote:' (mailing lists / plain-text replies)",
@@ -251,37 +254,37 @@
       },
     },
     {
-      pattern: /^On\s+.+\s+wrote:\s*$/i,
+      pattern: /^On\s.+\swrote:\s*$/i,
       type: "attribution",
       comment: "English attribution: 'On Mon, Jan 1, 2024 at 10:00 AM John wrote:'",
       eatBlankLinesBefore: 1,
     },
     {
-      pattern: /^Am\s+.+\s+schrieb\s+.+:\s*$/i,
+      pattern: /^Am\s(?=.*:\s*$).+\sschrieb\s.+:\s*$/i,
       type: "attribution",
       comment: "German attribution: 'Am 1. Januar 2024 schrieb Max:'",
       eatBlankLinesBefore: 1,
     },
     {
-      pattern: /^Le\s+.+\s+a\s+écrit\s*:\s*$/i,
+      pattern: /^Le\s.+\sa\s+écrit\s*:\s*$/i,
       type: "attribution",
       comment: "French attribution: 'Le 1 janvier 2024, Jean a écrit :'",
       eatBlankLinesBefore: 1,
     },
     {
-      pattern: /^El\s+.+\s+escribió\s*:\s*$/i,
+      pattern: /^El\s.+\sescribió\s*:\s*$/i,
       type: "attribution",
       comment: "Spanish attribution: 'El 1 de enero de 2024, Juan escribió:'",
       eatBlankLinesBefore: 1,
     },
     {
-      pattern: /^Il\s+.+\s+ha\s+scritto\s*:\s*$/i,
+      pattern: /^Il\s.+\sha\s+scritto\s*:\s*$/i,
       type: "attribution",
       comment: "Italian attribution: 'Il 1 gennaio 2024, Giovanni ha scritto:'",
       eatBlankLinesBefore: 1,
     },
     {
-      pattern: /^Em\s+.+\s+.+\s+escreveu\s*:\s*$/i,
+      pattern: /^Em\s.\S*\s.+\sescreveu\s*:\s*$/i,
       type: "attribution",
       comment: "Portuguese attribution: 'Em 1 de janeiro de 2024, João escreveu:'",
       eatBlankLinesBefore: 1,
@@ -293,7 +296,7 @@
       eatBlankLinesBefore: 1,
     },
     {
-      pattern: /^.+\u4E8E.+\u5199\u9053[：:]\s*$/,
+      pattern: /^.[^\u4E8E\r\n\u2028\u2029]*\u4E8E.+\u5199\u9053[：:]\s*$/,
       type: "attribution",
       comment: "Chinese Gmail attribution: 'Name <email> 于2026年3月17日周二 01:16写道：'",
       eatBlankLinesBefore: 1,
@@ -321,13 +324,13 @@
           // match — the single-line pattern will correctly fire on line i+1 with the
           // right lineIndex. Without this guard, "Thanks!" + "Name 于...写道："
           // would match here and set the boundary to the "Thanks!" line.
-          const _cnRe  = /^.+\u4E8E.+\u5199\u9053[：:]\s*$/;
+          const _cnRe  = /^.[^\u4E8E\r\n\u2028\u2029]*\u4E8E.+\u5199\u9053[：:]\s*$/;
           const _krRe  = /^.+님이\s*작성\s*:\s*$/;
-          const _enRe  = /^.+\s+wrote:\s*$/i;
-          const _deRe  = /^Am\s+.+\s+schrieb\s+.+:\s*$/i;
-          const _frRe  = /^Le\s+.+\s+a\s+écrit\s*:\s*$/i;
-          const _esRe  = /^El\s+.+\s+escribió\s*:\s*$/i;
-          const _ptRe  = /^Em\s+.+\s+escreveu\s*:\s*$/i;
+          const _enRe  = /^.+\swrote:\s*$/i;
+          const _deRe  = /^Am\s(?=.*:\s*$).+\sschrieb\s.+:\s*$/i;
+          const _frRe  = /^Le\s.+\sa\s+écrit\s*:\s*$/i;
+          const _esRe  = /^El\s.+\sescribió\s*:\s*$/i;
+          const _ptRe  = /^Em\s.+\sescreveu\s*:\s*$/i;
           const allRe = [_cnRe, _krRe, _enRe, _deRe, _frRe, _esRe, _ptRe];
           // Check if line i+1 alone matches — if so, don't steal the match
           for (const re of allRe) {
@@ -758,10 +761,12 @@
    * @param {Array} segments - Segments with quoted flags
    * @param {number} lineStart - Char offset of line start in detection text
    * @param {number} lineEnd - Char offset of line end in detection text
+   * @param {number} from - Index of the first segment that ends after the line's start
    * @returns {boolean}
    */
-  function _isLineInQuotedSegment(segments, lineStart, lineEnd) {
-    for (const seg of segments) {
+  function _isLineInQuotedSegment(segments, lineStart, lineEnd, from) {
+    for (let i = from; i < segments.length; i++) {
+      const seg = segments[i];
       if (seg.end <= lineStart) continue;
       if (seg.start >= lineEnd) break;
       if (seg.kind === "text" && seg.quoted) return true;
@@ -786,6 +791,8 @@
 
       let sawQuoted = false;
       let sawNonQuotedAfterQuoted = false;
+      // The first segment that ends after the line's start: lines and segments both run forward.
+      let from = 0;
 
       for (let i = boundaryLineIndex + 1; i < lines.length; i++) {
         const trimmed = String(lines[i] || "").trim();
@@ -793,7 +800,8 @@
 
         const lineStart = startOffsets[i];
         const lineEnd = lineStart + (lines[i] || "").length;
-        const isQuoted = _isLineInQuotedSegment(segments, lineStart, lineEnd);
+        while (from < segments.length && segments[from].end <= lineStart) from++;
+        const isQuoted = _isLineInQuotedSegment(segments, lineStart, lineEnd, from);
 
         if (isQuoted) {
           if (sawNonQuotedAfterQuoted) {
@@ -841,8 +849,11 @@
       if (topLevelBQs.length < 2) return false;
 
       // Check for non-trivial text between consecutive top-level blockquotes
+      // Parents read to their end with no text found: nothing after a later quote in them either.
+      const readToEnd = new Set();
       for (let i = 0; i < topLevelBQs.length - 1; i++) {
         const bq1 = topLevelBQs[i];
+        if (readToEnd.has(bq1.parentNode)) continue;
         const bq2 = topLevelBQs[i + 1];
 
         // Walk siblings between bq1 and bq2
@@ -855,6 +866,7 @@
           }
           node = node.nextSibling;
         }
+        if (!node) readToEnd.add(bq1.parentNode);
       }
 
       return false;
@@ -979,19 +991,23 @@
   function _buildDetectionTextAndSegments(root) {
     const segments = [];
     let out = "";
+    // Kept beside `out`: reading its end each time makes the engine join all of it again.
+    let endsWithNewline = false;
 
     function appendText(node, text, quoted) {
       const s = String(text || "");
       if (!s) return;
       const start = out.length;
       out += s;
+      endsWithNewline = s.endsWith("\n");
       segments.push({ kind: "text", node, start, end: out.length, quoted: !!quoted });
     }
 
     function appendNewline(node, reason, quoted) {
-      if (out.endsWith("\n")) return;
+      if (endsWithNewline) return;
       const start = out.length;
       out += "\n";
+      endsWithNewline = true;
       segments.push({ kind: "break", node, reason: reason || "newline", start, end: out.length, quoted: !!quoted });
     }
 
