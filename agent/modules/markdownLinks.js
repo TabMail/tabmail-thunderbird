@@ -9,7 +9,7 @@
 
 // Link text rules, the same as iOS `EmailFilter.htmlToPlainText` (tabmail-ios #100), so
 // the agent and search read a link identically on both platforms.
-const LINK_EDGE_WHITESPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
+const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
 // A label splits on whitespace CHARACTERS (grapheme clusters), as Swift's
 // `split(whereSeparator: { $0.isWhitespace })` does: a cluster is whitespace when its
 // first code point is, so a space carrying a combining or format mark drops with it.
@@ -18,6 +18,15 @@ const LINK_LABEL_WHITESPACE_CLUSTER = /^\p{White_Space}/u;
 const LINK_LABEL_ESCAPED = new Set(["\\", "[", "]", "`", "*", "_", "<", ">", "~"]);
 const LINK_ADDRESS_ENCODED = /^[\p{Cc}\p{Cf}\p{White_Space}]$/u;
 const LINK_ADDRESS_ESCAPED = new Set(["\\", "(", ")", "<", ">", ";"]);
+
+/** `text` without the Unicode white space at its ends (`trim` differs: it keeps U+0085 and drops U+FEFF). */
+function trimmedWhiteSpace(text) {
+    let start = 0;
+    let end = text.length;
+    while (start < end && WHITE_SPACE_CHAR.test(text[start])) start++;
+    while (end > start && WHITE_SPACE_CHAR.test(text[end - 1])) end--;
+    return text.slice(start, end);
+}
 
 /**
  * Writes a link as Markdown `[label](address)`. The label's whitespace collapses
@@ -32,7 +41,7 @@ const LINK_ADDRESS_ESCAPED = new Set(["\\", "(", ")", "<", ">", ";"]);
  * @returns {string}
  */
 export function markdownLink(labelText, rawHref) {
-    const href = String(rawHref || "").replace(LINK_EDGE_WHITESPACE, "");
+    const href = trimmedWhiteSpace(String(rawHref || ""));
     if (!href) return labelText;
     const words = [];
     let word = "";
@@ -68,8 +77,6 @@ export function markdownLink(labelText, rawHref) {
 function isLineTerminatorCode(v) {
     return v === 0x0A || v === 0x0B || v === 0x0C || v === 0x0D || v === 0x85 || v === 0x2028 || v === 0x2029;
 }
-
-const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
 
 /**
  * Where each Markdown link sits in `s` (an array of code points, as `Array.from(text)`

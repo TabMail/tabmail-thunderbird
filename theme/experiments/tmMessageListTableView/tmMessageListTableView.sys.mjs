@@ -197,7 +197,7 @@ var tmMessageListTableView = class extends ExtensionCommon_MLTV.ExtensionAPIPers
       if (!text) return text;
       const trimmed = text.trim();
       // Match "Name <email>" pattern
-      const match = trimmed.match(/^([^<]+)\s*<[^>]+>\s*$/);
+      const match = trimmed.match(/^([^<]+)<[^>]+>\s*$/);
       if (match && match[1]) {
         return match[1].trim();
       }
