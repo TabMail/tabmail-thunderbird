@@ -34,7 +34,7 @@ const SIGNED_IN = json(200, { logged_in: true, has_subscription: true, plan_tier
 function stubsOf(server) {
   return {
     'agent/modules/config.js': {
-      SETTINGS: { supabaseUrl: 'https://auth.example.com', supabaseAnonKey: 'key', authTokenRefreshRetries: 1, authTokenRefreshTimeoutMs: 5000 },
+      SETTINGS: { supabaseUrl: 'https://auth.example.com', supabaseAnonKey: 'key', authTokenRefreshRetries: 1, authTokenRefreshTimeoutMs: 5000, healthCheck: { endpoints: { api: '/health' }, timeoutMs: 5000 } },
       getBackendUrl: async () => 'https://backend.example.com',
     },
     'agent/modules/ownServerFetch.js': { ownServerFetch: async (url) => { server.asked.push(new URL(url).pathname); return server.answer(url); } },
@@ -125,13 +125,76 @@ describe('the popup', () => {
     await settleMany();
     expect(shown()).toMatchObject({ status: 'user@example.com', button: 'Sign out', action: 'signout' });
   });
+
+  it('takes back its server warning, and the toolbar its own, when the connection is back', async () => {
+    const { a, page, server } = await openPopup(VALID, offline);
+    const warning = page.document.getElementById('server-status-warning');
+    expect([warning.style.display, a.store.values.tabmailServerHealthy]).toEqual(['block', false]);
+    server.answer = SIGNED_IN;
+    page.dom.window.dispatchEvent(new page.dom.window.Event('online'));
+    await settleMany();
+    expect([warning.style.display, a.store.values.tabmailServerHealthy]).toEqual(['none', true]);
+  });
 });
 
+describe('a computer whose clock is ahead', () => {
+  it('renews an expired session once, though the time the service gives has already passed', async () => {
+    const renewed = { access_token: 'new', refresh_token: 'refresh-new', expires_in: 3600, expires_at: inSeconds(-10) };
+    const server = { answer: json(200, renewed), asked: [] };
+    const store = new DeviceStore({ supabaseSession: EXPIRED });
+    const auth = createRealm({
+      files: AUTH_FILES,
+      stubs: { 'agent/modules/utils.js': { log() {} }, 'agent/modules/deviceSync.js': { changeAccount: async (write) => write() }, ...stubsOf(server) },
+      globals: { browser: { storage: store.api() }, atob, setTimeout, clearTimeout, AbortController },
+    }).require(AUTH);
+    auth.initSessionHost();
+    expect([await auth.getAccessToken(), await auth.getAccessToken()]).toEqual(['new', 'new']);
+    expect(server.asked).toHaveLength(1);
+    expect(Math.abs(store.values.supabaseSession.expires_at - inSeconds(3600))).toBeLessThan(5);
+  });
+});
+
+describe('the open settings page', () => {
+  it('reads the plan and usage again when the connection is back and when the session changes', async () => {
+    const INIT = readFileSync(new URL('config/modules/init.js', ROOT), 'utf8');
+    const store = new DeviceStore({ supabaseSession: EXPIRED });
+    const { window } = new JSDOM(readFileSync(new URL('config/config.html', ROOT), 'utf8'), { runScripts: 'outside-only' });
+    // Every import of the page's start answers nothing, except the one watched here.
+    for (const node of parse(INIT, { ecmaVersion: 'latest', sourceType: 'module' }).body) {
+      if (node.type === 'ImportDeclaration') for (const spec of node.specifiers) window[spec.local.name] = async () => {};
+    }
+    let reads = 0;
+    Object.assign(window, {
+      $: (id) => window.document.getElementById(id),
+      createPromptsUpdatedRuntimeListener: () => () => {},
+      createPromptEditorsInputHandler: () => () => {},
+      cleanupByokTimers: () => {},
+      updateQuotaDisplay: async () => { reads += 1; },
+      browser: { storage: store.api(), runtime: { onMessage: { addListener() {}, removeListener() {} }, sendMessage: async () => ({}) } },
+    });
+    for (const level of ['log', 'warn', 'error']) window.console[level] = () => {};
+    window.eval(INIT.replace(/^import[\s\S]*?;\n/gm, '').replace(/^export /gm, ''));
+    await window.initConfigPage({ SETTINGS: {}, getBackendUrl: async () => 'https://backend.example.com', log() {} });
+    await settleMany(2);
+    const opened = reads;
+    window.dispatchEvent(new window.Event('online'));
+    expect(reads).toBe(opened + 1);
+    await store.api().local.set({ supabaseSession: VALID });
+    await settleMany(2);
+    expect(reads).toBe(opened + 2);
+    await store.api().local.set({ something: 1 });
+    await settleMany(2);
+    expect(reads).toBe(opened + 2);
+  });
+});
+
+
 describe('the plan and usage lines', () => {
-  async function lines(session, answer) {
+  /** The settings page's lines on a device with `session`; `draw` reads them again. */
+  async function open(session, answer) {
     const server = { answer, asked: [] };
     const a = await device(session);
-    const elements = Object.fromEntries(['usage-bar', 'usage-label', 'plan-status-label', 'upgrade-to-pro-btn', 'subscription-status']
+    const elements = Object.fromEntries(['usage-bar', 'usage-label', 'usage-reset', 'plan-status-label', 'upgrade-to-pro-btn', 'subscription-status']
       .map((id) => [id, { textContent: '', className: '', value: 50, style: {} }]));
     const PLAN = 'config/modules/planUsage.js';
     const realm = createRealm({
@@ -139,16 +202,43 @@ describe('the plan and usage lines', () => {
       stubs: { 'agent/modules/utils.js': { log() {} }, ...stubsOf(server) },
       globals: { document: { getElementById: (id) => elements[id] ?? null }, browser: { storage: a.store.api() }, console: { log() {}, warn() {} }, AbortController, atob, setTimeout, clearTimeout },
     });
-    await realm.require(PLAN).updateQuotaDisplay(async () => 'https://backend.example.com');
-    return { usage: elements['usage-label'].textContent, plan: elements['plan-status-label'].textContent, bar: elements['usage-bar'].value };
+    const draw = async () => {
+      await realm.require(PLAN).updateQuotaDisplay(async () => 'https://backend.example.com');
+      return { usage: elements['usage-label'].textContent, plan: elements['plan-status-label'].textContent, bar: elements['usage-bar'].value, reset: elements['usage-reset'].textContent };
+    };
+    return { draw, server, store: a.store, bar: elements['usage-bar'] };
   }
+  const lines = async (session, answer) => (await open(session, answer)).draw();
 
   it.each(FAILURES)('say the server could not be reached when %s', async (_name, session, answer) => {
-    expect(await lines(session, answer)).toEqual({ usage: UNREACHABLE, plan: 'Plan: N/A', bar: 0 });
+    expect(await lines(session, answer)).toEqual({ usage: UNREACHABLE, plan: 'Plan: N/A', bar: 0, reset: '' });
   });
 
   it('say that nobody is signed in when no session is stored', async () => {
-    expect(await lines(null, offline)).toEqual({ usage: 'Monthly usage: N/A (Not logged in)', plan: 'Plan: Not logged in', bar: 0 });
+    expect(await lines(null, offline)).toEqual({ usage: 'Monthly usage: N/A (Not logged in)', plan: 'Plan: Not logged in', bar: 0, reset: '' });
+  });
+
+  const PLAN_SHOWN = { logged_in: true, has_subscription: true, plan_tier: 'Basic', quota_percentage: 10, billing_period_end: inSeconds(86400) };
+
+  it.each([
+    ['a sign-out', (page) => { delete page.store.values.supabaseSession; }],
+    ['a change to an account with no plan', (page) => { page.server.answer = json(200, { logged_in: true, has_subscription: false }); }],
+    ['a plan whose usage is not known yet', (page) => { page.server.answer = json(200, { ...PLAN_SHOWN, quota_percentage: null }); }],
+  ])("keep nothing of the plan shown before after %s", async (_name, change) => {
+    const page = await open(VALID, json(200, PLAN_SHOWN));
+    expect(await page.draw()).toMatchObject({ bar: 10, reset: expect.stringMatching(/^Resets /) });
+    change(page);
+    expect(await page.draw()).toMatchObject({ bar: 0, reset: '' });
+  });
+
+  it('show the bar again after a plan that hides it', async () => {
+    const page = await open(VALID, json(200, PLAN_SHOWN));
+    page.store.values.tabmailBillingBannerDebug = 'byok';
+    await page.draw();
+    expect(page.bar.style.display).toBe('none');
+    delete page.store.values.supabaseSession;
+    await page.draw();
+    expect(page.bar.style.display).toBe('');
   });
 });
 
@@ -244,7 +334,6 @@ describe('a summary bubble that shows a notice', () => {
     const message = openMessage(store);
     message.show({ isWarning: true });
     message.load();
-    message.show({ isWarning: true });
     message.online();
     await store.api().local.set({ supabaseSession: VALID });
     await settleMany(2);

@@ -83,6 +83,25 @@ describe("completions request headers", () => {
     vi.unstubAllGlobals();
   });
 
+  // A server that refuses every session the sign-in service renews is asked less and less often (#598).
+  it("backs off longer after each call refused again with a renewed session", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fetchMock = vi.fn(async () => json(403, { error: "forbidden" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const send = () => sendChatCompletions({ messages: [{ role: "user", content: "hello" }] }, null, null, true);
+    try {
+      await expect(send()).rejects.toThrow("Request failed after re-auth: 403");
+      vi.setSystemTime(Date.now() + 1001);
+      await expect(send()).rejects.toThrow("Request failed after re-auth: 403");
+      vi.setSystemTime(Date.now() + 1001);
+      await expect(send()).rejects.toThrow("backing off");
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   // The consent error names the sign-in project's consent page (supabaseAuth's consentPageUrl, both modes pinned
   // in devSignInProject), awaited: never "[object Promise]".
   it("names the sign-in project's consent page when consent is required", async () => {

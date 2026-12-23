@@ -918,9 +918,9 @@ async function sendRound(payload, { abortSignal, onToolExecution, privacy, setti
           recordForbidden();
           throw new Error(`Feature disabled. This endpoint requires a different authentication tier.`);
         } else if (authResult === true) {
-          // Retry after re-auth — token was refreshed, so reset backoff
+          // Retry after re-auth. The backoff ends only when the retry succeeds: a server that refuses
+          // every renewed session is asked less and less often.
           log(`[COMPLETIONS] Re-authentication successful, retrying`);
-          resetForbiddenBackoff();
           const newAccessToken = await getAccessToken();
           if (!newAccessToken) {
             throw new Error("Failed to get access token after re-auth");

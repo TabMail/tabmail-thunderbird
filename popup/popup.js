@@ -190,11 +190,12 @@ function showServerStatusWarning(show) {
   serverHealthy = !show;
 }
 
+async function updateServerStatusWarning() {
+  showServerStatusWarning(!(await checkServerHealth()));
+}
+
 // Initial health check on popup open
-(async () => {
-  const healthy = await checkServerHealth();
-  showServerStatusWarning(!healthy);
-})();
+updateServerStatusWarning();
 
 // Quota usage display will be updated after whoami check
 
@@ -705,8 +706,7 @@ async function updateAuthStatus() {
     
     if (isNetworkError) {
       console.log("[Auth] Network error detected, checking server health...");
-      const healthy = await checkServerHealth();
-      showServerStatusWarning(!healthy);
+      await updateServerStatusWarning();
     }
     
   }
@@ -777,7 +777,10 @@ browser.storage.onChanged.addListener((changes, areaName) => {
     updateAuthStatus();
   }
 });
-window.addEventListener("online", () => updateAuthStatus());
+window.addEventListener("online", () => {
+  updateServerStatusWarning();
+  updateAuthStatus();
+});
 
 // Initialize auto-reauth checkbox
 async function updateAutoReauthCheckbox() {

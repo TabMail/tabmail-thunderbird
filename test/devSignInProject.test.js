@@ -159,6 +159,22 @@ describe("debug mode's sign-in project", () => {
     expect(browser.windows.create.mock.calls[0][0].url).toBe(`${site}/consent.html?client=thunderbird`);
   });
 
+  it('opens one consent window for a sign-in and a call refused for consent at the same time', async () => {
+    storageData.supabaseSession = { ...SESSION, expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    let given = false;
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ consent_required: !given }), { status: 200 }));
+    const both = Promise.all([auth.ensureConsentSatisfied(), auth.ensureConsentSatisfied()]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(browser.windows.create).toHaveBeenCalledTimes(1);
+    given = true;
+    await vi.runAllTimersAsync();
+    expect(await both).toEqual([true, true]);
+    // The next call checks for itself.
+    globalThis.fetch.mockClear();
+    expect(await auth.ensureConsentSatisfied()).toBe(true);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [false, 'https://auth.tabmail.ai', () => SETTINGS.supabaseAnonKey],
     [true, 'https://oyvjfhhkhsbgqwsgtrzd.supabase.co', () => SETTINGS.devSupabaseAnonKey],
@@ -169,7 +185,7 @@ describe("debug mode's sign-in project", () => {
     const asked = [];
     globalThis.fetch = vi.fn(async (url, init) => {
       asked.push({ url, apikey: init.headers.apikey });
-      return new Response(JSON.stringify({ ...SESSION, access_token: token({ sub: 'account', n: 2 }), expires_at: Math.floor(Date.now() / 1000) + 3600 }), { status: 200 });
+      return new Response(JSON.stringify({ ...SESSION, access_token: token({ sub: 'account', n: 2 }), expires_in: 3600 }), { status: 200 });
     });
     expect(await auth.getAccessToken()).toBe(token({ sub: 'account', n: 2 }));
     expect(asked).toEqual([{ url: `${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, apikey: key() }]);
@@ -315,7 +331,7 @@ describe('an install that had debug mode on before it signed in at the dev proje
     const asked = [];
     globalThis.fetch = vi.fn(async (url) => {
       asked.push(url);
-      return new Response(JSON.stringify({ ...SESSION, access_token: token({ sub: 'account', n: 3 }), expires_at: Math.floor(Date.now() / 1000) + 3600 }), { status: 200 });
+      return new Response(JSON.stringify({ ...SESSION, access_token: token({ sub: 'account', n: 3 }), expires_in: 3600 }), { status: 200 });
     });
     await auth.getAccessToken();
     expect(asked).toEqual(['https://auth.tabmail.ai/auth/v1/token?grant_type=refresh_token']);

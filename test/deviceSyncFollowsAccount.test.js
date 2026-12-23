@@ -89,7 +89,7 @@ async function start({ refreshRetries = 1 } = {}) {
       if (world.refreshGate) await (typeof world.refreshGate === 'function' ? world.refreshGate(sent) : world.refreshGate);
       const answer = typeof world.refreshAs === 'function' ? world.refreshAs(sent) : world.refreshAs;
       if (answer === null) return { ok: false, status: 400, json: async () => ({ code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' }) };
-      return { ok: true, status: 200, json: async () => answer };
+      return { ok: true, status: 200, json: async () => ({ ...answer, expires_in: HOUR_S }) };
     }
     // A sign-out ends the session it cleared.
     if (href === `${SUPABASE}/auth/v1/logout?scope=local`) return { ok: true, status: 204 };

@@ -40,9 +40,6 @@
     } catch (_) {}
   }
 
-  // Whether the bubble shows a notice (not signed in, or the server could not be reached) in place of a summary.
-  let noticeShown = false;
-
   window.__tabmailBubblesRendererListener = (msg) => {
     if (!msg || !msg.command) return;
     console.log('[TabMail BubblesRenderer] Message:', msg.command);
@@ -72,7 +69,9 @@
     // Display Summary
     // ─────────────────────────────────────────────────────────────────────────
     if (msg.command === 'displaySummary') {
-      noticeShown = msg.isWarning === true;
+      // A notice (not signed in, or the server could not be reached) in place of a summary. On the window: this
+      // script can be loaded again while the bubble stays.
+      window.__tabmailNoticeShown = msg.isWarning === true;
       // Update summary bubble
       if (SummaryBubble) {
         try {
@@ -129,7 +128,7 @@
     browser.storage.onChanged.removeListener(window.__tabmailBubblesRetry.stored);
   }
   const retry = () => {
-    if (noticeShown) browser.runtime.sendMessage({ command: 'tm-summary-retry' }).catch(() => {});
+    if (window.__tabmailNoticeShown) browser.runtime.sendMessage({ command: 'tm-summary-retry' }).catch(() => {});
   };
   const stored = (changes, area) => {
     if (area === 'local' && changes.supabaseSession?.newValue) retry();

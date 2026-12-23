@@ -393,7 +393,9 @@ async function refreshAccessToken(refreshToken, project) {
     const newSession = {
       access_token: data.access_token,
       refresh_token: data.refresh_token,
-      expires_at: data.expires_at,
+      // On this computer's clock, which `needsRefresh` compares it with. On a clock an hour ahead the service's own
+      // `expires_at` has always passed, and every renewed session would be renewed again.
+      expires_at: Math.floor(Date.now() / 1000) + data.expires_in,
     };
 
     try {
@@ -468,6 +470,9 @@ export async function isLoggedIn() {
   }
 }
 
+// The consent check under way: a sign-in and a call refused for consent join one, so one window opens.
+let _consentCheck = null;
+
 /**
  * Ensure the user has completed the post-signin consent gate (18+ + Terms/Privacy).
  *
@@ -476,7 +481,12 @@ export async function isLoggedIn() {
  *
  * @returns {Promise<boolean>} true if consent is satisfied (or not required), false if user didn't complete it in time
  */
-export async function ensureConsentSatisfied() {
+export function ensureConsentSatisfied() {
+  _consentCheck ??= checkConsent().finally(() => { _consentCheck = null; });
+  return _consentCheck;
+}
+
+async function checkConsent() {
   try {
     const accessToken = await getAccessToken();
     if (!accessToken) {
@@ -755,9 +765,7 @@ export async function ensureSignedIn() {
               }
               log("[SupabaseAuth] Sign-in complete, popup closed");
 
-              // NOTE: Icon update and summary refresh are handled by background.js
-              // after ensureSignedIn() returns. Do NOT sendMessage here - we're already
-              // in the background context and runtime.sendMessage to self doesn't work.
+              // NOTE: The icon and a bubble's notice follow the stored session by themselves.
 
               // Post-signin consent gating (opens consent page if required)
               try {
@@ -783,9 +791,6 @@ export async function ensureSignedIn() {
         // Check if they authenticated before closing
         const loggedIn = await isLoggedIn();
         log(`[SupabaseAuth] After window closed, checking auth state: ${loggedIn}`);
-
-        // NOTE: Icon update is handled by background.js after ensureSignedIn() returns.
-        // Do NOT sendMessage here - we're already in the background context.
 
         return loggedIn;
       }
@@ -869,9 +874,6 @@ export async function signOut() {
     }
 
     log("[SupabaseAuth] Sign-out complete");
-
-    // NOTE: Icon update is handled by background.js after signOut() returns.
-    // Do NOT sendMessage here - we're already in the background context.
 
     return true;
   } catch (e) {
