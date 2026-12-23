@@ -12,7 +12,7 @@
 
 import { getTemplateWorkerUrl } from "../agent/modules/config.js";
 import { scheduleStatusHide } from "../agent/modules/statusLine.js";
-import { getAccessToken } from "../agent/modules/supabaseAuth.js";
+import { getAccessToken, noTokenText } from "../agent/modules/supabaseAuth.js";
 import { TEMPLATES_BUSY_ERROR } from "../agent/modules/templateManager.js";
 import { log } from "../agent/modules/utils.js";
 import { injectPaletteIntoDocument } from "../theme/palette/palette.js";
@@ -1004,7 +1004,7 @@ async function loadMarketplaceTemplates() {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in to access the template marketplace");
+            throw new Error(await noTokenText("Please sign in to access the template marketplace"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -1064,7 +1064,7 @@ async function loadMoreMarketplaceTemplates() {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in");
+            throw new Error(await noTokenText("Please sign in"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -1256,7 +1256,7 @@ async function installTemplate(template) {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in");
+            throw new Error(await noTokenText("Please sign in"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -1367,7 +1367,7 @@ async function confirmShareTemplate() {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in to share templates");
+            throw new Error(await noTokenText("Please sign in to share templates"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();

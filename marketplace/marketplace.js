@@ -11,7 +11,7 @@
 
 import { getTemplateWorkerUrl } from "../agent/modules/config.js";
 import { scheduleStatusHide } from "../agent/modules/statusLine.js";
-import { getAccessToken } from "../agent/modules/supabaseAuth.js";
+import { getAccessToken, noTokenText } from "../agent/modules/supabaseAuth.js";
 import { log } from "../agent/modules/utils.js";
 import { injectPaletteIntoDocument } from "../theme/palette/palette.js";
 import { ownServerFetch } from "../agent/modules/ownServerFetch.js";
@@ -108,7 +108,7 @@ async function loadMarketplaceTemplates() {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in to access the template marketplace");
+            throw new Error(await noTokenText("Please sign in to access the template marketplace"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -168,7 +168,7 @@ async function loadMoreMarketplaceTemplates() {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in");
+            throw new Error(await noTokenText("Please sign in"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -375,7 +375,7 @@ async function installTemplate(template, button) {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in");
+            throw new Error(await noTokenText("Please sign in"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -472,7 +472,7 @@ async function loadMyTemplates() {
     try {
         const token = await getAccessToken();
         if (!token) {
-            throw new Error("Please sign in to view your templates");
+            throw new Error(await noTokenText("Please sign in to view your templates"));
         }
 
         const baseUrl = await getTemplateWorkerUrl();
@@ -526,7 +526,7 @@ async function unshareTemplate(templateId, templateName) {
     try {
         const token = await getAccessToken();
         if (!token) {
-            showStatus("Please sign in to unshare templates", true);
+            showStatus(await noTokenText("Please sign in to unshare templates"), true);
             return;
         }
 

@@ -6,7 +6,7 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { getTemplateWorkerUrl } from "../../agent/modules/config.js";
-import { getAccessToken } from "../../agent/modules/supabaseAuth.js";
+import { getAccessToken, noTokenText } from "../../agent/modules/supabaseAuth.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
@@ -93,8 +93,9 @@ export async function runStateShareTemplateExec() {
 
   if (!token) {
     agentBubble.classList.remove("loading");
-    streamText(agentBubble, "Authentication not available. Please sign in first.");
-    try { if (pid) ctx.fsmSessions[pid].failReason = "No auth token"; } catch (_) {}
+    const text = await noTokenText("Authentication not available. Please sign in first.");
+    streamText(agentBubble, text);
+    try { if (pid) ctx.fsmSessions[pid].failReason = text; } catch (_) {}
     ctx.state = "exec_fail";
     const core = await import("./core.js");
     await core.executeAgentAction();

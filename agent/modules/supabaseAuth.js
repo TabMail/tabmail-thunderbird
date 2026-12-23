@@ -207,6 +207,17 @@ export async function getAccessToken() {
   return stored.access_token;
 }
 
+/**
+ * What to tell the user when `getAccessToken` answered none. With a session still stored they are signed in, and
+ * its refresh could not be made (offline, or the sign-in service is down): only a user with none is asked to sign in.
+ *
+ * @param {string} signInText - the text for a user who is signed out
+ * @returns {Promise<string>}
+ */
+export async function noTokenText(signInText) {
+  return (await getSession()) ? "TabMail's server could not be reached. Please try again." : signInText;
+}
+
 /** Joins the refresh of `refreshToken`'s session under way in this realm, or starts it. Settles when it
  * is done, with nothing: its outcome is the stored session. */
 function refreshOnce(refreshToken) {

@@ -24,5 +24,9 @@ user is still signed in with it, so it is not ended at the service either, and t
 A token refresh whose write fails changes nothing here: the service accepts the parent of the active refresh token at any
 time, so the stored one still refreshes.
 
+**No token is not "signed out".** `getAccessToken` also answers none when an expired token could not be refreshed (offline).
+The template pages and the chat's share take their message from `noTokenText`: "Please sign in" only when no session is
+stored, otherwise that the server could not be reached.
+
 Tests: `test/signOut.test.js`, `test/signInAccountSwitch.test.js`, `test/signedOutScreens.test.js`,
-`test/backgroundSessionHost.test.js`.
+`test/backgroundSessionHost.test.js`, `test/templatePagesToken.test.js`.
