@@ -144,7 +144,7 @@ export async function updateQuotaDisplay(getBackendUrl) {
     console.log(
       `[TMDBG Config] Received from whoami - percentage: ${quotaPercentage}, mode: ${queueMode}, billing_period_end: ${billingPeriodEnd}, zeroQuota: ${zeroQuota}`,
     );
-    console.log(`[TMDBG Config] Full whoami data:`, data);
+    console.log(`[TMDBG Config] whoami plan_tier: ${data.plan_tier ?? "?"}`);
 
     if (!zeroQuota && quotaPercentage === null) {
       progressBar.value = 0;

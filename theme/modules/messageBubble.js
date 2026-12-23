@@ -7,7 +7,7 @@
 // Quote collapsing logic lives here; thread bubble rendering is in threadBubble.js
 
 (function() {
-  console.log('[TabMail MsgBubble] Script injected in', document.location.href);
+  console.log('[TabMail MsgBubble] Script injected');
 
   const QuoteDetect = globalThis.TabMailQuoteDetection;
   if (!QuoteDetect) {
@@ -245,9 +245,7 @@
     // Debug: log what the boundary points at
     try {
       if (quoteTextNode) {
-        const t = quoteTextNode?.textContent || '';
-        const preview = t.slice(Math.max(0, quoteCharOffset - 4), quoteCharOffset + 80);
-        console.log(`[TabMail MsgBubble] Quote start preview around nodeOffset=${quoteCharOffset}: "${preview.replace(/\n/g, '\\n')}"`);
+        console.log(`[TabMail MsgBubble] Quote boundary is in a text node of ${quoteTextNode.textContent?.length} chars`);
       } else if (quoteElementNode) {
         console.log(`[TabMail MsgBubble] Quote boundary is element node <${quoteElementNode.tagName?.toLowerCase() || 'unknown'}> (no text preview)`);
       }
@@ -486,7 +484,6 @@
 
       console.log("[TabMail MsgBubble] monospace scale diagnostics", {
         phase: String(phase || ""),
-        href: String(document.location?.href || ""),
         monoFontScale: MESSAGE_BUBBLE_UI.monoFontScale,
         wrapperFound: !!wrapper,
         styleFound: !!styleEl,
@@ -495,7 +492,7 @@
         monoNodeCount: monoNodes.length,
         firstTag: first ? String(first.tagName || "") : null,
         firstClass: first ? String(first.className || "") : null,
-        firstInlineStyle: firstImportant,
+        firstHasInlineStyle: !!firstImportant,
         firstFontSize,
         firstFamily,
       });

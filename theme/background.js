@@ -487,13 +487,12 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.command === "tm-gate-diag") {
         try {
             const tabId = sender?.tab?.id;
-            const url = String(message?.url || "");
             const cycleId = message?.cycleId;
             const hasRevealedClass = !!message?.hasRevealedClass;
             const readyState = String(message?.readyState || "");
             const frame = message?.frame || "unknown";
             console.log(
-                `[TabMail GateDiag] tab=${tabId} frame=${frame} cycle=${cycleId} revealed=${hasRevealedClass} readyState=${readyState} url="${url}"`
+                `[TabMail GateDiag] tab=${tabId} frame=${frame} cycle=${cycleId} revealed=${hasRevealedClass} readyState=${readyState}`
             );
         } catch (e) {
             console.log(`[TabMail GateDiag] Failed to log diag: ${e}`);
@@ -505,9 +504,8 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const gated = !!message?.gated;
             const cycleId = message?.cycleId;
             const why = String(message?.why || "");
-            const url = String(message?.url || "");
             console.log(
-                `[TabMail PreviewGate] gated=${gated} cycle=${cycleId} why=${why} senderTab=${sender?.tab?.id} url="${url}"`
+                `[TabMail PreviewGate] gated=${gated} cycle=${cycleId} why=${why} senderTab=${sender?.tab?.id}`
             );
 
             // Debug: keep preview gated to validate masking works (ignore ungate requests).
@@ -577,7 +575,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const messageId = message?.messageId;
             const partName = message?.partName;
             const filename = message?.filename || "attachment";
-            console.log(`[TabMail Theme] Thread bubble: download attachment requested messageId=${messageId} partName=${partName} filename=${filename}`);
+            console.log(`[TabMail Theme] Thread bubble: download attachment requested messageId=${messageId} partName=${partName}`);
             handleThreadDownloadAttachment(messageId, partName, filename)
                 .then((res) => sendResponse(res))
                 .catch((e) => sendResponse({ ok: false, error: String(e) }));
@@ -655,7 +653,7 @@ browser.messageDisplay.onMessagesDisplayed.addListener(async (tab, messages) => 
     if (threadConfig.enabled && normalizedMessages.length > 0) {
         // Use the first message (primary displayed message)
         const primaryMessage = normalizedMessages[0];
-        console.log(`[TabMail Theme] Primary message id: ${primaryMessage?.id}, subject: "${primaryMessage?.subject}"`);
+        console.log(`[TabMail Theme] Primary message id: ${primaryMessage?.id}`);
 
         // Non-inbox behavior: the agent summary pipeline intentionally skips non-inbox folders.
         // In that case, ensure the message preview is NOT stuck behind the gate.
@@ -663,7 +661,7 @@ browser.messageDisplay.onMessagesDisplayed.addListener(async (tab, messages) => 
             const folder = primaryMessage?.folder || null;
             const inInbox = isInboxFolder(folder);
             if (!inInbox) {
-                console.log(`[TabMail Theme] Non-inbox message detected; ensuring preview is visible (folder="${folder?.name}" path="${folder?.path}")`);
+                console.log(`[TabMail Theme] Non-inbox message detected; ensuring preview is visible`);
                 try {
                     await browser.tabs.sendMessage(tab.id, { command: "tm-gate-summary-disabled" });
                     console.log(`[TabMail Theme] Sent tm-gate-summary-disabled to tab ${tab.id} (non-inbox)`);
@@ -726,7 +724,7 @@ function attachProactiveMessageDisplayInjector() {
                         for (let i = 0; i < toRemove; i++) _lastProactiveInjectUrlByTabId.delete(sorted[i][0]);
                     } catch (_) {}
                 }
-                console.log(`[TabMail Theme] Proactive inject for messageDisplay tab ${tabId} url="${url}"`);
+                console.log(`[TabMail Theme] Proactive inject for messageDisplay tab ${tabId}`);
 
                 await injectThemeScriptsForMessageDisplayTab(tabId, "tabs.onUpdated");
             } catch (e) {
