@@ -433,7 +433,7 @@ describe('the summary of a displayed message', () => {
     const sent = [];
     const summary = async (_message, _force, cacheOnly) => (cacheOnly || server.summaryFails ? null : { id: 'key', blurb: 'The summary', todos: '' });
     const realm = createRealm({
-      files: [SUMMARY, ...AUTH_FILES],
+      files: [SUMMARY, 'agent/modules/displayedMessage.js', ...AUTH_FILES],
       stubs: {
         ...stubsOf(server),
         'agent/modules/utils.js': { log() {}, getUniqueMessageKey: async () => 'key' },

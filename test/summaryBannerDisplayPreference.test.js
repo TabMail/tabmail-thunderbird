@@ -50,6 +50,7 @@ let displayedListener = null;
 globalThis.browser = {
   messageDisplay: {
     onMessagesDisplayed: { addListener: vi.fn((fn) => { displayedListener = fn; }) },
+    getDisplayedMessages: vi.fn(async () => ({ messages: [inboxMessage] })),
   },
   tabs: { sendMessage },
   tmPrefs: { getInt: vi.fn(async () => 0) },

@@ -51,7 +51,7 @@ afterEach(() => {
 
 // Renders the thread view for these related messages (as the thread experiment lists them),
 // with `messages` (tbMessages()) answering tmHdr.getAddressFields; returns the bubbles sent.
-async function renderThread(related, messages, fulls) {
+async function renderThread(related, messages, fulls, shown = async () => [{ id: 1 }]) {
   for (const full of fulls) deps.full.mockResolvedValueOnce(full);
   const sendMessage = vi.fn(async () => {});
   vi.stubGlobal('browser', withTbAddressFields({
@@ -61,13 +61,28 @@ async function renderThread(related, messages, fulls) {
     },
     messages: { get: vi.fn(async id => ({ id })), listAttachments: vi.fn(async () => []) },
     accounts: { list: vi.fn(async () => []) },
+    messageDisplay: { getDisplayedMessages: async () => ({ messages: await shown() }) },
     tabs: { sendMessage },
   }, messages));
   await fetchAndSendThreadConversation(7, 1);
-  expect(sendMessage).toHaveBeenCalledTimes(1);
-  const [, payload] = sendMessage.mock.calls[0];
-  return payload.messages;
+  expect(sendMessage.mock.calls.length).toBeLessThanOrEqual(1);
+  return sendMessage.mock.calls[0]?.[1].messages ?? null;
 }
+
+describe('the thread of an email', () => {
+  it.each([
+    ['is not sent when the tab shows another email by the time it is read', [{ id: 2 }]],
+    ['is not sent when several emails are selected by then', [{ id: 1 }, { id: 2 }]],
+    ['is not sent when no email is shown by then', []],
+  ])('%s', async (_name, shown) => {
+    const messages = tbMessages();
+    const { id } = messages.add({ from: 'Bob <bob@example.com>' });
+    const full = { __tmSynthetic: true, body: 'Hello' };
+    const related = [{ weId: id, date: earlier(), from: 'Bob' }];
+    expect(await renderThread(related, messages, [full], async () => shown)).toBeNull();
+    expect(await renderThread(related, messages, [full])).toHaveLength(1);
+  });
+});
 
 const earlier = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
 

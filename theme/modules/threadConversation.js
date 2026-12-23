@@ -8,6 +8,7 @@
 
 import { getActionForWeId } from "../../agent/modules/actionCache.js";
 import { SETTINGS } from "../../agent/modules/config.js";
+import { sendToDisplayedMessage } from "../../agent/modules/displayedMessage.js";
 import { unwrapMarkdownLinks } from "../../agent/modules/markdownLinks.js";
 import { readAddressFields } from "../../agent/modules/senderFilter.js";
 import { getIdentityForMessage, safeGetFull, stripHtml } from "../../agent/modules/utils.js";
@@ -581,11 +582,11 @@ export async function fetchAndSendThreadConversation(tabId, weMsgId) {
 
         // Send to the content script
         try {
-            await browser.tabs.sendMessage(tabId, {
+            const sent = await sendToDisplayedMessage(tabId, weMsgId, {
                 command: "displayThreadConversation",
                 messages: messagesWithBody,
             });
-            console.log(`[TabMail ThreadConv] Thread conversation sent to tab ${tabId}`);
+            console.log(`[TabMail ThreadConv] Thread conversation ${sent ? "sent to" : "not sent, another message is shown in"} tab ${tabId}`);
         } catch (sendErr) {
             console.log(`[TabMail ThreadConv] Failed to send thread conversation to tab: ${sendErr}`);
         }
