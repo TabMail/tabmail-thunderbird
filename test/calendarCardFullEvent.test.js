@@ -125,11 +125,16 @@ describe('the edit card', () => {
   it('lists every guest added and removed with name and address, a removed one who is not on the list by address', async () => {
     const added = guests(5);
     const there = guests(9).slice(5);
-    const details = { attendees: 4, attendeeList: there.map((g) => ({ ...g, email: `mailto:mailto:${g.email.toUpperCase()}` })) };
+    const details = { attendees: 4, attendeeList: there.map((g) => ({ ...g, email: `MAILTO:mailto:${g.email.toUpperCase()}` })) };
     const removed = [...there.map(({ email }) => ({ email })), { email: 'zed@example.com' }];
     const { blocks } = await editCard({ add_attendees: added, remove_attendees: removed }, details);
     const shown = there.map((g) => ({ ...g, email: g.email.toUpperCase() }));
     expect(blocks).toEqual([lines(shown), [lines(added, '+ '), lines(shown, '- '), '- <zed@example.com>'].join('\n')]);
+  });
+
+  it('says that the old title and place were empty', async () => {
+    const { rows } = await editCard({ title: 'New', location: 'Room 1' }, { title: '', location: '' });
+    expect(rows.filter((row) => row.includes('→')).map((row) => row.replace(/^[^:]*:\s*/, ''))).toEqual(['(empty) → New', '(empty) → Room 1']);
   });
 
   it('shows the old and the new description whole', async () => {
@@ -241,12 +246,21 @@ describe('text from outside stays plain text', () => {
   });
 
   it('a guest is one line with the address readable, whatever the name holds', async () => {
-    const name = 'Ana\r\nBo <bo@example.com>\u2028\u202Emoc.elpmaxe@a [x](https://example.com)';
+    const name = 'Ana\r\nBo <bo@example.com>\u2028\u2029\u202Emoc.elpmaxe@a [x](https://example.com)';
     const people = [{ name, email: 'cy@example.com\u202E' }];
     const shown = 'Ana Bo <bo@example.com> moc.elpmaxe@a [x](https://example.com) <cy@example.com>';
     expect((await createCard({ attendees: people })).blocks).toEqual([shown]);
     expect((await editCard({ add_attendees: people })).blocks).toEqual([`+ ${shown}`]);
     expect((await editCard({ title: 'Planning' }, { attendees: 1, attendeeList: people })).blocks).toEqual([shown]);
+  });
+});
+
+describe('any other reply', () => {
+  it('still has its look-alike characters read as Markdown, before its code blocks are found', async () => {
+    const body = document.createElement('body');
+    body.innerHTML = await renderMarkdown('\u2013 one\n\u2013 two\n\n\uFF40\uFF40\uFF40\ncode\n\uFF40\uFF40\uFF40');
+    expect([...body.querySelectorAll('li')].map((el) => el.textContent.trim())).toEqual(['one', 'two']);
+    expect(body.querySelector('pre > code').textContent.trim()).toBe('code');
   });
 });
 
