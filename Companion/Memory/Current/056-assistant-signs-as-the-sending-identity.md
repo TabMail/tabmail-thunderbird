@@ -55,13 +55,11 @@ Recorded 2026-11-27.
   a default changed, or a lookup that failed once, in the seconds between them left the body naming one
   identity and the window sending from another. `draftIdentityId(composeDraft)` (`chat/modules/helpers.js`)
   now looks it up once, before the body is written; the tools keep it on `ctx.composeDraft.identityId`,
-  and the preview's From and every window the send step opens read it from there. A forward whose
-  message's account has no identity takes the default account's default identity, by name: a window
-  opened with none on a saved draft would take the draft's own. A reply with none keeps `""` and is
-  signed as the default identity: Thunderbird chooses its identity from the addresses the message was
-  sent to, and naming the default would override that better choice. So in that one case (a message in
-  Local Folders, say) the body can still name another identity than the window's, and the preview shows
-  no From line.
+  and the preview's From and every window the send step opens read it from there. A reply or forward whose
+  message's account has no identity (Local Folders, a POP account's global inbox) takes the default
+  account's default identity, by name. That is the one the compose API gives a window opened with none,
+  except on the user's own message or saved draft, where Thunderbird would take that message's identity
+  and not the one the body names.
 - **From switched during a Cmd-K edit (#473).** When the answer arrives, `compose/background.js` reads the
   window's identity again. If it signs with another name, the same edit is asked again as that identity
   before anything reaches the draft, once per change; the same name keeps the answer. Words typed meanwhile

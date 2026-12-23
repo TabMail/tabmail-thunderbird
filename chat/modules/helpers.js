@@ -1444,15 +1444,14 @@ export function initialiseEmailCompose() {
 
 /**
  * The identity the chat writes a draft for and send_email opens its window with, looked up once
- * so that both are the same one even when a setting changes in between (#473). "" lets
- * Thunderbird choose: for a reply whose message's account has no identity it matches the
- * addresses the message was sent to.
+ * so that both are the same one even when a setting changes in between (#473): the message's
+ * account's for a reply or forward, else the default account's default identity, as Thunderbird
+ * takes for a window opened with none. "" when none can be read.
  */
 export async function draftIdentityId({ replyToId, forwardOfId } = {}) {
   const messageId = replyToId || forwardOfId;
   const own = messageId ? await getIdentityForMessage(messageId) : null;
   if (own?.identityId) return own.identityId;
-  if (replyToId) return "";
   try {
     return (await getSendingIdentity())?.id || "";
   } catch (e) {

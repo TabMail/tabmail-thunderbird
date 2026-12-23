@@ -206,22 +206,15 @@ describe('an email the assistant writes is signed as its sender (#472)', () => {
     await expectWindowsSendFrom(['Second Person']);
   });
 
-  it('a forward whose message\'s account has no identity goes from the default identity it is signed as', async () => {
+  it.each(['reply', 'forward'])('a %s whose message\'s account has no identity goes from the default identity it is signed as, also when that changes meanwhile (#473)', async mode => {
     defaultAccountId = 'account2';
     browser.accounts.get.mockResolvedValue({ id: 'account2', identities: [] });
-    sendChat.mockResolvedValueOnce(EDIT);
-    await write('forward');
+    sendChat.mockImplementationOnce(async () => { defaultAccountId = 'account1'; return EDIT; });
+    await write(mode);
     expect(signedAs()).toEqual(['Second Person']);
-    // Named to Thunderbird, which could take a forwarded draft's own identity instead.
+    // Named to Thunderbird, which could take the message's own identity instead.
     expect(shared.calls[0].draft.identityId).toBe('id2');
     await expectWindowsSendFrom(['Second Person']);
-  });
-
-  it('a reply whose message\'s account has no identity leaves the choice to Thunderbird', async () => {
-    browser.accounts.get.mockResolvedValue({ id: 'account2', identities: [] });
-    sendChat.mockResolvedValueOnce(EDIT);
-    await write('reply');
-    expect(shared.calls[0].draft.identityId).toBe('');
   });
 
   it('a new email is still written when the default identity cannot be read', async () => {

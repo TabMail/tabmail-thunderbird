@@ -481,8 +481,8 @@ export async function runStateSendEmailPreview() {
     // From address (identity being used) - critical for multi-account users
     try {
       let fromAddress = null;
-      // The identity the window opens with; none shows for a reply Thunderbird chooses it for.
-      const sender = draft.replyToId && !draft.identityId ? null : await getSendingIdentity(draft.identityId);
+      // The identity the window opens with.
+      const sender = await getSendingIdentity(draft.identityId);
       if (sender?.email) {
         fromAddress = sender.name ? `${sender.name} <${sender.email}>` : sender.email;
       }
@@ -549,8 +549,8 @@ export async function runStateSendEmailPreview() {
       // Get From address (identity being used) - critical for multi-account users
       try {
         let fromAddress = null;
-        // The identity the window opens with; none shows for a reply Thunderbird chooses it for.
-        const sender = draft.replyToId && !draft.identityId ? null : await getSendingIdentity(draft.identityId);
+        // The identity the window opens with.
+        const sender = await getSendingIdentity(draft.identityId);
         if (sender?.email) {
           fromAddress = sender.name ? `${sender.name} <${sender.email}>` : sender.email;
         }

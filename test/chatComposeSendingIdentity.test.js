@@ -163,16 +163,6 @@ describe('the chat\'s send step follows the sending identity (#472)', () => {
     expect(entry).toMatchObject(kind === 'reply' ? { reply: 'Body.', directReplace: true } : { content: 'Body.', directReplace: true });
   });
 
-  it('a reply Thunderbird chooses the identity for has no From line in its preview', async () => {
-    install(true);
-    startWith('reply');
-    shared.ctx.composeDraft.identityId = '';
-    await runStateSendEmailPreview();
-    expect(shared.streamed[0]).toContain('**Reply**');
-    expect(shared.streamed[0]).not.toContain('**From:**');
-    expect(shared.relayed[0]).not.toContain('From:');
-  });
-
   it.each(['new', 'reply', 'forward'])('a %s with no identity opens its window with none, not an empty one', async kind => {
     install(true);
     startWith(kind);
