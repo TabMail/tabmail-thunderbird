@@ -646,7 +646,8 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
     { where: 'background', reply: 'refused' },
     { where: 'page', reply: 'refused' },
   ])('callers of a refresh in the $where ($reply) that finishes after a sign-in whose session is about to expire get that session refreshed, or no token: never the expired one', async (path) => {
-    const ctx = await start();
+    // Two attempts: the newer session's refresh finds the older one's under way, and tries again after it (#600).
+    const ctx = await start({ refreshRetries: 2 });
     const { groups, world, d } = ctx;
     const slow = gate();
     world.refreshGate = slow.promise;
@@ -702,22 +703,26 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
   });
 
   it.each(['background', 'page'])('in the %s, a call that arrives after an older refresh finishes joins the newer session\'s refresh already under way', async (where) => {
-    const { world, d } = await start();
+    // Two attempts: the newer session's refresh finds the older one's under way, and tries again after it (#600).
+    const { world, d } = await start({ refreshRetries: 2 });
     const slowA1 = gate();
     const slowA2 = gate();
     world.refreshGate = (sent) => ({ 'refresh-A-1': slowA1.promise, 'refresh-A-2': slowA2.promise })[sent] ?? null;
     world.refreshAs = (sent) => ({ 'refresh-A-1': session('A', 3), 'refresh-A-2': session('A', 4) })[sent] ?? null;
     expiring(d);
     const auth = authIn(d, where);
-    // A1's refresh is under way; a newer A2 that needs refreshing is stored, and a call starts its refresh.
+    // A1's refresh is under way; a newer A2 that needs refreshing is stored, and a call asks for its refresh. One
+    // refresh is sent at a time (#600), so it waits for A1's.
     const older = auth.getAccessToken();
     await vi.waitFor(() => expect(world.sent).toEqual(['refresh-A-1']));
     await storeExpiringA2(d);
     const early = auth.getAccessToken();
-    await vi.waitFor(() => expect(world.sent).toEqual(['refresh-A-1', 'refresh-A-2']));
-    // A1's refresh finishes (not stored: A2 replaced its session); then another call for A2 arrives.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(world.sent).toEqual(['refresh-A-1']);
+    // A1's refresh finishes (not stored: A2 replaced its session) and A2's starts; then another call for A2 arrives.
     slowA1.open();
     expect(await within(older, 5000)).toBe(null);
+    await vi.waitFor(() => expect(world.sent).toEqual(['refresh-A-1', 'refresh-A-2']), { timeout: 5000 });
     const late = auth.getAccessToken();
     await new Promise((resolve) => setTimeout(resolve, 50));
     // It joined: A2 was sent once.

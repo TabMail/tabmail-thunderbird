@@ -65,6 +65,25 @@ function transform(file, exposed = []) {
   return wrapped;
 }
 
+/** `navigator.locks` as far as the add-on uses it: exclusive locks by name, granted in the order they were asked for
+ * and freed when the callback settles; `ifAvailable` never waits, its callback gets null while the lock is taken.
+ * Realms given the same one are pages of one Thunderbird. */
+export function createLocks() {
+  const queues = new Map();
+  return {
+    request(name, ...rest) {
+      const callback = rest.pop();
+      const queue = queues.get(name) ?? { waiting: 0, last: Promise.resolve() };
+      queues.set(name, queue);
+      if (rest[0]?.ifAvailable && queue.waiting > 0) return Promise.resolve().then(() => callback(null));
+      queue.waiting += 1;
+      const run = queue.last.then(() => callback({ name, mode: 'exclusive' }));
+      queue.last = run.catch(() => {}).then(() => { queue.waiting -= 1; });
+      return run;
+    },
+  };
+}
+
 /**
  * A new realm running `files` (paths from the add-on's root), evaluated on first use. `stubs` maps
  * other module paths to their exports; `globals` are the realm's globals (browser, crypto, fetch,
@@ -74,7 +93,7 @@ function transform(file, exposed = []) {
 export function createRealm({ files, stubs = {}, globals = {}, expose = {} }) {
   const factories = new Map();
   const modules = new Map();
-  const context = vm.createContext({ ...globals });
+  const context = vm.createContext({ ...globals, navigator: { locks: createLocks(), ...globals.navigator } });
   const require = (path) => {
     if (Object.hasOwn(stubs, path)) return stubs[path];
     if (!modules.has(path)) {
