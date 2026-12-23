@@ -167,6 +167,7 @@ describe.each(Object.keys(ENDS))('a session that ends because %s', end => {
       // A request after the first repeats the last exchanges of the one before it (the chunks overlap).
       expect([...new Set(asked.flat())]).toEqual(numbered(1, exchanges));
       expect(data.chat_meta.kbCursorId).toBe(`a${exchanges}`);
+      expect(data.kb_last_summarized_ts).toEqual(expect.any(Number));
     });
 
   it('is refined once: the next session\'s refinement starts after it', async () => {
@@ -252,6 +253,21 @@ describe('a refinement whose request fails', () => {
     expect(data.chat_meta.kbCursorId).toBe('a6');
   });
 
+  it.each(['opened again', 'looked at again'])('is not asked again while the user does not chat: the window is %s', async how => {
+    await openWindow();
+    await settle();
+    await chat(1, 20, 500);
+    const { checkAndInsertWelcomeBack } = await import('../chat/modules/init.js');
+    const refused = vi.fn(FAILURES['an error answer']);
+    backend.ask = refused;
+    for (let i = 0; i < 4; i++) {
+      vi.setSystemTime(Date.now() + HOUR_MS);
+      await (how === 'opened again' ? openWindow() : checkAndInsertWelcomeBack());
+      await settle();
+    }
+    expect(refused).toHaveBeenCalledOnce();
+  });
+
   it('keeps what the requests before it did: a second one that fails stops there', async () => {
     await openWindow();
     await settle();
@@ -263,6 +279,7 @@ describe('a refinement whose request fails', () => {
     await settle();
     expect(second).toHaveBeenCalledTimes(2);
     expect(data.chat_meta).toMatchObject({ kbCursorId: 'a10', lastKbUpdateTs: 0 });
+    expect(data.kb_last_summarized_ts).toBeUndefined();
   });
 });
 
