@@ -24,6 +24,20 @@ const KB_CONFIG = {
     defaultMaxBullets: 200,
 };
 
+// `[USER]:` or `[AGENT]:` as a reader could take it: any case, with anything between its characters that is no visible ASCII one:
+// white space, characters that show nothing, letters of other scripts. (U+017F and U+212A are an s and a k in any case.) Same rule on iOS: `KBRefinementService.chatMark`.
+const CHAT_MARK = (() => {
+    const gap = String.raw`[^\x21-\x7E\u017F\u212A]*`;
+    const words = ["USER", "AGENT"].map((word) => [...word].join(gap)).join("|");
+    return new RegExp(String.raw`\[(${gap}(?:${words})${gap})\](?=${gap}:)`, "giu");
+})();
+
+/** One turn of the chat the refine reads. The backend and the model tell the turns apart by the mark in front of each, so
+ *  inside a turn that mark is written with round brackets. Only this copy changes, never the stored or shown chat. */
+function chatTurn(role, text) {
+    return `[${role}]: ${text.replace(CHAT_MARK, "($1)")}`;
+}
+
 /**
  * Load KB config from storage (set in prompts config page)
  */
@@ -312,8 +326,8 @@ async function _periodicKbUpdateImpl(turns, meta) {
                 const userText = pair.user.user_message || pair.user.content || "";
                 // An answer stored before entries existed is left out (sendableTurn): the chunk keeps the user's line.
                 const assistantText = sendableTurn(pair.assistant) ? pair.assistant.content || "" : "";
-                if (userText) chatHistoryParts.push(`[USER]: ${await renderToPlainText(userText)}`);
-                if (assistantText) chatHistoryParts.push(encodedText(`[AGENT]: ${await renderToPlainText(assistantText)}`, pair.assistant.values));
+                if (userText) chatHistoryParts.push(chatTurn("USER", await renderToPlainText(userText)));
+                if (assistantText) chatHistoryParts.push(encodedText(chatTurn("AGENT", await renderToPlainText(assistantText)), pair.assistant.values));
             }
             const chatHistory = EncodedText.joined(chatHistoryParts.flatMap((part, index) => (index === 0 ? [part] : ["\n\n", part])));
 
