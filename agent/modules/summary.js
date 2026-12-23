@@ -5,6 +5,7 @@
 import { getPrivacyOptOutAllAiEnabled } from "../../chat/modules/privacySettings.js";
 import { getAction } from "./actionGenerator.js";
 import { SETTINGS } from "./config.js";
+import { sendToDisplayedMessage } from "./displayedMessage.js";
 import { isInboxFolder } from "./folderUtils.js";
 import { isAutoEnabled } from "./deviceSync.js";
 import { isInternalSender } from "./senderFilter.js";
@@ -131,7 +132,8 @@ function isReceivingEndDoesNotExistError(err) {
   }
 }
 
-async function sendBannerMessageWithRetry(tabId, payload, contextLabel) {
+/** Sends `payload` to a tab's message scripts. With a `messageId`, only while the tab shows that message. */
+async function sendBannerMessageWithRetry(tabId, payload, contextLabel, messageId) {
   const delays = getSummaryBannerSendRetryDelaysMs();
   const t0 = Date.now();
 
@@ -153,7 +155,12 @@ async function sendBannerMessageWithRetry(tabId, payload, contextLabel) {
     const attemptLabel = `${contextLabel || "banner"}#${attempt}/${Math.max(1, delays.length)}`;
     try {
       const tAttempt = Date.now();
-      await browser.tabs.sendMessage(tabId, enrichedPayload);
+      if (messageId === undefined) {
+        await browser.tabs.sendMessage(tabId, enrichedPayload);
+      } else if (!(await sendToDisplayedMessage(tabId, messageId, enrichedPayload))) {
+        log(`[TMDBG Banner] Not sent ${attemptLabel}: the tab shows another message now`);
+        return { ok: false, attempts: attempt, dtMs: Date.now() - t0, error: "another message" };
+      }
       log(
         `[TMDBG Banner] sendMessage ok ${attemptLabel} dtAttempt=${Date.now() - tAttempt}ms dtTotal=${Date.now() - t0}ms cmd=${enrichedPayload?.command}`
       );
@@ -244,7 +251,8 @@ async function processVisibleMessages(tab, messages) {
             blurb: cached.blurb || "",
             todos: cached.todos || "",
           },
-          "cacheFirst:displaySummary"
+          "cacheFirst:displaySummary",
+          messages[0].id
         );
       } else {
         // Cache MISS: show spinner immediately so the gate opens.
@@ -253,7 +261,8 @@ async function processVisibleMessages(tab, messages) {
         await sendBannerMessageWithRetry(
           tab.id,
           { command: "summaryProcessing" },
-          "cacheMiss:summaryProcessing"
+          "cacheMiss:summaryProcessing",
+          messages[0].id
         );
       }
     } catch (e) {
@@ -261,7 +270,8 @@ async function processVisibleMessages(tab, messages) {
       await sendBannerMessageWithRetry(
         tab.id,
         { command: "summaryProcessing" },
-        "cacheCheck:summaryProcessing:catch"
+        "cacheCheck:summaryProcessing:catch",
+        messages[0].id
       );
     }
 
@@ -273,7 +283,8 @@ async function processVisibleMessages(tab, messages) {
       await sendBannerMessageWithRetry(
         tab.id,
         { command: "displaySummary", blurb: notLoggedInMessage, todos: "", isWarning: true },
-        "notLoggedIn:displaySummary"
+        "notLoggedIn:displaySummary",
+        messages[0].id
       );
       return; // Skip further processing when not logged in
     }
@@ -344,7 +355,8 @@ async function processVisibleMessages(tab, messages) {
             blurb: summaryForBanner.blurb,
             todos: summaryForBanner.todos || "",
           },
-          "summary:displaySummary"
+          "summary:displaySummary",
+          messages[0].id
         );
       } else {
         log(`Could not find summary for the first message to display in banner.`);
