@@ -34,6 +34,14 @@ it, with one function, to each item the edit covers.
   on the split's patch; a flat `attendees` list is declared only for `createCalendarEvent`. A guest item's
   `name` is `"optional": true` (a schema property is required unless marked optional).
 - The confirmation card lists the people added and removed, with no count: the lists an edit covers can differ.
+  The create and edit cards show the full event (`cardGuest`, `cardText` in
+  `chat/modules/helpers.js`): every guest with name and address (a removed one's name from the event's list), one per
+  line, and the whole description, exactly as written: `renderMarkdown` sets `cardText` blocks aside before any other step.
+  Every other value from outside on the create, edit and delete cards (title, place, organizer, timezone, calendar name,
+  ids) goes through `cardValue`: the same step, on its own line, a run of spaces or line breaks as one space. A new line on a card uses one of
+  the two for what the calendar or the assistant supplies: `renderMarkdown` relies on no backtick reaching it raw. The event's own list on the edit
+  card is the series' list (`getCalendarEventDetails`), so an edit that names an occurrence labels it "Attendees of the
+  whole series".
 
 ## What it replaced
 

@@ -11,6 +11,7 @@
 // ones.
 
 import { fakeEvent, fakeRecurrenceInfo, recurrenceItem, recurrenceDate } from './calendarBridgeHarness.js';
+import { withCardValues } from './cardValues.js';
 import { nativeLoaded, at, digits } from './nativeCalendarDates.js';
 import { checked } from './calendarSchemaCheck.js';
 
@@ -91,7 +92,7 @@ export async function edit(args, { confirm = true } = {}) {
     if (ctx.state === 'calendar_event_edit_list') {
       helpers.streamText.mockClear();
       await fsm.runStateEditCalendarEventList();
-      out.card = helpers.streamText.mock.calls.map((c) => String(c[1])).find((t) => t.startsWith('I found this calendar event')) || null;
+      out.card = helpers.streamText.mock.calls.map((c) => withCardValues(c[1])).find((t) => t.startsWith('I found this calendar event')) || null;
       if (out.card) [out.header, out.changes] = out.card.split('Proposed changes:');
       // The user confirms: the planner moves to the exec state and records it
       // as the previous state (core.js runStatePlanNextAction), which is what
@@ -146,8 +147,8 @@ export async function remove(args, { confirm = true } = {}) {
     if (ctx.state === 'calendar_event_delete_list') {
       helpers.streamText.mockClear();
       await fsm.runStateDeleteCalendarEventList();
-      out.card = helpers.streamText.mock.calls.map((c) => String(c[1])).find((t) => t.startsWith('I found this calendar event')) || null;
-      out.relayed = relay.relayFsmConfirmation.mock.calls[0]?.[0] ?? null;
+      out.card = helpers.streamText.mock.calls.map((c) => withCardValues(c[1])).find((t) => t.startsWith('I found this calendar event')) || null;
+      out.relayed = relay.relayFsmConfirmation.mock.calls.map((c) => withCardValues(c[0]))[0] ?? null;
       if (confirm && out.card) {
         sess.fsmPrevState = 'calendar_event_delete_exec';
         helpers.streamText.mockClear();

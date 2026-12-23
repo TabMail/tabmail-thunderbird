@@ -359,15 +359,24 @@ export async function renderMarkdown(mdText) {
     const hasCodeFence = src.includes("```");
     log(`[TMDBG Markdown] INPUT: len=${src.length}, realNewlines=${inputNewlines}, escapedNewlines=${inputEscapedNewlines}, hasCodeFence=${hasCodeFence}`);
     
-    src = normalizeUnicode(src);
-
-    // Store original markdown before translation for logging
-    const srcBeforeTranslation = src;
-    
     // Each part set aside below leaves a placeholder, its name and number between U+E000 and
     // U+E001 (private use). The reply's own are removed here, and a resolved name's where its link is built, so no text
     // shown can stand for a placeholder (#231). Real ids, put in further down, are not stripped.
     src = src.replace(/[\uE000\uE001]/g, "");
+
+    // What a calendar card shows as written (cardText and cardValue in helpers.js) is set aside before anything
+    // else changes or reads the text. It holds no backtick, so it always ends at its own marker.
+    const codeBlockHtml = [];
+    src = src.replace(/```card-text\n([^`]*)\n```|`card-text:([^`]*)`/g, (_, block, value) => {
+      const html = escapeHtml((block ?? value).replace(/%(25|60)/g, (_, code) => (code === "25" ? "%" : "`")));
+      codeBlockHtml.push(block === undefined ? `<span>${html}</span>` : `<pre><code class="language-card-text">${html}</code></pre>`);
+      return `\uE000CODEBLOCK_${codeBlockHtml.length - 1}\uE001`;
+    });
+
+    src = normalizeUnicode(src);
+
+    // Store original markdown before translation for logging
+    const srcBeforeTranslation = src;
 
     // Unwrap ```markdown / ```md container fences so markdown content (tables, quotes, lists)
     // renders as markdown instead of code. Also rewrites nested inner ``` fences to ~~~.
@@ -382,7 +391,6 @@ export async function renderMarkdown(mdText) {
     }
 
     // Collect fenced code blocks first to avoid formatting inside them
-    const codeBlockHtml = [];
     // Support both LF and CRLF newlines (we may receive CRLF from some providers / logs)
     // Tilde fences too (used when unwrapping nested fences inside ```markdown containers), in the same pass:
     // a fence written inside a block of the other kind is that block's text.

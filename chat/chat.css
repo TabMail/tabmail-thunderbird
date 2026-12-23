@@ -168,6 +168,18 @@ select {
     white-space: inherit;
 }
 
+/* A calendar card's guests and description (cardText in helpers.js): whole, and
+   wrapped, so no part of a long line is out of view. */
+.agent-message pre:has(> code.language-card-text) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: inherit;
+}
+
+.agent-message pre > code.language-card-text {
+    font-family: inherit;
+}
+
 .agent-message code,
 .user-message code {
     background: var(--in-content-box-background);

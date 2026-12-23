@@ -8,7 +8,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { formatCardTime, streamText } from "../modules/helpers.js";
+import { cardGuest, cardText, cardValue, formatCardTime, streamText } from "../modules/helpers.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 
 async function formatEventArgsForDisplay(args) {
@@ -25,18 +25,18 @@ async function formatEventArgsForDisplay(args) {
             (cal) => cal.id === a.calendar_id
           );
           if (targetCalendar?.name) {
-            lines.push(`Calendar: ${targetCalendar.name}`);
+            lines.push(`Calendar: ${cardValue(targetCalendar.name)}`);
           } else {
-            lines.push(`Calendar ID: ${a.calendar_id}`);
+            lines.push(`Calendar ID: ${cardValue(a.calendar_id)}`);
           }
         }
       } catch (e) {
         log(`[CalendarCreate] Failed to resolve calendar name: ${e}`, "warn");
-        lines.push(`Calendar ID: ${a.calendar_id}`);
+        lines.push(`Calendar ID: ${cardValue(a.calendar_id)}`);
       }
     }
 
-    if (a.title) lines.push(`Title: ${a.title}`);
+    if (a.title) lines.push(`Title: ${cardValue(a.title)}`);
     // An all-day event's dates, the end as its last day (formatCardTime).
     const allDay = a.all_day === true;
     if (a.start_iso)
@@ -45,39 +45,15 @@ async function formatEventArgsForDisplay(args) {
       lines.push(`End: ${formatCardTime(a.end_iso, { allDay, endAfter: a.start_iso, timezone: a.timezone })}`);
     if (typeof a.all_day !== "undefined")
       lines.push(`All-day: ${a.all_day ? "yes" : "no"}`);
-    if (a.location) lines.push(`Location: ${a.location}`);
-    if (a.description) {
-      const preview =
-        a.description.length > 100
-          ? a.description.slice(0, 100) + "..."
-          : a.description;
-      lines.push(`Description: ${preview}`);
-    }
+    if (a.location) lines.push(`Location: ${cardValue(a.location)}`);
+    if (a.description) lines.push("Description:", cardText(a.description));
     if (Array.isArray(a.attendees) && a.attendees.length > 0) {
-      lines.push(`Attendees: ${a.attendees.length} invitee(s)`);
-      a.attendees.slice(0, 3).forEach((att) => {
-        const name = att.name || "";
-        const email = String(att.email || "").replace(/^mailto:/i, "").trim();
-        let display = "";
-        if (name && email) {
-          display = `${name} <${email}>`;
-        } else if (email) {
-          display = `<${email}>`;
-        } else if (name) {
-          display = name;
-        } else {
-          display = "(unknown)";
-        }
-        lines.push(`  - ${display}`);
-      });
-      if (a.attendees.length > 3) {
-        lines.push(`  ... and ${a.attendees.length - 3} more`);
-      }
+      lines.push(`Attendees: ${a.attendees.length} invitee(s)`, cardText(a.attendees.map(cardGuest).join("\n")));
     }
     if (a.recurrence) {
       lines.push(`Recurrence: ${JSON.stringify(a.recurrence)}`);
     }
-    if (a.timezone) lines.push(`Timezone: ${a.timezone}`);
+    if (a.timezone) lines.push(`Timezone: ${cardValue(a.timezone)}`);
     return lines.join("\n");
   } catch (e) {
     return "(Failed to format event details)";

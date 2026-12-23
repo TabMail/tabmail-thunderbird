@@ -8,7 +8,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { formatCardTime, streamText } from "../modules/helpers.js";
+import { cardAddress, cardGuest, cardText, cardValue, formatCardTime, streamText } from "../modules/helpers.js";
 import { shownEventTimesIso } from "../tools/calendar_event_read.js";
 import { restatedFields } from "../tools/calendar_event_edit.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
@@ -20,7 +20,7 @@ async function formatEventDetailsForDisplay(details, editArgs) {
 
     // Try to resolve calendar name from calendar_id in editArgs if calendarName is not available
     if (d.calendarName) {
-      lines.push(`Calendar: ${d.calendarName}`);
+      lines.push(`Calendar: ${cardValue(d.calendarName)}`);
     } else if (editArgs?.calendar_id) {
       try {
         const calendarInfo = await browser.tmCalendar.getCalendars();
@@ -29,21 +29,21 @@ async function formatEventDetailsForDisplay(details, editArgs) {
             (cal) => cal.id === editArgs.calendar_id
           );
           if (targetCalendar?.name) {
-            lines.push(`Calendar: ${targetCalendar.name}`);
+            lines.push(`Calendar: ${cardValue(targetCalendar.name)}`);
           } else {
-            lines.push(`Calendar ID: ${editArgs.calendar_id}`);
+            lines.push(`Calendar ID: ${cardValue(editArgs.calendar_id)}`);
           }
         }
       } catch (e) {
         log(`[CalendarEdit] Failed to resolve calendar name: ${e}`, "warn");
         if (editArgs.calendar_id) {
-          lines.push(`Calendar ID: ${editArgs.calendar_id}`);
+          lines.push(`Calendar ID: ${cardValue(editArgs.calendar_id)}`);
         }
       }
     }
 
-    if (d.id) lines.push(`Event ID: ${d.id}`);
-    if (d.title) lines.push(`Title: ${d.title}`);
+    if (d.id) lines.push(`Event ID: ${cardValue(d.id)}`);
+    if (d.title) lines.push(`Title: ${cardValue(d.title)}`);
     // The stored times as the read tools show them: an all-day DATE from its
     // own day digits, never its epoch (UTC midnight, the day before west of UTC).
     const shown = shownEventTimesIso(d);
@@ -54,20 +54,20 @@ async function formatEventDetailsForDisplay(details, editArgs) {
       lines.push(`End: ${formatCardTime(shown.end_iso, { allDay, endAfter: shown.start_iso })}`);
     if (typeof d.isAllDay !== "undefined")
       lines.push(`All-day: ${d.isAllDay ? "yes" : "no"}`);
-    if (d.location) lines.push(`Location: ${d.location}`);
-    if (d.organizer) lines.push(`Organizer: ${d.organizer}`);
+    if (d.location) lines.push(`Location: ${cardValue(d.location)}`);
+    if (d.organizer) lines.push(`Organizer: ${cardValue(d.organizer)}`);
     if (typeof d.transparency === "string") {
       const mapped = d.transparency === "free" ? "free" : "busy";
       lines.push(`Transparency: ${mapped}`);
     }
-    if (Number.isFinite(d.attendees)) lines.push(`Attendees: ${d.attendees}`);
-    if (d.description) {
-      const preview =
-        d.description.length > 100
-          ? d.description.slice(0, 100) + "..."
-          : d.description;
-      lines.push(`Description: ${preview}`);
+    if (Number.isFinite(d.attendees)) {
+      // The details carry the series' guests, also when the edit names one
+      // occurrence, which can have its own.
+      const whose = d.isRecurring && editArgs?.recurrence_id ? " of the whole series" : "";
+      lines.push(`Attendees${whose}: ${d.attendees}`);
+      if (d.attendeeList?.length > 0) lines.push(cardText(d.attendeeList.map(cardGuest).join("\n")));
     }
+    if (d.description) lines.push("Description:", cardText(d.description));
     return lines.join("\n");
   } catch (e) {
     return "(Failed to format event details)";
@@ -92,7 +92,7 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
     // Show what fields are being changed with bold markdown and clear arrows
     if (a.title && !restated.includes("title")) {
       lines.push(`**Title:**`);
-      lines.push(`  ${d.title || "(empty)"} → **${a.title}**`);
+      lines.push(`  ${d.title ? cardValue(d.title) : "(empty)"} → **${cardValue(a.title)}**`);
     }
     // The times come from the check, which reads them as the calendar
     // stores them: a line for each side whose printed value or kind changes,
@@ -120,21 +120,12 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
     // An empty new location or notes clears the field (#383).
     if (typeof a.location === "string" && !restated.includes("location")) {
       lines.push(`**Location:**`);
-      lines.push(`  ${d.location || "(empty)"} → **${a.location || "(cleared)"}**`);
+      lines.push(`  ${d.location ? cardValue(d.location) : "(empty)"} → **${a.location ? cardValue(a.location) : "(cleared)"}**`);
     }
     if (typeof a.description === "string" && !restated.includes("description")) {
-      const oldDesc = d.description
-        ? d.description.length > 50
-          ? d.description.slice(0, 50) + "..."
-          : d.description
-        : "(empty)";
-      const newDesc = !a.description
-        ? "(cleared)"
-        : a.description.length > 50
-          ? a.description.slice(0, 50) + "..."
-          : a.description;
+      // The current text is above, with the event.
       lines.push(`**Description:**`);
-      lines.push(`  ${oldDesc} → **${newDesc}**`);
+      lines.push(a.description ? cardText(a.description) : `  **(cleared)**`);
     }
     if (typeof a.transparency === "string" && !restated.includes("transparency")) {
       const oldT =
@@ -157,15 +148,12 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
       lines.push(`**Attendees:**`);
       const adds = (a.add_attendees || []).filter((p) => p && p.email && p.email !== "*");
       const removes = (a.remove_attendees || []).filter((p) => p && p.email);
-      adds.slice(0, 3).forEach((att) => {
-        const label = att.name || att.email;
-        lines.push(`    + ${label}`);
-      });
-      if (adds.length > 3) lines.push(`    + ... and ${adds.length - 3} more`);
-      removes.slice(0, 3).forEach((att) => {
-        lines.push(`    − ${att.email === "*" ? "(all attendees)" : att.email}`);
-      });
-      if (removes.length > 3) lines.push(`    − ... and ${removes.length - 3} more`);
+      // A removal names the address alone; the event has the guest's name.
+      const guest = (att) => (d.attendeeList || []).find((g) => cardAddress(g.email).toLowerCase() === cardAddress(att.email).toLowerCase()) || att;
+      lines.push(cardText([
+        ...adds.map((att) => `+ ${cardGuest(att)}`),
+        ...removes.map((att) => `- ${att.email === "*" ? "(all attendees)" : cardGuest(guest(att))}`),
+      ].join("\n")));
     }
     if (a.recurrence) {
       lines.push(`**Recurrence:** *(updated)*`);

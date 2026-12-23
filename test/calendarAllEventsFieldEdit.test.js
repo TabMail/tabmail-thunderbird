@@ -29,6 +29,7 @@
 process.env.TZ = 'America/Vancouver';
 
 import { describe, it, expect, vi } from 'vitest';
+import { withCardValues } from './helpers/cardValues.js';
 import { fileURLToPath } from 'node:url';
 
 globalThis.browser = {
@@ -348,11 +349,18 @@ describe('a field the edit only restates is no change', () => {
       ctx.activePid = was;
     }
     expect(sess.failReason).toBeUndefined();
-    const text = streamText.mock.calls.map((c) => String(c[1])).find((t) => t.includes('Proposed changes:'));
+    const text = streamText.mock.calls.map((c) => withCardValues(c[1])).find((t) => t.includes('Proposed changes:'));
     expect(text).toBeTruthy();
-    return { card: String(text).split('Proposed changes:')[1], before, after: await shown(loaded.api), calendar: loaded.calendar };
+    const [current, card] = String(text).split('Proposed changes:');
+    return { current, card, before, after: await shown(loaded.api), calendar: loaded.calendar };
   }
   const withOwnPlace = () => series({ changed: [{ n: 2, title: 'Standup (demo)', properties: { LOCATION: 'Room B' } }] });
+
+  // The old notes stand with the event as it is now, the new ones with the changes.
+  const expectNotes = ({ current, card }, was, now) => {
+    expect(current).toMatch(new RegExp(`Description:\\n.*\\n${was}\\n`));
+    expect(card).toMatch(new RegExp(`\\*\\*Description:\\*\\*\\n.*\\n${now}\\n`));
+  };
 
   it('"All events" restating the series\' place with new notes: the card shows the notes alone, and the changed occurrence keeps its own place', async () => {
     const { card, before, after } = await confirmEdit(withOwnPlace(), { edit_scope: 'all', description: 'Bring updates', location: 'Room A' });
@@ -422,8 +430,8 @@ describe('a field the edit only restates is no change', () => {
 
   it('"All events" giving new notes: every occurrence takes them, the changed one included, and the card shows the series\' notes as the old ones', async () => {
     const master = series({ changed: [{ n: 2, title: 'Standup (demo)', properties: { DESCRIPTION: 'Demo prep' } }] });
-    const { card, before, after } = await confirmEdit(master, { edit_scope: 'all', description: 'New agenda' });
-    expect(card).toContain('Daily notes → **New agenda**');
+    const { current, card, before, after } = await confirmEdit(master, { edit_scope: 'all', description: 'New agenda' });
+    expectNotes({ current, card }, 'Daily notes', 'New agenda');
     for (const [rid, was] of before) expect(after.get(rid), rid).toEqual({ ...was, description: 'New agenda' });
   });
 
@@ -488,8 +496,8 @@ describe('a field the edit only restates is no change', () => {
 
   it('"this_and_following" at an occurrence with its own notes: the card shows its notes as the old ones', async () => {
     const master = series({ changed: [{ n: 3, title: 'Standup (planning)', properties: { DESCRIPTION: 'Planning notes' } }] });
-    const { card, before, after } = await confirmEdit(master, { edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), description: 'New agenda' });
-    expect(card).toContain('Planning notes → **New agenda**');
+    const { current, card, before, after } = await confirmEdit(master, { edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), description: 'New agenda' });
+    expectNotes({ current, card }, 'Planning notes', 'New agenda');
     for (const [rid, was] of before) {
       expect(after.get(rid), rid).toEqual(rid >= ridValue(3) ? { ...was, description: 'New agenda' } : was);
     }
@@ -499,9 +507,9 @@ describe('a field the edit only restates is no change', () => {
   // occurrence: reading that occurrence's own values instead would keep a
   // restated series value and write it over every changed occurrence.
   it('"All events" naming an occurrence with its own place, restating the series\' place with new notes: the card shows no Location line, and every changed occurrence keeps its own place', async () => {
-    const { card, before, after } = await confirmEdit(withOwnPlace(), { edit_scope: 'all', recurrence_id: naiveAt(2, 17), location: 'Room A', description: 'Bring updates' });
+    const { current, card, before, after } = await confirmEdit(withOwnPlace(), { edit_scope: 'all', recurrence_id: naiveAt(2, 17), location: 'Room A', description: 'Bring updates' });
     expect(card).not.toContain('**Location:**');
-    expect(card).toContain('Daily notes → **Bring updates**');
+    expectNotes({ current, card }, 'Daily notes', 'Bring updates');
     expect(before.get(ridValue(2)).location).toBe('Room B');
     for (const [rid, was] of before) expect(after.get(rid), rid).toEqual({ ...was, description: 'Bring updates' });
   });
@@ -522,14 +530,14 @@ describe('a field the edit only restates is no change', () => {
   };
 
   it('"this_and_following" at an occurrence restating its own title, place and busy/free with new notes: only the notes change', async () => {
-    const { card, before, after, calendar } = await confirmEdit(ownAtSplit(), {
+    const { current, card, before, after, calendar } = await confirmEdit(ownAtSplit(), {
       edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17),
       title: 'Standup (planning)', location: 'Room B', transparency: 'free', description: 'New agenda',
     });
     expect(card).not.toContain('**Title:**');
     expect(card).not.toContain('**Location:**');
     expect(card).not.toContain('**Transparency:**');
-    expect(card).toContain('Daily notes → **New agenda**');
+    expectNotes({ current, card }, 'Daily notes', 'New agenda');
     // Not vacuous: the occurrence the split starts at had its own values, the
     // plain ones the series'.
     expect(before.get(ridValue(3))).toMatchObject({ title: 'Standup (planning)', location: 'Room B', transparency: 'free' });

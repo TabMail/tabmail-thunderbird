@@ -443,19 +443,19 @@ describe('the confirmation card for a guest change', () => {
     return String(text).split('Proposed changes:')[1];
   }
 
-  it('names each guest added (by name when given) and each removed', async () => {
+  it('names each guest added (name and address) and each removed', async () => {
     const text = await card({ add_attendees: [{ email: 'dee@example.com', name: 'Dee' }, { email: 'eve@example.com' }], remove_attendees: [{ email: 'bo@example.com' }] });
     expect(text).toContain('**Attendees:**');
-    expect(text).toContain('+ Dee');
-    expect(text).toContain('+ eve@example.com');
-    expect(text).toContain('− bo@example.com');
+    expect(text).toContain('+ Dee <dee@example.com>');
+    expect(text).toContain('+ <eve@example.com>');
+    expect(text).toContain('- Bo <bo@example.com>');
     expect(text).not.toMatch(/invitee/i);
     expect(text).not.toMatch(/\d+\s*→/);
   });
 
   it('says when everyone is removed', async () => {
     const text = await card({ remove_attendees: [{ email: '*' }] });
-    expect(text).toContain('− (all attendees)');
+    expect(text).toContain('- (all attendees)');
     expect(text).not.toMatch(/invitee/i);
   });
 
