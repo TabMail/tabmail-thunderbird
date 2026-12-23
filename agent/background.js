@@ -37,7 +37,7 @@ import {
   logMoveEvent,
 } from "./modules/eventLogger.js";
 import { enforceMailSyncPrefs } from "./modules/startupPrefs.js";
-import { initSummaryFeatures, refreshCurrentMessageSummary, signalBubbleReady } from "./modules/summary.js";
+import { initSummaryFeatures, retrySummary, signalBubbleReady } from "./modules/summary.js";
 import { ensureActionTags } from "./modules/tagDefs.js";
 import { attachActionCacheBackfillListeners, clearAllActions, isActionPayloadKey, purgeMetadataOlderThan, getActionForUniqueKey, pushAllActionsToExperimentsOnStartup } from "./modules/actionCache.js";
 import { registerTabKeyHandlers } from "./modules/tagActionKey.js";
@@ -104,6 +104,11 @@ setAICacheProbeHandler(async (probeKeys, fields) => {
 });
 // This page is the one place the session is stored, so Device Sync follows every account change (supabaseAuth.js).
 initSessionHost();
+// The toolbar icon shows whether a session is stored, whoever stores or removes it.
+browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.supabaseSession) return;
+    updateIconBasedOnAuthState(!!changes.supabaseSession.newValue);
+});
 initSessionRenewal().catch((e) => log(`[SupabaseAuth] The daily session renewal could not be set: ${e}`, "error"));
 // This page makes the signed-in account's privacy key when it has none; every other page only reads it.
 ensurePrivacyKey().catch((e) => log(`[PrivacyKey] The account key could not be made: ${e?.message ?? e}`, "error"));
@@ -183,6 +188,12 @@ function setupRuntimeMessageListener() {
                 signalBubbleReady(tabId);
             }
         } catch (_) {}
+        return; // no response needed
+    }
+
+    // A summary bubble that shows a notice asks for its summary again (bubblesRenderer.js).
+    if (message.command === "tm-summary-retry") {
+        if (sender?.tab) retrySummary(sender.tab);
         return; // no response needed
     }
 
@@ -408,30 +419,6 @@ function setupRuntimeMessageListener() {
         })();
     }
 
-    if (message.command === "update-icon-auth-state") {
-        log(`Received update-icon-auth-state command (authState=${message.authState})`);
-        // Run icon update asynchronously in background - no timing constraints here!
-        // authState is required - caller must provide it
-        if (message.authState === undefined) {
-            log("[Icon] update-icon-auth-state message missing required authState field", "error");
-            return { ok: false, error: "authState required" };
-        }
-        updateIconBasedOnAuthState(message.authState).catch(e => {
-            log(`Failed to update icon based on auth state: ${e}`, "warn");
-        });
-        // If user just logged in, refresh the summary bubble so it shows actual summary
-        // instead of "not logged in" warning
-        if (message.authState === true) {
-            log("[Auth] User logged in, triggering summary bubble refresh");
-            refreshCurrentMessageSummary().catch(e => {
-                log(`Failed to refresh summary after signin: ${e}`, "warn");
-            });
-        } else {
-            log(`[Auth] authState=${message.authState}, not refreshing summary`);
-        }
-        return { ok: true }; // Immediate response, icon update continues async
-    }
-
     if (message.command === "start-signin") {
         log("Received start-signin command - running in background context");
         // Run sign-in asynchronously in background - persists even if popup closes!
@@ -439,17 +426,8 @@ function setupRuntimeMessageListener() {
             try {
                 const success = await ensureSignedIn();
                 log(`[Auth] Sign-in completed in background: ${success}`);
-                // Update icon after sign-in completes - success means logged in
-                await updateIconBasedOnAuthState(success);
-                // Refresh summary bubble if sign-in was successful
-                if (success) {
-                    log("[Auth] Sign-in successful, refreshing summary bubble");
-                    await refreshCurrentMessageSummary();
-                }
             } catch (e) {
                 log(`[Auth] Sign-in failed in background: ${e}`, "error");
-                // On error, assume not logged in
-                await updateIconBasedOnAuthState(false).catch(() => {});
             }
         })();
         return { ok: true }; // Immediate response, sign-in continues async
@@ -458,10 +436,8 @@ function setupRuntimeMessageListener() {
     if (message.command === "start-signout") {
         log("Received start-signout command - running in background context");
         // Runs in the background, so it finishes even if the popup closes; the popup is told how it went.
-        return signOut().then(async (success) => {
+        return signOut().then((success) => {
             log(`[Auth] Sign-out completed in background: ${success}`);
-            // Success means logged out (authState = false)
-            await updateIconBasedOnAuthState(!success).catch((e) => log(`[Auth] Icon update after sign-out failed: ${e}`, "warn"));
             return { ok: success };
         });
     }
@@ -1711,17 +1687,14 @@ async function init() {
     attachUntaggedCoverageListener();
 
 
-    // 0a. Reset auth state and update toolbar icon based on authentication state
+    // 0a. Reset auth state and show on the toolbar icon whether a session is stored
     try {
-        const { resetAuthState, isLoggedIn } = await import("./modules/supabaseAuth.js");
+        const { resetAuthState, getSession } = await import("./modules/supabaseAuth.js");
         // Clear any stale re-auth flags from previous sessions
         resetAuthState();
-        const loggedIn = await isLoggedIn();
-        await updateIconBasedOnAuthState(loggedIn);
+        await updateIconBasedOnAuthState(!!(await getSession()));
     } catch (e) {
         log(`[TMDBG Icon] Failed to update toolbar icon based on auth state: ${e}`, "error");
-        // On error, assume not logged in for safety
-        await updateIconBasedOnAuthState(false).catch(() => {});
     }
 
     // 5. Periodic scan removed - messages are now processed directly via onNewMailReceived,

@@ -70,10 +70,11 @@ async function start({ refreshRetries = 1 } = {}) {
   // refreshAs: the session a token refresh answers (null: refused), or a function of the refresh token
   // sent. refreshGate: a promise every refresh's reply waits for (a slow refresh), or a function of the
   // refresh token sent returning one. refreshes: how many refreshes were sent; sent: their refresh tokens.
-  // atDone: called when the sign-in reaches its last step.
+  // atDone: called when the sign-in reaches its last step. windows: sign-in windows opened. whoami: how the backend
+  // answers instead of refusing the session.
   // holdPasses: each connect pass request waits in `held` ({ token, release(refuse) }) until the test
   // releases it; release(true) answers it with a refusal.
-  const world = { signInAs: null, refreshAs: null, refreshGate: null, refreshes: 0, sent: [], atDone: null, holdPasses: false, held: [] };
+  const world = { signInAs: null, windows: 0, whoami: null, refreshAs: null, refreshGate: null, refreshes: 0, sent: [], atDone: null, holdPasses: false, held: [] };
   const fetch = async (url, init, bundled) => {
     const href = String(url);
     if (href.endsWith('/ws/pass') && world.holdPasses) {
@@ -93,12 +94,13 @@ async function start({ refreshRetries = 1 } = {}) {
     // A sign-out ends the session it cleared.
     if (href === `${SUPABASE}/auth/v1/logout?scope=local`) return { ok: true, status: 204 };
     // The backend: this session is no longer accepted (an expired subscription or session).
+    if (href.startsWith('https://backend.example.com/') && world.whoami) return world.whoami();
     if (href.startsWith('https://backend.example.com/')) return { ok: false, status: 401, headers: { get: () => 'application/json' }, json: async () => ({}) };
     return bundled(url, init);
   };
   // The sign-in window: the provider page reaches its last step at once, with `world.signInAs`.
   const browser = {
-    windows: { create: async () => ({ id: 41 }), get: async () => ({ id: 41 }), remove: async () => {} },
+    windows: { create: async () => { world.windows += 1; return { id: 41 }; }, get: async () => ({ id: 41 }), remove: async () => {} },
     tabs: {
       query: async () => [{ id: 42 }],
       get: async () => {
@@ -758,6 +760,43 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
     expect(await callers(d.auth)).toEqual([token('A', 3), token('A', 3), token('A', 3)]);
     expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
     expect(world.refreshes).toBe(1);
+  });
+});
+
+describe('an AI call refused while a session is stored asks the sign-in service, and only its refusal opens the sign-in window (#598)', () => {
+  const offline = () => { throw new TypeError('Failed to fetch'); };
+  const answers = (status, body) => () => ({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body });
+  const BACKENDS = [
+    ['cannot be reached', offline],
+    ['answers 500', answers(500, {})],
+    ['refuses the session', answers(401, {})],
+    ['answers that nobody is signed in', answers(200, { logged_in: false })],
+  ];
+
+  it.each(BACKENDS)('our server %s and the sign-in service cannot be reached: no window, the session stays, no retry', async (_name, whoami) => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami, refreshAs: offline, signInAs: session('B') });
+    const before = structuredClone(d.store.values.supabaseSession);
+    expect(await d.auth.handleAuthError(refused())).toBe(false);
+    expect(world.windows).toBe(0);
+    expect(world.refreshes).toBe(1);
+    expect(d.store.values.supabaseSession).toEqual(before);
+  });
+
+  it.each(BACKENDS)('our server %s and the sign-in service renews the session: no window, and the call is sent again', async (_name, whoami) => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami, refreshAs: session('A', 2), signInAs: session('B') });
+    expect(await d.auth.handleAuthError(refused())).toBe(true);
+    expect(world.windows).toBe(0);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('A', 2));
+  });
+
+  it('the sign-in service refuses the session: one window opens', async () => {
+    const { d, world } = await start();
+    Object.assign(world, { whoami: offline, refreshAs: null, signInAs: session('A', 3) });
+    expect(await d.auth.handleAuthError(refused())).toBe(true);
+    expect(world.windows).toBe(1);
+    expect(d.store.values.supabaseSession.access_token).toBe(token('A', 3));
   });
 });
 

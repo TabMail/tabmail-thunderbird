@@ -24,6 +24,7 @@ const waitingMessage = vi.hoisted(() => ({ classList: { add() {} }, remove: () =
 vi.mock("../chat/chat.js", () => ({ createNewAgentBubble: async () => waitingMessage }));
 vi.mock("../chat/modules/helpers.js", () => ({ setBubbleText: vi.fn() }));
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: vi.fn(async () => "access-token"),
   isAuthError: (response) => response.status === 401 || response.status === 403,
   handleAuthError: vi.fn(async () => true),

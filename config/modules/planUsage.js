@@ -75,6 +75,17 @@ export function updatePlanStatusDisplay(data) {
   console.log(`[Config] Plan status updated: ${planTier}${trialSuffix}`);
 }
 
+/** The plan could not be read: signed out, or our server could not be reached. */
+async function showNotChecked(progressBar, label) {
+  const { getSession, noTokenText } = await import("../../agent/modules/supabaseAuth.js");
+  progressBar.value = 0;
+  label.textContent = await noTokenText("Monthly usage: N/A (Not logged in)");
+  label.style.color = "";
+  updatePlanStatusDisplay(null);
+  const planStatusLabel = $("plan-status-label");
+  if (planStatusLabel && (await getSession())) planStatusLabel.textContent = "Plan: N/A";
+}
+
 // Update quota usage display
 export async function updateQuotaDisplay(getBackendUrl) {
   try {
@@ -89,10 +100,7 @@ export async function updateQuotaDisplay(getBackendUrl) {
     const accessToken = await getAccessToken();
 
     if (!accessToken) {
-      progressBar.value = 0;
-      label.textContent = "Monthly usage: N/A (Not logged in)";
-      label.style.color = "";
-      updatePlanStatusDisplay(null);
+      await showNotChecked(progressBar, label);
       return;
     }
 
@@ -109,19 +117,20 @@ export async function updateQuotaDisplay(getBackendUrl) {
     });
 
     if (!resp.ok) {
-      progressBar.value = 0;
-      label.textContent = "Monthly usage: N/A";
-      label.style.color = "";
-      updatePlanStatusDisplay(null);
+      await showNotChecked(progressBar, label);
       return;
     }
 
     const data = await resp.json();
+    if (!data.logged_in) {
+      await showNotChecked(progressBar, label);
+      return;
+    }
 
     // Update plan status display
     updatePlanStatusDisplay(data);
 
-    if (!data.logged_in || !data.has_subscription) {
+    if (!data.has_subscription) {
       progressBar.value = 0;
       label.textContent = "Monthly usage: N/A (No subscription)";
       label.style.color = "";
@@ -237,11 +246,7 @@ export async function updateQuotaDisplay(getBackendUrl) {
     );
   } catch (e) {
     console.warn("[TMDBG Config] Failed to update quota display", e);
-    const label = $("usage-label");
-    if (label) {
-      label.textContent = "Monthly usage: Error loading";
-    }
-    updatePlanStatusDisplay(null);
+    await showNotChecked($("usage-bar"), $("usage-label"));
   }
 }
 

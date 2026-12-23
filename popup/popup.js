@@ -489,6 +489,39 @@ async function updateBillingBanner(whoamiData) {
   );
 }
 
+/** Nobody is signed in. */
+function showSignedOut() {
+  const statusText = document.getElementById("auth-status-text");
+  const actionBtn = document.getElementById("auth-action-btn");
+  statusText.textContent = "Not logged in";
+  statusText.className = "logged-out";
+  actionBtn.style.display = "block";
+  actionBtn.textContent = "Sign in";
+  actionBtn.dataset.action = "signin";
+  actionBtn.disabled = false;
+  updateQuotaDisplay(null);
+  updateBillingBanner(null);
+  showConsentWarning(false);
+}
+
+/** The account could not be checked. With a session stored the user is signed in, and the server is what is missing. */
+async function showNotChecked() {
+  const { getSession, SERVER_UNREACHABLE } = await import("../agent/modules/supabaseAuth.js");
+  if (!(await getSession())) {
+    showSignedOut();
+    return;
+  }
+  const statusText = document.getElementById("auth-status-text");
+  const actionBtn = document.getElementById("auth-action-btn");
+  statusText.textContent = SERVER_UNREACHABLE;
+  statusText.className = "";
+  actionBtn.style.display = "block";
+  actionBtn.textContent = "Sign out";
+  actionBtn.dataset.action = "signout";
+  actionBtn.disabled = false;
+  updateQuotaDisplay(null);
+}
+
 // Check authentication status and update UI
 async function updateAuthStatus() {
   const statusText = document.getElementById("auth-status-text");
@@ -537,31 +570,7 @@ async function updateAuthStatus() {
         return;
       }
       
-      // Normal "not logged in" state
-      statusText.textContent = "Not logged in";
-      statusText.className = "logged-out";
-      actionBtn.style.display = "block";
-      actionBtn.textContent = "Sign in";
-      actionBtn.dataset.action = "signin";
-      actionBtn.disabled = false;
-      console.log("[Auth] No access token, not logged in");
-      
-      // Clear quota display
-      updateQuotaDisplay(null);
-      updateBillingBanner(null);
-
-      // No auth → no consent warning
-      showConsentWarning(false);
-      
-      // Notify background script to update icon
-      try {
-        await browser.runtime.sendMessage({ 
-          command: "update-icon-auth-state",
-          authState: false 
-        });
-      } catch (e) {
-        console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-      }
+      await showNotChecked();
       return;
     }
 
@@ -607,27 +616,7 @@ async function updateAuthStatus() {
     // Check if response is JSON
     const contentType = resp.headers.get("content-type") || "";
     if (!resp.ok || !contentType.includes("application/json")) {
-      // Not authenticated or invalid response
-      statusText.textContent = "Not logged in";
-      statusText.className = "logged-out";
-      actionBtn.style.display = "block";
-      actionBtn.textContent = "Sign in";
-      actionBtn.dataset.action = "signin";
-      actionBtn.disabled = false;
-      console.log("[Auth] Not logged in");
-      
-      // Clear quota display
-      updateQuotaDisplay(null);
-      
-      // Notify background script to update icon
-      try {
-        await browser.runtime.sendMessage({ 
-          command: "update-icon-auth-state",
-          authState: false 
-        });
-      } catch (e) {
-        console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-      }
+      await showNotChecked();
       return;
     }
     
@@ -696,41 +685,13 @@ async function updateAuthStatus() {
         SETTINGS.sseToolListenTimeoutSec = data.sse_tool_listen_timeout_sec;
       }
     } else {
-      statusText.textContent = "Not logged in";
-      statusText.className = "logged-out";
-      actionBtn.style.display = "block";
-      actionBtn.textContent = "Sign in";
-      actionBtn.dataset.action = "signin";
-      actionBtn.disabled = false;
-      console.log("[Auth] Not logged in");
-      
-      // Clear quota display for non-logged-in users
-      updateQuotaDisplay(null);
-      updateBillingBanner(null);
-
-      showConsentWarning(false);
+      await showNotChecked();
     }
     
-    // Notify background script to update icon with auth state to avoid redundant /whoami call
-    try {
-      await browser.runtime.sendMessage({ 
-        command: "update-icon-auth-state",
-        authState: loggedIn 
-      });
-    } catch (e) {
-      console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-    }
   } catch (e) {
-    statusText.textContent = "Signin check failed";
-    statusText.className = "logged-out";
-    actionBtn.style.display = "block";
-    actionBtn.textContent = "Sign in";
-    actionBtn.dataset.action = "signin";
-    actionBtn.disabled = false;
     console.error(`[Auth] Failed to check signin status: ${e}`);
     
-    // Clear quota display
-    updateQuotaDisplay(null);
+    await showNotChecked();
     
     // If there was a network/connection error, check server health
     // This helps distinguish between auth issues and server outages
@@ -748,15 +709,6 @@ async function updateAuthStatus() {
       showServerStatusWarning(!healthy);
     }
     
-    // Notify background script to update icon (assume not logged in on error)
-    try {
-      await browser.runtime.sendMessage({ 
-        command: "update-icon-auth-state",
-        authState: false 
-      });
-    } catch (e) {
-      console.log(`[Auth] Failed to notify background script to update icon: ${e}`);
-    }
   }
 }
 
@@ -825,6 +777,7 @@ browser.storage.onChanged.addListener((changes, areaName) => {
     updateAuthStatus();
   }
 });
+window.addEventListener("online", () => updateAuthStatus());
 
 // Initialize auto-reauth checkbox
 async function updateAutoReauthCheckbox() {

@@ -11,7 +11,7 @@ import { isInternalSender } from "./senderFilter.js";
 import { getShowAiSummariesEnabled } from "./summaryDisplaySettings.js";
 import { decodedSummary } from "./storedText.js";
 import { getSummary } from "./summaryGenerator.js";
-import { getAccessToken } from "./supabaseAuth.js";
+import { getAccessToken, noTokenText } from "./supabaseAuth.js";
 import { runThreadAggregation } from "./tagHelper.js";
 import { getUniqueMessageKey, log } from "./utils.js";
 
@@ -268,8 +268,8 @@ async function processVisibleMessages(tab, messages) {
     // Auth check AFTER the gate is open — never blocks the preview.
     const accessToken = await getAccessToken();
     if (!accessToken) {
-      log(`[TMDBG Banner] User not logged in, showing signin prompt in bubble for tab ${tab.id}`);
-      const notLoggedInMessage = SETTINGS?.summaryBanner?.notLoggedInMessage || "Not logged in, please signin from the toolbar menu on the top-right";
+      const notLoggedInMessage = await noTokenText(SETTINGS?.summaryBanner?.notLoggedInMessage || "Not logged in, please signin from the toolbar menu on the top-right");
+      log(`[TMDBG Banner] No access token, saying so in bubble for tab ${tab.id}`);
       await sendBannerMessageWithRetry(
         tab.id,
         { command: "displaySummary", blurb: notLoggedInMessage, todos: "", isWarning: true },
@@ -550,49 +550,12 @@ export function initSummaryFeatures() {
   // Banner registration is now handled in theme/background.js
 }
 
-/**
- * Refreshes the summary bubble for the currently displayed message.
- * Called after signin to update the bubble from "not logged in" warning to actual summary.
- */
-export async function refreshCurrentMessageSummary() {
+/** Runs the summary pipeline again for the message displayed in `tab`, whose bubble shows a notice. */
+export async function retrySummary(tab) {
   try {
-    log("[Summary] refreshCurrentMessageSummary called - refreshing after signin");
-    
-    // Get the active mail tab
-    const [activeMailTab] = await browser.mailTabs.query({ active: true });
-    if (!activeMailTab) {
-      log("[Summary] No active mail tab found for refresh");
-      return;
-    }
-    
-    // Get the tab ID (TB 145 MailTab uses tabId or id)
-    const tabId = activeMailTab.tabId ?? activeMailTab.id;
-    if (!tabId) {
-      log("[Summary] Could not get tab ID from active mail tab");
-      return;
-    }
-    
-    // Get the tab object for passing to processVisibleMessages
-    const tab = await browser.tabs.get(tabId);
-    if (!tab) {
-      log("[Summary] Could not get tab object for refresh");
-      return;
-    }
-    
-    // Get the selected messages
-    const selection = await browser.mailTabs.getSelectedMessages(tabId);
-    if (!selection || !selection.messages || selection.messages.length === 0) {
-      log("[Summary] No messages selected in active mail tab");
-      return;
-    }
-    
-    log(`[Summary] Refreshing summary for ${selection.messages.length} message(s) in tab ${tabId}`);
-    
-    // Re-run the summary pipeline for the current message(s)
-    await processVisibleMessages(tab, selection.messages);
-    
-    log("[Summary] Summary refresh complete");
+    const { messages } = await browser.messageDisplay.getDisplayedMessages(tab.id);
+    if (messages.length > 0) await processVisibleMessages(tab, messages);
   } catch (e) {
-    log(`[Summary] refreshCurrentMessageSummary failed: ${e}`, "error");
+    log(`[Summary] Retry failed for tab ${tab.id}: ${e}`, "error");
   }
 }

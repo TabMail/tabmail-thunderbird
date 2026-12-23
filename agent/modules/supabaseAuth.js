@@ -207,6 +207,9 @@ export async function getAccessToken() {
   return stored.access_token;
 }
 
+/** What a signed-in user is told when a token, or our server's answer, could not be had. */
+export const SERVER_UNREACHABLE = "TabMail's server could not be reached. Please try again.";
+
 /**
  * What to tell the user when `getAccessToken` answered none. With a session still stored they are signed in, and
  * its refresh could not be made (offline, or the sign-in service is down): only a user with none is asked to sign in.
@@ -215,7 +218,7 @@ export async function getAccessToken() {
  * @returns {Promise<string>}
  */
 export async function noTokenText(signInText) {
-  return (await getSession()) ? "TabMail's server could not be reached. Please try again." : signInText;
+  return (await getSession()) ? SERVER_UNREACHABLE : signInText;
 }
 
 /** Joins the refresh of `refreshToken`'s session under way in this realm, or starts it. Settles when it
@@ -999,6 +1002,21 @@ export async function handleAuthError(response, { autoSignin = null, silent = fa
         log(`[SupabaseAuth] User is logged in but endpoint requires different tier - feature disabled`);
       }
       return null;
+    }
+
+    // Only the sign-in service ends a session, so a refused request asks it, with one refresh. A session it
+    // renewed is tried again; one it could not be asked about stays, and no sign-in window opens for it.
+    const session = await getSession();
+    if (session) {
+      await refreshOnce(session.refresh_token);
+      const stored = await getSession();
+      if (stored) {
+        const renewed = stored.access_token !== session.access_token;
+        if (!silent) {
+          log(`[SupabaseAuth] Still signed in; the session was ${renewed ? "renewed" : "not renewed"}`);
+        }
+        return renewed;
+      }
     }
 
     if (!silent) {

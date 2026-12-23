@@ -248,7 +248,6 @@ describe('switching debug mode', () => {
     // The sign-out happened before debug mode changed.
     expect(order.at(-1)).toBe('debugModeDevProject');
     expect(order.slice(0, -1).length).toBeGreaterThan(0);
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ command: 'update-icon-auth-state', authState: false });
     // With the shipped settings, the session is ended at the project in use before the change, and nowhere else.
     expect(globalThis.fetch.mock.calls.map(([url, init]) => [url, init.headers.apikey, init.headers.Authorization])).toEqual([
       [`${project.url}/auth/v1/logout?scope=local`, project.key, `Bearer ${SESSION.access_token}`],

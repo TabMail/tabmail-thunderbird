@@ -40,6 +40,9 @@
     } catch (_) {}
   }
 
+  // Whether the bubble shows a notice (not signed in, or the server could not be reached) in place of a summary.
+  let noticeShown = false;
+
   window.__tabmailBubblesRendererListener = (msg) => {
     if (!msg || !msg.command) return;
     console.log('[TabMail BubblesRenderer] Message:', msg.command);
@@ -69,6 +72,7 @@
     // Display Summary
     // ─────────────────────────────────────────────────────────────────────────
     if (msg.command === 'displaySummary') {
+      noticeShown = msg.isWarning === true;
       // Update summary bubble
       if (SummaryBubble) {
         try {
@@ -117,6 +121,22 @@
   };
 
   browser.runtime.onMessage.addListener(window.__tabmailBubblesRendererListener);
+
+  // A notice corrects itself: the summary is asked for again when the connection is back and when a session was
+  // stored (signed in, or renewed). Here, not in the background, which sleeps while the message stays open.
+  if (window.__tabmailBubblesRetry) {
+    window.removeEventListener('online', window.__tabmailBubblesRetry.online);
+    browser.storage.onChanged.removeListener(window.__tabmailBubblesRetry.stored);
+  }
+  const retry = () => {
+    if (noticeShown) browser.runtime.sendMessage({ command: 'tm-summary-retry' }).catch(() => {});
+  };
+  const stored = (changes, area) => {
+    if (area === 'local' && changes.supabaseSession?.newValue) retry();
+  };
+  window.__tabmailBubblesRetry = { online: retry, stored };
+  window.addEventListener('online', retry);
+  browser.storage.onChanged.addListener(stored);
 
   // Signal to background that the listener is ready.
   // Must match the command agent/background.js listens for ("tm-summary-bubble-ready")
