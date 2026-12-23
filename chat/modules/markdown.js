@@ -364,17 +364,10 @@ export async function renderMarkdown(mdText) {
     // Store original markdown before translation for logging
     const srcBeforeTranslation = src;
     
-    // ID Translation: Convert numeric IDs to real IDs for display
-    try {
-      const { processLLMResponseLLMtoTB } = await import("./idTranslator.js");
-      src = processLLMResponseLLMtoTB(src);
-      log(`[TMDBG Markdown] Converted numeric IDs to real IDs for display`);
-    } catch (e) {
-      log(`[TMDBG Markdown] ID translation for display failed: ${e}`, "warn");
-    }
-    
-    // Store markdown after translation for logging
-    const srcAfterTranslation = src;
+    // Each part set aside below leaves a placeholder, its name and number between U+E000 and
+    // U+E001 (private use). The reply's own are removed here, and a resolved name's where its link is built, so no text
+    // shown can stand for a placeholder (#231). Real ids, put in further down, are not stripped.
+    src = src.replace(/[\uE000\uE001]/g, "");
 
     // Unwrap ```markdown / ```md container fences so markdown content (tables, quotes, lists)
     // renders as markdown instead of code. Also rewrites nested inner ``` fences to ~~~.
@@ -391,7 +384,9 @@ export async function renderMarkdown(mdText) {
     // Collect fenced code blocks first to avoid formatting inside them
     const codeBlockHtml = [];
     // Support both LF and CRLF newlines (we may receive CRLF from some providers / logs)
-    src = src.replace(/```([\w+-]*)\r?\n([\s\S]*?)```/g, (_, lang, code) => {
+    // Tilde fences too (used when unwrapping nested fences inside ```markdown containers), in the same pass:
+    // a fence written inside a block of the other kind is that block's text.
+    src = src.replace(/(```|~~~)([\w+-]*)\r?\n([\s\S]*?)\1/g, (_, _fence, lang, code) => {
       const idx = codeBlockHtml.length;
       const safeLang = (lang || "").trim().toLowerCase().slice(0, 32);
       let rawCode = String(code || "");
@@ -418,33 +413,7 @@ export async function renderMarkdown(mdText) {
       const safeCode = escapeHtml(rawCode);
       const cls = safeLang ? ` class="language-${safeLang}"` : "";
       codeBlockHtml.push(`<pre><code${cls}>${safeCode}</code></pre>`);
-      return `@@CODEBLOCK_${idx}@@`;
-    });
-    // Support tilde fences too (used when unwrapping nested fences inside ```markdown containers)
-    src = src.replace(/~~~([\w+-]*)\r?\n([\s\S]*?)~~~/g, (_, lang, code) => {
-      const idx = codeBlockHtml.length;
-      const safeLang = (lang || "").trim().toLowerCase().slice(0, 32);
-      let rawCode = String(code || "");
-      try {
-        const actualNewlines = (rawCode.match(/\n/g) || []).length;
-        const escapedNewlines = (rawCode.match(/\\n/g) || []).length;
-        if (
-          escapedNewlines >= (MARKDOWN_RENDERER_CONFIG.minEscapedNewlinesToConvertInCodeFence || 0) &&
-          escapedNewlines >
-            actualNewlines * (MARKDOWN_RENDERER_CONFIG.escapedToRealNewlineDominanceRatio || 1)
-        ) {
-          rawCode = rawCode.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
-          log(
-            `[TMDBG Markdown] Converted escaped \\\\n sequences to real newlines in tilde-fenced code block (lang=${safeLang || "none"}, escapedNewlines=${escapedNewlines}, actualNewlines=${actualNewlines})`
-          );
-        }
-      } catch (e) {
-        log(`[TMDBG Markdown] Tilde code fence newline normalization failed: ${e}`, "warn");
-      }
-      const safeCode = escapeHtml(rawCode);
-      const cls = safeLang ? ` class="language-${safeLang}"` : "";
-      codeBlockHtml.push(`<pre><code${cls}>${safeCode}</code></pre>`);
-      return `@@CODEBLOCK_${idx}@@`;
+      return `\uE000CODEBLOCK_${idx}\uE001`;
     });
     if (src.includes("```") && codeBlockHtml.length === 0) {
       try {
@@ -454,34 +423,46 @@ export async function renderMarkdown(mdText) {
       } catch (_) {}
     }
 
-    // Convert shorthand special link patterns to full format BEFORE processing inline code
-    // (contact 1) -> [Contact](1), (email 1) -> [Email](1), (event 1) -> [Event](1)
-    src = src.replace(/\((email|contact|event)\s+([^\)]+?)\)/gi, (match, type, id) => {
+    // ID Translation: Convert numeric IDs to real IDs for display
+    let toRealIds = text => text;
+    try {
+      ({ processLLMResponseLLMtoTB: toRealIds } = await import("./idTranslator.js"));
+    } catch (e) {
+      log(`[TMDBG Markdown] ID translation for display failed: ${e}`, "warn");
+    }
+    // A text's links in full: real IDs, and the shorthand (contact 1) -> [Contact](1), likewise email and event
+    const withFullLinks = text => toRealIds(text).replace(/\((email|contact|event)\s+([^\)\uE000]+?)\)/gi, (_, type, id) => {
       const capitalizedType = type.charAt(0).toUpperCase() + type.slice(1).toLowerCase();
       log(`[TMDBG Markdown] Converting shorthand ${capitalizedType} link (id len=${id.trim().length})`);
       return `[${capitalizedType}](${id.trim()})`;
     });
-    
+
     // Special TabMail links: [Email](unique_id), [Contact](contact_id), [Event](calendar_id:event_id)
-    // Extract these BEFORE inline code backticks so backtick-wrapped links are still recognized
+    const specialLink = String.raw`\[(Email|Contact|Event|Template)\]\(([^\)\uE000]+?)\)`;
+
+    // Inline code first (single backticks, not across newlines, at least one char), so what is written in it shows
+    // as written, a link or its ID included (#229). A link alone between backticks is still a link.
+    const inlineCodeHtml = [];
+    const onlySpecialLink = new RegExp(`^${specialLink}$`);
+    src = src.replace(/`([^`\n]+)`/g, (match, code) => {
+      if (onlySpecialLink.test(withFullLinks(code))) return match;
+      const idx = inlineCodeHtml.length;
+      inlineCodeHtml.push(`<code>${escapeHtml(code)}</code>`);
+      return `\uE000CODE_${idx}\uE001`;
+    });
+
+    src = withFullLinks(src);
+    log(`[TMDBG Markdown] Converted numeric IDs to real IDs for display`);
+    // Store markdown after translation for logging
+    const srcAfterTranslation = src;
+
     const specialLinkHtml = [];
     const specialLinkMatches = [];
-    
-    // First, find all special links (even if wrapped in backticks)
-    src = src.replace(/`?\[(Email|Contact|Event|Template)\]\(([^\)]+?)\)`?/g, (match, type, id) => {
+    src = src.replace(new RegExp(`\`?${specialLink}\`?`, "g"), (_, type, id) => {
       const idx = specialLinkMatches.length;
       specialLinkMatches.push({ type, id, idx });
       log(`[TMDBG Markdown] Found special ${type} link ${idx} (id len=${id.length})`);
-      return `@@SPECIAL_LINK_${idx}@@`;
-    });
-
-    // Inline code – match single backticks (don't match across newlines, require at least one char)
-    // This runs AFTER special links so backtick-wrapped links are already extracted
-    const inlineCodeHtml = [];
-    src = src.replace(/`([^`\n]+)`/g, (_, code) => {
-      const idx = inlineCodeHtml.length;
-      inlineCodeHtml.push(`<code>${escapeHtml(code)}</code>`);
-      return `@@CODE_${idx}@@`;
+      return `\uE000SPECIAL_LINK_${idx}\uE001`;
     });
     
     // Process each special link with async data gathering
@@ -670,21 +651,21 @@ export async function renderMarkdown(mdText) {
       const safeDisplayText = escapeHtml(displayText);
       const tooltipDataAttr = tooltipData ? ` data-tm-tooltip='${escapeHtml(JSON.stringify(tooltipData))}'` : '';
       
-      specialLinkHtml[idx] = `<a href="#" class="${className}" data-tm-type="${dataType}" data-tm-id="${dataId}"${tooltipDataAttr}>${icon} ${safeDisplayText}</a>`;
+      specialLinkHtml[idx] = `<a href="#" class="${className}" data-tm-type="${dataType}" data-tm-id="${dataId}"${tooltipDataAttr}>${icon} ${safeDisplayText}</a>`.replace(/[\uE000\uE001]/g, "");
     }
 
-    // Regular links [text](url)
+    // Regular links [text](url); an address never holds a part already set aside
     const linkHtml = [];
     // A bracketed address (a stored text's hidden address, written as its keyed id) is kept beside an inert href:
     // the display step decodes it and checks its scheme then (storedSnapshot.js).
-    src = src.replace(/\[([^\]]+?)\]\((\[[^\]\)\n]+\]|[^\)\s]+?)\)/g, (_, text, url) => {
+    src = src.replace(/\[([^\]]+?)\]\((\[[^\]\)\n\uE000]+\]|[^\)\s\uE000]+?)\)/g, (_, text, url) => {
       const idx = linkHtml.length;
       const safeText = escapeHtml(text);
       // Escaped as attribute text, so the address is exactly the one written.
       const safeUrl = escapeHtml(sanitizeUrl(url));
       const kept = url.startsWith("[") ? ` data-tm-href="${escapeHtml(url)}"` : "";
       linkHtml.push(`<a href="${safeUrl}"${kept} target="_blank" rel="noopener noreferrer">${safeText}</a>`);
-      return `@@LINK_${idx}@@`;
+      return `\uE000LINK_${idx}\uE001`;
     });
 
     // Tables are cut out before HTML escaping, so each cell keeps its <br> and character references
@@ -706,7 +687,7 @@ export async function renderMarkdown(mdText) {
           // Store the raw table lines for later processing
           tableData.push(tableLines);
           // Replace with placeholder
-          linesWithTableMarkers.push(`@@TABLE_${tableIdx}@@`);
+          linesWithTableMarkers.push(`\uE000TABLE_${tableIdx}\uE001`);
           log(`[TMDBG Markdown] Marked table ${tableIdx} with ${tableLines.length} lines for processing`);
           continue;
         } else {
@@ -721,74 +702,61 @@ export async function renderMarkdown(mdText) {
     }
     src = linesWithTableMarkers.join("\n");
 
-    // Process reminder cards before blockquotes
-    // Format: [reminder] content - renders as styled card with dismiss button
+    // Mark reminder cards and blockquotes, before HTML escaping to preserve > characters, in one pass: the text of one
+    // is never read again as the other.
+    // Reminder: [reminder] content - renders as styled card with dismiss button
     // Hashes are linked post-hoc by index via getDisplayedReminderHashes()
     const reminderPattern = /^\[reminder\]\s*/;
-    const reminderLines = src.split(/\r?\n/);
-    const linesWithReminderMarkers = [];
+    const quotePattern = /^\s*>\s?/;
+    const unmarkedLines = src.split(/\r?\n/);
+    const markedLines = [];
     let reminderCount = 0;
-    for (let ri = 0; ri < reminderLines.length; ri++) {
-      const line = reminderLines[ri];
-      const match = line.match(reminderPattern);
-      if (match) {
-        const content = line.replace(reminderPattern, "").trimEnd();
-        // Mark with index only - hash will be looked up post-hoc
-        linesWithReminderMarkers.push(`@@REMINDER_${reminderCount}@@`);
-        linesWithReminderMarkers.push(content);
-        linesWithReminderMarkers.push(`@@REMINDER_END_${reminderCount}@@`);
-        reminderCount += 1;
-        log(`[TMDBG Markdown] Marked reminder ${reminderCount - 1}`);
-      } else {
-        linesWithReminderMarkers.push(line);
-      }
-    }
-    src = linesWithReminderMarkers.join("\n");
-
-    // Process blockquotes before HTML escaping to preserve > character
-    // Replace > with markers so the content can go through inline formatting
-    const blockquoteLines = src.split(/\r?\n/);
-    const linesWithBlockquoteMarkers = [];
-    let bqIdx = 0;
     let blockquoteCount = 0;
-    while (bqIdx < blockquoteLines.length) {
-      const line = blockquoteLines[bqIdx];
-      if (/^\s*>\s?/.test(line)) {
-        const startIdx = blockquoteCount;
-        const quoteLines = [];
-        while (bqIdx < blockquoteLines.length && /^\s*>\s?/.test(blockquoteLines[bqIdx])) {
-          // Strip one leading ">" and optional space and keep the content
-          const stripped = blockquoteLines[bqIdx].replace(/^\s*>\s?/, "").trimEnd();
-          quoteLines.push(stripped);
-          bqIdx += 1;
-        }
+    let markIdx = 0;
+    while (markIdx < unmarkedLines.length) {
+      const line = unmarkedLines[markIdx];
+      if (reminderPattern.test(line)) {
+        // Mark with index only - hash will be looked up post-hoc
+        markedLines.push(`\uE000REMINDER_${reminderCount}\uE001`);
+        markedLines.push(line.replace(reminderPattern, "").trimEnd());
+        markedLines.push(`\uE000REMINDER_END_${reminderCount}\uE001`);
+        log(`[TMDBG Markdown] Marked reminder ${reminderCount}`);
+        reminderCount += 1;
+        markIdx += 1;
+      } else if (quotePattern.test(line)) {
         // Mark the start and end, with content in between that will be processed
-        linesWithBlockquoteMarkers.push(`@@BLOCKQUOTE_START_${startIdx}@@`);
-        linesWithBlockquoteMarkers.push(...quoteLines);
-        linesWithBlockquoteMarkers.push(`@@BLOCKQUOTE_END_${startIdx}@@`);
+        const quoteLines = [];
+        while (markIdx < unmarkedLines.length && quotePattern.test(unmarkedLines[markIdx])) {
+          // Strip one leading ">" and optional space and keep the content
+          quoteLines.push(unmarkedLines[markIdx].replace(quotePattern, "").trimEnd());
+          markIdx += 1;
+        }
+        markedLines.push(`\uE000BLOCKQUOTE_START_${blockquoteCount}\uE001`);
+        markedLines.push(...quoteLines);
+        markedLines.push(`\uE000BLOCKQUOTE_END_${blockquoteCount}\uE001`);
+        log(`[TMDBG Markdown] Marked blockquote ${blockquoteCount} with ${quoteLines.length} lines for processing`);
         blockquoteCount += 1;
-        log(`[TMDBG Markdown] Marked blockquote ${startIdx} with ${quoteLines.length} lines for processing`);
       } else {
-        linesWithBlockquoteMarkers.push(line);
-        bqIdx += 1;
+        markedLines.push(line);
+        markIdx += 1;
       }
     }
-    src = linesWithBlockquoteMarkers.join("\n");
+    src = markedLines.join("\n");
 
     // Handle literal <br> sequences using placeholders so they don't split table rows.
     // We first count potential occurrences for diagnostics, then capture them.
     const brHtml = [];
     try {
-      const plainBrCount = (src.match(/<br\s*\/?>(?![^@]*@@)/gi) || []).length;
-      const entBrCount = (src.match(/&lt;br\s*\/?&gt;(?![^@]*@@)/gi) || []).length;
+      const plainBrCount = (src.match(/<br\s*\/?>/gi) || []).length;
+      const entBrCount = (src.match(/&lt;br\s*\/?&gt;/gi) || []).length;
       const totalBr = plainBrCount + entBrCount;
       if (totalBr > 0) {
         log(`[TMDBG Markdown] Capturing ${totalBr} '<br>'-like sequences as placeholders (pre-escape)`);
       }
-      src = src.replace(/(?:<br\s*\/?>(?![^@]*@@))|(?:&lt;br\s*\/?&gt;(?![^@]*@@))/gi, () => {
+      src = src.replace(/<br\s*\/?>|&lt;br\s*\/?&gt;/gi, () => {
         const idx = brHtml.length;
         brHtml.push("<br/>");
-        return `@@BR_${idx}@@`;
+        return `\uE000BR_${idx}\uE001`;
       });
     } catch (e) {
       log(`[TMDBG Markdown] br placeholder capture failed: ${e}`, "warn");
@@ -804,18 +772,18 @@ export async function renderMarkdown(mdText) {
     // Don't cross newlines, exclude asterisks from content to avoid **bold*
     src = src.replace(/(?<!\*)\*(?!\*)([^\n*]+)\*(?!\*)/g, '<em>$1</em>');
 
-    // Restore placeholders for links and code
-    src = src.replace(/@@SPECIAL_LINK_(\d+)@@/g, (_, i) => specialLinkHtml[Number(i)] || "");
-    src = src.replace(/@@LINK_(\d+)@@/g, (_, i) => linkHtml[Number(i)] || "");
-    src = src.replace(/@@CODE_(\d+)@@/g, (_, i) => inlineCodeHtml[Number(i)] || "");
+    // Restore placeholders for links and code; a link first, as its text can hold the others
+    src = src.replace(/\uE000LINK_(\d+)\uE001/g, (_, i) => linkHtml[Number(i)] || "");
+    src = src.replace(/\uE000SPECIAL_LINK_(\d+)\uE001/g, (_, i) => specialLinkHtml[Number(i)] || "");
+    src = src.replace(/\uE000CODE_(\d+)\uE001/g, (_, i) => inlineCodeHtml[Number(i)] || "");
     // Restore <br> placeholders as actual HTML line breaks
     if (brHtml.length > 0) {
       const beforeRestoreLen = brHtml.length;
-      src = src.replace(/@@BR_(\d+)@@/g, (_, i) => brHtml[Number(i)] || "");
+      src = src.replace(/\uE000BR_(\d+)\uE001/g, (_, i) => brHtml[Number(i)] || "");
       log(`[TMDBG Markdown] Restored ${beforeRestoreLen} '<br>' placeholders to <br/>`);
     }
 
-    // NOTE: Code block placeholders (@@CODEBLOCK_N@@) are restored AFTER block building.
+    // NOTE: Code block placeholders (CODEBLOCK_n) are restored AFTER block building.
     // Restoring them here would inject <pre><code>...\n...\n...</code></pre> into `src`,
     // and the newlines inside would be treated as separate lines, breaking code blocks.
 
@@ -836,7 +804,7 @@ export async function renderMarkdown(mdText) {
       }
 
       // Table placeholder - handle as a block element
-      const tableMatch = line.match(/^@@TABLE_(\d+)@@$/);
+      const tableMatch = line.match(/^\uE000TABLE_(\d+)\uE001$/);
       if (tableMatch) {
         blocks.push(line); // Keep the placeholder, will restore later
         i += 1;
@@ -846,7 +814,7 @@ export async function renderMarkdown(mdText) {
       // Code block placeholder - handle as a block element.
       // If we don't treat it as a block, it can end up inside <p>...</p> and get <br/> inserted,
       // which breaks streaming (the UI expects top-level <pre> blocks).
-      const codeMatch = line.match(/^@@CODEBLOCK_(\d+)@@$/);
+      const codeMatch = line.match(/^\uE000CODEBLOCK_(\d+)\uE001$/);
       if (codeMatch) {
         blocks.push(line); // Keep the placeholder, will restore later
         i += 1;
@@ -854,9 +822,9 @@ export async function renderMarkdown(mdText) {
       }
 
       // Reminder markers - collect content and create styled card with dismiss button
-      // Format: @@REMINDER_idx@@ content @@REMINDER_END_idx@@
+      // Format: REMINDER_idx placeholder, content, REMINDER_END_idx placeholder
       // Hash is looked up post-hoc by index via data-reminder-index attribute
-      const reminderStartMatch = line.match(/^@@REMINDER_(\d+)@@$/);
+      const reminderStartMatch = line.match(/^\uE000REMINDER_(\d+)\uE001$/);
       if (reminderStartMatch) {
         const remIdx = reminderStartMatch[1];
         const remLines = [];
@@ -864,7 +832,7 @@ export async function renderMarkdown(mdText) {
         // Collect lines until we hit the END marker
         let foundEnd = false;
         while (i < lines.length) {
-          const endMatch = lines[i].match(/^@@REMINDER_END_(\d+)@@$/);
+          const endMatch = lines[i].match(/^\uE000REMINDER_END_(\d+)\uE001$/);
           if (endMatch && endMatch[1] === remIdx) {
             i += 1; // Skip the END marker line
             foundEnd = true;
@@ -885,7 +853,7 @@ export async function renderMarkdown(mdText) {
       }
 
       // Blockquote markers - collect content between START and END markers
-      const bqStartMatch = line.match(/^@@BLOCKQUOTE_START_(\d+)@@$/);
+      const bqStartMatch = line.match(/^\uE000BLOCKQUOTE_START_(\d+)\uE001$/);
       if (bqStartMatch) {
         const bqIdx = bqStartMatch[1];
         const bqLines = [];
@@ -893,7 +861,7 @@ export async function renderMarkdown(mdText) {
         // Collect lines until we hit the END marker
         let foundEnd = false;
         while (i < lines.length) {
-          const endMatch = lines[i].match(/^@@BLOCKQUOTE_END_(\d+)@@$/);
+          const endMatch = lines[i].match(/^\uE000BLOCKQUOTE_END_(\d+)\uE001$/);
           if (endMatch && endMatch[1] === bqIdx) {
             i += 1; // Skip the END marker line
             foundEnd = true;
@@ -927,12 +895,12 @@ export async function renderMarkdown(mdText) {
       while (
         i < lines.length &&
         lines[i] !== "" &&
-        !/^@@CODEBLOCK_\d+@@$/.test(lines[i]) &&
-        !/^@@TABLE_\d+@@$/.test(lines[i]) &&
-        !/^@@BLOCKQUOTE_START_\d+@@$/.test(lines[i]) &&
-        !/^@@BLOCKQUOTE_END_\d+@@$/.test(lines[i]) &&
-        !/^@@REMINDER_\d+@@$/.test(lines[i]) &&
-        !/^@@REMINDER_END_\d+@@$/.test(lines[i]) &&
+        !/^\uE000CODEBLOCK_\d+\uE001$/.test(lines[i]) &&
+        !/^\uE000TABLE_\d+\uE001$/.test(lines[i]) &&
+        !/^\uE000BLOCKQUOTE_START_\d+\uE001$/.test(lines[i]) &&
+        !/^\uE000BLOCKQUOTE_END_\d+\uE001$/.test(lines[i]) &&
+        !/^\uE000REMINDER_\d+\uE001$/.test(lines[i]) &&
+        !/^\uE000REMINDER_END_\d+\uE001$/.test(lines[i]) &&
         !/^\s{0,3}#{1,6}\s+/.test(lines[i]) &&
         !/^\s*([0-9]+\.|-)\s+/.test(lines[i])  // Exclude both ordered and unordered lists
       ) {
@@ -953,13 +921,13 @@ export async function renderMarkdown(mdText) {
     
     // Restore table placeholders with processed cell content
     if (tableData.length > 0) {
-      out = out.replace(/@@TABLE_(\d+)@@/g, (_, idx) => {
+      out = out.replace(/\uE000TABLE_(\d+)\uE001/g, (_, idx) => {
         const tableLines = tableData[Number(idx)];
         if (!tableLines || tableLines.length < 2) return "";
         
         const header = tableLines[0];
         const alignLine = tableLines[1];
-        const isDivider = /^\s*\|\s*(:?-+:?\s*\|\s*)+:?-+:?\s*\|?\s*$/.test(alignLine);
+        const isDivider = /^\s*\|\s*(:?-+:?\s*\|\s*)*:?-+:?\s*\|?\s*$/.test(alignLine);
         const body = isDivider ? tableLines.slice(2) : tableLines.slice(1);
         
         // Process cells as the rest of the reply is processed: escape the text,
@@ -973,7 +941,7 @@ export async function renderMarkdown(mdText) {
           processed = processed.replace(/<br\s*\/?>/gi, () => {
             const idx = brPlaceholders.length;
             brPlaceholders.push('<br/>');
-            return `@@TABLECELL_BR_${idx}@@`;
+            return `\uE000TABLECELL_BR_${idx}\uE001`;
           });
           
           // Temporarily protect HTML entities (named, decimal, and hex)
@@ -981,7 +949,7 @@ export async function renderMarkdown(mdText) {
           processed = processed.replace(/&(nbsp|lt|gt|amp|quot|apos|#x[0-9a-fA-F]+|#\d+);/gi, (match) => {
             const idx = entityPlaceholders.length;
             entityPlaceholders.push(match);
-            return `@@TABLECELL_ENTITY_${idx}@@`;
+            return `\uE000TABLECELL_ENTITY_${idx}\uE001`;
           });
           
           // Escape the text; the link and code placeholders hold no character it changes
@@ -995,16 +963,16 @@ export async function renderMarkdown(mdText) {
           processed = processed.replace(/(?<!\*)\*(?!\*)([^\n*]+)\*(?!\*)/g, '<em>$1</em>');
           
           // Restore entities
-          processed = processed.replace(/@@TABLECELL_ENTITY_(\d+)@@/g, (_, i) => entityPlaceholders[Number(i)] || '');
+          processed = processed.replace(/\uE000TABLECELL_ENTITY_(\d+)\uE001/g, (_, i) => entityPlaceholders[Number(i)] || '');
           
           // Restore <br> tags
-          processed = processed.replace(/@@TABLECELL_BR_(\d+)@@/g, (_, i) => brPlaceholders[Number(i)] || '');
+          processed = processed.replace(/\uE000TABLECELL_BR_(\d+)\uE001/g, (_, i) => brPlaceholders[Number(i)] || '');
           
           // Restore link and code placeholders last, after formatting, as the
           // rest of the reply does, so emphasis never runs inside their markup
-          processed = processed.replace(/@@SPECIAL_LINK_(\d+)@@/g, (_, i) => specialLinkHtml[Number(i)] || "");
-          processed = processed.replace(/@@LINK_(\d+)@@/g, (_, i) => linkHtml[Number(i)] || "");
-          processed = processed.replace(/@@CODE_(\d+)@@/g, (_, i) => inlineCodeHtml[Number(i)] || "");
+          processed = processed.replace(/\uE000LINK_(\d+)\uE001/g, (_, i) => linkHtml[Number(i)] || "");
+          processed = processed.replace(/\uE000SPECIAL_LINK_(\d+)\uE001/g, (_, i) => specialLinkHtml[Number(i)] || "");
+          processed = processed.replace(/\uE000CODE_(\d+)\uE001/g, (_, i) => inlineCodeHtml[Number(i)] || "");
           
           return processed;
         };
@@ -1035,9 +1003,9 @@ export async function renderMarkdown(mdText) {
     // This ensures the <pre><code>...</code></pre> HTML is inserted as a complete block,
     // not split by newlines and treated as paragraph content.
     if (codeBlockHtml.length > 0) {
-      const beforeRestore = (out.match(/@@CODEBLOCK_\d+@@/g) || []).length;
-      out = out.replace(/@@CODEBLOCK_(\d+)@@/g, (_, i) => codeBlockHtml[Number(i)] || "");
-      const afterRestore = (out.match(/@@CODEBLOCK_\d+@@/g) || []).length;
+      const beforeRestore = (out.match(/\uE000CODEBLOCK_\d+\uE001/g) || []).length;
+      out = out.replace(/\uE000CODEBLOCK_(\d+)\uE001/g, (_, i) => codeBlockHtml[Number(i)] || "");
+      const afterRestore = (out.match(/\uE000CODEBLOCK_\d+\uE001/g) || []).length;
       log(`[TMDBG Markdown] Restored ${beforeRestore - afterRestore} code block placeholders (${beforeRestore} -> ${afterRestore} remaining, ${codeBlockHtml.length} available)`);
     }
     
@@ -1205,12 +1173,12 @@ export function attachSpecialLinkListeners(container) {
   });
 
   // Handle regular external links (non-TabMail links) to open in default browser
-  const externalLinks = container.querySelectorAll('a[href^="http"]:not(.tm-link)');
+  const externalLinks = container.querySelectorAll('a[href^="http" i]:not(.tm-link)');
   log(`[TMDBG Markdown] Found ${externalLinks.length} external links`);
   
   externalLinks.forEach(link => {
     const url = link.getAttribute('href');
-    if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+    if (/^https?:\/\//i.test(url)) {
       link.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();

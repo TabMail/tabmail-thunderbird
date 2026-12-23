@@ -90,6 +90,8 @@ describe('an ordinary chat link renders and opens as it always has', () => {
   it.each([
     ['an already percent-encoded https address', 'https://example.com/%22%26%3C?a=1+2'],
     ['an http address', 'http://example.com/Path/Case?Q=1'],
+    ['an https address with its scheme in capitals', 'HTTPS://example.com/page'],
+    ['an http address with its scheme in mixed case', 'Http://example.com/page'],
   ])('%s renders as written and opens exactly that address', async (_label, address) => {
     const html = await renderMarkdown(`Read [the docs](${address}) first`);
     expect(html).toBe(`<p>Read <a href="${address}" target="_blank" rel="noopener noreferrer">the docs</a> first</p>`);
