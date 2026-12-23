@@ -16,6 +16,9 @@ Recorded 2026-10-24 (issue #162).
   percent-encoded as UTF-8 and `\ ( ) < > ;` get a backslash. A missing, empty or whitespace-only href
   leaves the label alone; an image-only link keeps its address as `[](address)`; a hidden
   (`display:none`) link is dropped with its address, because the hidden check runs first.
+- **A link inside a link.** Only the innermost link with an address is written; an outer one gives its
+  text, as on iOS, which keeps one open link at a time. `recursiveHtmlToText` counts the links it wrote
+  and an `A` whose children wrote one adds none.
 - **Converted text is passed on as is.** `extractBodyFromParts` returns plain text; its callers
   (summary, action, reply, the reply prefilter, compose edit) used to run `stripHtml` over it again.
   Parsing converted text as HTML alters it: `&copy=2` in an address became `©=2`, a label's `\<g\>`

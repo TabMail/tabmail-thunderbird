@@ -433,9 +433,11 @@ export function formatForLog(text, length = SETTINGS.logTruncateLength) {
  * This logic is inspired by _getCleanedEditorTextWithOptionsRecursive from dom.js.
  * @param {Node} node The DOM node to process.
  * @param {boolean} linkAddresses Write each link as [label](address); false writes its label alone.
+ *   Of links inside each other only the innermost is written, as on iOS; an outer one gives its text.
+ * @param {{written: number}} links How many links have been written so far.
  * @returns {string} The plain text representation.
  */
-function recursiveHtmlToText(node, linkAddresses = true) {
+function recursiveHtmlToText(node, linkAddresses = true, links = { written: 0 }) {
     if (!node) return "";
 
     // Base case: Text nodes
@@ -464,14 +466,18 @@ function recursiveHtmlToText(node, linkAddresses = true) {
         } catch (_) {}
 
         // Recursively process child nodes
+        const writtenBefore = links.written;
         let innerText = "";
         for (const child of Array.from(node.childNodes)) {
-            innerText += recursiveHtmlToText(child, linkAddresses);
+            innerText += recursiveHtmlToText(child, linkAddresses, links);
         }
 
         // A link keeps its address: the agent and search must be able to read it.
         if (tagName === 'A' && linkAddresses) {
-            return markdownLink(innerText, node.getAttribute?.("href"));
+            if (links.written > writtenBefore) return innerText;
+            const link = markdownLink(innerText, node.getAttribute?.("href"));
+            if (link !== innerText) links.written++;
+            return link;
         }
 
         // Add a newline after block elements if they don't already end with one
@@ -637,6 +643,12 @@ export async function getUniqueMessageKey(input, weFolder = null) {
     }
 }
 
+/** The text of `html` with each tag as a blank. A "<" after the last ">" opens no tag and is not searched. */
+function textWithoutTags(html) {
+    const end = html.lastIndexOf(">") + 1;
+    return (html.slice(0, end).replace(/<[^>]+>/g, " ") + html.slice(end)).replace(/\s+/g, " ").trim();
+}
+
 /**
  * True when a text/plain part actually holds an HTML document. A body that *starts* with an
  * HTML document marker is mislabeled HTML — some senders put the full HTML document into the
@@ -738,7 +750,7 @@ export async function extractBodyFromParts(parts, rootMessageId) {
         // try { log(`[TMDBG Body] text/html stripped length=${cleaned.length}. Sample='${formatForLog(cleaned)}'`); } catch (_) {}
         if (cleaned) return cleaned;
         // Fallback: crude tag removal if DOM parsing produced empty text (malformed HTML etc.)
-        return htmlPart.body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        return textWithoutTags(htmlPart.body);
     }
     if (htmlPart && !htmlPart.body && htmlPart.partName && typeof htmlPart.size === "number" && htmlPart.size > 0 && rootMessageId) {
         try {
@@ -749,7 +761,7 @@ export async function extractBodyFromParts(parts, rootMessageId) {
             const cleaned = stripHtml(rawHtml);
             // try { log(`[TMDBG Body] text/html(strm) stripped length=${cleaned.length}. Sample='${formatForLog(cleaned)}'`); } catch (_) {}
             if (cleaned) return cleaned;
-            return rawHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            return textWithoutTags(rawHtml);
         } catch (e) {
             // log(`[TMDBG Body] failed to fetch text/html attachment for part='${htmlPart.partName}': ${e}`);
         }

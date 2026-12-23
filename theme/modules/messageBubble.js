@@ -122,7 +122,10 @@
 
       // Walk backwards to find the last blockquote with no non-trivial text after it
       let trailingBQ = null;
+      // Parents with text after a later quote: that text comes after their earlier quotes too.
+      const textAfterIn = new Set();
       for (let i = topLevelBQs.length - 1; i >= 0; i--) {
+        if (textAfterIn.has(topLevelBQs[i].parentNode)) continue;
         let afterNode = topLevelBQs[i].nextSibling;
         let hasTextAfter = false;
         while (afterNode) {
@@ -131,6 +134,7 @@
           afterNode = afterNode.nextSibling;
         }
         if (!hasTextAfter) { trailingBQ = topLevelBQs[i]; break; }
+        textAfterIn.add(topLevelBQs[i].parentNode);
       }
 
       if (!trailingBQ) {
