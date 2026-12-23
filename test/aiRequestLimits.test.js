@@ -456,6 +456,18 @@ describe("the backend's rate limit (429)", () => {
     expect(finished(1)).toEqual([true, true, true]);
   });
 
+  it("a recompute the user asked for waits in place, and is not left for the queue's next try", async () => {
+    await deliver(1);
+    const before = asked.length;
+    respond = (request) => (asked.length === before + 1 ? limited(12) : answered(request));
+    await queue.enqueueProcessMessage(headers.get(1), { isPriority: true, forceRecompute: true });
+    await pass(11_000);
+    expect(asked).toHaveLength(before + 1);
+    await pass(WORK);
+    expect(asked.length).toBeGreaterThan(before + 1);
+    expect(pending()).toBe(0);
+  });
+
   it("a request the user started waits the whole time asked, then is answered", async () => {
     respond = () => (asked.length === 1 ? limited(12) : answered({}));
     const outcome = userRequest();
