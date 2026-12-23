@@ -544,7 +544,11 @@ describe('Chat History keeps the latest answer and the pending state across requ
     expect(page.empty()).toBeNull();
   });
 
-  it('a listing shows the turns and memory size it read, and says they are unavailable when a later read fails (#241)', async () => {
+  it.each([
+    ['a rejection', () => new Error('stats unavailable')],
+    ['an error answer', () => ({ error: 'native engine not available' })],
+    ['no reply', () => undefined],
+  ])('a listing shows the turns and memory size it read, and says they are unavailable when a later read fails, by %s (#241)', async (_how, statsReply) => {
     const helper = fakeHelper(entriesOf(2));
     const page = await openPage(helper);
     const usage = () => page.d.getElementById('history-usage-label').textContent;
@@ -560,7 +564,7 @@ describe('Chat History keeps the latest answer and the pending state across requ
       if (turnsRead(keys)) throw new Error('turn count unavailable');
       return {};
     });
-    helper.holdWith(msg => (msg.cmd === 'memoryStats' ? { until: null, reply: () => new Error('stats unavailable') } : null));
+    helper.holdWith(msg => (msg.cmd === 'memoryStats' ? { until: null, reply: statsReply } : null));
     await page.history.loadChatHistory();
     expect(page.stats()).toContain('Active turns: unavailable');
     expect(page.stats()).toContain('Searchable entries: unavailable');
