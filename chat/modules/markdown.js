@@ -366,8 +366,9 @@ export async function renderMarkdown(mdText) {
 
     // A calendar card's guests and descriptions (cardText in helpers.js) are set aside before anything else
     // changes or reads the text: they show as written, whatever they or the lines around them hold.
+    // Their text holds no backtick, so a marker written in a title never reaches past the next block's opening.
     const codeBlockHtml = [];
-    src = src.replace(/```card-text\n([^`]*)\n```/g, (_, written) => {
+    src = src.replace(/```card-text\n([^`]*)\n```(?!card-text)/g, (_, written) => {
       const text = written.replace(/%(25|60)/g, (_, code) => (code === "25" ? "%" : "`"));
       codeBlockHtml.push(`<pre><code class="language-card-text">${escapeHtml(text)}</code></pre>`);
       return `\uE000CODEBLOCK_${codeBlockHtml.length - 1}\uE001`;

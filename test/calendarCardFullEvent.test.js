@@ -50,7 +50,8 @@ const { ctx } = await import('../chat/modules/context.js');
 
 const { document } = new JSDOM('').window;
 
-// The card the state shows, rendered: its body, and the texts shown as written.
+// The card the state shows, rendered: its body, and the texts shown as written (a fence in a title
+// can put a block of its own around them).
 async function shownCard(state, session) {
   ctx.activePid = 'pid';
   ctx.fsmSessions.pid = session;
@@ -58,7 +59,7 @@ async function shownCard(state, session) {
   await state();
   const body = document.createElement('body');
   body.innerHTML = await renderMarkdown(streamText.mock.calls[0][1]);
-  const blocks = [...body.querySelectorAll('pre > code.language-card-text')].map((el) => el.textContent.replace(/\n$/, ''));
+  const blocks = [...body.querySelectorAll('pre > code.language-card-text')].filter((el) => !el.querySelector('pre')).map((el) => el.textContent.replace(/\n$/, ''));
   return { body, blocks };
 }
 const createCard = (args) => shownCard(runStateCreateCalendarEventList, { createEventArgs: { calendar_id: 'cal1', title: 'Review', ...args } });
@@ -142,6 +143,7 @@ describe('text from outside stays plain text', () => {
     ['a Markdown container', '```markdown\n# big\n```\nAttendees: 0'],
     ['characters that become a fence', 'a\n\uFF40\uFF40\uFF40\n[x](https://example.com)\n\u1FEF\u1FEF\u1FEF\nb\n``\uE000`\n# c'],
     ['a block of its own', 'a\n```\nb\n```card-text\n# c\n```\n%60%60%60 100%25 %'],
+    ['backticks and percent signs', '` %60 `` %25 %'],
     ['line breaks written out', 'C:\\new\\notes\\north and \\n\\n\\n'],
     ['full-width letters and dashes', '\uFF41na@example.com\n\u2013 one\u2026 \u201Ctwo\u201D'],
   ])('a description with %s, on both cards', async (_name, description) => {
@@ -155,16 +157,27 @@ describe('text from outside stays plain text', () => {
   it.each([
     ['ends in a fence', 'Sync ```', 'Room ```'],
     ['is a fence', '```', '~~~'],
+    ["ends in the card's own marker", 'Sync ```card-text', 'Room ```card-text'],
+    ["has the card's own marker on a line", 'Sync\n```card-text\n', 'Room\n```card-text'],
     ['opens a container', '```markdown\nSync', 'Room\n```'],
     ['has a fence character of another alphabet', 'Sync \uFF40\uFF40\uFF40', '\u1FEF\u1FEF\u1FEF'],
   ])('guests and descriptions show whole when the title or the place %s, on both cards', async (_name, title, location) => {
     const people = [{ name: '[Event](', email: 'ana@example.com' }, ...guests(2), { name: ') **x**', email: 'bo@example.com' }];
     const created = await createCard({ title, location, attendees: people, description: MARKED });
-    expect(created.blocks).toEqual([MARKED, lines(people)]);
+    // Fences in the title and the place can make a block of the text between them: theirs, not the card's.
+    const expectWhole = ({ blocks }, texts) => expect(blocks.filter((text) => texts.includes(text))).toEqual(texts);
+    expectWhole(created, [MARKED, lines(people)]);
     const edited = await editCard({ title: `New ${title}`, location: `New ${location}`, description: 'New **text**', add_attendees: people },
       { title, location, attendees: 4, attendeeList: people, description: MARKED });
-    expect(edited.blocks).toEqual([lines(people), MARKED, 'New **text**', lines(people, '+ ')]);
-    for (const { body } of [created, edited]) expect(body.querySelectorAll('a, h1, li, blockquote, table')).toHaveLength(0);
+    expectWhole(edited, [lines(people), MARKED, 'New **text**', lines(people, '+ ')]);
+    // With no guests, the description is the block next to them.
+    const alone = await createCard({ title, location, description: MARKED });
+    expectWhole(alone, [MARKED]);
+    for (const { body } of [created, edited, alone]) expect(body.querySelectorAll('a, h1, li, blockquote, table')).toHaveLength(0);
+  });
+
+  it('a description shows its line breaks however they are written', async () => {
+    expect((await createCard({ description: 'one\r\ntwo\rthree' })).blocks).toEqual(['one\ntwo\nthree']);
   });
 
   it('a guest whose name holds written-out line breaks is one line', async () => {
@@ -183,7 +196,8 @@ describe('text from outside stays plain text', () => {
 });
 
 describe('the bubble', () => {
-  it('shows a long description in one step, so what follows it does not wait line by line', async () => {
+  // What the bubble's code block holds after each step of the reveal.
+  async function steps(write) {
     const { cardText, setBubbleText } = await vi.importActual('../chat/modules/helpers.js');
     vi.stubGlobal('document', document);
     vi.stubGlobal('window', document.defaultView);
@@ -191,13 +205,27 @@ describe('the bubble', () => {
     vi.useFakeTimers();
     try {
       const bubble = document.createElement('div');
-      await setBubbleText(bubble, `Description:\n${cardText(LONG)}\nProposed changes:`, { stream: true });
-      const shown = () => bubble.querySelector('pre > code.language-card-text');
-      for (let step = 0; step < 20 && !shown(); step += 1) vi.advanceTimersToNextTimer();
-      expect(shown()?.textContent.replace(/\n$/, '')).toBe(LONG);
+      await setBubbleText(bubble, write(cardText), { stream: true });
+      const seen = [];
+      for (let step = 0; step < 80 && vi.getTimerCount() > 0; step += 1) {
+        vi.advanceTimersToNextTimer();
+        const code = bubble.querySelector('pre > code');
+        if (code) seen.push(code.textContent.trimEnd());
+      }
+      return seen;
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  }
+
+  it('shows a long description in one step, so what follows it does not wait line by line', async () => {
+    const seen = await steps((cardText) => `Description:\n${cardText(LONG)}\nProposed changes:`);
+    expect(seen[0]).toBe(LONG);
+  });
+
+  it('still shows any other code block line by line', async () => {
+    const seen = await steps(() => 'Code:\n```js\none\ntwo\nthree\n```');
+    expect([...new Set(seen)].filter(Boolean)).toEqual(['one', 'one\ntwo', 'one\ntwo\nthree']);
   });
 });
