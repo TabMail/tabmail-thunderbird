@@ -20,11 +20,7 @@ sees for a timed occurrence, so a reply or an event it creates or moves could ca
   { ...options, calendar: "gregory", numberingSystem: "latn" })`. Its callers: the `calendar_search`
   day header, `memory_search` and `memory_read` result dates, the reminder greeting and due labels
   (`reminderBuilder.js`, `proactiveCheckin.js`), the scheduled-task "It is now ..." line, the
-  summary's `email_day_of_week`, and the debug test nudge's time. Also the knowledge base refine's
-  session dates (`knowledgebase.js` `_kbUpdateImpl`) and recent-chat context (`chatHistoryQueue.js`
-  `getRecentChatHistoryForPrompt`), which are currently unreachable or test-only: `kbUpdate` is only
-  called with a `conversationHistory` its one sender never sends, and `getRecentChatHistoryForPrompt`
-  has no caller outside the tests; they were moved because the fence covers them. Output in an English
+  summary's `email_day_of_week`, and the debug test nudge's time. Output in an English
   UI is unchanged for valid dates.
 - The helper throws `RangeError` on an Invalid Date (`Intl.DateTimeFormat#format`), where
   `toLocaleDateString` returned "Invalid Date". A caller that can receive a model-written date checks

@@ -83,7 +83,7 @@ Recorded 2026-10-19. Found in the tier-1 review of the no-query `memory_search` 
   is too long to preview.", worded to hold for a long request never answered too; owner 2026-10-21: a
   request of more than about 380 characters leaves the reply no room, accepted; the ellipsis goes on the
   last part shown after the split, so a cut just past the reply label gets the note, not a lone "…"), and a multi-turn session row shows its later turns' labels in the
-  reply, as Voice does (fixtures built from `indexChatTurn` / `indexChatSession` output; `exchangeOf`, `-webkit-line-clamp`; the clamped
+  reply, as Voice does (fixtures built from `indexChatTurn` output and a session row as the memory migration stores it; `exchangeOf`, `-webkit-line-clamp`; the clamped
   parts carry no padding, as Gecko paints the next line in a clamped box's padding). It asks the helper for one character more,
   so an entry that goes on (ellipsis) is told from one of exactly 400; the page cuts too, since an
   older helper answers whole entries. Paging is

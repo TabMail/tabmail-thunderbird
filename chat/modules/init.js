@@ -546,11 +546,18 @@ async function _insertSessionBreak(meta) {
     _chars: 0, // structural metadata — free from char budget
   };
 
+  // Read for the KB refinement below before the break is stored: storing it lets
+  // the store trim the session that ended. From the store, not this window's copy,
+  // which can still hold turns the user deleted in Chat History.
+  const turnsBeforeBreak = await loadTurns();
+
   // Persist immediately (must survive page reloads to serve as grey boundary)
   turns.push(breakTurn);
+  let stored = true;
   try {
     await changeTurns({ append: [breakTurn] });
   } catch (e) {
+    stored = false;
     log(`[TMDBG Init] Failed to persist session_break: ${e}`, "warn");
   }
 
@@ -563,7 +570,7 @@ async function _insertSessionBreak(meta) {
   meta.lastActivityTs = Date.now();
   saveMeta(meta);
 
-  log(`[TMDBG Init] Inserted session_break turn (persisted immediately)`);
+  log(`[TMDBG Init] Inserted session_break turn (${stored ? "persisted" : "not persisted"})`);
 
   // Session boundary is the correct trigger for KB refinement — matches iOS's
   // idle-expiry model. Fire-and-forget; periodicKbUpdate guards internally
@@ -571,7 +578,7 @@ async function _insertSessionBreak(meta) {
   // inserted (duplicate guard above early-returns on back-to-back calls).
   try {
     import("../../agent/modules/knowledgebase.js").then(({ periodicKbUpdate }) => {
-      periodicKbUpdate().catch(e => {
+      periodicKbUpdate(turnsBeforeBreak, meta).catch(e => {
         log(`[TMDBG Init] Session-end KB refinement failed (non-fatal): ${e}`, "warn");
       });
     }).catch(() => {});

@@ -48,7 +48,7 @@ agent/
 
 ### `knowledgebase.js` — Knowledge Base
 - **CRITICAL:** Every KB operation making an LLM call must call `saveChatLog()` afterward
-- Operations: `kbUpdate`, `periodicKbUpdate`, `kbCompress`
+- Operations: `periodicKbUpdate` (at a chat session's end), `kbCompress`
 - Uses `sendChatRaw()` for LLM calls
 
 ### `proactiveCheckin.js` — Proactive Notifications

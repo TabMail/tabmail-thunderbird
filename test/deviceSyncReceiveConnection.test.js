@@ -205,23 +205,22 @@ describe('Sync Now on a connected pair (DS-NO-REQUEST)', () => {
 
 describe('a refine whose model answers after a sign-out (DS-DEVICE)', () => {
   /** knowledgebase.js on device `a`, reaching the prompt store as a page does (each message copied), with
-   * `whileAsking()` run while its model call is in flight. Counts the sessions indexed and remembered. */
+   * `whileAsking()` run while its model call is in flight. Counts the exchanges indexed and the moves of the cursor past them. */
   function refineOn(a, whileAsking) {
-    const counts = { indexed: 0, remembered: 0 };
+    const counts = { indexed: 0, passed: 0 };
     const realm = createRealm({
-      files: [...PRIVACY_FILES, 'agent/modules/knowledgebase.js', 'agent/modules/gregorianDate.js', 'agent/modules/promptStore.js', 'agent/modules/bulletSync.js', 'agent/modules/bullets.js'],
+      files: [...PRIVACY_FILES, 'agent/modules/knowledgebase.js', 'agent/modules/promptStore.js', 'agent/modules/bulletSync.js', 'agent/modules/bullets.js'],
       stubs: {
         'agent/modules/utils.js': { log() {}, saveChatLog() {}, normalizeUnicode: (t) => t },
         'agent/modules/config.js': { SETTINGS: { promptSemaphore: { acquireWaitMs: 20 }, events: {} } },
         'agent/modules/llm.js': { sendChat: async () => { await whileAsking(); return kbAnswer('- Refined note'); } },
         'agent/modules/storedText.js': storedTextStub(),
-        'agent/modules/chatHistoryQueue.js': {
-          addChatToQueue: async () => 'session-one',
-          getUnrememberedSessions: async () => [{ id: 'session-one', timestamp: Date.now(), messages: [{ role: 'user', content: 'Synthetic question' }] }],
-          markSessionsAsRemembered: async () => { counts.remembered++; },
+        'chat/modules/persistentChatStore.js': {
+          getTurnsAfterCursor: (all) => all, sendableTurn: () => true, saveMeta() {},
+          advanceCursor: () => { counts.passed++; },
+          indexTurnToFTS: async () => { counts.indexed++; },
         },
         'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
-        'fts/memoryIndexer.js': { indexChatSession: async () => { counts.indexed++; } },
       },
       globals: {
         browser: { storage: a.store.api(), runtime: { sendMessage: async (message) => {
@@ -230,27 +229,28 @@ describe('a refine whose model answers after a sign-out (DS-DEVICE)', () => {
         crypto: globalThis.crypto, TextEncoder, setTimeout, clearTimeout,
       },
     });
-    return { counts, kbUpdate: realm.require('agent/modules/knowledgebase.js').kbUpdate };
+    const turns = [1, 2, 3].flatMap((i) => [{ _id: `u${i}`, role: 'user', content: `Question ${i}` }, { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` }]);
+    return { counts, refine: () => realm.require('agent/modules/knowledgebase.js').periodicKbUpdate(turns, {}) };
   }
 
-  it('a refine whose model answers after a sign-out is saved, indexed and marked: the sign-out drops nothing pending', async () => {
+  it('a refine whose model answers after a sign-out is saved and indexed, and its cursor moves: the sign-out drops nothing pending', async () => {
     const a = await new BulletDevice('A', new DeviceStore(), new BulletRelay()).start();
     await a.add('kb', '', 'Stored note');
-    const { counts, kbUpdate } = refineOn(a, async () => {
+    const { counts, refine } = refineOn(a, async () => {
       expect(await authOn(a).signOut()).toBe(true);
     });
-    await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
+    await refine();
     expect(a.store.values.supabaseSession).toBeUndefined();
     expect(a.store.values[PROMPT_KEYS.kb]).toContain('Refined note');
-    expect(counts).toMatchObject({ indexed: 1, remembered: 1 });
+    expect(counts).toMatchObject({ indexed: 3, passed: 1 });
   });
 
-  it('the same refine with nothing in between is saved, indexed and marked', async () => {
+  it('the same refine with nothing in between is saved and indexed, and its cursor moves', async () => {
     const a = await new BulletDevice('A', new DeviceStore(), new BulletRelay()).start();
     await a.add('kb', '', 'Stored note');
-    const { counts, kbUpdate } = refineOn(a, async () => {});
-    await kbUpdate([{ role: 'user', content: 'Synthetic question' }]);
+    const { counts, refine } = refineOn(a, async () => {});
+    await refine();
     expect(a.store.values[PROMPT_KEYS.kb]).toContain('Refined note');
-    expect(counts).toMatchObject({ indexed: 1, remembered: 1 });
+    expect(counts).toMatchObject({ indexed: 3, passed: 1 });
   });
 });

@@ -262,23 +262,19 @@ describe('TB-193: Chat History search and the native-messaging cap', () => {
     // Rows as Thunderbird's memory writers store them.
     const written = [];
     globalThis.browser = { runtime: { sendMessage: async msg => { written.push(...msg.rows); return { ok: true }; } } };
-    const { indexChatTurn, indexChatSession } = await import('../fts/memoryIndexer.js');
+    const { indexChatTurn } = await import('../fts/memoryIndexer.js');
     // A request with a line break, as extractPlainTextFromHtml renders <br>.
     await indexChatTurn('planning\nthe trip', 'Booked the planning call.', 'turn', at);
     // A greeting or a nudge: no request, in paragraphs, as extractPlainTextFromHtml renders <p>.
     await indexChatTurn('', 'Welcome back.\n\nThe planning call is at 3.', 'greeting', at - 1);
     // A request the agent never answered.
     await indexChatTurn('planning question', '', 'unanswered', at - 6);
-    await indexChatSession('session', [
-      { role: 'user', content: 'planning a move' },
-      { role: 'assistant', content: 'Here is a checklist.' },
-      { role: 'user', content: 'and the boxes?' },
-      { role: 'assistant', content: 'Ordered.' },
-    ], at - 2);
-    expect(written.map(r => r.memId)).toEqual(['turn:turn', 'turn:greeting', 'turn:unanswered', 'chat:session']);
+    expect(written.map(r => r.memId)).toEqual(['turn:turn', 'turn:greeting', 'turn:unanswered']);
     const make = (memId, content, offset) => ({ memId, sessionId: 's', role: 'session', content, dateMs: at - offset });
     const helper = fakeHelper([
       ...written,
+      // A session of several turns, as the one-time memory migration stores one.
+      make('chat:session', '[USER]: planning a move\n\n[AGENT]: Here is a checklist.\n\n[USER]: and the boxes?\n\n[AGENT]: Ordered.', 2),
       // Written by v1.0.11 to v1.2.8, which labelled the reply [ASSISTANT].
       make('legacyTurn', '[USER]: planning a trip\n\n[ASSISTANT]: Booked the call.', 3),
       make('legacyGreeting', '[ASSISTANT]: Hello, planning starts Monday.', 4),

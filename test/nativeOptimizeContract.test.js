@@ -549,8 +549,7 @@ describe('memory trim command', () => {
   });
 });
 
-// A chat exchange and a finished session reach the helper's memory write
-// whole, through the background's command when the caller does not own the
+// A chat exchange reaches the helper's memory write whole, through the background's command when the caller does not own the
 // helper's port.
 describe('memory writes from chat', () => {
   async function connected() {
@@ -578,17 +577,5 @@ describe('memory writes from chat', () => {
     expect([...written.keys()]).toEqual(['turn:fixture-turn']);
     expect(written.get('turn:fixture-turn').content).toBe(`[USER]: ${text}\n\n[AGENT]: answer`);
     expect(written.get('turn:fixture-turn').dateMs).toBe(now);
-  });
-
-  it('keeps a whole session sent through the background command when the direct write fails', async () => {
-    const { written, indexChatSession } = await connected();
-    mockNativeMemoryIndex.mockRejectedValueOnce(new Error('Native FTS helper not connected'));
-    const text = 'full fixture content '.repeat(1000);
-    const now = Date.now();
-    await indexChatSession('fixture-session', [{ role: 'user', content: text }, { role: 'assistant', content: 'answer' }], now);
-    expect(mockNativeMemoryIndex).toHaveBeenCalledTimes(2);
-    expect([...written.keys()]).toEqual(['chat:fixture-session']);
-    expect(written.get('chat:fixture-session').content).toBe(`[USER]: ${text}\n\n[AGENT]: answer`);
-    expect(written.get('chat:fixture-session').dateMs).toBe(now);
   });
 });

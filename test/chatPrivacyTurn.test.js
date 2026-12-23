@@ -125,7 +125,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
 });
 
 const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), ['_insertSessionBreak'], {
-  generateTurnId: () => `b${Date.now()}`, changeTurns: async () => {}, saveMeta: () => {},
+  generateTurnId: () => `b${Date.now()}`, changeTurns: async () => {}, loadTurns: async () => [], saveMeta: () => {},
 }, {
   './context.js': { get ctx() { return ctx; } },
   '../../agent/modules/utils.js': { log: () => {} },
