@@ -527,6 +527,12 @@ async function _buildSystemMessage(userName) {
  * Guards against duplicate: skips if last persisted turn is already session_break.
  */
 async function _insertSessionBreak(meta) {
+  // Read for the KB refinement below before the break is stored: storing it lets
+  // the store trim the session that ended. From the store, not this window's copy,
+  // which can still hold turns the user deleted in Chat History. Nothing may be
+  // awaited between the duplicate check and the push.
+  const turnsBeforeBreak = await loadTurns();
+
   const turns = ctx.persistedTurns;
   if (turns.length > 0 && turns[turns.length - 1]._type === "session_break") {
     log(`[TMDBG Init] Skipping session_break (last turn is already session_break)`);
@@ -545,11 +551,6 @@ async function _insertSessionBreak(meta) {
     _type: "session_break",
     _chars: 0, // structural metadata — free from char budget
   };
-
-  // Read for the KB refinement below before the break is stored: storing it lets
-  // the store trim the session that ended. From the store, not this window's copy,
-  // which can still hold turns the user deleted in Chat History.
-  const turnsBeforeBreak = await loadTurns();
 
   // Persist immediately (must survive page reloads to serve as grey boundary)
   turns.push(breakTurn);

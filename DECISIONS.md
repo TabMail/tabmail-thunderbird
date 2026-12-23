@@ -77,7 +77,7 @@
 
 ## ADR-016: iOS Is Canonical for Tag-Teach and KB-Refinement Flows
 
-- **[Full ADR](Companion/Decisions/Active/adr-016-ios-canonical-tag-teach-kb-refinement.md)** — the ONE deliberate exception to "TB is the reference implementation" (ADR-IOS-008), for these two flows only. Three TB alignments: a post-`sendChat` re-read guard in `autoUpdateUserPrompt.js` (device sync / config-page edits bypass the per-flow semaphore); `periodicKbUpdate()` moved from per-assistant-turn to `_insertSessionBreak()`; `_kbUpdateImpl()` direct-replace → `mergeFlatField(base, local, remote)`.
+- **[Full ADR](Companion/Decisions/Active/adr-016-ios-canonical-tag-teach-kb-refinement.md)** — the ONE deliberate exception to "TB is the reference implementation" (ADR-IOS-008), for these two flows only. Three TB alignments: a post-`sendChat` re-read guard in `autoUpdateUserPrompt.js` (device sync / config-page edits bypass the per-flow semaphore); `periodicKbUpdate()` moved from per-assistant-turn to `_insertSessionBreak()`; `_kbUpdateImpl()` direct-replace → `mergeFlatField(base, local, remote)`. Amended by #531: `kbUpdate` and the window-close message deleted, `periodicKbUpdate(turns, meta)` on the turns before the break and the window's own metadata, a failed request keeps the cursor.
 
 ---
 

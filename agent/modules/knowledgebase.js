@@ -366,18 +366,19 @@ async function _periodicKbUpdateImpl(turns, meta) {
                     } else {
                         log(`-- KB Periodic -- Chunk ${chunkIndex}: no KB changes`);
                     }
-                } else {
-                    log(`-- KB Periodic -- Chunk ${chunkIndex}: no refined_kb in response`, "warn");
                 }
 
                 saveChatLog("tabmail_kb_periodic", Date.now(), [systemMsg], response);
-            } catch (e) {
-                if (e?.changed || e?.busy) {
-                    log(`-- KB Periodic -- Chunk ${chunkIndex}: refined KB dropped, stopping: ${e.message}`);
+                // A failed request stops the run, the cursor where the chunk before this one left it: moved past
+                // it, these turns would never reach the knowledge base.
+                if (typeof response?.refined_kb !== "string") {
+                    log(`-- KB Periodic -- Chunk ${chunkIndex}: no refined_kb in response, stopping`, "warn");
                     return;
                 }
-                log(`-- KB Periodic -- Chunk ${chunkIndex} failed: ${e}`, "error");
-                // Continue to next chunk — partial progress is saved via cursor
+            } catch (e) {
+                if (e?.changed || e?.busy) log(`-- KB Periodic -- Chunk ${chunkIndex}: refined KB dropped, stopping: ${e.message}`);
+                else log(`-- KB Periodic -- Chunk ${chunkIndex} failed, stopping: ${e}`, "error");
+                return;
             }
 
             // Advance cursor to last pair in this chunk

@@ -88,3 +88,31 @@ describe('loadChatHistoryQueue', () => {
     expect(result[0].messages[0].content).toBe('helloworld');
   });
 });
+
+describe('the one-time memory migration', () => {
+  it('indexes each session an old version queued, as one row, once', async () => {
+    const rows = [];
+    vi.doMock('../fts/nativeEngine.js', () => ({
+      nativeMemorySearch: { indexBatch: vi.fn(async (batch) => { rows.push(...batch); return { ok: true, count: batch.length }; }) },
+    }));
+    const at = Date.now() - 86400000;
+    storageData.chat_history_queue = [
+      { id: 'one', timestamp: at, remembered: true, messages: [
+        { role: 'assistant', content: '[automated greeting]' },
+        { role: 'user', content: 'planning a move' },
+        { role: 'assistant', content: 'Here is a checklist.' },
+      ] },
+      { id: 'two', timestamp: at + 1, remembered: false, messages: [{ role: 'user', content: 'and the boxes?' }] },
+    ];
+    const { migrateExistingChatHistory } = await import('../fts/memoryIndexer.js');
+
+    expect(await migrateExistingChatHistory()).toMatchObject({ ok: true, migrated: true });
+    expect(rows).toEqual([
+      expect.objectContaining({ memId: 'chat:one', content: '[USER]: planning a move\n\n[AGENT]: Here is a checklist.', dateMs: at }),
+      expect.objectContaining({ memId: 'chat:two', content: '[USER]: and the boxes?', dateMs: at + 1 }),
+    ]);
+
+    expect(await migrateExistingChatHistory()).toMatchObject({ ok: true, migrated: false });
+    expect(rows).toHaveLength(2);
+  });
+});

@@ -223,6 +223,98 @@ it('a refinement stopped after its first request goes on from there in the next 
   expect([...new Set(asked.flat())]).toEqual(numbered(11, 21));
 });
 
+describe('a refinement whose request fails', () => {
+  const FAILURES = {
+    'no answer': async () => null,
+    'an error answer': async () => ({ err: 'synthetic error' }),
+    'a rejection': async () => { throw new Error('synthetic failure'); },
+  };
+  const ended = ENDS['the window is closed and opened again'];
+
+  it.each(Object.keys(FAILURES))('is asked again at the next session\'s end: %s', async failure => {
+    await openWindow();
+    await settle();
+    await chat(1, 5, 500);
+    const answers = backend.ask;
+    const fails = vi.fn(FAILURES[failure]);
+    backend.ask = fails;
+    await ended();
+    await settle();
+    expect(fails).toHaveBeenCalledOnce();
+    expect(data.chat_meta).toMatchObject({ kbCursorId: null, lastKbUpdateTs: 0 });
+    expect(data.kb_last_summarized_ts).toBeUndefined();
+
+    backend.ask = answers;
+    await chat(6, 6, 500);
+    await ended();
+    await settle();
+    expect(asked.flat()).toEqual(numbered(1, 6));
+    expect(data.chat_meta.kbCursorId).toBe('a6');
+  });
+
+  it('keeps what the requests before it did: a second one that fails stops there', async () => {
+    await openWindow();
+    await settle();
+    await chat(1, 20, 500);
+    const answers = backend.ask;
+    const second = vi.fn(async request => (second.mock.calls.length === 2 ? null : answers(request)));
+    backend.ask = second;
+    await ended();
+    await settle();
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(data.chat_meta).toMatchObject({ kbCursorId: 'a10', lastKbUpdateTs: 0 });
+  });
+});
+
+describe('a session end that is not refined yet', () => {
+  it('within the cooldown sends nothing, and the first end after it sends those turns too', async () => {
+    await openWindow();
+    await settle();
+    await chat(1, 5, 500);
+    await ENDS['the window is closed and opened again']();
+    await settle();
+    asked = [];
+
+    await chat(6, 10, 500);
+    vi.setSystemTime(Date.now() + 4 * 60e3);
+    await openWindow();
+    await settle();
+    expect(asked).toEqual([]);
+    expect(data.chat_meta.kbCursorId).toBe('a5');
+
+    await chat(11, 11, 500);
+    vi.setSystemTime(Date.now() + 2 * 60e3);
+    await openWindow();
+    await settle();
+    expect(asked.flat()).toEqual(numbered(6, 11));
+  });
+
+  it('with fewer than three exchanges sends nothing, and they go with the next', async () => {
+    await openWindow();
+    await settle();
+    await chat(1, 2, 500);
+    await ENDS['the window is closed and opened again']();
+    await settle();
+    expect(asked).toEqual([]);
+
+    await chat(3, 3, 500);
+    await ENDS['the window is closed and opened again']();
+    await settle();
+    expect(asked.flat()).toEqual(numbered(1, 3));
+  });
+});
+
+it('two idle checks at once store one break', async () => {
+  await openWindow();
+  await settle();
+  await chat(1, 5, 500);
+  vi.setSystemTime(Date.now() + HOUR_MS);
+  const { checkAndInsertWelcomeBack } = await import('../chat/modules/init.js');
+  await Promise.all([checkAndInsertWelcomeBack(), checkAndInsertWelcomeBack()]);
+  await settle();
+  expect(data.chat_turns.filter(t => t._type === 'session_break')).toHaveLength(2); // the first session's, and one
+});
+
 it('a turn deleted in Chat History while the window was open is not refined', async () => {
   await openWindow();
   await settle();
@@ -234,6 +326,32 @@ it('a turn deleted in Chat History while the window was open is not refined', as
   await settle();
 
   expect(asked.flat()).toEqual(numbered(2, 5));
+});
+
+it('a failed read of the turns skips the refinement only: the break is stored and the window goes on', async () => {
+  await openWindow();
+  await settle();
+  await chat(1, 5, 500);
+  const read = browser.storage.local.get.getMockImplementation();
+  let failed = 0;
+  browser.storage.local.get.mockImplementation(async keys => {
+    if (failed === 0 && [keys].flat().includes('chat_turns')) {
+      failed++;
+      throw new Error('synthetic read failure');
+    }
+    return read(keys);
+  });
+
+  await ENDS['the open window is idle past the threshold']();
+  await settle();
+
+  expect(failed).toBe(1);
+  expect(data.chat_turns.at(-1)._type).toBe('session_break');
+  expect(storedNumbered()).toEqual(numbered(1, 5));
+  const { streamText } = await import('../chat/modules/helpers.js');
+  expect(streamText.mock.calls.at(-1)).toContainEqual(expect.stringContaining('Welcome back'));
+  expect(asked).toEqual([]);
+  expect(data.chat_meta.kbCursorId).toBe(null);
 });
 
 describe('the log line about the session break', () => {
