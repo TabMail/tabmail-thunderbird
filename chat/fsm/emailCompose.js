@@ -198,16 +198,14 @@ export async function runStateSendEmail() {
       );
       const replyType = "replyToAll"; // Thunderbird 140 API expects "replyToAll" | "replyToSender" | "replyToList"
 
-      // Resolve the correct identity for this reply based on the original message's account
-      // Without this, Thunderbird defaults to the first identity which may be wrong for multi-account users
-      const identityInfo = await getIdentityForMessage(ctx.composeDraft.replyToId);
+      // The identity the body was written for (draftIdentityId)
       const replyDetails = {};
-      if (identityInfo?.identityId) {
-        replyDetails.identityId = identityInfo.identityId;
+      if (ctx.composeDraft.identityId) {
+        replyDetails.identityId = ctx.composeDraft.identityId;
       }
 
       console.log(
-        `[Compose/send_email] beginReply using replyType=${replyType} identityId=${identityInfo?.identityId || "(default)"} for msgId ${ctx.composeDraft.replyToId}`
+        `[Compose/send_email] beginReply using replyType=${replyType} identityId=${ctx.composeDraft.identityId || "(default)"} for msgId ${ctx.composeDraft.replyToId}`
       );
       const replyTab = await browser.compose.beginReply(
         ctx.composeDraft.replyToId,
@@ -264,11 +262,9 @@ export async function runStateSendEmail() {
         `[Compose/send_email] Using beginForward for msgId ${ctx.composeDraft.forwardOfId}`
       );
 
-      // Resolve the correct identity for this forward based on the original message's account
-      const fwdIdentityInfo = await getIdentityForMessage(ctx.composeDraft.forwardOfId);
       const fwdDetails = {};
-      if (fwdIdentityInfo?.identityId) {
-        fwdDetails.identityId = fwdIdentityInfo.identityId;
+      if (ctx.composeDraft.identityId) {
+        fwdDetails.identityId = ctx.composeDraft.identityId;
       }
 
       const fwdTab = await browser.compose.beginForward(
@@ -321,6 +317,9 @@ export async function runStateSendEmail() {
         subject: ctx.composeDraft.subject,
         // Omit body so Thunderbird can insert the signature automatically.
       };
+      if (ctx.composeDraft.identityId) {
+        details.identityId = ctx.composeDraft.identityId;
+      }
       const newTab = await browser.compose.beginNew(details);
       tabId =
         typeof newTab === "object" && newTab !== null && "id" in newTab
@@ -482,29 +481,10 @@ export async function runStateSendEmailPreview() {
     // From address (identity being used) - critical for multi-account users
     try {
       let fromAddress = null;
-      if (draft.replyToId) {
-        const identityInfo = await getIdentityForMessage(draft.replyToId);
-        if (identityInfo?.email) {
-          fromAddress = identityInfo.name
-            ? `${identityInfo.name} <${identityInfo.email}>`
-            : identityInfo.email;
-        }
-      } else if (draft.forwardOfId) {
-        const identityInfo = await getIdentityForMessage(draft.forwardOfId);
-        if (identityInfo?.email) {
-          fromAddress = identityInfo.name
-            ? `${identityInfo.name} <${identityInfo.email}>`
-            : identityInfo.email;
-        }
-      } else {
-        // New email: the identity the window opens with, as send_email opens it
-        // with none (#472).
-        const sendingIdentity = await getSendingIdentity();
-        if (sendingIdentity?.email) {
-          fromAddress = sendingIdentity.name
-            ? `${sendingIdentity.name} <${sendingIdentity.email}>`
-            : sendingIdentity.email;
-        }
+      // The identity the window opens with.
+      const sender = await getSendingIdentity(draft.identityId);
+      if (sender?.email) {
+        fromAddress = sender.name ? `${sender.name} <${sender.email}>` : sender.email;
       }
       if (fromAddress) {
         previewLines.push(`**From:** ${fromAddress}`);
@@ -569,28 +549,10 @@ export async function runStateSendEmailPreview() {
       // Get From address (identity being used) - critical for multi-account users
       try {
         let fromAddress = null;
-        if (draft.replyToId) {
-          const identityInfo = await getIdentityForMessage(draft.replyToId);
-          if (identityInfo?.email) {
-            fromAddress = identityInfo.name
-              ? `${identityInfo.name} <${identityInfo.email}>`
-              : identityInfo.email;
-          }
-        } else if (draft.forwardOfId) {
-          const identityInfo = await getIdentityForMessage(draft.forwardOfId);
-          if (identityInfo?.email) {
-            fromAddress = identityInfo.name
-              ? `${identityInfo.name} <${identityInfo.email}>`
-              : identityInfo.email;
-          }
-        } else {
-          // New email: the identity the window opens with (#472).
-          const sendingIdentity = await getSendingIdentity();
-          if (sendingIdentity?.email) {
-            fromAddress = sendingIdentity.name
-              ? `${sendingIdentity.name} <${sendingIdentity.email}>`
-              : sendingIdentity.email;
-          }
+        // The identity the window opens with.
+        const sender = await getSendingIdentity(draft.identityId);
+        if (sender?.email) {
+          fromAddress = sender.name ? `${sender.name} <${sender.email}>` : sender.email;
         }
         if (fromAddress) {
           plainPreviewLines.push(`From: ${fromAddress}`);
@@ -708,10 +670,9 @@ export async function runStateSendEmailHeadless() {
         log(`[Compose/headless] Failed to update reply cache: ${cacheErr}`, "warn");
       }
 
-      const identityInfo = await getIdentityForMessage(draft.replyToId);
       const replyDetails = { isPlainText: isPlainTextPref };
-      if (identityInfo?.identityId) {
-        replyDetails.identityId = identityInfo.identityId;
+      if (draft.identityId) {
+        replyDetails.identityId = draft.identityId;
       }
 
       const replyTab = await browser.compose.beginReply(draft.replyToId, "replyToAll", replyDetails);
@@ -720,10 +681,9 @@ export async function runStateSendEmailHeadless() {
     } else if (draft.forwardOfId) {
       log(`[Compose/headless] Opening forward compose for msgId ${draft.forwardOfId}`);
 
-      const fwdIdentityInfo = await getIdentityForMessage(draft.forwardOfId);
       const fwdDetails = { isPlainText: isPlainTextPref };
-      if (fwdIdentityInfo?.identityId) {
-        fwdDetails.identityId = fwdIdentityInfo.identityId;
+      if (draft.identityId) {
+        fwdDetails.identityId = draft.identityId;
       }
 
       const fwdTab = await browser.compose.beginForward(draft.forwardOfId, fwdDetails);
@@ -739,6 +699,9 @@ export async function runStateSendEmailHeadless() {
         subject: draft.subject,
         isPlainText: isPlainTextPref,
       };
+      if (draft.identityId) {
+        details.identityId = draft.identityId;
+      }
       const newTab = await browser.compose.beginNew(details);
       tabId = typeof newTab === "object" && newTab !== null && "id" in newTab ? newTab.id : newTab;
     }

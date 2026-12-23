@@ -208,6 +208,9 @@ async function _runEmailCompose(args = {}, options = {}) {
 
   const { runComposeEdit } = await import("../../compose/modules/edit.js");
   const { saveChatLog } = await import("../../agent/modules/utils.js");
+  const { draftIdentityId } = await import("../modules/helpers.js");
+  // The identity send_email opens the window with, so the body is signed as its sender (#472, #473)
+  ctx.composeDraft.identityId = await draftIdentityId(ctx.composeDraft);
   const { subject, body, raw, messages } = await runComposeEdit({
     recipients: ctx.composeDraft.recipients || [],
     // Bcc stays out of the request, so the body never names who is in it.
@@ -216,6 +219,7 @@ async function _runEmailCompose(args = {}, options = {}) {
     body: ctx.composeDraft.body,
     request: ctx.composeDraft.request,
     mode: "new",
+    identityId: ctx.composeDraft.identityId,
     // The edit's request filters on the calling round's scope, so a value keeps its placeholder.
     privacyRound: options.privacyRound,
   });

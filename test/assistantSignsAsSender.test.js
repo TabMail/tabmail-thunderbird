@@ -14,7 +14,7 @@
 // sending identity resolves, the request names the user "there", the placeholder getUserName
 // also sends, never another identity's name.
 // For the chat, the real send step then opens the window, which must send from the identity the
-// body is signed as.
+// body is signed as, also when a setting changed while the body was written (#473).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -123,6 +123,28 @@ afterEach(() => {
 const EDIT = textAnswer(JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }));
 const signedAs = () => sendChat.mock.calls.map(([messages]) => messages[0].user_name);
 
+/** The chat's tool writes an email, up to its send step. */
+async function write(mode) {
+  const tool = await import(`../chat/tools/email_${mode}.js`);
+  await tool.run(
+    { unique_id: 'synthetic-message', request: 'Write a synthetic note', recipients: [{ name: 'Recipient', email: 'recipient@example.com' }] },
+    { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
+  );
+  await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
+}
+
+/** The real send step, desktop and headless, opens the window from the draft the tool wrote. */
+async function expectWindowsSendFrom(names) {
+  const { runStateSendEmail, runStateSendEmailHeadless } = await vi.importActual('../chat/fsm/emailCompose.js');
+  for (const send of [runStateSendEmail, runStateSendEmailHeadless]) {
+    opened.length = 0;
+    Object.assign(shared.ctx, { activePid: 7, fsmSessions: { 7: {} }, composeDraft: structuredClone(shared.calls[0].draft) });
+    await send();
+    await vi.dynamicImportSettled();
+    expect(opened.map(i => i.name)).toEqual(names);
+  }
+}
+
 describe('an email the assistant writes is signed as its sender (#472)', () => {
   it.each([
     ['a named identity, by its name', 'id2', 'Second Person'],
@@ -166,23 +188,50 @@ describe('an email the assistant writes is signed as its sender (#472)', () => {
     // whatever the default is.
     defaultAccountId = mode === 'compose' ? 'account2' : 'account1';
     sendChat.mockResolvedValueOnce(EDIT);
-    const tool = await import(`../chat/tools/email_${mode}.js`);
-    await tool.run(
-      { unique_id: 'synthetic-message', request: 'Write a synthetic note', recipients: [{ name: 'Recipient', email: 'recipient@example.com' }] },
-      { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
-    );
-    await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
+    await write(mode);
     expect(signedAs()).toEqual(['Second Person']);
-    // The real send step, desktop and headless, opens the window from the draft the tool wrote:
-    // the window sends from the identity the body is signed as.
-    const { runStateSendEmail, runStateSendEmailHeadless } = await vi.importActual('../chat/fsm/emailCompose.js');
-    for (const send of [runStateSendEmail, runStateSendEmailHeadless]) {
-      opened.length = 0;
-      Object.assign(shared.ctx, { activePid: 7, fsmSessions: { 7: {} }, composeDraft: structuredClone(shared.calls[0].draft) });
-      await send();
-      await vi.dynamicImportSettled();
-      expect(opened.map(i => i.name)).toEqual(signedAs());
-    }
+    await expectWindowsSendFrom(['Second Person']);
+  });
+
+  it.each(['compose', 'reply', 'forward'])('the chat\'s %s opens its window with the identity the body is signed as when the settings change while it is written (#473)', async mode => {
+    defaultAccountId = mode === 'compose' ? 'account2' : 'account1';
+    sendChat.mockImplementationOnce(async () => {
+      // The user makes another identity the default, of all accounts and of the message's account.
+      defaultAccountId = mode === 'compose' ? 'account1' : 'account2';
+      browser.accounts.get.mockImplementation(async id => ({ id, identities: [ACCOUNTS[0].identities[0]] }));
+      return EDIT;
+    });
+    await write(mode);
+    expect(signedAs()).toEqual(['Second Person']);
+    await expectWindowsSendFrom(['Second Person']);
+  });
+
+  it('a new email is signed and opened as one identity when the default changes before it is written (#473)', async () => {
+    // Only the first look at the default account answers the second one.
+    browser.accounts.getDefault.mockResolvedValueOnce(structuredClone(ACCOUNTS[1]));
+    sendChat.mockResolvedValueOnce(EDIT);
+    await write('compose');
+    expect(signedAs()).toEqual(['Second Person']);
+    await expectWindowsSendFrom(['Second Person']);
+  });
+
+  it.each(['reply', 'forward'])('a %s whose message\'s account has no identity goes from the default identity it is signed as, also when that changes meanwhile (#473)', async mode => {
+    defaultAccountId = 'account2';
+    browser.accounts.get.mockResolvedValue({ id: 'account2', identities: [] });
+    sendChat.mockImplementationOnce(async () => { defaultAccountId = 'account1'; return EDIT; });
+    await write(mode);
+    expect(signedAs()).toEqual(['Second Person']);
+    // Named to Thunderbird, which could take the message's own identity instead.
+    expect(shared.calls[0].draft.identityId).toBe('id2');
+    await expectWindowsSendFrom(['Second Person']);
+  });
+
+  it('a new email is still written when the default identity cannot be read', async () => {
+    browser.accounts.getDefault.mockRejectedValue(new Error('synthetic failure'));
+    sendChat.mockResolvedValueOnce(EDIT);
+    await write('compose');
+    expect(signedAs()).toEqual(['there']);
+    expect(shared.calls[0].draft).toMatchObject({ body: 'Generated body.', identityId: '' });
   });
 
   it('a prepared reply is signed as the identity of the replied message\'s account', async () => {

@@ -362,9 +362,10 @@ async function _runEmailReply(args = {}, options = {}) {
     agentBubble.textContent = `Composing reply for: "${emailSubject}"${suffix}`;
   }
   const { runComposeEdit } = await import("../../compose/modules/edit.js");
-  const { getIdentityForMessage, saveChatLog } = await import("../../agent/modules/utils.js");
-  // The identity send_email opens the reply with, so the body is signed as its sender (#472)
-  const identity = await getIdentityForMessage(ctx.composeDraft.replyToId);
+  const { saveChatLog } = await import("../../agent/modules/utils.js");
+  const { draftIdentityId } = await import("../modules/helpers.js");
+  // The identity send_email opens the reply with, so the body is signed as its sender (#472, #473)
+  ctx.composeDraft.identityId = await draftIdentityId(ctx.composeDraft);
   const { subject, body, raw, messages } = await runComposeEdit({
     recipients: ctx.composeDraft.recipients || [],
     cc: ctx.composeDraft.cc || [],
@@ -374,7 +375,7 @@ async function _runEmailReply(args = {}, options = {}) {
     request: ctx.composeDraft.request,
     relatedEmailId: internalId,
     mode: "reply",
-    identityId: identity?.identityId || "",
+    identityId: ctx.composeDraft.identityId,
     // The edit's request filters on the calling round's scope, so a value keeps its placeholder.
     privacyRound: options.privacyRound,
   });

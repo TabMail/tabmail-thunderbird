@@ -34,7 +34,9 @@ Recorded 2026-10-24 (issue #162).
   run of empty-label tracking links mid-address and showed raw Markdown; the scanner is linear and
   `_normalizeSnippet` already read the whole body before. On those two text surfaces Markdown link
   syntax the sender typed shows as its label too, the rule of iOS snippets (#148): the stored text
-  cannot tell it from a converted link. A text/plain bubble body from the MIME path is shown as
+  cannot tell it from a converted link. Known limit, not fixed (#166): it is rare and display only (the opened
+  message, the agent and search have the full text), and a fix needs a new stored field or a full download per
+  snippet. A text/plain bubble body from the MIME path is shown as
   written. The snippet cache key (`snippet_v4:`) was NOT bumped: unwrapped snippets equal the old
   label-only ones.
 - **Parity evidence.** Differential fuzz against the Swift originals (scratch scripts, not committed):

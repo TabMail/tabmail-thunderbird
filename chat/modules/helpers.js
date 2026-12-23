@@ -5,7 +5,7 @@
 // Helpers shared by chat window modules
 // Thunderbird 140, MV3 compatible.
 
-import { log } from "../../agent/modules/utils.js";
+import { getIdentityForMessage, log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "./chatConfig.js";
 import { ctx } from "./context.js";
 import { attachSpecialLinkListeners, renderMarkdown } from "./markdown.js";
@@ -1438,7 +1438,26 @@ export function initialiseEmailCompose() {
     body: "",
     request: null,
     replyToId: null,
+    identityId: "",
   };
+}
+
+/**
+ * The identity the chat writes a draft for and send_email opens its window with, looked up once
+ * so that both are the same one even when a setting changes in between (#473): the message's
+ * account's for a reply or forward, else the default account's default identity, as Thunderbird
+ * takes for a window opened with none. "" when none can be read.
+ */
+export async function draftIdentityId({ replyToId, forwardOfId } = {}) {
+  const messageId = replyToId || forwardOfId;
+  const own = messageId ? await getIdentityForMessage(messageId) : null;
+  if (own?.identityId) return own.identityId;
+  try {
+    return (await getSendingIdentity())?.id || "";
+  } catch (e) {
+    log(`[TMDBG ChatHelpers] Failed to fetch the default identity: ${e}`);
+    return "";
+  }
 }
 
 // ---------------------------------------------------------------------------
