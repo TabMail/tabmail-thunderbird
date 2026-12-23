@@ -197,11 +197,11 @@ describe('an entry is one line', () => {
       expect(lines()[1]).toMatch(/one two\.$/);
     });
 
-  it.each(each)('%s writes a hidden value that spans lines out on the line, and keeps the other ids', async (tool) => {
+  it.each(each.flatMap((tool) => ['\r\n', '\n', '\u2028', '\u2029'].map((lineBreak) => [tool, lineBreak])))('%s writes a hidden value with the line break %j out on the line, and keeps the other ids', async (tool, lineBreak) => {
     hold(tool);
-    const long = entry('c3d4e5f6a7', 'part one\r\npart two');
+    const long = entry('c3d4e5f6a7', `part one${lineBreak}part two`);
     const given = { [tools[tool].name]: 'Keep [CODE_c3d4e5f6a7] with [CODE_b2c3d4e5f6]' };
-    await tools[tool].run('Keep part one\r\npart two with 771234', flagged(given, [FRESH, long]));
+    await tools[tool].run(`Keep part one${lineBreak}part two with 771234`, flagged(given, [FRESH, long]));
     expect(lines()).toHaveLength(2);
     expect(lines()[1]).toMatch(/Keep part one part two with \[CODE_b2c3d4e5f6\]\.$/);
     expect(writes.at(-1).values).toEqual([FRESH]);
@@ -239,8 +239,26 @@ describe('an entry is one line', () => {
     expect(writes).toEqual([]);
   });
 
-  it('a text of unseen characters only is no text', async () => {
-    expect((await kbAdd.run({ statement: '\u{E0041}\n' }, {})).error).toBe('missing statement');
+  it.each([['a tab', '[Pinned] Name\tKim'], ['a direction mark', '[Pinned] Phone \u202D555 0100\u202C'], ['no such character', '[Pinned] Plain']])(
+    'kb_del deletes an entry stored with %s by its own text', async (_, text) => {
+      storeKB(`${KEPT}\n- ${text}.`);
+      expect(await kbDel.run({ statement: text }, {})).toBe('Removed from knowledge base.');
+      expect(lines()).toEqual([KEPT]);
+    });
+
+  it('kb_del deletes the entry it was given, also below one whose hidden value spans lines', async () => {
+    const key = '- [Pinned] Key [CODE_c3d4e5f6a7].';
+    storeKB(`${key}\n${KEPT}\n- [Pinned] Other.`, [entry('c3d4e5f6a7', 'part one\npart two\npart three')]);
+    expect(await kbDel.run({ statement: '[Pinned] Other' }, {})).toBe('Removed from knowledge base.');
+    expect(lines()).toEqual([key, KEPT]);
+    // And that entry itself, by its decoded words.
+    storeKB(`${KEPT}\n${key}`, [entry('c3d4e5f6a7', 'part one\npart two\npart three')]);
+    expect(await kbDel.run({ statement: '[Pinned] Key part one\npart two\npart three' }, {})).toBe('Removed from knowledge base.');
+    expect(lines()).toEqual([KEPT]);
+  });
+
+  it.each(['kb_add', 'reminder_add', 'task_add'])('%s takes a text of unseen characters only as no text', async (tool) => {
+    expect((await tools[tool].run('\u{E0041}\n\u202E', {})).error).toBe(`missing ${tools[tool].name}`);
     expect(writes).toEqual([]);
   });
 });

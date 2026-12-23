@@ -34,9 +34,10 @@ export async function run(args = {}, options = {}) {
         return { error: "knowledge base is empty" };
       }
 
-      // The statement (restored words) is matched against the decoded lines; the stored line it matched is deleted.
+      // The statement (restored words) is matched against the decoded lines, each read as one line like the statement, so
+      // they stay one to one with the stored lines; the stored line it matched is deleted.
       const lines = current.split("\n");
-      const decoded = await decodedLines(lines, values);
+      const decoded = (await decodedLines(lines, values)).map(oneLine);
       const afterDecoded = applyKBPatch(decoded.join("\n"), buildDelPatch(statement));
       const kept = afterDecoded?.split("\n");
       const index = kept ? decoded.findIndex((line, i) => kept[i] !== line) : -1;
