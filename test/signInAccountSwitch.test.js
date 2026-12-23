@@ -101,6 +101,30 @@ describe("the sign-in window's last step (R34)", () => {
     expect(browserMock.tabs.update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['another account is signed in', { access_token: token({ sub: 'account-one' }), refresh_token: 'refresh-one', expires_at: 0 }],
+    ['nobody is signed in', undefined],
+  ])("reports failure when its session cannot be stored, and changes nothing (#202): %s", async (_name, supabaseSession) => {
+    const before = { ...(supabaseSession && { supabaseSession }), tabmailConsentRequired: false };
+    Object.assign(storageData, structuredClone(before));
+    const written = [];
+    browserMock.storage.local.set.mockImplementation(async (values) => {
+      written.push(Object.keys(values));
+      if (values.supabaseSession) throw new Error('synthetic storage failure');
+      Object.assign(storageData, structuredClone(values));
+    });
+    try {
+      expect(await signIn()).toBe(false);
+    } finally {
+      browserMock.storage.local.set.mockImplementation(async (values) => { Object.assign(storageData, structuredClone(values)); });
+    }
+    expect(storageData).toEqual(before);
+    // One try, no consent check as the account signed in before, and the window is closed.
+    expect(written).toEqual([['supabaseSession']]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(browserMock.windows.remove).toHaveBeenCalledWith(41);
+  });
+
   it("never reaches the prompt store, so it never waits for it", async () => {
     expect(await signIn()).toBe(true);
     expect(storageData.supabaseSession.access_token).toBe(NEW_SESSION.access_token);

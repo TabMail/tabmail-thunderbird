@@ -12,6 +12,7 @@
 
 import { getTemplateWorkerUrl } from "../agent/modules/config.js";
 import { scheduleStatusHide } from "../agent/modules/statusLine.js";
+import { getAccessToken } from "../agent/modules/supabaseAuth.js";
 import { TEMPLATES_BUSY_ERROR } from "../agent/modules/templateManager.js";
 import { log } from "../agent/modules/utils.js";
 import { injectPaletteIntoDocument } from "../theme/palette/palette.js";
@@ -948,23 +949,6 @@ function debounce(fn, delay) {
 }
 
 /**
- * Get auth token from storage
- */
-async function getAuthToken() {
-    try {
-        const result = await browser.storage.local.get("supabaseSession");
-        const session = result.supabaseSession;
-        if (session && session.access_token) {
-            return session.access_token;
-        }
-        return null;
-    } catch (e) {
-        log(`${PFX}Failed to get auth token: ${e}`, "error");
-        return null;
-    }
-}
-
-/**
  * Show marketplace - opens in a new TB content tab, or switches to existing one
  */
 async function showMarketplaceDialog() {
@@ -1018,7 +1002,7 @@ async function loadMarketplaceTemplates() {
     loadingEl.style.display = "block";
 
     try {
-        const token = await getAuthToken();
+        const token = await getAccessToken();
         if (!token) {
             throw new Error("Please sign in to access the template marketplace");
         }
@@ -1078,7 +1062,7 @@ async function loadMoreMarketplaceTemplates() {
     loadMoreBtn.textContent = "Loading...";
 
     try {
-        const token = await getAuthToken();
+        const token = await getAccessToken();
         if (!token) {
             throw new Error("Please sign in");
         }
@@ -1270,7 +1254,7 @@ async function installTemplate(template) {
     installBtn.textContent = "Installing...";
 
     try {
-        const token = await getAuthToken();
+        const token = await getAccessToken();
         if (!token) {
             throw new Error("Please sign in");
         }
@@ -1381,7 +1365,7 @@ async function confirmShareTemplate() {
     confirmBtn.textContent = "Sharing...";
 
     try {
-        const token = await getAuthToken();
+        const token = await getAccessToken();
         if (!token) {
             throw new Error("Please sign in to share templates");
         }

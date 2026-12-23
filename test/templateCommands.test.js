@@ -98,6 +98,7 @@ async function templatesPage(store, request, onSent = async () => {}) {
       'agent/modules/utils.js': { log() {} },
       'theme/palette/palette.js': { injectPaletteIntoDocument: async () => {} },
       'agent/modules/config.js': { getTemplateWorkerUrl: async () => 'https://templates.example.com' },
+      'agent/modules/supabaseAuth.js': { getAccessToken: async () => null },
     },
     expose: {
       [PAGE]: ['loadTemplates', 'addNewTemplate', 'saveCurrentTemplate', 'duplicateCurrentTemplate', 'deleteCurrentTemplate',
@@ -210,6 +211,7 @@ describe('a template change refused because the prompt store stayed busy is repo
       'chatlink/modules/fsm.js': { relayFsmConfirmation: async () => {} },
       'chat/fsm/core.js': { executeAgentAction: async () => {} },
       'agent/modules/config.js': { ...d.stubs()['agent/modules/config.js'], getTemplateWorkerUrl: async () => 'https://templates.example.com' },
+      'agent/modules/supabaseAuth.js': { getAccessToken: async () => null },
     });
     await realm.require(file)[exec]();
     return { shown, failReason: ctx.fsmSessions[1].failReason, state: ctx.state };
