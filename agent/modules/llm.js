@@ -966,7 +966,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   // Check for errors
       if (data.error || data.err) {
         log(`[COMPLETIONS] Server returned error (len=${String(data.error || data.err).length})`, "error");
-        return { err: `Server error: ${privacy.shown(data.error || data.err) ?? WITHHELD_ERROR}` };
+        return { err: `Server error: ${privacy.shown(data.error || data.err) ?? WITHHELD_ERROR}`, ...(data.error_code ? { error_code: data.error_code } : {}) };
       }
       
       // Check if this is a final response or needs tool execution
@@ -1104,7 +1104,7 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
   // Check for errors
   if (data.error) {
     log(`[COMPLETIONS] Server returned error (len=${String(data.error).length})`, "error");
-    return { err: `Server error: ${privacy.shown(data.error) ?? WITHHELD_ERROR}` };
+    return { err: `Server error: ${privacy.shown(data.error) ?? WITHHELD_ERROR}`, ...(data.error_code ? { error_code: data.error_code } : {}) };
   }
   
   // Check if this is a final response or needs tool execution

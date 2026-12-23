@@ -71,6 +71,19 @@ async function _runExclusively(taskName, fn) {
     return p;
 }
 
+/**
+ * What the debug file keeps of an answer: a refined knowledge base's whole answer without its error text, and
+ * of a failed one only its code and kind. A provider's error text is for the user to read, never for a file.
+ */
+function answerForDebugFile(response) {
+    if (!response) return null;
+    if (response.err || typeof response.refined_kb !== "string") {
+        return { failed: response.connection_lost ? "connection_lost" : "error", error_code: response.error_code };
+    }
+    const { error_detail: _providerText, ...kept } = response;
+    return kept;
+}
+
 /** What a Compress the user started says when the knowledge base changed during its backend call (DS-AI). */
 export const KB_CHANGED_MEANWHILE = "The knowledge base changed while it was being compressed, so nothing was saved. Try again.";
 
@@ -109,7 +122,7 @@ export async function kbCompress() {
                 new Promise((_, reject) => setTimeout(() => reject(new Error("KB compress timeout")), KB_CONFIG.llmTimeoutMs)),
             ]);
 
-            saveChatLog("tabmail_kb_compress", Date.now(), [systemMsg], response);
+            saveChatLog("tabmail_kb_compress", Date.now(), [systemMsg], answerForDebugFile(response));
 
             if (!response || response.err) {
                 const errMsg = response?.err || "empty response";
@@ -368,7 +381,7 @@ async function _periodicKbUpdateImpl(turns, meta) {
                     }
                 }
 
-                saveChatLog("tabmail_kb_periodic", Date.now(), [systemMsg], response);
+                saveChatLog("tabmail_kb_periodic", Date.now(), [systemMsg], answerForDebugFile(response));
                 // A failed request stops the run, the cursor where the chunk before this one left it: moved past
                 // it, these turns would never reach the knowledge base.
                 if (typeof response?.refined_kb !== "string") {

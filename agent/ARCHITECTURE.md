@@ -48,6 +48,7 @@ agent/
 
 ### `knowledgebase.js` — Knowledge Base
 - **CRITICAL:** Every KB operation making an LLM call must call `saveChatLog()` afterward
+- What it saves goes through `answerForDebugFile()`: of a failed answer only the code and kind, never the AI provider's error text
 - Operations: `periodicKbUpdate` (at a chat session's end), `kbCompress`
 - Uses `sendChatRaw()` for LLM calls
 
