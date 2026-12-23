@@ -596,7 +596,7 @@ function makeUsageDom() {
       addEventListener(type, listener) { this.listeners[type] = listener; },
     },
     'history-search-input': { value: '', addEventListener() {} },
-    'history-list': { innerHTML: '' },
+    'history-list': { innerHTML: '', contains: () => false },
     'history-empty': { style: {} },
     'history-stats': { innerHTML: '' },
     'history-pagination': { style: {} },

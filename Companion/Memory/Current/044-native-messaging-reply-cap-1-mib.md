@@ -111,8 +111,8 @@ Recorded 2026-10-19. Found in the tier-1 review of the no-query `memory_search` 
   shared by every helper request, not only this tab's). So a later request
   always reads memory after an earlier one's change, and the list ends on the last one asked; there
   is no superseded answer to filter or drop. A listing's reads (stats, turns, the size limit, the
-  entries) all run inside its own turn. A failed stats read shows memory's size as unavailable, as
-  before, with the entries still listed; a failed read of the size limit or of the entries is the
+  entries) all run inside its own turn. A failed read of the stats or of the turns shows its numbers
+  as unavailable, with the entries still listed (#241); a failed read of the size limit or of the entries is the
   listing's answer.
   `showAnswer({query, entries, error})` is the only place the list's contents and what it says are
   set: a listing's or search's answer replaces the entries, page 1, the mode and the query; a failed
