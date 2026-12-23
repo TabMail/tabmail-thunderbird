@@ -50,7 +50,7 @@ export async function saveReminderSettings(log) {
 
     $("status").textContent = `Saved: Reminders to show = ${clampedValue}`;
 
-    log(`[TMDBG Config] Saved reminder settings: maxRemindersToShow=${clampedValue}`);
+    log("[TMDBG Config] Saved reminder settings");
   } catch (e) {
     console.warn("[TMDBG Config] saveReminderSettings failed", e);
     $("status").textContent = "Error saving reminder settings";

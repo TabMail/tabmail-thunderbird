@@ -248,7 +248,7 @@ export async function loadAppearanceSettings(SETTINGS) {
 
 export async function handleAppearanceChange(e, SETTINGS) {
   // Debug: log all change events
-  console.log(`[TMDBG Config] handleAppearanceChange: target.name="${e.target.name}", target.id="${e.target.id}", target.value="${e.target.value}"`);
+  console.log(`[TMDBG Config] handleAppearanceChange: target.name="${e.target.name}", target.id="${e.target.id}"`);
   
   if (e.target.id === "compose-bubble-placement") {
     await browser.storage.local.set({ composeBubblePlacement: e.target.value === "bottom" ? "bottom" : "cursor" });
@@ -369,7 +369,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
     if (browser.tmPrefs && fontSize >= 9 && fontSize <= 24) {
       try {
         await browser.tmPrefs.setInt("mail.uifontsize", fontSize);
-        console.log(`[TMDBG Config] GUI font size set to: ${fontSize}`);
+        console.log("[TMDBG Config] GUI font size saved");
 
         // UI feedback
         const statusEl = $("appearance-status-text");
@@ -392,7 +392,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
       try {
         await browser.tmPrefs.setInt("font.size.variable.x-western", fontSize);
         await browser.tmPrefs.setInt("font.size.variable.x-unicode", fontSize);
-        console.log(`[TMDBG Config] Message font size set to: ${fontSize}`);
+        console.log("[TMDBG Config] Message font size saved");
 
         // UI feedback
         const statusEl = $("appearance-status-text");
@@ -415,7 +415,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
       try {
         await browser.tmPrefs.setInt("font.size.monospace.x-western", fontSize);
         await browser.tmPrefs.setInt("font.size.monospace.x-unicode", fontSize);
-        console.log(`[TMDBG Config] Monospace font size set to: ${fontSize}`);
+        console.log("[TMDBG Config] Monospace font size saved");
 
         // UI feedback
         const statusEl = $("appearance-status-text");

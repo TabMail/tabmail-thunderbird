@@ -100,12 +100,12 @@ export function createSettings({
 
       if (calendarSelect && calendarSelect.value) {
         await browser.storage.local.set({ defaultCalendarId: calendarSelect.value });
-        console.log(`[Welcome] Default calendar saved: ${calendarSelect.value}`);
+        console.log("[Welcome] Default calendar saved");
       }
 
       if (addressBookSelect && addressBookSelect.value) {
         await browser.storage.local.set({ defaultAddressBookId: addressBookSelect.value });
-        console.log(`[Welcome] Default address book saved: ${addressBookSelect.value}`);
+        console.log("[Welcome] Default address book saved");
       }
     } catch (e) {
       console.error("[Welcome] Failed to save calendar/contact settings:", e);

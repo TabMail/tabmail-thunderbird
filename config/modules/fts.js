@@ -1153,7 +1153,7 @@ export async function handleFtsMaintenanceChange(e) {
     } catch (err) {
       console.warn("[TMDBG Config] Failed to update maintenance scheduler:", err);
     }
-    console.log(`[TMDBG Config] Weekly maintenance start hour set to ${hourStart}`);
+    console.log("[TMDBG Config] Weekly maintenance start hour saved");
   }
   if (e.target.id === "fts-maintenance-weekly-hour-end") {
     const hourEnd = parseInt(e.target.value, 10) || 12;
@@ -1167,6 +1167,6 @@ export async function handleFtsMaintenanceChange(e) {
     } catch (err) {
       console.warn("[TMDBG Config] Failed to update maintenance scheduler:", err);
     }
-    console.log(`[TMDBG Config] Weekly maintenance end hour set to ${hourEnd}`);
+    console.log("[TMDBG Config] Weekly maintenance end hour saved");
   }
 }

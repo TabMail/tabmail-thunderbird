@@ -269,10 +269,7 @@ export async function saveAddressBookConfig() {
     const select = $("default-addressbook");
     const selectedId = select?.value || null;
     await browser.storage.local.set({ defaultAddressBookId: selectedId });
-    const abName = selectedId
-      ? select.selectedOptions[0]?.textContent || selectedId
-      : "None";
-    console.log(`[TMDBG Config] Default address book saved: ${abName}`);
+    console.log("[TMDBG Config] Default address book saved");
     // Don't show status message for auto-save to avoid UI clutter
   } catch (e) {
     console.warn("[TMDBG Config] saveAddressBookConfig failed", e);
@@ -287,11 +284,7 @@ export async function saveCalendarConfig() {
 
     await browser.storage.local.set({ defaultCalendarId: selectedId });
 
-    const calendarName = selectedId
-      ? select.selectedOptions[0]?.textContent || selectedId
-      : "None";
-
-    console.log(`[TMDBG Config] Default calendar saved: ${calendarName}`);
+    console.log("[TMDBG Config] Default calendar saved");
     // Don't show status message for auto-save to avoid UI clutter
   } catch (e) {
     console.warn("[TMDBG Config] saveCalendarConfig failed", e);
