@@ -694,7 +694,7 @@ it.each(['to','cc','bcc'])('skips a blank added %s address and trims one with sp
 });
 
 it('opens the pricing page in the default browser from the "upgrade to Pro" link of a slowed edit (#585)',async()=>{
- const {w,tm}=setup('<p>A synthetic draft.</p>');
+ const {w,tm,body}=setup('<p>A synthetic draft.</p>');
  const {api}=await wireBackground(w);
  // A compose script has no tabs or windows API, as in Thunderbird: only the background can open the page.
  expect(w.browser.tabs).toBeUndefined();
@@ -718,7 +718,12 @@ it('opens the pricing page in the default browser from the "upgrade to Pro" link
  expect(api.tabs.create).not.toHaveBeenCalled();
  // The link itself never navigates the compose window, and the edit goes on.
  expect(click.defaultPrevented).toBe(true);
+ expect(wrapper.isConnected).toBe(true);
  finish({body:'An expanded synthetic draft.',chatHistory:[]});
  await edit;
  expect(w.document.getElementById('tm-inline-edit')).toBeNull();
+ expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe('An expanded synthetic draft.');
+ // The message can name no other page.
+ await w.browser.runtime.sendMessage({type:'openPricingPage',url:'https://example.com/other'});
+ expect(api.windows.openDefaultBrowser.mock.calls).toEqual([['https://tabmail.ai/pricing.html'],['https://tabmail.ai/pricing.html']]);
 });
