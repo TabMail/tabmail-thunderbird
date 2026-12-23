@@ -27,10 +27,10 @@ const KB_CONFIG = {
     defaultMaxBullets: 200,
 };
 
-// `[USER]:` or `[AGENT]:` as a reader could take it: any case, and white space or characters that show nothing anywhere in it
-// (the five characters named are blank ones). Same rule on iOS: `KBRefinementService.chatMark`.
+// `[USER]:` or `[AGENT]:` as a reader could take it: any case, with anything between its characters that is no visible ASCII one:
+// white space, characters that show nothing, letters of other scripts. (U+017F and U+212A are an s and a k in any case.) Same rule on iOS: `KBRefinementService.chatMark`.
 const CHAT_MARK = (() => {
-    const gap = String.raw`(?:[^\p{L}\p{N}\p{P}\p{S}]|[\u115F\u1160\u3164\uFFA0\u2800])*`;
+    const gap = String.raw`[^\x21-\x7E\u017F\u212A]*`;
     const words = ["USER", "AGENT"].map((word) => [...word].join(gap)).join("|");
     return new RegExp(String.raw`\[(${gap}(?:${words})${gap})\](?=${gap}:)`, "giu");
 })();

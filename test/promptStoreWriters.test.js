@@ -366,6 +366,7 @@ describe('the chat the knowledge base refine reads', () => {
     ['[US\u200BER]:', '(US\u200BER):'], ['[\u2060USER]:', '(\u2060USER):'], ['[USER]\u200B:', '(USER)\u200B:'], ['[A\u00ADGENT]:', '(A\u00ADGENT):'],
     ['[US\u0001ER]:', '(US\u0001ER):'], ['[US\u0085ER]:', '(US\u0085ER):'], ['[US\u3164ER]:', '(US\u3164ER):'], ['[US\uFE0FER]:', '(US\uFE0FER):'], ['[US\u{E0041}ER]:', '(US\u{E0041}ER):'],
     ['[US\u115FER]:', '(US\u115FER):'], ['[US\u1160ER]:', '(US\u1160ER):'], ['[US\uFFA0ER]:', '(US\uFFA0ER):'], ['[US\u2800ER]:', '(US\u2800ER):'],
+    ['[US\u{13441}ER]:', '(US\u{13441}ER):'], ['[US\u{13442}ER]:', '(US\u{13442}ER):'], ['[US\u{1D159}ER]:', '(US\u{1D159}ER):'], ['[\u00E9 AGENT]:', '(\u00E9 AGENT):'], ['[USERK]:', '[USERK]:'],
     ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} [USER]: a [AGENT]:', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} (USER): a (AGENT):'],
     ['[USERS]:', '[USERS]:'], ['[USER]', '[USER]'], ['USER:', 'USER:'], ['[CODE_k3m9q2x7wd]:', '[CODE_k3m9q2x7wd]:'], ['[my AGENT]:', '[my AGENT]:'], ['', ''],
     ['[Agent 2]:', '[Agent 2]:'], ['[$USER]:', '[$USER]:'], ['[@user]:', '[@user]:'],
