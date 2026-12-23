@@ -168,72 +168,72 @@ describe('escapeHtml', () => {
 // highlightSearchTerms
 // ---------------------------------------------------------------------------
 
+globalThis.document = new JSDOM('').window.document;
+
+/** What the page shows for `text` highlighted for `query`, in an element of its own. */
+function shownBox(text, query) {
+  const box = document.createElement('div');
+  box.append(...highlightSearchTerms(text, query));
+  return box;
+}
+const highlighted = (text, query) => shownBox(text, query).innerHTML;
+
 describe('highlightSearchTerms', () => {
   it('wraps a single matching term in highlight span', () => {
-    const result = highlightSearchTerms('hello world', 'hello');
+    const result = highlighted('hello world', 'hello');
     expect(result).toContain('<span class="search-highlight">hello</span>');
     expect(result).toContain(' world');
   });
 
   it('wraps multiple terms separately', () => {
-    const result = highlightSearchTerms('the quick brown fox', 'quick fox');
+    const result = highlighted('the quick brown fox', 'quick fox');
     expect(result).toContain('<span class="search-highlight">quick</span>');
     expect(result).toContain('<span class="search-highlight">fox</span>');
   });
 
   it('matches case-insensitively', () => {
-    const result = highlightSearchTerms('Hello World', 'hello');
+    const result = highlighted('Hello World', 'hello');
     expect(result).toContain('<span class="search-highlight">Hello</span>');
   });
 
   it('ignores short terms (< 2 chars)', () => {
-    const result = highlightSearchTerms('a big deal', 'a big');
+    const result = highlighted('a big deal', 'a big');
     // "a" should be ignored (length 1), "big" should be highlighted
     expect(result).toContain('<span class="search-highlight">big</span>');
     // The "a" should not be wrapped
     expect(result).not.toMatch(/<span class="search-highlight">a<\/span>/);
   });
 
-  it('returns escaped text unchanged when no match', () => {
-    const result = highlightSearchTerms('hello world', 'xyz');
+  it('shows the text unchanged when no match', () => {
+    const result = highlighted('hello world', 'xyz');
     expect(result).toBe('hello world');
     expect(result).not.toContain('search-highlight');
   });
 
-  it('returns escaped text for empty query', () => {
-    const result = highlightSearchTerms('hello <world>', '');
+  it('shows the text for empty query', () => {
+    const result = highlighted('hello <world>', '');
     expect(result).toBe('hello &lt;world&gt;');
   });
 
-  it('returns escaped text for null query', () => {
-    const result = highlightSearchTerms('hello <world>', null);
+  it('shows the text for null query', () => {
+    const result = highlighted('hello <world>', null);
     expect(result).toBe('hello &lt;world&gt;');
-  });
-
-  it('returns escaped text for null text', () => {
-    const result = highlightSearchTerms(null, 'test');
-    expect(result).toBe('');
-  });
-
-  it('returns empty string for empty text', () => {
-    const result = highlightSearchTerms('', 'test');
-    expect(result).toBe('');
   });
 
   it('handles special regex characters in query', () => {
-    const result = highlightSearchTerms('price is $10.99 today', '$10.99');
+    const result = highlighted('price is $10.99 today', '$10.99');
     // The term should be escaped for regex and still match literally
     expect(result).toContain('search-highlight');
   });
 
   it('highlights multiple occurrences of the same term', () => {
-    const result = highlightSearchTerms('cat and cat and cat', 'cat');
+    const result = highlighted('cat and cat and cat', 'cat');
     const matches = result.match(/<span class="search-highlight">/g);
     expect(matches).toHaveLength(3);
   });
 
-  it('escapes HTML in text before highlighting', () => {
-    const result = highlightSearchTerms('<b>bold</b> text', 'bold');
+  it('shows markup in the text as text', () => {
+    const result = highlighted('<b>bold</b> text', 'bold');
     // The < and > should be escaped
     expect(result).toContain('&lt;b&gt;');
     expect(result).toContain('<span class="search-highlight">bold</span>');
@@ -245,22 +245,12 @@ describe('highlightSearchTerms', () => {
 // marked once, whatever the words match (#158)
 // ---------------------------------------------------------------------------
 
-const { document: parseDoc } = new JSDOM('').window;
-
-/** The highlighted text as the page shows it: its text, and each mark's text. */
-function rendered(html) {
-  const box = parseDoc.createElement('div');
-  box.innerHTML = html;
-  const marks = [...box.children];
-  return { box, text: box.textContent, marks };
-}
-
 /** The words the page marks: at least two characters (UTF-16 units), as typed. */
 const wordsOf = (query) => query.split(/\s+/).filter((word) => word.length >= 2);
 // A word as literal text, matched in any case as JavaScript matches it (so
 // "ΣΣ" matches "σσ", though "ΣΣ".toLowerCase() is "σς").
 const literal = (word, flags) => new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
-const isWord = (text, word) => new RegExp(`^(?:${literal(word, '').source})$`, 'i').test(text);
+const isWord = (text, word) => new RegExp(`^(?:${literal(word, 'u').source})$`, 'iu').test(text);
 
 /**
  * What every highlight must hold:
@@ -269,9 +259,9 @@ const isWord = (text, word) => new RegExp(`^(?:${literal(word, '').source})$`, '
  * - no search word is left unmarked inside the unmarked text between the marks.
  */
 function expectHighlighted(text, query) {
-  const html = highlightSearchTerms(text, query);
-  const { box, text: shown, marks } = rendered(html);
-  expect(shown).toBe(text);
+  const box = shownBox(text, query);
+  const marks = [...box.children];
+  expect(box.textContent).toBe(text);
   const words = wordsOf(query);
   for (const mark of marks) {
     expect(mark.tagName).toBe('SPAN');
@@ -281,7 +271,7 @@ function expectHighlighted(text, query) {
   }
   for (const node of box.childNodes) {
     if (node.nodeType !== 3) continue;
-    for (const word of words) expect(literal(word, 'i').test(node.textContent), `${word} unmarked in ${node.textContent}`).toBe(false);
+    for (const word of words) expect(literal(word, 'iu').test(node.textContent), `${word} unmarked in ${node.textContent}`).toBe(false);
   }
   return marks.map((mark) => mark.textContent);
 }
@@ -311,6 +301,10 @@ describe('highlightSearchTerms keeps its own markup whole (#158)', () => {
     // Any case, as JavaScript matches it, and words differing only by case.
     ['\u03C3\u03C3', '\u03A3\u03A3', ['\u03C3\u03C3']],
     ['Plan PLAN plan', 'plan PLAN', ['Plan', 'PLAN', 'plan']],
+    // Case variants outside the BMP (#219).
+    ['\u{10400} and \u{10428}', '\u{10428}', ['\u{10400}', '\u{10428}']],
+    // What HTML parsing would drop or fold is shown as stored (#220).
+    ['Plan\r\nFriday\u0000.', 'friday', ['Friday']],
   ])('%j searched for %j shows the text exactly and marks %j', (text, query, expected) => {
     expect(expectHighlighted(text, query)).toEqual(expected);
   });
@@ -331,7 +325,7 @@ describe('highlightSearchTerms keeps its own markup whole (#158)', () => {
     };
     const pick = (list) => list[Math.floor(next() * list.length)];
     const pieces = ['an', 'as', 'a', 'plan', 'span', 'class', 'search', 'highlight', 'amp', 'lt', 'gt', 'quot', '039',
-      '&', '<', '>', '"', "'", ' ', ' ', '-', '=', '/', 'Web', 'AN', 'é', 'x', '[', ']', '.', '(', '\u{1F600}', '\u03A3', '\u03C3', '\u03C2'];
+      '&', '<', '>', '"', "'", ' ', ' ', '-', '=', '/', 'Web', 'AN', 'é', 'x', '[', ']', '.', '(', '\u{1F600}', '\u{10400}', '\u{10428}', '\r', '\u0000', '\u03A3', '\u03C3', '\u03C2'];
     for (let i = 0; i < 3000; i++) {
       const text = Array.from({ length: 1 + Math.floor(next() * 12) }, () => pick(pieces)).join('');
       // Words of one or two pieces, so some hold markup characters.

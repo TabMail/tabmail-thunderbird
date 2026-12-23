@@ -35,14 +35,16 @@ const entriesOf = (count, word, newestMs = Date.now() - 60_000) => Array.from({ 
 // Memory as the helper answers it: stats, and the newest entries for a listing.
 function fakeHelper(entries) {
   const stored = [...entries];
+  let failure = null;
   const calls = [];
   const sendMessage = async msg => {
     calls.push(msg);
     if (msg.cmd === 'memoryStats') return { docs: stored.length, usedBytes: 1, dbBytes: 1 };
+    if (msg.cmd === 'memorySearch' && failure) return { error: failure };
     if (msg.cmd === 'memorySearch' && msg.q === '') return [...stored].sort((a, b) => b.dateMs - a.dateMs).slice(0, msg.limit);
     throw new Error(`unexpected helper command: ${msg.cmd}`);
   };
-  return { stored, calls, sendMessage };
+  return { stored, calls, sendMessage, failWith: error => { failure = error; } };
 }
 
 async function openSettingsPage(helper) {
@@ -68,7 +70,7 @@ async function openSettingsPage(helper) {
       'agent/modules/actionCompactConfig.js': { ACTION_CONFIG_TS_KEY: 'action-config-ts' },
       'theme/palette/palette.js': { injectPaletteIntoDocument: async () => {} },
       'prompts/modules/developer.js': { clearTestOutput: noop, runKbRefineTest: noop },
-      'chat/modules/persistentChatStore.js': { clearAllThinking: async () => {}, loadTurns: async () => [] },
+      'chat/modules/persistentChatStore.js': { clearAllThinking: async () => {}, countTurns: async () => 0 },
       'agent/modules/promptStore.js': { BULLET_STATE_KEYS: {}, PROMPT_KEYS: {}, SECTION_MARKER_REFUSAL: 'refused', readView: async () => ({ content: '', captured: {} }) },
       'agent/modules/storedText.js': storedTextStub(),
       'prompts/modules/markdown.js': { pageSections: () => [{ key: '', title: 'Section', copy: 0, items: [] }], removeItem: noop },
@@ -86,7 +88,11 @@ async function openSettingsPage(helper) {
   document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
   await flush();
   const shown = () => [...document.querySelectorAll('#history-list .history-search-result-request')].map(el => el.textContent);
-  return { document, shown };
+  const status = () => {
+    const el = document.getElementById('status-message');
+    return { text: el.textContent, error: el.className === 'error' };
+  };
+  return { document, shown, status };
 }
 
 const listings = helper => helper.calls.filter(m => m.cmd === 'memorySearch' && m.q === '');
@@ -114,5 +120,17 @@ describe('Chat History is listed from the settings page controls (#153)', () => 
     await flush();
     expect(listings(helper)).toHaveLength(2);
     expect(page.shown()).toEqual(['lantern request 0', 'harbour request 0']);
+    expect(page.status()).toEqual({ text: 'Chat history refreshed', error: false });
+  });
+
+  it('Refresh whose listing fails says so in the list and the status line, never that it refreshed (#227)', async () => {
+    const helper = fakeHelper(entriesOf(1, 'harbour'));
+    const page = await openSettingsPage(helper);
+    helper.failWith('helper busy');
+    page.document.getElementById('refresh-history').click();
+    await flush();
+    const said = "Couldn't list past conversations: helper busy";
+    expect(page.document.getElementById('history-empty').textContent).toBe(said);
+    expect(page.status()).toEqual({ text: said, error: true });
   });
 });

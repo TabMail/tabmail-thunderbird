@@ -161,7 +161,7 @@ const READERS = {
   "fts/engine.js": { kinds: ["none"], calls: { memoryRows: 2 } },
   "fts/nativeEngine.js": { kinds: ["none"], calls: { memoryRows: 2 } },
   // The listing and search show rows decoded; the delete-old pass reads ids only.
-  "prompts/modules/history.js": { kinds: ["decode", "none"], calls: { loadTurns: 1, memoryRows: 2 } },
+  "prompts/modules/history.js": { kinds: ["decode", "none"], calls: { memoryRows: 2 } },
   "prompts/prompts.js": { kinds: ["decode"], calls: { readView: 1 } },
 };
 

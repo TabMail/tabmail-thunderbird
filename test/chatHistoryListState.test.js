@@ -358,7 +358,7 @@ describe('Chat History says none is kept or found only when an answer said so', 
     const helper = fakeHelper(entriesOf(101, 'budget'));
     const page = await openPage(helper);
     await page.history.searchChatHistory('budget');
-    expect(page.stats()).toContain('Search: "budget" (100 results)');
+    expect(page.stats()).toContain('Search: "budget" (first 100 results)');
     const removals = gate();
     helper.holdWith(msg => (msg.cmd === 'memoryRemoveBatch' ? { until: removals.until, atRelease: true } : null));
     for (let p = 0; p < 5; p++) {
@@ -539,11 +539,11 @@ describe('Chat History keeps the latest answer and the pending state across requ
     });
     await page.history.loadChatHistory();
     expect(page.shown()).toEqual([requestOf('budget', 0)]);
-    expect(page.stats()).toContain('Active turns: 0');
+    expect(page.stats()).toContain('Active turns: unavailable');
     expect(page.empty()).toBeNull();
   });
 
-  it('a listing shows the turns and memory size it read, and resets them when a later read fails', async () => {
+  it('a listing shows the turns and memory size it read, and says they are unavailable when a later read fails (#241)', async () => {
     const helper = fakeHelper(entriesOf(2));
     const page = await openPage(helper);
     const usage = () => page.d.getElementById('history-usage-label').textContent;
@@ -553,6 +553,7 @@ describe('Chat History keeps the latest answer and the pending state across requ
     ));
     await page.history.loadChatHistory();
     expect(page.stats()).toContain('Active turns: 2');
+    expect(page.stats()).toContain('Searchable entries: 2');
     expect(usage()).toMatch(/^Memory used: \d/);
     globalThis.browser.storage.local.get.mockImplementation(async keys => {
       if (turnsRead(keys)) throw new Error('turn count unavailable');
@@ -560,7 +561,8 @@ describe('Chat History keeps the latest answer and the pending state across requ
     });
     helper.holdWith(msg => (msg.cmd === 'memoryStats' ? { until: null, reply: () => new Error('stats unavailable') } : null));
     await page.history.loadChatHistory();
-    expect(page.stats()).toContain('Active turns: 0');
+    expect(page.stats()).toContain('Active turns: unavailable');
+    expect(page.stats()).toContain('Searchable entries: unavailable');
     expect(usage()).toMatch(/^Memory used: unavailable/);
     expect(page.shown()).toEqual([0, 1].map(i => requestOf('planning', i)));
   });
@@ -719,7 +721,120 @@ describe('Chat History keeps the latest answer and the pending state across requ
   });
 });
 
+describe('Chat History says when a search shows only the first matches (#242)', () => {
+  const header = page => page.d.querySelector('#history-list .history-section-header').textContent;
+
+  it.each([
+    [99, 'Search Results (99 total)', '(99 results)'],
+    [101, 'Search Results (first 100)', '(first 100 results)'],
+  ])('a search that %i entries match', async (count, said, stats) => {
+    const page = await openPage(fakeHelper(entriesOf(count)));
+    await page.history.searchChatHistory('planning');
+    expect(header(page)).toBe(said);
+    expect(page.stats()).toContain(stats);
+  });
+
+  it('a removal from the first matches never makes the rest a total', async () => {
+    const page = await openPage(fakeHelper(entriesOf(150)));
+    await page.history.searchChatHistory('planning');
+    page.removeButton(0).click();
+    await settle();
+    expect(header(page)).toBe('Search Results (first 99)');
+    expect(page.stats()).toContain('(first 99 results)');
+  });
+
+  it('a listing after such a search, and a smaller search after it, are not called the first', async () => {
+    const helper = fakeHelper([...entriesOf(101), ...entriesOf(2, 'budget', Date.now() - 86_400_000)]);
+    const page = await openPage(helper);
+    await page.history.searchChatHistory('planning');
+    await page.history.searchChatHistory('budget');
+    expect(header(page)).toBe('Search Results (2 total)');
+    await page.history.loadChatHistory();
+    expect(header(page)).toBe('Newest Conversations');
+  });
+});
+
+describe('Chat History keeps keyboard focus in the list after Remove (#226)', () => {
+  // The entry whose Remove button has the focus, or the element that has it.
+  const focus = page => {
+    const el = page.d.activeElement;
+    const entry = el.closest('.history-search-result');
+    return entry ? entry.querySelector('.history-search-result-request').textContent : el.id;
+  };
+  const press = (page, i) => {
+    page.removeButton(i).focus();
+    page.removeButton(i).click();
+  };
+
+  it.each([
+    ['the next entry', 3, 1, 2],
+    ['the entry before, from the last one', 3, 2, 1],
+    ['the last entry on the page, never one of another page', 25, 19, 18],
+  ])('moves to %s, at the press and once it is removed', async (_what, count, pressed, next) => {
+    const helper = fakeHelper(entriesOf(count));
+    const page = await openPage(helper);
+    const removal = gate();
+    helper.holdWith(msg => (msg.cmd === 'memoryRemoveBatch' ? { until: removal.until, atRelease: true } : null));
+    press(page, pressed);
+    expect(focus(page)).toBe(requestOf('planning', next));
+    removal.open();
+    await settle();
+    expect(page.shown()).not.toContain(requestOf('planning', pressed));
+    expect(focus(page)).toBe(requestOf('planning', next));
+  });
+
+  it('passes over an entry whose own removal is pending', async () => {
+    const helper = fakeHelper(entriesOf(4));
+    const page = await openPage(helper);
+    helper.holdWith(msg => (msg.cmd === 'memoryRemoveBatch' ? { until: new Promise(() => {}) } : null));
+    press(page, 2);
+    press(page, 1);
+    expect(focus(page)).toBe(requestOf('planning', 3));
+  });
+
+  it('goes to the list while the only entry is pending, then to what is said in its place', async () => {
+    const helper = fakeHelper(entriesOf(1));
+    const page = await openPage(helper);
+    const removal = gate();
+    helper.holdWith(msg => (msg.cmd === 'memoryRemoveBatch' ? { until: removal.until, atRelease: true } : null));
+    press(page, 0);
+    expect(focus(page)).toBe('history-list');
+    removal.open();
+    await settle();
+    expect(page.empty()).toBe('Removed every conversation shown.');
+    expect(focus(page)).toBe('history-empty');
+  });
+
+  it('is never taken from somewhere else on the page', async () => {
+    const helper = fakeHelper(entriesOf(3));
+    const page = await openPage(helper);
+    const box = page.d.getElementById('history-search-input');
+    box.focus();
+    page.removeButton(0).click();
+    await settle();
+    expect(page.shown()).toHaveLength(2);
+    expect(page.d.activeElement).toBe(box);
+  });
+
+  it('a pending entry is named as being removed', async () => {
+    const helper = fakeHelper([{ ...entriesOf(1)[0], dateMs: 0 }]);
+    const page = await openPage(helper);
+    helper.holdWith(msg => (msg.cmd === 'memoryRemoveBatch' ? { until: new Promise(() => {}) } : null));
+    press(page, 0);
+    expect(page.removeButton(0).getAttribute('aria-label')).toBe('Removing the conversation from Unknown date');
+  });
+});
+
 describe('Chat History shows a listing as text and keeps what was typed after it', () => {
+  it('a search result shows exactly the text stored, as a listing does (#220)', async () => {
+    const request = 'Plan\r\nFriday\u0000 <b>&amp;</b>';
+    const page = await openPage(fakeHelper([{ ...entriesOf(1)[0], content: `[USER]: ${request}\n\n[AGENT]: Done.` }]));
+    expect(page.shown()).toEqual([request]);
+    await page.history.searchChatHistory('friday');
+    expect(page.shown()).toEqual([request]);
+    expect([...page.d.querySelectorAll('#history-list .search-highlight')].map(el => el.textContent)).toEqual(['Friday']);
+  });
+
   it('a listing shows markup in a request and reply as that text', async () => {
     const request = 'Literal <img src=x onerror="globalThis.__historyInjected=1"> & "request"';
     const reply = 'Literal <b data-extra="unexpected">reply</b> & <a href="https://example.com/">link</a>';

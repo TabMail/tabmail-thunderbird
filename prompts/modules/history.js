@@ -11,7 +11,7 @@
 import { decodedText, searchIds } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { showStatus } from "./utils.js";
-import { changeTurns, clearAllThinking, loadTurns } from "../../chat/modules/persistentChatStore.js";
+import { changeTurns, clearAllThinking, countTurns } from "../../chat/modules/persistentChatStore.js";
 import { SETTINGS } from "../../agent/modules/config.js";
 import { CHAT_SETTINGS } from "../../chat/modules/chatConfig.js";
 import { formatBytes, getMemorySizeLimitBytes, setMemorySizeLimitBytes } from "../../fts/memorySizeLimit.js";
@@ -25,11 +25,13 @@ const PREVIEW_NO_REPLY_NOTE = "The rest is not shown: the request is too long to
 let displayData = []; // the entries shown (a listing's or a search's)
 let memoryFtsStats = null;
 let memorySizeLimitBytes = null;
-let turnsCount = 0;
+let turnsCount = null; // null: they could not be read
 let currentPage = 1;
 let totalPages = 1;
 let currentSearchQuery = "";
 let isSearchMode = false;
+// The search answered as many entries as it may, so memory can hold more matches.
+let isSearchCapped = false;
 // What the list shows is set by `showAnswer` alone, from the listing or search
 // that finished last. Said in the list's place when a listing failed.
 let listError = null;
@@ -52,7 +54,9 @@ let line = Promise.resolve();
 function inLine(what, job) {
     line = line.then(job).catch(e => {
         log(`[Prompts] Chat History ${what} failed: ${e}`, "error");
-        showStatus(`Chat History ${what} failed: ${e?.message || e}`, true);
+        const failure = `Chat History ${what} failed: ${e?.message || e}`;
+        showStatus(failure, true);
+        return failure;
     });
     return line;
 }
@@ -92,7 +96,8 @@ async function fetchMemoryEntries(q) {
 }
 
 /**
- * Load chat history: the stats, then memory's newest entries.
+ * Load chat history: the stats, then memory's newest entries. Answers why the
+ * listing failed, or null when it answered.
  */
 export function loadChatHistory() {
     log("[Prompts] Loading chat history...");
@@ -104,9 +109,9 @@ export function loadChatHistory() {
     return inLine("listing", listMemory);
 }
 
-// The listing's reads, all in its own turn. A failed stats read shows memory's
-// size as unavailable and a failed turns read shows 0 (#241); a failed read of
-// the size limit or of the entries is the listing's answer, said in the list.
+// The listing's reads, all in its own turn. A failed read of the stats or of
+// the turns shows its numbers as unavailable (#241); a failed read of the size
+// limit or of the entries is the listing's answer, said in the list.
 async function listMemory() {
     try {
         memoryFtsStats = await browser.runtime.sendMessage({ type: "fts", cmd: "memoryStats" });
@@ -114,7 +119,12 @@ async function listMemory() {
         log(`[Prompts] Failed to get Memory FTS stats: ${e}`, "warn");
         memoryFtsStats = null;
     }
-    turnsCount = (await loadTurns()).length;
+    try {
+        turnsCount = await countTurns();
+    } catch (e) {
+        log(`[Prompts] Failed to count the chat's turns: ${e}`, "warn");
+        turnsCount = null;
+    }
     let answer;
     try {
         memorySizeLimitBytes = await getMemorySizeLimitBytes();
@@ -123,6 +133,7 @@ async function listMemory() {
         answer = { error: String(e?.message || e) };
     }
     showAnswer({ query: "", ...answer });
+    return listError;
 }
 
 /**
@@ -162,6 +173,7 @@ function showAnswer({ query, entries, error }) {
     isSearchMode = query !== "";
     currentPage = 1;
     displayData = error ? [] : entries;
+    isSearchCapped = isSearchMode && displayData.length >= CHAT_SETTINGS.memorySearchMaxResults;
     listError = error ? `Couldn't list past conversations: ${error}` : null;
     answeredNone = !error && entries.length === 0;
     if (isSearchMode) log(`[Prompts] Search returned ${displayData.length} results`);
@@ -169,9 +181,29 @@ function showAnswer({ query, entries, error }) {
 }
 
 /**
- * Render chat history list with pagination
+ * Render chat history list with pagination. Keyboard focus on an entry's Remove
+ * button stays on it, or moves to the nearest one that can be pressed: the next
+ * entry's, else the one before, else the list, or what is said in its place.
  */
 function renderChatHistory() {
+    const list = document.getElementById("history-list");
+    if (!list.contains(document.activeElement)) return renderList();
+
+    // The focused entry, then the ones after it, then the ones before it, nearest first;
+    // none when the list itself has the focus.
+    const buttons = [...list.querySelectorAll(".history-remove-btn")];
+    const focused = buttons.indexOf(document.activeElement);
+    const nearest = (focused < 0 ? [] : [...buttons.slice(focused), ...buttons.slice(0, focused).reverse()])
+        .map(button => button.dataset.memId);
+
+    renderList();
+
+    const pressable = new Map([...list.querySelectorAll(".history-remove-btn:enabled")].map(button => [button.dataset.memId, button]));
+    const next = nearest.find(memId => pressable.has(memId));
+    (pressable.get(next) || (displayData.length > 0 ? list : document.getElementById("history-empty"))).focus();
+}
+
+function renderList() {
     const container = document.getElementById("history-list");
     const emptyMessage = document.getElementById("history-empty");
     const statsDiv = document.getElementById("history-stats");
@@ -179,13 +211,13 @@ function renderChatHistory() {
 
     renderMemoryUsage();
 
-    // Stats bar
-    const ftsDocsCount = memoryFtsStats?.docs || 0;
+    // Stats bar. A count that could not be read says so rather than show 0.
+    const ftsDocsCount = memoryFtsStats?.docs ?? "unavailable";
 
     let statsHtml = `
         <span class="history-stat">
             <span class="history-stat-label">Active turns:</span>
-            <span class="history-stat-value">${turnsCount}</span>
+            <span class="history-stat-value">${turnsCount ?? "unavailable"}</span>
         </span>
         <span class="history-stat">
             <span class="history-stat-label">Searchable entries:</span>
@@ -197,7 +229,7 @@ function renderChatHistory() {
         statsHtml += `
             <span class="history-stat">
                 <span class="history-stat-label">Search:</span>
-                <span class="history-stat-value">"${escapeHtml(currentSearchQuery)}" (${displayData.length} results)</span>
+                <span class="history-stat-value">"${escapeHtml(currentSearchQuery)}" (${isSearchCapped ? "first " : ""}${displayData.length} results)</span>
             </span>
         `;
     }
@@ -328,7 +360,9 @@ async function changeMemorySizeLimit(bytes) {
 function renderFtsEntries(container, entries) {
     const headerDiv = document.createElement("div");
     headerDiv.className = "history-section-header";
-    headerDiv.textContent = isSearchMode ? `Search Results (${displayData.length} total)` : "Newest Conversations";
+    headerDiv.textContent = isSearchMode
+        ? `Search Results (${isSearchCapped ? `first ${displayData.length}` : `${displayData.length} total`})`
+        : "Newest Conversations";
     container.appendChild(headerDiv);
 
     for (const entry of entries) {
@@ -355,7 +389,8 @@ function renderFtsEntries(container, entries) {
         const pending = removing.has(entry.memId);
         removeBtn.textContent = pending ? "Removing…" : "Remove";
         removeBtn.disabled = pending;
-        removeBtn.setAttribute("aria-label", `Remove the conversation from ${dateStr}`);
+        removeBtn.setAttribute("aria-label", `${pending ? "Removing" : "Remove"} the conversation from ${dateStr}`);
+        removeBtn.dataset.memId = entry.memId;
         removeBtn.addEventListener("click", () => removeEntry(entry.memId));
         dateHeader.appendChild(removeBtn);
         entryDiv.appendChild(dateHeader);
@@ -377,7 +412,7 @@ function renderFtsEntries(container, entries) {
             const part = document.createElement("div");
             part.className = className;
             if (isSearchMode && currentSearchQuery) {
-                part.innerHTML = highlightSearchTerms(text, currentSearchQuery);
+                part.append(...highlightSearchTerms(text, currentSearchQuery));
             } else {
                 part.textContent = text;
             }
@@ -551,27 +586,28 @@ function escapeHtml(str) {
 }
 
 /**
- * `text` as HTML, each search word of `query` marked: the words of at least
- * two UTF-16 units (one emoji is a word), wherever they occur and whatever their case, the longer
- * word where two start at one place (as Voice's Settings > Memory marks them).
- * The words are found in the text itself in one pass, and each part is escaped
- * on its own, so a word never matches inside a mark or an escaped character.
+ * `text` as strings and marks to append, each search word of `query` marked: the
+ * words of at least two UTF-16 units (one emoji is a word), wherever they occur and
+ * whatever their case, the longer word where two start at one place (as Voice's
+ * Settings > Memory marks them). Appended as text, never parsed as HTML, so what
+ * shows is exactly `text`, control characters included.
  */
 function highlightSearchTerms(text, query) {
-    if (!text || !query) return escapeHtml(text);
+    const terms = (query || "").split(/\s+/).filter(t => t.length >= 2).sort((a, b) => b.length - a.length);
+    if (terms.length === 0) return [text];
 
-    const terms = query.split(/\s+/).filter(t => t.length >= 2).sort((a, b) => b.length - a.length);
-    if (terms.length === 0) return escapeHtml(text);
-
-    const pattern = new RegExp(terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join("|"), "gi");
-    let result = "";
+    // `u`: letters outside the BMP also match in either case.
+    const pattern = new RegExp(terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join("|"), "giu");
+    const parts = [];
     let at = 0;
     for (const found of text.matchAll(pattern)) {
-        result += escapeHtml(text.slice(at, found.index));
-        result += `<span class="search-highlight">${escapeHtml(found[0])}</span>`;
+        const mark = document.createElement("span");
+        mark.className = "search-highlight";
+        mark.textContent = found[0];
+        parts.push(text.slice(at, found.index), mark);
         at = found.index + found[0].length;
     }
-    return result + escapeHtml(text.slice(at));
+    return [...parts, text.slice(at)].filter(part => part !== "");
 }
 
 /**

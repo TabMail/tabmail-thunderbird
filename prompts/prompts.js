@@ -610,8 +610,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("refresh-history").addEventListener("click", async () => {
     const refreshBtn = document.getElementById("refresh-history");
     flashButton(refreshBtn, "blue");
-    await loadChatHistory();
-    showStatus("Chat history refreshed");
+    const failure = await loadChatHistory();
+    showStatus(failure || "Chat history refreshed", Boolean(failure));
   });
   
   document.getElementById("clear-history").addEventListener("click", () => {
