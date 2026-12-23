@@ -25,8 +25,26 @@ A token refresh whose write fails changes nothing here: the service accepts the 
 time, so the stored one still refreshes.
 
 **No token is not "signed out".** `getAccessToken` also answers none when an expired token could not be refreshed (offline).
-The template pages and the chat's share take their message from `noTokenText`: "Please sign in" only when no session is
-stored, otherwise that the server could not be reached.
+Every screen that asks for a sign-in takes its message from `noTokenText`: "Please sign in" only when no session is
+stored, otherwise that the server could not be reached. (A chat reply that failed keeps its general text.)
+
+**Signed in = a session is stored (#598).** Only the user's sign-out or a refusal by the sign-in service removes it. A
+`/whoami` that failed, answered an error or refused the token says nothing about it:
+
+- The toolbar icon follows the stored session: read at startup, then on `storage.onChanged` in `agent/background.js`. No
+  page tells it the state.
+- The popup keeps its Sign out button and says that the server could not be reached; it asks again, and checks the
+  server's health again, on the window's `online` event. The settings page's plan and usage lines load again then too.
+- A summary bubble without a summary (a notice, or the loading text) asks for it again (`tm-summary-retry`) on `online` and when a session was
+  stored. The bubble does this, not the background, which sleeps while the message stays open.
+- `handleAuthError` asks the sign-in service with one refresh before it may open the sign-in window. A renewed session
+  sends the AI call again; one that could not be asked about fails the call; only a refused one opens the window. The 403
+  backoff ends only with an answer: a server that refuses every renewed session is asked less and less often.
+- A renewed session's `expires_at` counts from this computer's clock (`expires_in`), not from the service's
+  `expires_at`: on a clock an hour ahead that has always passed, and pages that load again when a session is stored
+  would renew it without end.
+- A sign-in and a call refused for consent share one consent check (`ensureConsentSatisfied`), so one window opens.
 
 Tests: `test/signOut.test.js`, `test/signInAccountSwitch.test.js`, `test/signedOutScreens.test.js`,
-`test/backgroundSessionHost.test.js`, `test/templatePagesToken.test.js`.
+`test/backgroundSessionHost.test.js`, `test/templatePagesToken.test.js`, `test/offlineStillSignedIn.test.js`,
+`test/deviceSyncFollowsAccount.test.js`.

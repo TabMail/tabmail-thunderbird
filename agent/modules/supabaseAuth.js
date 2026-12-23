@@ -207,6 +207,9 @@ export async function getAccessToken() {
   return stored.access_token;
 }
 
+/** What a signed-in user is told when a token, or our server's answer, could not be had. */
+export const SERVER_UNREACHABLE = "TabMail's server could not be reached. Please try again.";
+
 /**
  * What to tell the user when `getAccessToken` answered none. With a session still stored they are signed in, and
  * its refresh could not be made (offline, or the sign-in service is down): only a user with none is asked to sign in.
@@ -215,7 +218,7 @@ export async function getAccessToken() {
  * @returns {Promise<string>}
  */
 export async function noTokenText(signInText) {
-  return (await getSession()) ? "TabMail's server could not be reached. Please try again." : signInText;
+  return (await getSession()) ? SERVER_UNREACHABLE : signInText;
 }
 
 /** Joins the refresh of `refreshToken`'s session under way in this realm, or starts it. Settles when it
@@ -257,7 +260,18 @@ async function performTokenRefreshWithRetry(refreshToken) {
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     log(`[SupabaseAuth] Refresh attempt ${attempt}/${maxRetries}`);
-    const refreshed = await refreshAccessToken(refreshToken, project);
+    // One request at a time in the whole add-on: the service takes a refresh token once, and the background and every
+    // open page can need a new token at the same moment. Each attempt takes the lock anew, never while it backs off.
+    const attemptOnce = async (send) => {
+      // Renewed by another page, or replaced by a sign-in or a sign-out: that session is the answer.
+      if ((await getSession())?.refresh_token !== refreshToken) return REFRESH_ANSWERED;
+      return send ? refreshAccessToken(refreshToken, project) : REFRESH_NETWORK_ERROR;
+    };
+    let refreshed = await navigator.locks.request(SESSION_RENEWAL_LOCK, { ifAvailable: true }, (lock) => (lock ? attemptOnce(true) : REFRESH_ELSEWHERE));
+    if (refreshed === REFRESH_ELSEWHERE) {
+      // The page that holds the lock makes this attempt for both, so slow attempts never add up.
+      refreshed = await navigator.locks.request(SESSION_RENEWAL_LOCK, () => attemptOnce(false));
+    }
 
     if (refreshed === REFRESH_ANSWERED) return;
 
@@ -311,9 +325,13 @@ export async function consentPageUrl() {
 // Sentinel returned by refreshAccessToken for every failure that is not the sign-in
 // service refusing the session (network error, 5xx, rate limit, refused public key).
 const REFRESH_NETWORK_ERROR = Symbol("REFRESH_NETWORK_ERROR");
+// The browser lock every page and the background share, freed also when the page that holds it closes.
+const SESSION_RENEWAL_LOCK = "tabmail-session-renewal";
 // Sentinel returned by refreshAccessToken when the server answered with a new session: it was offered
 // to the stored session through the compare, and is not sent again.
 const REFRESH_ANSWERED = Symbol("REFRESH_ANSWERED");
+// Another page is making a refresh attempt: it holds the lock.
+const REFRESH_ELSEWHERE = Symbol("REFRESH_ELSEWHERE");
 
 /**
  * Refreshes the access token using the refresh token, and stores the new session through the compare
@@ -375,7 +393,9 @@ async function refreshAccessToken(refreshToken, project) {
     const newSession = {
       access_token: data.access_token,
       refresh_token: data.refresh_token,
-      expires_at: data.expires_at,
+      // On this computer's clock, which `needsRefresh` compares it with. On a clock an hour ahead the service's own
+      // `expires_at` has always passed, and every renewed session would be renewed again.
+      expires_at: Math.floor(Date.now() / 1000) + data.expires_in,
     };
 
     try {
@@ -450,6 +470,9 @@ export async function isLoggedIn() {
   }
 }
 
+// The consent check under way: a sign-in and a call refused for consent join one, so one window opens.
+let _consentCheck = null;
+
 /**
  * Ensure the user has completed the post-signin consent gate (18+ + Terms/Privacy).
  *
@@ -458,7 +481,12 @@ export async function isLoggedIn() {
  *
  * @returns {Promise<boolean>} true if consent is satisfied (or not required), false if user didn't complete it in time
  */
-export async function ensureConsentSatisfied() {
+export function ensureConsentSatisfied() {
+  _consentCheck ??= checkConsent().finally(() => { _consentCheck = null; });
+  return _consentCheck;
+}
+
+async function checkConsent() {
   try {
     const accessToken = await getAccessToken();
     if (!accessToken) {
@@ -737,9 +765,7 @@ export async function ensureSignedIn() {
               }
               log("[SupabaseAuth] Sign-in complete, popup closed");
 
-              // NOTE: Icon update and summary refresh are handled by background.js
-              // after ensureSignedIn() returns. Do NOT sendMessage here - we're already
-              // in the background context and runtime.sendMessage to self doesn't work.
+              // NOTE: The icon and a bubble without a summary follow the stored session by themselves.
 
               // Post-signin consent gating (opens consent page if required)
               try {
@@ -765,9 +791,6 @@ export async function ensureSignedIn() {
         // Check if they authenticated before closing
         const loggedIn = await isLoggedIn();
         log(`[SupabaseAuth] After window closed, checking auth state: ${loggedIn}`);
-
-        // NOTE: Icon update is handled by background.js after ensureSignedIn() returns.
-        // Do NOT sendMessage here - we're already in the background context.
 
         return loggedIn;
       }
@@ -851,9 +874,6 @@ export async function signOut() {
     }
 
     log("[SupabaseAuth] Sign-out complete");
-
-    // NOTE: Icon update is handled by background.js after signOut() returns.
-    // Do NOT sendMessage here - we're already in the background context.
 
     return true;
   } catch (e) {
@@ -984,6 +1004,21 @@ export async function handleAuthError(response, { autoSignin = null, silent = fa
         log(`[SupabaseAuth] User is logged in but endpoint requires different tier - feature disabled`);
       }
       return null;
+    }
+
+    // Only the sign-in service ends a session, so a refused request asks it, with one refresh. A session it
+    // renewed is tried again; one it could not be asked about stays, and no sign-in window opens for it.
+    const session = await getSession();
+    if (session) {
+      await refreshOnce(session.refresh_token);
+      const stored = await getSession();
+      if (stored) {
+        const renewed = stored.access_token !== session.access_token;
+        if (!silent) {
+          log(`[SupabaseAuth] Still signed in; the session was ${renewed ? "renewed" : "not renewed"}`);
+        }
+        return renewed;
+      }
     }
 
     if (!silent) {

@@ -215,11 +215,11 @@ export async function generateWhatsAppLinkCode() {
 
   try {
     // Get access token from supabaseAuth
-    const { getAccessToken } = await import("../../agent/modules/supabaseAuth.js");
+    const { getAccessToken, noTokenText } = await import("../../agent/modules/supabaseAuth.js");
     const accessToken = await getAccessToken();
 
     if (!accessToken) {
-      throw new Error("Not logged in. Please sign in first.");
+      throw new Error(await noTokenText("Not logged in. Please sign in first."));
     }
 
     const workerUrl = await getChatLinkUrl();

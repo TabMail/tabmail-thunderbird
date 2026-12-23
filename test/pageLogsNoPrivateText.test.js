@@ -135,13 +135,14 @@ describe('log lines, by running the code', () => {
       threadMessages: { getThreadParents: vi.fn(), getThreadMessages: vi.fn(async () => ({ success: true, messages: [...related, unnamed] })) },
       messages: { get: vi.fn(async (id) => ({ id, headerMessageId: 'now@example.com', date: new Date() })), listAttachments: vi.fn(async () => []) },
       accounts: { list: vi.fn(async () => []) },
+      messageDisplay: { getDisplayedMessages: async () => ({ messages: [{ id: shown }] }) },
       tabs: { sendMessage: vi.fn(async () => {}) },
     }, messages));
 
     await fetchAndSendThreadConversation(7, shown);
 
     const logged = lines.join('\n');
-    for (const line of ['Thread messages preview', 'Deduped related messages', 'droppedFuture=1', 'Identity author not resolved']) expect(logged).toContain(line);
+    for (const line of ['Thread messages preview', 'Deduped related messages', 'droppedFuture=1', 'Identity author not resolved', 'Thread conversation sent to']) expect(logged).toContain(line);
     expect(logged).toContain(`"weId":${related[0].weId}`);
     expect(holding(lines)).toEqual([]);
   });

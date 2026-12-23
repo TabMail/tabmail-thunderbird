@@ -97,16 +97,10 @@ describe('the background stores the session for every page', () => {
 
 describe('a sign-out asked for by the popup', () => {
   it.each([
-    ['done', true, async () => {}],
-    ['not done, its session could not be removed (#202)', false, async () => {}],
-    ['done, though the icon could not be updated', true, async () => { throw new Error('synthetic icon failure'); }],
-  ])('answers how it went, with the icon following: %s', async (_name, success, updateIcon) => {
-    const icon = [];
-    const request = backgroundListener({}, {
-      signOut: async () => success,
-      updateIconBasedOnAuthState: (signedIn) => { icon.push(signedIn); return updateIcon(); },
-    });
+    ['done', true],
+    ['not done, its session could not be removed (#202)', false],
+  ])('answers how it went: %s', async (_name, success) => {
+    const request = backgroundListener({}, { signOut: async () => success });
     expect(await request({ command: 'start-signout' })).toEqual({ ok: success });
-    expect(icon).toEqual([!success]);
   });
 });

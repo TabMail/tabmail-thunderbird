@@ -9,7 +9,7 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
-import { decodedLines, decodedText, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
+import { decodedLines, decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
 const TASK_SCHEDULE_REGEX = /^\[Task\]\s*Schedule\s+([\w,]+)\s+(\d{2}:\d{2})(?:\s+\[([^\]]+)\])?,\s*(.+)$/i;
@@ -23,7 +23,8 @@ export async function run(args = {}, options = {}) {
     }
 
     // Stored AI text: a new instruction is the model's own form of the text, its ids in place, with their entries.
-    const stored = args.text ? storedArgument(options, "text", args.text) : null;
+    const argument = args.text ? storedArgument(options, "text", args.text) : null;
+    const stored = argument && await entryLine(normalizeUnicode(argument.text), argument.values);
 
     // The KB read, changed and saved in one hold of the prompt store, setting the task it replaces and the new one.
     // Each is stored (encoded); `entries` decode them: the KB's and the new text's.
@@ -82,7 +83,7 @@ export async function run(args = {}, options = {}) {
       }
 
       // Apply updates — only change provided fields
-      newInstruction = stored ? normalizeUnicode(stored.text).trim() : currentInstruction;
+      newInstruction = stored ? stored.text : currentInstruction;
       const newTime = args.schedule_time || currentTime;
       const newTz = currentTz || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -99,6 +100,8 @@ export async function run(args = {}, options = {}) {
         // Keeping recurring
         newEntry = `[Task] Schedule ${currentDays} ${newTime} [${newTz}], ${newInstruction}`;
       }
+
+      newEntry = oneLine(newEntry);
 
       // Apply as DEL + ADD
       const delPatch = `DEL\n${oldStatement}`;

@@ -21,6 +21,7 @@ vi.mock("../agent/modules/byokStorage.js", () => ({ buildByokPayload: async () =
 vi.mock("../chat/chat.js", () => ({ createNewAgentBubble: async () => ({ classList: { add() {} }, remove() {} }) }));
 vi.mock("../chat/modules/helpers.js", () => ({ setBubbleText: vi.fn() }));
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: vi.fn(async () => "access-token"),
   // The signed-in account, for the real bundled engine's key read.
   getSession: vi.fn(async () => ({ access_token: "access-token" })),

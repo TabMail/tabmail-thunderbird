@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../agent/modules/utils.js", () => ({ log: vi.fn(), normalizeUnicode: (t) => t, saveChatLog: vi.fn() }));
 vi.mock("../agent/modules/thinkBuffer.js", () => ({ setThink: vi.fn() }));
 vi.mock("../agent/modules/supabaseAuth.js", () => ({
+  noTokenText: async (signInText) => signInText,
   getAccessToken: async () => "access-token",
   isAuthError: (response) => response.status === 401 || response.status === 403,
   handleAuthError: async () => null,

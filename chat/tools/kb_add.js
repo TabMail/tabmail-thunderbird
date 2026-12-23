@@ -7,21 +7,18 @@
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
-import { storedArgument } from "../../agent/modules/storedText.js";
+import { entryLine, oneLine, storedArgument } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 
-function buildAddPatch(statement) {
-  // Create a KB patch using existing normalization in applyKBPatch path
-  // Format: ADD\n<content>
+function pinnedEntry(statement) {
   // Prefix with [Pinned] since kb_add is used when user explicitly asks to remember something
-  const pinned = statement.startsWith("[Pinned]") ? statement : `[Pinned] ${statement}`;
-  return `ADD\n${pinned}`;
+  return statement.startsWith("[Pinned]") ? statement : `[Pinned] ${statement}`;
 }
 
 export async function run(args = {}, options = {}) {
   try {
     const raw = typeof args?.statement === "string" ? args.statement : "";
-    const statement = normalizeUnicode(raw || "").trim();
+    const statement = oneLine(normalizeUnicode(raw || ""));
     if (!statement) {
       log(`[TMDBG Tools] kb_add: missing or empty 'statement'`, "error");
       return { error: "missing statement" };
@@ -30,7 +27,7 @@ export async function run(args = {}, options = {}) {
     log(`[TMDBG Tools] kb_add: starting with statement len=${statement.length}`);
     // Stored AI text: the model's own form of the statement, its ids in place, with their entries.
     const stored = storedArgument(options, "statement", statement);
-    const storedStatement = normalizeUnicode(stored.text).trim();
+    const entry = await entryLine(pinnedEntry(oneLine(normalizeUnicode(stored.text))), stored.values);
 
     // The KB read, changed and saved in one hold of the prompt store.
     const refused = await editText("kb", "kb_add", (current, values) => {
@@ -38,7 +35,8 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] kb_add: current KB is empty or missing`, "warn");
       }
 
-      const patchText = buildAddPatch(storedStatement);
+      // A KB patch, in applyKBPatch's format: ADD\n<content>
+      const patchText = `ADD\n${entry.text}`;
       const updated = applyKBPatch(current, patchText);
       if (updated == null) {
         log(`[TMDBG Tools] kb_add: applyKBPatch returned null`, "error");
@@ -49,7 +47,7 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] kb_add: no-op (duplicate or unchanged)`);
         return `No change (duplicate or unchanged).`;
       }
-      return { save: updated, values: [...values, ...stored.values] };
+      return { save: updated, values: [...values, ...entry.values] };
     });
     if (refused) return refused;
 

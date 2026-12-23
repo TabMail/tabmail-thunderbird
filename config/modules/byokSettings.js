@@ -4,7 +4,7 @@
 
 import { $ } from "./dom.js";
 import { getBackendUrl } from "../../agent/modules/config.js";
-import { getAccessToken } from "../../agent/modules/supabaseAuth.js";
+import { getAccessToken, noTokenText } from "../../agent/modules/supabaseAuth.js";
 import { carriesRejectedKey, clearRejectedKeys } from "../../agent/modules/aiRequestLimits.js";
 import {
   TIERS,
@@ -77,7 +77,7 @@ export const COST_WARNING =
 export async function fetchByokCatalog() {
   const base = await getBackendUrl();
   const token = await getAccessToken();
-  if (!token) throw new Error("Not authenticated");
+  if (!token) throw new Error(await noTokenText("Not authenticated"));
   const res = await ownServerFetch(`${base}/byok/models`, {
     method: "GET",
     headers: { Authorization: `Bearer ${token}` },
@@ -94,7 +94,7 @@ export async function fetchByokCatalog() {
 export async function listByokModels(provider, apiKey) {
   const base = await getBackendUrl();
   const token = await getAccessToken();
-  if (!token) throw new Error("Not authenticated");
+  if (!token) throw new Error(await noTokenText("Not authenticated"));
   const res = await ownServerFetch(`${base}/byok/list-models`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },

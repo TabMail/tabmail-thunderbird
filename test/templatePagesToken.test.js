@@ -22,7 +22,7 @@ const NEW = { access_token: 'new', refresh_token: 'refresh-new', expires_at: inS
 
 /** A device whose stored session is `session` (none: signed out); a refresh is answered by `refresh`. Returns the
  * device, the refresh tokens sent, every request made to the template server with its token, and what a page needs. */
-async function device(session, refresh = async () => ({ ok: true, status: 200, json: async () => NEW })) {
+async function device(session, refresh = async () => ({ ok: true, status: 200, json: async () => ({ ...NEW, expires_in: 3600 }) })) {
   const a = await new BulletDevice('A', new DeviceStore({ supabaseSession: session }), new BulletRelay()).start();
   // The device signs itself in when it starts with no session.
   if (!session) delete a.store.values.supabaseSession;

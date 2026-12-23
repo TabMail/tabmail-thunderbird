@@ -6,7 +6,7 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { getTemplateWorkerUrl } from "../../agent/modules/config.js";
-import { getAccessToken } from "../../agent/modules/supabaseAuth.js";
+import { getAccessToken, noTokenText } from "../../agent/modules/supabaseAuth.js";
 import { addTemplate } from "../../agent/modules/templateManager.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
@@ -41,8 +41,9 @@ export async function runStateDownloadTemplateList() {
 
   if (!token || !baseUrl) {
     agentBubble.classList.remove("loading");
-    streamText(agentBubble, "Authentication or marketplace configuration not available.");
-    try { if (pid) ctx.fsmSessions[pid].failReason = "No auth or marketplace URL"; } catch (_) {}
+    const text = token ? "The template marketplace is not configured." : await noTokenText("Authentication not available. Please sign in first.");
+    streamText(agentBubble, text);
+    try { if (pid) ctx.fsmSessions[pid].failReason = text; } catch (_) {}
     ctx.state = "exec_fail";
     const core = await import("./core.js");
     await core.executeAgentAction();

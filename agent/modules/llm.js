@@ -718,10 +718,10 @@ async function sendRound(payload, { abortSignal, onToolExecution, privacy, setti
   log(`[COMPLETIONS] Payload keys: ${Object.keys(payloadWithOptions).join(', ')}`);
   
   // Get access token
-  const { getAccessToken } = await import("./supabaseAuth.js");
+  const { getAccessToken, noTokenText } = await import("./supabaseAuth.js");
   const accessToken = await getAccessToken();
   if (!accessToken) {
-    throw new Error("Not authenticated. Please sign in.");
+    throw new Error(await noTokenText("Not authenticated. Please sign in."));
   }
 
   // Every send applies the AI setting as it goes out, after every wait before
@@ -918,9 +918,9 @@ async function sendRound(payload, { abortSignal, onToolExecution, privacy, setti
           recordForbidden();
           throw new Error(`Feature disabled. This endpoint requires a different authentication tier.`);
         } else if (authResult === true) {
-          // Retry after re-auth — token was refreshed, so reset backoff
+          // Retry after re-auth. The backoff ends only when the retry succeeds: a server that refuses
+          // every renewed session is asked less and less often.
           log(`[COMPLETIONS] Re-authentication successful, retrying`);
-          resetForbiddenBackoff();
           const newAccessToken = await getAccessToken();
           if (!newAccessToken) {
             throw new Error("Failed to get access token after re-auth");
@@ -948,7 +948,7 @@ async function sendRound(payload, { abortSignal, onToolExecution, privacy, setti
           }
         } else {
           recordForbidden();
-          throw new Error(`Authentication required. Please sign in and try again.`);
+          throw new Error(await noTokenText(`Authentication required. Please sign in and try again.`));
         }
       } else {
         // Server responded but with a non-auth error: 5xx = backend unhealthy,
