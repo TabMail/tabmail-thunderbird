@@ -692,3 +692,33 @@ it.each(['to','cc','bcc'])('skips a blank added %s address and trims one with sp
  await acceptRecipientEdit(tm,w,field,'Add',{adds:[{name:'X',email:'  '},{name:'',email:''},{name:'',email:' Up@Example.com '},{name:'',email:' new@example.com '}],removes:[]});
  expect(fieldRead(hp,current[field])).toEqual(['up@example.com','new@example.com']);
 });
+
+it('opens the pricing page in the default browser from the "upgrade to Pro" link of a slowed edit (#585)',async()=>{
+ const {w,tm}=setup('<p>A synthetic draft.</p>');
+ const {api}=await wireBackground(w);
+ // A compose script has no tabs or windows API, as in Thunderbird: only the background can open the page.
+ expect(w.browser.tabs).toBeUndefined();
+ expect(w.browser.windows).toBeUndefined();
+ api.windows={openDefaultBrowser:vi.fn(async()=>{})};
+ api.tabs.create=vi.fn(async()=>{});
+ api.tabs.sendMessage.mockImplementation(async(_id,message)=>{for(const [listener] of w.browser.runtime.onMessage.addListener.mock.calls)listener(message)});
+ let finish;
+ runComposeEdit.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}));
+ tm.showInlineEditDropdown();
+ const wrapper=w.document.getElementById('tm-inline-edit');
+ const edit=tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper,spinner:wrapper.querySelector('.tm-inline-overlay')});
+ await vi.waitFor(()=>expect(runComposeEdit).toHaveBeenCalledTimes(1));
+ globalThis.window._tabmailThrottleCallback('start');
+ const link=await vi.waitFor(()=>{const found=wrapper.querySelector('.throttle-link');expect(found).not.toBeNull();return found});
+ expect(api.windows.openDefaultBrowser).not.toHaveBeenCalled();
+ const click=new w.MouseEvent('click',{bubbles:true,cancelable:true});
+ link.dispatchEvent(click);
+ await vi.waitFor(()=>expect(api.windows.openDefaultBrowser).toHaveBeenCalledTimes(1));
+ expect(api.windows.openDefaultBrowser).toHaveBeenCalledWith('https://tabmail.ai/pricing.html');
+ expect(api.tabs.create).not.toHaveBeenCalled();
+ // The link itself never navigates the compose window, and the edit goes on.
+ expect(click.defaultPrevented).toBe(true);
+ finish({body:'An expanded synthetic draft.',chatHistory:[]});
+ await edit;
+ expect(w.document.getElementById('tm-inline-edit')).toBeNull();
+});
