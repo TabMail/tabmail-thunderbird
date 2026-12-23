@@ -34,6 +34,7 @@ import { getPrivacyOptOutAllAiEnabled, PRIVACY_OPT_OUT_ERROR_MESSAGE } from "./p
 import { finalizeToolGroup, isToolCollapseEnabled } from "./toolCollapse.js";
 import { isChatLinkMessage, relayStatusMessage } from "../../chatlink/modules/core.js";
 import { startFsmTimeout, clearFsmTimeout } from "../../chatlink/modules/fsm.js";
+import { providerFailure } from "./providerFailure.js";
 import { storedSnapshot } from "./storedSnapshot.js";
 
 /**
@@ -978,9 +979,12 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     updateConversationTokenUsage(resp.token_usage);
   }
 
+  // The user's own AI provider refused the request: said with its reason, and asked again only when that can help.
+  const refused = resp?.err ? null : providerFailure(resp);
+
   // Check for empty-response retry BEFORE removing loading spinner,
   // so the spinner stays visible during silent retries
-  if (!assistantText && !resp?.err && retryCount < maxRetries) {
+  if (!assistantText && !resp?.err && (!refused || refused.mayRecover) && retryCount < maxRetries) {
     const nextRetry = retryCount + 1;
     log(`[CONVERSE] Empty response without error; silent retry (${nextRetry}/${maxRetries})`);
 
@@ -1023,7 +1027,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     log(`[CONVERSE] Empty response; removed bubble.${retryCount >= maxRetries ? ` (exhausted ${maxRetries} retries)` : ""}`);
     
     // If we exhausted retries, show an error message to the user
-    if (retryCount >= maxRetries && !resp?.err) {
+    if (retryCount >= maxRetries && !resp?.err && !refused) {
       // Save final failed attempt log
       const timestamp = Date.now();
       saveChatLog(
@@ -1071,13 +1075,14 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
   }
 
   // Handle error responses
-  if (resp?.err) {
+  const failure = refused ?? (resp?.err ? { shown: resp.err, kept: resp.err } : null);
+  if (failure) {
     try {
       const systemBubble = appendSystemBubble();
       
       // Create error text with retry link
       const errorSpan = document.createElement("span");
-      errorSpan.textContent = resp.err + " ";
+      errorSpan.textContent = failure.shown + " ";
       
       const retryLink = document.createElement("a");
       retryLink.textContent = "Retry";
@@ -1128,13 +1133,13 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         }
       }
       
-      log(`[CONVERSE] Created system error bubble with retry link (len=${String(resp.err).length})`);
+      log(`[CONVERSE] Created system error bubble with retry link (len=${String(failure.shown).length})`);
       
       // Enable retry
       ctx.canRetry = true;
       if (window.tmUpdateRetryVisibility) window.tmUpdateRetryVisibility();
       
-      messages.push({ role: "system", content: resp.err });
+      messages.push({ role: "system", content: failure.kept });
     } catch (e) {
       log(`[CONVERSE] Failed to create system error bubble: ${e}`, "warn");
     }

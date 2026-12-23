@@ -13,8 +13,8 @@ the same way before every AI send).
 - Each send's check runs after every wait before it (its `getAccessToken()` lookup, the rate-limit wait, signing in
   again), and nothing is awaited between the check and the `fetch`.
 - The first send's check sits outside the request's `try`, so its refusal never reaches the catch that records "no
-  response = server unreachable" and arms no connect timer. The resends' refusals pass through the rate-limit
-  loop's catch unchanged.
+  response = server unreachable" and arms no connect timer. The rate-limit loop catches
+  only an unreadable 429 answer, so the resends' refusals, like any other error there, end the request as themselves.
 - A refusal ends the request with the `PrivacyOptOutError` the check throws. `retryWithBackoff` does not retry it.
 - The rate-limit wait signals its end (`'end'`) only to the callback it signalled the start to (`throttleCallback`,
   captured at `'start'`), once, on every exit, and clears the waiting message on every exit.

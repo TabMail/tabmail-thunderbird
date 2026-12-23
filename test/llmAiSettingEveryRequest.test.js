@@ -326,20 +326,108 @@ describe("rate-limit wait always ends", () => {
     expect(waitingMessage.remove).toHaveBeenCalledTimes(1);
   });
 
-  it("clears the waiting message and signals the end once when a resend fails to connect", async () => {
+  // #460: only an unreadable rate-limit answer is reported as the rate limit.
+  it("ends with the resend's own connection error, tried again as any dropped connection, and signals the end once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const dropped = new TypeError("Failed to fetch");
     const fetchMock = vi.fn(async () => {
       if (fetchMock.mock.calls.length === 1) return json(429, { retry_after_seconds: 0.001 });
-      throw new TypeError("Failed to fetch");
+      throw dropped;
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    // Ends with the rate limit's own error, which is not tried again.
-    const error = await outcomeOf(sendChatCompletions(request()));
+    const outcome = outcomeOf(sendChatCompletions(request()));
+    for (let i = 0; i < 6; i++) {
+      await settle();
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
 
-    expect(error?.message).toBe("Rate limit active but unable to determine retry parameters. Please try again later.");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await outcome).toBe(dropped);
+    // The refused send, its resend, then the three retries of a dropped connection.
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(throttleSignals).toEqual(["start", "end"]);
     expect(waitingMessage.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers once the connection is back after a resend that failed to connect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 1) return json(429, { retry_after_seconds: 0.001 });
+      if (fetchMock.mock.calls.length === 2) throw new TypeError("Failed to fetch");
+      return json(200, { assistant: "Synthetic answer." });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = sendChatCompletions(request());
+    for (let i = 0; i < 3; i++) {
+      await settle();
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+
+    expect((await outcome).assistant).toBe("Synthetic answer.");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("a resend that gets no answer times out as a connection does, and is tried again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fetchMock = vi.fn((_url, { signal }) => {
+      if (fetchMock.mock.calls.length === 1) return Promise.resolve(json(429, { retry_after_seconds: 0.001 }));
+      if (fetchMock.mock.calls.length > 2) return Promise.resolve(json(200, { assistant: "Synthetic answer." }));
+      return new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))); });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = sendChatCompletions(request());
+    await settle();
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The connection's 15 seconds, then the retry's own wait.
+    await vi.advanceTimersByTimeAsync(14_990);
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect((await outcome).assistant).toBe("Synthetic answer.");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(throttleSignals).toEqual(["start", "end"]);
+  });
+
+  it.each([
+    ["a sign-in lookup that fails", () => { getAccessToken.mockImplementationOnce(async () => "access-token").mockImplementationOnce(async () => { throw new Error("synthetic sign-in failure"); }); }, "synthetic sign-in failure"],
+    ["a sign-in that is gone", () => { getAccessToken.mockImplementationOnce(async () => "access-token").mockImplementationOnce(async () => null); }, "Lost authentication during throttle retry"],
+  ])("ends with its own error after %s during a rate-limit wait", async (_name, arrange, message) => {
+    arrange();
+    const fetchMock = vi.fn(async () => json(429, { retry_after_seconds: 0.001 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect((await outcomeOf(sendChatCompletions(request())))?.message).toBe(message);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(throttleSignals).toEqual(["start", "end"]);
+  });
+
+  it.each([
+    ["the resend", () => json(429, { retry_after_seconds: 0.001 }), 2],
+    ["the reading of the rate-limit answer", () => ({ status: 429, ok: false, text: async () => { throw new DOMException("stopped", "AbortError"); }, json: async () => { throw new DOMException("stopped", "AbortError"); } }), 1],
+  ])("the user's Stop during %s ends the request as a stop", async (_name, first, sent) => {
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 1) return first();
+      throw new DOMException("stopped", "AbortError");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect((await outcomeOf(sendChatCompletions(request())))?.name).toBe("AbortError");
+    expect(fetchMock).toHaveBeenCalledTimes(sent);
+  });
+
+  it.each(["not json", "null", ""])("reports a rate-limit answer of %j as unreadable, once", async (body) => {
+    const fetchMock = vi.fn(async () => new Response(body, { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect((await outcomeOf(sendChatCompletions(request())))?.message).toBe("Rate limit active but unable to determine retry parameters. Please try again later.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("signals no end when the first rate-limit answer cannot be read, as no start was signalled", async () => {

@@ -749,88 +749,90 @@ export async function sendChatCompletions(payload, abortSignal = null, onToolExe
     // that was signalled its start.
     try {
       while (response.status === 429) {
+        // Only an unreadable answer is reported as the rate limit; every other error here (a dropped connection, the
+        // user's Stop, a sign-in failure, the AI setting's refusal) ends the request as itself.
+        const body = await response.text();
+        let retryAfter;
+        let currentRate;
+        let limit;
         try {
-          const errorData = await response.json();
-          const retryAfter = errorData.retry_after_seconds || 0.5;
-          const currentRate = errorData.current_rate || 0;
-          const limit = errorData.limit || 0;
-          
-          throttleRetryCount++;
-          log(`[COMPLETIONS] [THROTTLE] Rate limited (${currentRate}/${limit} tokens/min) - retry #${throttleRetryCount} after ${retryAfter}s`, "info");
-          
-          // Notify throttle callback if provided
-          if (throttleRetryCount === 1 && window._tabmailThrottleCallback) {
-            throttleCallback = window._tabmailThrottleCallback;
-            try {
-              throttleCallback('start');
-            } catch (_) {}
-          }
-          
-          // Create or update throttle waiting indicator (styled as tool reply with indent)
-          try {
-            if (!throttleBubble) {
-              const { createNewAgentBubble } = await import("../../chat/chat.js");
-              throttleBubble = await createNewAgentBubble("");
-              // Force tool styling (indent, opacity, icon) even outside active tool session
-              throttleBubble.classList.add("tool");
-            }
-            const { setBubbleText } = await import("../../chat/modules/helpers.js");
-            setBubbleText(throttleBubble, "Taking a little longer ... [upgrade to Pro](https://tabmail.ai/pricing.html) for faster responses.");
-          } catch (e) {
-            log(`[COMPLETIONS] Failed to update throttle UI: ${e}`, "warn");
-          }
-          
-          // Wait before retry with exponential backoff capped at 5s
-          const backoffMultiplier = Math.pow(1.5, throttleRetryCount - 1);
-          const uncappedWait = retryAfter * backoffMultiplier * 1000;
-          const waitTime = Math.min(uncappedWait, 5000); // Cap at 5 seconds
-          log(`[COMPLETIONS] [THROTTLE] Waiting ${(waitTime/1000).toFixed(1)}s before retry (uncapped: ${(uncappedWait/1000).toFixed(1)}s)`, "info");
-          await new Promise(resolve => setTimeout(resolve, waitTime));
-
-          // Retry request
-          log(`[COMPLETIONS] [THROTTLE] Retrying after throttle wait...`, "info");
-          const retryAccessToken = await getAccessToken();
-          if (!retryAccessToken) {
-            throw new Error("Lost authentication during throttle retry");
-          }
-
-          // Every send applies the AI setting, not only the first: the setting may
-          // have been turned off during the wait or the token lookup. Nothing
-          // between this check and the resend waits.
-          await assertAiBackendAllowed(`llm.sendChatCompletions throttle retry endpoint=${endpointType}`);
-          // The chain's check before the same body goes again: another request on a shared context may have found a
-          // value since, which an earlier text of this chain holds bare. A stop is returned, never thrown.
-          const throttleStop = resendStop(privacy);
-          if (throttleStop) return throttleStop;
-
-          // Re-arm connect timeout for the retry fetch
-          if (internalAbortController && !internalAbortController.signal.aborted) {
-            connectTimer = setTimeout(() => {
-              log(`[COMPLETIONS] [THROTTLE] Connection timeout on retry — aborting`, "warn");
-              internalAbortController.abort();
-            }, CONNECT_TIMEOUT_MS);
-          }
-
-          response = await ownServerFetch(url, {
-            method: "POST",
-            headers: requestHeaders(retryAccessToken),
-            body: JSON.stringify(payloadWithOptions),
-            signal: effectiveSignal,
-          });
-
-          // Clear connect timeout on successful connection
-          if (connectTimer) {
-            clearTimeout(connectTimer);
-            connectTimer = null;
-          }
+          const errorData = JSON.parse(body);
+          retryAfter = errorData.retry_after_seconds || 0.5;
+          currentRate = errorData.current_rate || 0;
+          limit = errorData.limit || 0;
         } catch (jsonError) {
-          // The AI setting's refusal ends the request as it does on the first send.
-          if (jsonError?.name === "PrivacyOptOutError") {
-            throw jsonError;
-          }
           log(`[COMPLETIONS] [THROTTLE] Failed to parse 429 response (${jsonError}) - may indicate server issue`, "warn");
           // If we can't parse the 429 response, break to avoid infinite loop
           throw new Error("Rate limit active but unable to determine retry parameters. Please try again later.");
+        }
+
+        throttleRetryCount++;
+        log(`[COMPLETIONS] [THROTTLE] Rate limited (${currentRate}/${limit} tokens/min) - retry #${throttleRetryCount} after ${retryAfter}s`, "info");
+        
+        // Notify throttle callback if provided
+        if (throttleRetryCount === 1 && window._tabmailThrottleCallback) {
+          throttleCallback = window._tabmailThrottleCallback;
+          try {
+            throttleCallback('start');
+          } catch (_) {}
+        }
+        
+        // Create or update throttle waiting indicator (styled as tool reply with indent)
+        try {
+          if (!throttleBubble) {
+            const { createNewAgentBubble } = await import("../../chat/chat.js");
+            throttleBubble = await createNewAgentBubble("");
+            // Force tool styling (indent, opacity, icon) even outside active tool session
+            throttleBubble.classList.add("tool");
+          }
+          const { setBubbleText } = await import("../../chat/modules/helpers.js");
+          setBubbleText(throttleBubble, "Taking a little longer ... [upgrade to Pro](https://tabmail.ai/pricing.html) for faster responses.");
+        } catch (e) {
+          log(`[COMPLETIONS] Failed to update throttle UI: ${e}`, "warn");
+        }
+        
+        // Wait before retry with exponential backoff capped at 5s
+        const backoffMultiplier = Math.pow(1.5, throttleRetryCount - 1);
+        const uncappedWait = retryAfter * backoffMultiplier * 1000;
+        const waitTime = Math.min(uncappedWait, 5000); // Cap at 5 seconds
+        log(`[COMPLETIONS] [THROTTLE] Waiting ${(waitTime/1000).toFixed(1)}s before retry (uncapped: ${(uncappedWait/1000).toFixed(1)}s)`, "info");
+        await new Promise(resolve => setTimeout(resolve, waitTime));
+
+        // Retry request
+        log(`[COMPLETIONS] [THROTTLE] Retrying after throttle wait...`, "info");
+        const retryAccessToken = await getAccessToken();
+        if (!retryAccessToken) {
+          throw new Error("Lost authentication during throttle retry");
+        }
+
+        // Every send applies the AI setting, not only the first: the setting may
+        // have been turned off during the wait or the token lookup. Nothing
+        // between this check and the resend waits.
+        await assertAiBackendAllowed(`llm.sendChatCompletions throttle retry endpoint=${endpointType}`);
+        // The chain's check before the same body goes again: another request on a shared context may have found a
+        // value since, which an earlier text of this chain holds bare. A stop is returned, never thrown.
+        const throttleStop = resendStop(privacy);
+        if (throttleStop) return throttleStop;
+
+        // Re-arm connect timeout for the retry fetch
+        if (internalAbortController && !internalAbortController.signal.aborted) {
+          connectTimer = setTimeout(() => {
+            log(`[COMPLETIONS] [THROTTLE] Connection timeout on retry — aborting`, "warn");
+            internalAbortController.abort();
+          }, CONNECT_TIMEOUT_MS);
+        }
+
+        response = await ownServerFetch(url, {
+          method: "POST",
+          headers: requestHeaders(retryAccessToken),
+          body: JSON.stringify(payloadWithOptions),
+          signal: effectiveSignal,
+        });
+
+        // Clear connect timeout on successful connection
+        if (connectTimer) {
+          clearTimeout(connectTimer);
+          connectTimer = null;
         }
       }
     } finally {

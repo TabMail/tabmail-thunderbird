@@ -27,6 +27,7 @@ vi.mock('../agent/modules/idbStorage.js', async (importOriginal) => ({
 
 const { experimentFunctions } = await import('./helpers/experimentFunctions.js');
 const { PrivacyEngine, TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
+const { providerFailure } = await import('../chat/modules/providerFailure.js');
 const loopModule = await import('../agent/modules/privacyLoop.js');
 const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop, privacyRefusal } = loopModule;
 const { config } = await import('./helpers/privacyFilter.js');
@@ -112,6 +113,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
     },
   },
   '../../agent/modules/utils.js': { log: (message) => { logged.push(String(message)); }, saveChatLog: () => {}, saveToolCallLog: async () => {} },
+  './providerFailure.js': { providerFailure },
   './chatConfig.js': { CHAT_SETTINGS: { llmEmptyResponseMaxRetries: 2, toolBubbleFadeMs: 0 } },
   './context.js': { get ctx() { return ctx; } },
   './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false, PRIVACY_OPT_OUT_ERROR_MESSAGE: 'AI is off.' },
@@ -399,6 +401,51 @@ describe("a chat turn's privacy chain", () => {
     expect(systemBubbles[0].content.appendChild).toHaveBeenCalled();
     expect(ctx.canRetry).toBe(true);
     expect(PRIVACY_REFUSED in { err: 'Server error' }).toBe(false);
+  });
+
+  // #576: the answer of a turn the user's own AI provider refused, as the backend sends it.
+  const refusal = (error_code, error_detail) => ({ assistant: null, token_usage: null, error: null, byok_routed: true, byok_provider: 'openai', byok_tier: 'interactive', error_code, error_detail });
+  const said = () => systemBubbles.map(({ content }) => content.appendChild.mock.calls.map(([el]) => el.textContent.trim()));
+
+  it.each([
+    ['byok_key_rejected', 'Incorrect API key provided: ab*****yz.', "Your AI provider refused your API key. Check it in TabMail's settings, under API Keys."],
+    ['byok_rate_limited', 'You exceeded your current quota.', "Your AI provider couldn't answer this request."],
+    ['byok_other', 'Unknown model.', "Your AI provider couldn't answer this request."],
+  ])("asks once and shows the provider's reason with a Retry when it answers %s (#576)", async (code, reason, kept) => {
+    const { getAgentResponse } = converse();
+    replies.push(refusal(code, JSON.stringify({ error: { message: reason, type: 'synthetic' } })));
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(1);
+    expect(said()).toEqual([[`${kept} It said: ${reason}`, 'Retry']]);
+    expect(agentBubbles[0].remove).toHaveBeenCalled();
+    expect(ctx.canRetry).toBe(true);
+    // The provider's text can repeat part of the key: it is shown, never kept in the conversation or logged.
+    expect(ctx.agentConverseMessages.at(-1)).toEqual({ role: 'system', content: kept });
+    expect(JSON.stringify(ctx.agentConverseMessages)).not.toContain(reason);
+    expect(logged.join('\n')).not.toContain(reason);
+  });
+
+  it('asks again while the provider is down, and shows its reason once the retries run out (#576)', async () => {
+    const { getAgentResponse } = converse();
+    const down = () => refusal('byok_provider_down', '{"error":{"message":"Overloaded"}}');
+    replies.push(down(), { assistant: 'Done.' });
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(2);
+    expect(systemBubbles).toHaveLength(0);
+
+    sends = [];
+    replies.push(down(), down(), down());
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(3);
+    expect(said()).toEqual([["Your AI provider couldn't answer this request. It said: Overloaded", 'Retry']]);
+  });
+
+  it('still retries an empty answer without a code, then says so', async () => {
+    const { getAgentResponse } = converse();
+    replies.push({ assistant: null }, { assistant: null }, { assistant: null });
+    await getAgentResponse(ctx.agentConverseMessages);
+    expect(sends).toHaveLength(3);
+    expect(said()).toEqual([['Failed to get response after 2 retries.', 'Retry']]);
   });
 
   it("says what iOS says when the privacy filter stops a turn", () => {
