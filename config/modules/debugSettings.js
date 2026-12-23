@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getSession, signOut } from "../../agent/modules/supabaseAuth.js";
+import { signOut } from "../../agent/modules/supabaseAuth.js";
 import { $ } from "./dom.js";
 
 /**
@@ -52,8 +52,7 @@ export async function handleDebugChange(e, getBackendUrl) {
     const { debugModeDevProject: debugMode } = await browser.storage.local.get({ debugModeDevProject: false });
     const changed = (debugMode === true) !== enabled;
     if (changed) {
-      // signOut reports a failed session write as done, so the stored session is read back.
-      if (!(await signOut()) || (await getSession())) {
+      if (!(await signOut())) {
         e.target.checked = !enabled;
         $("status").textContent = "Could not sign out, so debug mode was not changed.";
         return;

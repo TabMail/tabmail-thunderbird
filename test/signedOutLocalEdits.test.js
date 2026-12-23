@@ -19,7 +19,7 @@ const gate = () => {
 };
 const MANAGER = 'agent/modules/templateManager.js';
 function authOn(d) {
-  return createRealm({
+  const module = createRealm({
     files: ['agent/modules/supabaseAuth.js', 'agent/modules/ownServerFetch.js', 'agent/modules/signinEnvelope.js'],
     stubs: {
       'agent/modules/config.js': { SETTINGS: {}, getBackendUrl: async () => 'https://backend.example.com' },
@@ -29,6 +29,9 @@ function authOn(d) {
     },
     globals: { browser: { storage: d.store.api() }, setTimeout, clearTimeout },
   }).require('agent/modules/supabaseAuth.js');
+  // As the background page, the one place the session is stored.
+  module.initSessionHost();
+  return module;
 }
 
 describe('local edits while signed out (R34)', () => {

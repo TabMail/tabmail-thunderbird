@@ -756,6 +756,26 @@ describe('a token refresh that finishes after a newer sign-in or a sign-out neve
   });
 });
 
+describe('a session write a page asks for that fails in the background is a failure in the page (#202)', () => {
+  it.each([
+    { name: 'a sign-out (the options page, before it switches debug mode)', run: (page) => page.signOut() },
+    { name: 'an automatic re-sign-in after an AI call is refused (a chat window)', run: (page) => page.handleAuthError(refused()) },
+  ])('$name answers false, and the stored session stays', async ({ run }) => {
+    const { d, world } = await start();
+    world.signInAs = session('B');
+    const before = structuredClone(d.store.values.supabaseSession);
+    let asked = 0;
+    const fail = () => { asked += 1; throw new Error('synthetic storage failure'); };
+    d.store.beforeSet = async (values) => { if (Object.hasOwn(values, 'supabaseSession')) fail(); };
+    d.store.beforeRemove = async (keys) => { if ([keys].flat().includes('supabaseSession')) fail(); };
+
+    expect(await run(d.page([AUTH]).require(AUTH))).toBe(false);
+
+    expect(asked).toBe(1);
+    expect(d.store.values.supabaseSession).toEqual(before);
+  });
+});
+
 describe('a caller only ever gets a token of the session stored now, or none (#203)', () => {
   it.each(['background', 'page'])('a refresh in the %s whose session write fails answers no token to any caller, is not sent again, and the next call refreshes the session still stored', async (where) => {
     // Two attempts allowed: the refresh the server answered is still not sent again.

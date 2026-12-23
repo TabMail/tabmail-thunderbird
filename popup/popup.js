@@ -775,15 +775,15 @@ async function handleAuthAction() {
     
     try {
       console.log("[Auth] Requesting sign-out from background script");
-      // Send message to background script to handle sign-out
-      // The storage listener will automatically refresh the UI when sign-out completes
-      await browser.runtime.sendMessage({ command: "start-signout" });
-      console.log("[Auth] Sign-out request sent to background");
+      // The background signs out and answers how it went. After a sign-out the storage listener refreshes the UI.
+      const answer = await browser.runtime.sendMessage({ command: "start-signout" });
+      if (!answer?.ok) throw new Error("the session could not be removed");
+      console.log("[Auth] Signed out by the background");
     } catch (e) {
       statusText.textContent = "Sign-out failed";
       statusText.className = "logged-in";
       actionBtn.disabled = false;
-      console.error(`[Auth] Failed to send sign-out request: ${e}`);
+      console.error(`[Auth] Sign-out failed: ${e}`);
     }
   } else if (action === "check-status") {
     // Handle check status - open status page in default browser

@@ -32,13 +32,16 @@ export async function getSession() {
  * Stores the Supabase session.
  *
  * @param {{access_token: string, refresh_token: string, expires_at: number}} session
+ * @returns {Promise<boolean>} false when the write failed: the session stored before is still the one in use
  */
 async function setSession(session) {
   try {
     await storeSession(session);
     log("[SupabaseAuth] Session stored successfully");
+    return true;
   } catch (e) {
     log(`[SupabaseAuth] Failed to store session: ${e}`, "error");
+    return false;
   }
 }
 
@@ -46,13 +49,16 @@ async function setSession(session) {
  * Clears the stored Supabase session.
  *
  * @param {string} [from] - a refused token refresh's clear: the refresh token it started from
+ * @returns {Promise<boolean>} false when the write failed: the session is still stored
  */
 async function clearSession(from) {
   try {
     await storeSession(null, from);
     log(from === undefined ? "[SupabaseAuth] Session cleared" : "[SupabaseAuth] Refused session cleared, unless a newer one replaced it");
+    return true;
   } catch (e) {
     log(`[SupabaseAuth] Failed to clear session: ${e}`, "error");
+    return false;
   }
 }
 
@@ -199,6 +205,17 @@ export async function getAccessToken() {
   }
   log("[SupabaseAuth] Returning the stored access token after the refresh");
   return stored.access_token;
+}
+
+/**
+ * What to tell the user when `getAccessToken` answered none. With a session still stored they are signed in, and
+ * its refresh could not be made (offline, or the sign-in service is down): only a user with none is asked to sign in.
+ *
+ * @param {string} signInText - the text for a user who is signed out
+ * @returns {Promise<string>}
+ */
+export async function noTokenText(signInText) {
+  return (await getSession()) ? "TabMail's server could not be reached. Please try again." : signInText;
 }
 
 /** Joins the refresh of `refreshToken`'s session under way in this realm, or starts it. Settles when it
@@ -589,7 +606,8 @@ export async function ensureConsentSatisfied() {
  * After timeout, shows a "timeout" page instead of closing window (better UX).
  * Popup uses fixed dimensions (no dynamic resizing).
  * 
- * @returns {Promise<boolean>} true if signed in successfully, false if user cancelled or timed out
+ * @returns {Promise<boolean>} true if signed in successfully, false if the user cancelled, it timed out or the
+ *   session could not be stored
  */
 export async function ensureSignedIn() {
   const timeoutMs = SETTINGS.authSignInTimeoutMs;
@@ -701,13 +719,11 @@ export async function ensureSignedIn() {
               log(`[SupabaseAuth] ✓ Extracted session for user: ${session.user?.email}`);
               
               // Store the session
-              await setSession({
+              const stored = await setSession({
                 access_token: session.access_token,
                 refresh_token: session.refresh_token,
                 expires_at: session.expires_at
               });
-
-              log(`[SupabaseAuth] ✓ Session stored successfully`);
 
               if (navTargetListener) {
                 browser.webNavigation.onCreatedNavigationTarget.removeListener(navTargetListener);
@@ -715,6 +731,10 @@ export async function ensureSignedIn() {
 
               await sleep(300);
               try { await browser.windows.remove(win.id); } catch(_) {}
+              if (!stored) {
+                log("[SupabaseAuth] Sign-in failed: its session could not be stored", "error");
+                return false;
+              }
               log("[SupabaseAuth] Sign-in complete, popup closed");
 
               // NOTE: Icon update and summary refresh are handled by background.js
@@ -804,7 +824,8 @@ async function endServerSession(session, project) {
 /**
  * Signs out the user: clears the stored session, then ends it at the sign-in service without waiting for that.
  * 
- * @returns {Promise<boolean>} true if signed out successfully
+ * @returns {Promise<boolean>} true if signed out, false if the session could not be removed: the user is still
+ *   signed in with it, so it is not ended at the sign-in service either
  */
 export async function signOut() {
   try {
@@ -816,7 +837,7 @@ export async function signOut() {
     const project = session && await authProject().catch(() => null);
 
     // Clearing it closes Device Sync first (storeSession), as every account change does.
-    await clearSession();
+    if (!(await clearSession())) return false;
     if (project) endServerSession(session, project);
 
     // Sign-out deletes nothing (DS-DEVICE): the prompts, templates, history, settings and caches are this

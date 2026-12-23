@@ -457,20 +457,13 @@ function setupRuntimeMessageListener() {
 
     if (message.command === "start-signout") {
         log("Received start-signout command - running in background context");
-        // Run sign-out asynchronously in background - persists even if popup closes!
-        (async () => {
-            try {
-                const success = await signOut();
-                log(`[Auth] Sign-out completed in background: ${success}`);
-                // Update icon after sign-out completes - success means logged out (authState = false)
-                await updateIconBasedOnAuthState(!success);
-            } catch (e) {
-                log(`[Auth] Sign-out failed in background: ${e}`, "error");
-                // On error, assume sign-out failed (still logged in) - safer than assuming logged out
-                await updateIconBasedOnAuthState(true).catch(() => {});
-            }
-        })();
-        return { ok: true }; // Immediate response, sign-out continues async
+        // Runs in the background, so it finishes even if the popup closes; the popup is told how it went.
+        return signOut().then(async (success) => {
+            log(`[Auth] Sign-out completed in background: ${success}`);
+            // Success means logged out (authState = false)
+            await updateIconBasedOnAuthState(!success).catch((e) => log(`[Auth] Icon update after sign-out failed: ${e}`, "warn"));
+            return { ok: success };
+        });
     }
 
     if (message.command === "prompt-store") {

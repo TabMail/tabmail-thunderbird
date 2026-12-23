@@ -18,4 +18,15 @@ The sign-in window shares its session with the add-on, because the sign-in page 
 storage. TabMail pages opened inside Thunderbird are therefore signed out too. The user's browser has its own session
 and stays signed in.
 
-Tests: `test/signOut.test.js`.
+**A session write that fails is reported (#202).** `signOut` answers false when the session could not be removed: the
+user is still signed in with it, so it is not ended at the service either, and the popup says "Sign-out failed".
+`ensureSignedIn` answers false when the new session could not be stored: the session stored before stays the one in use.
+A token refresh whose write fails changes nothing here: the service accepts the parent of the active refresh token at any
+time, so the stored one still refreshes.
+
+**No token is not "signed out".** `getAccessToken` also answers none when an expired token could not be refreshed (offline).
+The template pages and the chat's share take their message from `noTokenText`: "Please sign in" only when no session is
+stored, otherwise that the server could not be reached.
+
+Tests: `test/signOut.test.js`, `test/signInAccountSwitch.test.js`, `test/signedOutScreens.test.js`,
+`test/backgroundSessionHost.test.js`, `test/templatePagesToken.test.js`.

@@ -5,7 +5,7 @@
 // signedOutScreens.test.js — signed out, every screen shows and edits what is on this device (R34): the
 // prompts page shows the knowledge base and the rules and saves an edit, the prompt history page loads the
 // history, the templates page lists the templates, and the popup's Prompts and Templates entries open their
-// pages. A sign-out takes nothing off a page that is open. Only the AI calls and Device Sync need an
+// pages. A sign-out takes nothing off a page that is open, and the popup says so when one failed. Only the AI calls and Device Sync need an
 // account. The real pages, on simulated devices.
 
 import { describe, expect, it, vi } from 'vitest';
@@ -84,7 +84,10 @@ describe('the templates page while nobody is signed in', () => {
     const page = await loadPage(a, {
       html: 'templates/templates.html',
       files: ['templates/templates.js', 'agent/modules/templateManager.js', 'agent/modules/statusLine.js', 'agent/modules/ownServerFetch.js'],
-      stubs: { 'agent/modules/config.js': { getTemplateWorkerUrl: async () => 'https://templates.example.com' } },
+      stubs: {
+        'agent/modules/config.js': { getTemplateWorkerUrl: async () => 'https://templates.example.com' },
+        'agent/modules/supabaseAuth.js': { getAccessToken: async () => null },
+      },
       runtime: {
         sendMessage: async (message) => (message.command === 'templates-load'
           ? { ok: true, templates: structuredClone(a.store.values.user_templates) }
@@ -95,18 +98,45 @@ describe('the templates page while nobody is signed in', () => {
   });
 });
 
+const POPUP = {
+  html: 'popup/popup.html',
+  files: ['popup/popup.js', 'agent/modules/statusLine.js', 'agent/modules/ownServerFetch.js'],
+  stubs: {
+    'agent/modules/config.js': { getBackendUrl: async () => 'https://backend.example.com', SETTINGS: {} },
+    'agent/modules/setupChecks.js': { checkSetupConfiguration: async () => ({ ok: true, issues: [] }) },
+    'agent/modules/billingBanner.js': { bannerFromWhoami: () => null, isZeroQuotaPlan: () => false },
+    'agent/modules/byokStorage.js': { buildByokPayload: async () => null },
+    'fts/helperPrompt.js': { FTS_HELPER_DOWNLOAD_URL: 'https://example.com/helper', getFtsHelperPrompt: async () => null },
+  },
+};
+
+describe("the popup's Sign out button", () => {
+  /** Presses the popup's button while it says Sign out; the background answers the request with `answer`. */
+  async function pressSignOut(answer) {
+    const a = await signedInDevice();
+    const sent = [];
+    const popup = await loadPage(a, {
+      ...POPUP,
+      runtime: { sendMessage: async (m) => { sent.push(m.command); return m.command === 'start-signout' ? answer : { ok: true }; } },
+    });
+    const button = popup.document.getElementById('auth-action-btn');
+    button.dataset.action = 'signout';
+    button.click();
+    await settleMany();
+    expect(sent.filter((command) => command === 'start-signout')).toHaveLength(1);
+    return { status: popup.document.getElementById('auth-status-text').textContent, disabled: button.disabled };
+  }
+
+  it('says the sign-out failed, and can be pressed again, when the session could not be removed (#202)', async () => {
+    expect(await pressSignOut({ ok: false })).toEqual({ status: 'Sign-out failed', disabled: false });
+  });
+
+  it('waits for the session change that follows a sign-out', async () => {
+    expect(await pressSignOut({ ok: true })).toEqual({ status: 'Signing out...', disabled: true });
+  });
+});
+
 describe("the popup's Prompts and Templates entries", () => {
-  const POPUP = {
-    html: 'popup/popup.html',
-    files: ['popup/popup.js', 'agent/modules/statusLine.js', 'agent/modules/ownServerFetch.js'],
-    stubs: {
-      'agent/modules/config.js': { getBackendUrl: async () => 'https://backend.example.com', SETTINGS: {} },
-      'agent/modules/setupChecks.js': { checkSetupConfiguration: async () => ({ ok: true, issues: [] }) },
-      'agent/modules/billingBanner.js': { bannerFromWhoami: () => null, isZeroQuotaPlan: () => false },
-      'agent/modules/byokStorage.js': { buildByokPayload: async () => null },
-      'fts/helperPrompt.js': { FTS_HELPER_DOWNLOAD_URL: 'https://example.com/helper', getFtsHelperPrompt: async () => null },
-    },
-  };
 
   it('open their pages while nobody is signed in', async () => {
     const a = await signedInDevice();

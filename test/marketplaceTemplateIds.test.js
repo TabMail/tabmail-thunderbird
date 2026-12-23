@@ -43,13 +43,13 @@ function worker(templates) {
 
 async function signedInDevice() {
   const a = await new BulletDevice('A', new DeviceStore(), new BulletRelay()).start();
-  a.store.values.supabaseSession = { access_token: 'token' };
   return a;
 }
 
 const STUBS = (server) => ({
   'agent/modules/config.js': { getTemplateWorkerUrl: async () => 'https://templates.example.com' },
   'agent/modules/ownServerFetch.js': { ownServerFetch: server.fetch },
+  'agent/modules/supabaseAuth.js': { getAccessToken: async () => 'token' },
 });
 
 /** Every card in `list` keeps its template's id, and nothing in the list was built from an id. */
