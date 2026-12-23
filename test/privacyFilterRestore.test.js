@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PrivacyAnswerCheck } from "../agent/modules/privacyFilter/answerCheck.js";
 import { PrivacyFilterContext } from "../agent/modules/privacyFilter/context.js";
 import { placeholderSafeCut } from "../agent/modules/privacyFilter/cuts.js";
@@ -19,7 +19,10 @@ import { jsonReader, PrivacyEngine, PrivacyExchange, TEXT_READER } from "../agen
 import { idKey, makePlaceholder, placeholderText } from "../agent/modules/privacyFilter/placeholder.js";
 import { PrivacyCarried, PrivacyRestore } from "../agent/modules/privacyFilter/restore.js";
 import { PrivacyToolCall, TOOL_CALL_REFUSALS } from "../agent/modules/privacyFilter/toolCall.js";
-import { BUDGET_MS, config, timed, TEST_KEY } from "./helpers/privacyFilter.js";
+import { BOUND_TEST_TIMEOUT_MS, BUDGET_MS, config, timed, TEST_KEY } from "./helpers/privacyFilter.js";
+
+// The bounds here are on CPU time (`timed`); a busy machine only takes longer on the clock.
+vi.setConfig({ testTimeout: BOUND_TEST_TIMEOUT_MS });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const code = makePlaceholder("CODE", "h318hm4q7z");
