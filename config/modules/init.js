@@ -288,10 +288,10 @@ export async function initConfigPage({
     }
 
     if (e.target.id === "upgrade-to-pro-btn") {
-      // Open pricing page in browser
+      // Checkout and sign-in belong in the default browser, not a Thunderbird tab
       try {
         const pricingUrl = "https://tabmail.ai/pricing";
-        await browser.tabs.create({ url: pricingUrl });
+        await browser.windows.openDefaultBrowser(pricingUrl);
       } catch (err) {
         console.error("[Config] Failed to open pricing page:", err);
       }

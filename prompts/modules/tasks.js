@@ -8,10 +8,22 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { REMINDERS_BUSY_ERROR } from "../../agent/modules/reminderStateStore.js";
-import { showStatus } from "./utils.js";
+import { showOnOff, showStatus } from "./utils.js";
 
 // Module state
 let tasksData = [];
+// The stored on/off map as last changed while the page is open. A list asked for before a change can arrive after it.
+let changedMap = null;
+
+const toggleTitle = (enabled) => enabled ? "Click to disable this scheduled task" : "Click to enable this scheduled task";
+
+/**
+ * Show the tasks turned on or off, from the stored map as it is now
+ */
+export function tasksChanged(stored) {
+    changedMap = stored;
+    showOnOff(tasksData, document.getElementById("tasks-list"), stored, toggleTitle);
+}
 
 /**
  * Load tasks from background script
@@ -31,6 +43,7 @@ export async function loadTasks() {
         log(`[Prompts] Loaded ${tasksData.length} tasks`);
 
         renderTasks();
+        if (changedMap) tasksChanged(changedMap);
     } catch (e) {
         log(`[Prompts] Error loading tasks: ${e}`, "error");
         document.getElementById("tasks-list").innerHTML =
@@ -63,7 +76,7 @@ function renderTasks() {
         checkbox.type = "checkbox";
         checkbox.className = "reminder-checkbox";
         checkbox.checked = task.enabled !== false;
-        checkbox.title = task.enabled !== false ? "Click to disable this scheduled task" : "Click to enable this scheduled task";
+        checkbox.title = toggleTitle(task.enabled !== false);
         checkbox.addEventListener("change", () => handleTaskToggle(task.hash, checkbox.checked));
 
         const details = document.createElement("div");

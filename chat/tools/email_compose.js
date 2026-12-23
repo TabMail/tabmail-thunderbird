@@ -210,6 +210,8 @@ async function _runEmailCompose(args = {}, options = {}) {
   const { saveChatLog } = await import("../../agent/modules/utils.js");
   const { subject, body, raw, messages } = await runComposeEdit({
     recipients: ctx.composeDraft.recipients || [],
+    // Bcc stays out of the request, so the body never names who is in it.
+    cc: ctx.composeDraft.cc || [],
     subject: ctx.composeDraft.subject,
     body: ctx.composeDraft.body,
     request: ctx.composeDraft.request,

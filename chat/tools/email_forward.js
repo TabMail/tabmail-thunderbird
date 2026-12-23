@@ -318,6 +318,8 @@ async function _runEmailForward(args = {}, options = {}) {
     const identity = await getIdentityForMessage(ctx.composeDraft.forwardOfId);
     const { subject, body, raw, messages } = await runComposeEdit({
       recipients: ctx.composeDraft.recipients || [],
+      // Bcc stays out of the request, so the body never names who is in it.
+      cc: ctx.composeDraft.cc || [],
       subject: ctx.composeDraft.subject,
       body: ctx.composeDraft.body,
       request: ctx.composeDraft.request,

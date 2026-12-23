@@ -191,3 +191,32 @@ describe('an email the assistant writes is signed as its sender (#472)', () => {
     expect(signedAs()).toEqual(['Second Person']);
   });
 });
+
+describe('the chat\'s compose and forward tell the model who is in Cc, never who is in Bcc (#461)', () => {
+  const ask = async (mode, copies) => {
+    sendChat.mockResolvedValueOnce(EDIT);
+    const tool = await import(`../chat/tools/email_${mode}.js`);
+    await tool.run(
+      { unique_id: 'synthetic-message', request: 'Write a synthetic note', recipients: [{ name: 'Recipient', email: 'recipient@example.com' }], ...copies },
+      { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
+    );
+    await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
+    return sendChat.mock.calls[0][0][0];
+  };
+  const cc = [{ name: 'Copied Person', email: 'copied@example.com' }, { name: '', email: 'bare@example.com' }];
+  const bcc = [{ name: 'Hidden Person', email: 'hidden@example.com' }];
+
+  it.each(['compose', 'forward'])('%s', async mode => {
+    const sent = await ask(mode, { cc, bcc });
+    expect(sent.original_to).toBe('Recipient <recipient@example.com>');
+    expect(sent.original_cc).toBe('Copied Person <copied@example.com>\n<bare@example.com>');
+    expect(sent.original_bcc).toBe('');
+    expect(JSON.stringify(sent)).not.toMatch(/hidden/i);
+    // The email itself still goes to everyone.
+    expect(shared.calls[0].draft).toMatchObject({ cc, bcc });
+  });
+
+  it.each(['compose', 'forward'])('%s with nobody in Cc names nobody', async mode => {
+    expect((await ask(mode, {})).original_cc).toBe('');
+  });
+});

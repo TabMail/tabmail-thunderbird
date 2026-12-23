@@ -295,6 +295,15 @@ describe("the Acknowledgments dialog on the settings page", () => {
     return [...$("acknowledgments-list").querySelectorAll("a.tm-ack-link")];
   }
 
+  // Not the dialog's: the same page's other external link, on the same real click listener.
+  it("the page's Upgrade button opens the pricing page in the default browser, not a Thunderbird tab (#212)", async () => {
+    browserApi.tabs = { create: vi.fn(async () => {}) };
+    click($("upgrade-to-pro-btn"));
+    // The listener opens it after its earlier handlers have run.
+    await vi.waitFor(() => expect(browserApi.windows.openDefaultBrowser.mock.calls).toEqual([["https://tabmail.ai/pricing"]]));
+    expect(browserApi.tabs.create).not.toHaveBeenCalled();
+  });
+
   it("sits at the bottom of the page, after every settings section", () => {
     const footer = $("open-acknowledgments").closest("footer");
     expect(footer).not.toBeNull();

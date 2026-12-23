@@ -12,8 +12,8 @@ import { initHistoryHandlers, loadChatHistory, showClearAllConfirmation } from "
 import { BULLET_STATE_KEYS, PROMPT_KEYS, readView, SECTION_MARKER_REFUSAL } from "../agent/modules/promptStore.js";
 import { decodedLines, decodedText } from "../agent/modules/storedText.js";
 import { pageSections, removeItem } from "./modules/markdown.js";
-import { loadReminders } from "./modules/reminders.js";
-import { loadTasks } from "./modules/tasks.js";
+import { loadReminders, remindersChanged } from "./modules/reminders.js";
+import { loadTasks, tasksChanged } from "./modules/tasks.js";
 import { addLine as addStoredLine, editShown, loadActionConfig, loadKbConfig, resetSection as resetStoredSection, resetWholeField as resetStoredField, saveActionConfig, saveKbConfig } from "./modules/storage.js";
 import { autoGrowTextarea, flashBorder, flashButton, showStatus } from "./modules/utils.js";
 
@@ -636,12 +636,11 @@ document.addEventListener("DOMContentLoaded", () => {
       loadActionConfig();
     }
 
-    // Reminders changed
-    if (changes.disabled_reminders) {
-      if (currentPrompt === "reminders") {
-        log("[Prompts] Disabled reminders changed, refreshing list");
-        loadReminders();
-      }
+    // Reminders or tasks turned on or off (one map holds both), here or elsewhere
+    if (changes.disabled_reminders_v2) {
+      const stored = changes.disabled_reminders_v2.newValue || {};
+      remindersChanged(stored);
+      tasksChanged(stored);
     }
   });
   

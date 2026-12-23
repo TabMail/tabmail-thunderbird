@@ -8,11 +8,23 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { REMINDERS_BUSY_ERROR } from "../../agent/modules/reminderStateStore.js";
-import { showStatus } from "./utils.js";
+import { showOnOff, showStatus } from "./utils.js";
 
 // Module state
 let remindersData = [];
 let reachedOutIds = {};
+// The stored on/off map as last changed while the page is open. A list asked for before a change can arrive after it.
+let changedMap = null;
+
+const toggleTitle = (enabled) => enabled ? "Click to hide this reminder" : "Click to show this reminder";
+
+/**
+ * Show the reminders turned on or off, from the stored map as it is now
+ */
+export function remindersChanged(stored) {
+    changedMap = stored;
+    showOnOff(remindersData, document.getElementById("reminders-list"), stored, toggleTitle);
+}
 
 /**
  * Load reminders from background script
@@ -35,6 +47,7 @@ export async function loadReminders() {
         log(`[Prompts] Loaded ${remindersData.length} reminders (${response.counts?.disabled || 0} disabled, ${Object.keys(reachedOutIds).length} notified)`);
 
         renderReminders();
+        if (changedMap) remindersChanged(changedMap);
     } catch (e) {
         log(`[Prompts] Error loading reminders: ${e}`, "error");
         document.getElementById("reminders-list").innerHTML = 
@@ -76,7 +89,7 @@ function renderReminders() {
         checkbox.type = "checkbox";
         checkbox.className = "reminder-checkbox";
         checkbox.checked = reminder.enabled !== false;
-        checkbox.title = reminder.enabled !== false ? "Click to hide this reminder" : "Click to show this reminder";
+        checkbox.title = toggleTitle(reminder.enabled !== false);
         checkbox.addEventListener("change", () => handleReminderToggle(reminder.hash, checkbox.checked));
         
         // Details container
