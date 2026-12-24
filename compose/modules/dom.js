@@ -1960,32 +1960,3 @@ if (typeof TabMail !== "undefined" && !TabMail._dbgSlice) {
   };
   console.log("[TMDBG] _dbgSlice helper installed");
 }
-
-// Removed legacy caret normaliser; span-based newline marker eliminates need.
-
-// Inject CSS only once for the visual newline marker.
-(() => {
-  if (document.getElementById("tabmail-nl-style")) return;
-  try {
-    const style = document.createElement("style");
-    style.id = "tabmail-nl-style";
-    const hideDeleteNewlinesRule = TabMail.config.HIDE_DELETE_NEWLINES
-      ? `html:not(.tabmail-hide-diffs) [data-tabmail-diff="delete"] br { display:none !important; }`
-      : '';
-    const nbspCount =
-      (TabMail.config &&
-        TabMail.config.newlineMarker &&
-        TabMail.config.newlineMarker.NBSP_COUNT) ||
-      1;
-    const marker = "\u00a0".repeat(nbspCount);
-    style.textContent = `
-      .tm-nl::after { content: "${marker}"; user-select: none; pointer-events: none; }
-      ${hideDeleteNewlinesRule}
-      .tm-quote-separator { user-select: none; pointer-events: none; }
-    `;
-    (document.head || document.documentElement).appendChild(style);
-    TabMail.log.info('dom', "Injected visual newline CSS (space marker) (HIDE_DELETE_NEWLINES:", TabMail.config.HIDE_DELETE_NEWLINES, ")");
-  } catch (e) {
-    console.error("[TabMail] Failed to inject visual newline CSS:", e);
-  }
-})();

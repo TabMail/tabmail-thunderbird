@@ -152,7 +152,7 @@ describe('_getCleanedEditorTextWithOptionsRecursive skips tm-quote-separator', (
     const code = readFileSync(resolve(__dirname, '../compose/modules/dom.js'), 'utf8');
     const sandbox = {
       TabMail: {
-        config: { DELETED_NEWLINE_VISUAL_CHAR: null, HIDE_DELETE_NEWLINES: false, quoteSeparator: {} },
+        config: { DELETED_NEWLINE_VISUAL_CHAR: null, quoteSeparator: {} },
         log: { debug: () => {}, info: () => {} },
         state: { editorRef: null, currentlyHighlightedSpans: [] },
         _beginProgrammaticSelection: () => {},
@@ -302,7 +302,7 @@ describe('_setCursorByOffsetInternal skips tm-quote-separator', () => {
 
     const sandbox = {
       TabMail: {
-        config: { DELETED_NEWLINE_VISUAL_CHAR: null, HIDE_DELETE_NEWLINES: false, quoteSeparator: {} },
+        config: { DELETED_NEWLINE_VISUAL_CHAR: null, quoteSeparator: {} },
         log: { debug: () => {}, info: () => {} },
         state: { editorRef: null, currentlyHighlightedSpans: [] },
         splitIntoSentences: (text) => [text],

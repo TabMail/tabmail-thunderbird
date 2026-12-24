@@ -445,19 +445,6 @@ Object.assign(TabMail, {
       top: 0;
     `;
 
-    // Add CSS animation for blinking effect
-    if (!document.querySelector("#tm-caret-styles")) {
-      const style = document.createElement("style");
-      style.id = "tm-caret-styles";
-      style.textContent = `
-        @keyframes blink {
-          0%, 50% { opacity: 1; }
-          51%, 100% { opacity: 0; }
-        }
-      `;
-      document.head.appendChild(style);
-    }
-
     return caret;
   },
 

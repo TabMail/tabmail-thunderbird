@@ -46,6 +46,10 @@ The paragraph regression was reproduced with the exact committed pre-fix module 
 Surface refinement checked in the existing Beta 156.0 session: HTML probe 6/6; light/dark screenshots inspected; measured 8px left/right insets, 0.92 background alpha, and approximately 16.2px preview text for an 18px draft. Authored content remained unchanged. The disposable draft was discarded and the system theme restored.
 
 
+### The email holds none of TabMail's styling
+
+In a throwaway profile whose outgoing server is a test server on the same computer, write an HTML email with the add-on installed. Send it, save another as a draft, and let a third autosave; also save one after the edit box was opened and closed. Compare the HTML part of each with the same steps while the compose scripts are not registered: they must be equal. In particular, the head holds no `<style>` of TabMail and the body tag no `contenteditable` and no inline style. Resize the window: long words still wrap and the text stays inside it. Checked on Thunderbird 140.0 and 162.0.
+
 ### Native serialization check
 
 Use a fresh disposable draft after reloading the extension. Give authored text and proposed text distinct markers. Keep an unaccepted preview visible, then read both `browser.compose.getComposeDetails(tabId).plainTextBody` and the decoded text of its HTML `body` (parse with DOMParser; do not search raw HTML, because highlighted spans can split words). Both must contain the authored marker and exclude the proposal marker and action labels.

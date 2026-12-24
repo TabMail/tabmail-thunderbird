@@ -44,17 +44,6 @@ describe('TabMail.config', () => {
     expect(config.DELETED_NEWLINE_VISUAL_CHAR).toBe('⏎');
   });
 
-  it('has newlineMarker config', () => {
-    expect(config.newlineMarker).toBeDefined();
-    expect(typeof config.newlineMarker.NBSP_COUNT).toBe('number');
-  });
-
-  it('has composeWrap config', () => {
-    expect(config.composeWrap).toBeDefined();
-    expect(config.composeWrap.EDITOR_WIDTH_PERCENT).toBe(98);
-    expect(config.composeWrap.EDITOR_MAX_WIDTH_PERCENT).toBe(100);
-  });
-
   it('has autocompleteDelay config', () => {
     expect(config.autocompleteDelay).toBeDefined();
     expect(typeof config.autocompleteDelay.INITIAL_IDLE_MS).toBe('number');

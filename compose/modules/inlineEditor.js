@@ -657,12 +657,6 @@ Object.assign(TabMail, {
       actionRow.setAttribute("spellcheck", "false");
       actionRow.setAttribute("contenteditable", "false");
       actionRoot.append(actionStyle, actionRow);
-      if (!document.getElementById("tm-compose-action-styles")) {
-        const style = document.createElement("style");
-        style.id = "tm-compose-action-styles";
-        style.textContent = TabMail.composeActionCSS;
-        document.head.appendChild(style);
-      }
       hint.spellcheck = false;
       hint.setAttribute("spellcheck", "false");
       hint.style.cssText = "position:relative;z-index:3";
@@ -710,9 +704,13 @@ Object.assign(TabMail, {
       // This is critical - when designMode is ON, focus on iframe elements doesn't work
       let prevDesignMode = null;
       let didToggleDesignMode = false;
+      const ownEditable = editor.getAttribute("contenteditable");
       try {
         prevDesignMode = document.designMode;
         if (prevDesignMode === "on") {
+          // Keeps the email's editor alive while designMode is off; cleanup takes it out again, as the
+          // attribute would go out with the email.
+          editor.contentEditable = "true";
           document.designMode = "off";
           didToggleDesignMode = true;
           console.log(
@@ -822,17 +820,6 @@ Object.assign(TabMail, {
           .ph { line-height: ${lineH}px; position: absolute; pointer-events: none; opacity: 0.6; left: 0; right: 0; top: 0; transform: none; white-space: normal; overflow: hidden; text-overflow: ellipsis; color: var(--tm-inline-text); }
         `;
         idoc.head.appendChild(style);
-        // Inject keyframes for spinner into top document once
-        try {
-          if (!document.getElementById("tm-inline-keyframes")) {
-            const s = document.createElement("style");
-            s.id = "tm-inline-keyframes";
-            s.textContent =
-              "@keyframes tmspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }";
-            (document.head || document.documentElement).appendChild(s);
-            TabMail.log.debug('inlineEdit', "Injected spinner keyframes");
-          }
-        } catch (_) {}
         const ibox = idoc.createElement("div");
         ibox.className = "box";
         const iinput = idoc.createElement("textarea");
@@ -1254,6 +1241,7 @@ Object.assign(TabMail, {
             const prev = editorEl.dataset._tmPrevCaretColor || "";
             editorEl.style.caretColor = prev;
             delete editorEl.dataset._tmPrevCaretColor;
+            if (!editorEl.getAttribute("style")) editorEl.removeAttribute("style");
             TabMail.log.debug('inlineEdit', "Editor caret restored after inline.");
           }
         } catch (showCaretErr) {
@@ -1278,6 +1266,11 @@ Object.assign(TabMail, {
             "[TabMail Edit] Failed to restore designMode on cleanup:",
             dmCleanupErr
           );
+        }
+        // Only once designMode is back, whichever way it was restored.
+        if (didToggleDesignMode && document.designMode === "on") {
+          if (ownEditable === null) editor.removeAttribute("contenteditable");
+          else editor.setAttribute("contenteditable", ownEditable);
         }
         // After closing, re-arm caret painter without changing selection:
         try {

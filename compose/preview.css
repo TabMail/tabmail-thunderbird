@@ -2,3 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 #tm-compose-hints-banner kbd { display: inline-block; font: 10px/1.3 system-ui; border: 1px solid var(--tm-preview-border); border-radius: 3px; padding: 1px 4px; margin-right: 3px; white-space: nowrap; }
+/* The background page registers this file for compose windows, so it styles the page and is never part of the
+   email. Styling of the email's document belongs here, never in a <style> element or on the body tag. */
+/* In some compose windows the editor shrinks to its content or does not wrap, so typed text runs out of the
+   window. Quotes and signatures keep the wrapping they bring. */
+body { overflow-wrap: anywhere !important; word-break: break-word !important; display: block !important; box-sizing: border-box !important; width: 98% !important; max-width: 100% !important; min-width: 0 !important; }
+/* An email whose own body says `pre`, for example one opened with Edit As New. Only this mode: normal HTML must
+   keep collapsing source whitespace, or line breaks in a quoted email's source show as large gaps. */
+body[style*="white-space: pre;"], body[style$="white-space: pre"] { white-space: pre-wrap !important; }
+@keyframes tmspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

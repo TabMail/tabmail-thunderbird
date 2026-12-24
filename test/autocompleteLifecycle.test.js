@@ -577,7 +577,9 @@ it.each(['keyboard','click'])('the real inline editor restores the compose host 
   expect(actions.map(b=>b.textContent)).toEqual(['Enter Edit draft','Esc Dismiss','⇧Enter Newline','Dock at bottom']);
   expect(actionRoot.querySelector('.tm-compose-actions')).not.toBeNull();
   expect(wrapper.querySelector('.tm-inline-actions').getAttribute('spellcheck')).toBe('false');
-  const actionSheet=w.document.getElementById('tm-compose-action-styles').sheet;
+  // jsdom loads no style inside a shadow tree, so the same text is read in the page's head.
+  const actionStyle=w.document.createElement('style');actionStyle.textContent=actionRoot.querySelector('style').textContent;w.document.head.appendChild(actionStyle);
+  const actionSheet=actionStyle.sheet;
   const hoverRule=[...actionSheet.cssRules].find(rule=>rule.selectorText?.includes(':hover'));
   expect(hoverRule.style.background).toBe('var(--tm-preview-insert)');
   expect(hoverRule.style.color).toBe('var(--tm-preview-text)');
@@ -1764,17 +1766,119 @@ it('a separate Settings disable update reaches an open docked compose window',as
  expect(body.textContent).toBe('This is very useful.');expect(w.document.execCommand).not.toHaveBeenCalled();
 });
 
+// The CSS the background page registers for compose windows. Thunderbird applies it to the page without
+// putting it in the email's document; jsdom only knows <style>, so the tests add it to a page of their own.
+const REGISTERED_CSS = readFileSync(resolve('compose/preview.css'), 'utf8');
+function applyRegisteredCSS(w) {
+  const style = w.document.createElement('style');
+  style.textContent = REGISTERED_CSS;
+  w.document.head.appendChild(style);
+  return style.sheet;
+}
+// jsdom lets an inline style win over `!important`; a browser doesn't. So an important rule is read directly.
+function shown(w, sheet, element, name) {
+  const rule = [...sheet.cssRules].findLast(one => one.selectorText && element.matches(one.selectorText)
+    && one.style.getPropertyPriority(name) === 'important');
+  return (rule?.style ?? w.getComputedStyle(element)).getPropertyValue(name);
+}
+
 // Quoted HTML contains source-formatting whitespace; attaching suggestions must
 // not turn it into authored line breaks. Plaintext still needs wrapping.
 describe('native compose whitespace on attachment', () => {
-  it.each(['normal', 'pre-wrap', 'pre'])('preserves whitespace semantics for %s', mode => {
+  it.each([['normal', ';'], ['pre-wrap', ';'], ['pre', ';'], ['pre', '']])('preserves whitespace semantics for %s%s', (mode, end) => {
     const { w, tm, body } = setup('<p>Reply.</p><blockquote>\n\n<div>Quoted text.</div></blockquote><pre>kept\n  spacing</pre>');
-    body.style.whiteSpace = mode;
+    body.setAttribute('style', `font-family: -moz-fixed; white-space: ${mode}${end}`);
     const content = body.innerHTML;
+    const sheet = applyRegisteredCSS(w);
     tm.attachAutocomplete(body);
-    expect(w.getComputedStyle(body).whiteSpace).toBe(mode === 'pre' ? 'pre-wrap' : mode);
+    expect(shown(w, sheet, body, 'white-space')).toBe(mode === 'pre' ? 'pre-wrap' : mode);
     expect(body.innerHTML).toBe(content);
     expect(w.getComputedStyle(body.querySelector('pre')).whiteSpace).toBe('pre');
+    tm.cleanupEventListeners();
+  });
+});
+
+// Thunderbird sends and saves the whole compose document, head and body tag included. So nothing of TabMail's
+// own styling may be in it: the recipient would get it.
+describe('the email document holds only what the user wrote', () => {
+  const EMAIL = '<head><title>Mine</title></head><body><p>First sentence here. The last one is late.</p></body>';
+  function compose(attributes = '') {
+    const made = setup();
+    const { w, tm, body } = made;
+    // jsdom keeps contentEditable out of the attribute; a browser writes it there.
+    Object.defineProperty(w.HTMLElement.prototype, 'contentEditable', {
+      configurable: true,
+      get() { return this.getAttribute('contenteditable') ?? 'inherit'; },
+      set(value) { this.setAttribute('contenteditable', value); },
+    });
+    // What the scripts add while they load must show too, so the page starts from what they left.
+    const added = [...w.document.head.children].map(node => node.outerHTML).join('');
+    w.document.head.innerHTML = `${added}<title>Mine</title>`;
+    body.innerHTML = '<p>First sentence here. The last one is late.</p>';
+    body.removeAttribute('contenteditable');
+    if (attributes) body.setAttribute('style', attributes);
+    w.document.designMode = 'on';
+    const r = w.document.createRange(); r.setStart(body.querySelector('p').firstChild, 2); r.collapse(true);
+    w.getSelection().removeAllRanges(); w.getSelection().addRange(r);
+    tm.attachAutocomplete(body);
+    return { ...made, email: () => w.document.documentElement.innerHTML };
+  }
+
+  it('after TabMail attaches to the editor', () => {
+    const { tm, email } = compose();
+    expect(email()).toBe(EMAIL);
+    tm.cleanupEventListeners();
+  });
+
+  it.each(['cancel', 'apply'])('after the edit box closes (%s)', reason => {
+    const { w, tm, body, email } = compose();
+    vi.spyOn(w.document, 'hasFocus').mockReturnValue(true);
+    tm.showInlineEditDropdown();
+    const box = w.document.getElementById('tm-inline-edit');
+    // The box turns the page's edit mode off; the email itself has to stay editable, or Gecko drops the editor.
+    expect(w.document.designMode).toBe('off');
+    expect(body.getAttribute('contenteditable')).toBe('true');
+    expect(w.document.head.innerHTML).toBe('<title>Mine</title>');
+    box._tm_cleanup(reason);
+    expect(w.document.designMode).toBe('on');
+    expect(email()).toBe(EMAIL);
+    tm.cleanupEventListeners();
+  });
+
+  it('keeps the attributes an email already had', () => {
+    const { w, tm, body, email } = compose('color: red;');
+    body.setAttribute('contenteditable', 'false');
+    tm.showInlineEditDropdown();
+    w.document.getElementById('tm-inline-edit')._tm_cleanup('cancel');
+    expect(email()).toBe(EMAIL.replace('<body>', '<body style="color: red;" contenteditable="false">'));
+    tm.cleanupEventListeners();
+  });
+
+  it('after the hint for a change further down was shown', () => {
+    const { w, tm, email } = compose();
+    tm.state.correctedText = 'First sentence here. The last one is very late.';
+    tm.renderComposePreview();
+    const caret = tm.state.previewView.root.querySelector('.tm-fake-caret');
+    expect(caret).not.toBeNull();
+    // The caret blinks by a rule of its own shadow tree.
+    expect(tm.state.previewView.host.shadowRoot.querySelector('style').textContent).toContain('@keyframes blink');
+    expect(w.document.head.innerHTML).toBe('<title>Mine</title>');
+    tm.hideComposePreview();
+    expect(email()).toBe(EMAIL);
+    tm.cleanupEventListeners();
+  });
+
+  it('while the page is laid out by the registered CSS', () => {
+    const own = 'font-family: -moz-fixed; white-space: pre-wrap; width: 72ch;';
+    const { w, tm, body } = compose(own);
+    const sheet = applyRegisteredCSS(w);
+    expect(body.getAttribute('style')).toBe(own);
+    expect(Object.fromEntries(['overflow-wrap', 'word-break', 'display', 'box-sizing', 'width', 'max-width', 'min-width']
+      .map(name => [name, shown(w, sheet, body, name)]))).toEqual({
+      'overflow-wrap': 'anywhere', 'word-break': 'break-word', display: 'block', 'box-sizing': 'border-box',
+      width: '98%', 'max-width': '100%', 'min-width': '0',
+    });
+    expect(REGISTERED_CSS).toContain('@keyframes tmspin');
     tm.cleanupEventListeners();
   });
 });
