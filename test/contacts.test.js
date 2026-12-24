@@ -4,9 +4,10 @@
 
 // contacts.test.js — Tests for chat/modules/contacts.js
 //
-// Tests vCard parsing, contact querying, candidate finding, normalization.
+// Tests contact querying, candidate finding, normalization.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { tmContact } from './helpers/contactText.js';
 
 // ---------------------------------------------------------------------------
 // globalThis.browser mock
@@ -15,6 +16,7 @@ const mockContacts = [];
 const mockBooks = [];
 
 globalThis.browser = {
+  tmContact: tmContact(),
   addressBooks: {
     list: vi.fn(async () => mockBooks),
     contacts: {
@@ -58,7 +60,6 @@ vi.mock('../chat/modules/context.js', () => ({
 // Import after mocks
 // ---------------------------------------------------------------------------
 import {
-  parseVCardBasic,
   queryContacts,
   findContactsCandidates,
   findContactsRawRows,
@@ -70,92 +71,6 @@ describe('contacts', () => {
     mockContacts.length = 0;
     mockBooks.length = 0;
     vi.clearAllMocks();
-  });
-
-  // --- parseVCardBasic ---
-  describe('parseVCardBasic', () => {
-    it('should return empty result for null input', () => {
-      const r = parseVCardBasic(null);
-      expect(r.fn).toBe('');
-      expect(r.emails).toEqual([]);
-    });
-
-    it('should return empty result for empty string', () => {
-      const r = parseVCardBasic('');
-      expect(r.fn).toBe('');
-      expect(r.emails).toEqual([]);
-    });
-
-    it('should parse FN field', () => {
-      const vcard = 'BEGIN:VCARD\nFN:Alice Smith\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.fn).toBe('Alice Smith');
-    });
-
-    it('should parse N field (first and last name)', () => {
-      const vcard = 'BEGIN:VCARD\nN:Smith;Alice;;;\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.firstName).toBe('Alice');
-      expect(r.lastName).toBe('Smith');
-    });
-
-    it('should parse NICKNAME field', () => {
-      const vcard = 'BEGIN:VCARD\nNICKNAME:Ally\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.nickName).toBe('Ally');
-    });
-
-    it('should parse single EMAIL', () => {
-      const vcard = 'BEGIN:VCARD\nEMAIL:alice@example.com\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.emails).toEqual(['alice@example.com']);
-      expect(r.preferredEmail).toBe('alice@example.com');
-    });
-
-    it('should parse multiple EMAIL fields', () => {
-      const vcard = 'BEGIN:VCARD\nEMAIL;TYPE=PREF:alice@example.com\nEMAIL:alice2@example.com\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.emails.length).toBe(2);
-      expect(r.preferredEmail).toBe('alice@example.com');
-    });
-
-    it('should identify PREF email as preferred', () => {
-      const vcard = 'BEGIN:VCARD\nEMAIL:other@example.com\nEMAIL;TYPE=PREF:preferred@example.com\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.preferredEmail).toBe('preferred@example.com');
-    });
-
-    it('should handle folded lines (continuation with space)', () => {
-      const vcard = 'BEGIN:VCARD\nFN:Very Long\n Name Here\nEND:VCARD';
-      const r = parseVCardBasic(vcard);
-      expect(r.fn).toBe('Very LongName Here');
-    });
-
-    it('should handle complete vCard', () => {
-      const vcard = [
-        'BEGIN:VCARD',
-        'VERSION:3.0',
-        'FN:Bob Jones',
-        'N:Jones;Bob;;;',
-        'NICKNAME:Bobby',
-        'EMAIL;TYPE=PREF:bob@example.com',
-        'EMAIL:bob.jones@work.com',
-        'END:VCARD',
-      ].join('\n');
-      const r = parseVCardBasic(vcard);
-      expect(r.fn).toBe('Bob Jones');
-      expect(r.firstName).toBe('Bob');
-      expect(r.lastName).toBe('Jones');
-      expect(r.nickName).toBe('Bobby');
-      expect(r.emails.length).toBe(2);
-      expect(r.preferredEmail).toBe('bob@example.com');
-    });
-
-    it('should handle non-string input gracefully', () => {
-      const r = parseVCardBasic(42);
-      expect(r.fn).toBe('');
-      expect(r.emails).toEqual([]);
-    });
   });
 
   // --- queryContacts ---

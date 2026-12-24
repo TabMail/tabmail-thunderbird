@@ -4,7 +4,9 @@
 (`chat/experiments/tmContact`), which uses Thunderbird's `VCardProperties`. The confirmation card shows what the piece reads
 from the text that will be saved, so the two cannot differ. Do not rewrite vCard lines in the add-on: escapes (`,` `;` `\`),
 lists, groups (`item1.EMAIL`), quoted parameters, folding and the differences between vCard 3.0 and 4.0 each broke a
-hand-written version. The search tools' `parseVCardBasic` only reads.
+hand-written version. Everything that shows or looks up contacts (`contacts_search`, the recipients' names, the delete question,
+contact mentions) reads them through `readContacts` in the same file, for the same reason. The address book API gives a
+manifest V3 add-on only the `vCard` text, never `properties`.
 
 Facts, measured on Thunderbird 140.17.0 and 162.0:
 

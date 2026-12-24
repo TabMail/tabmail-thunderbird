@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // contacts.js – shared address book helpers (TB 140, MV3)
-// Centralizes contact querying, vCard parsing, and recipient list UI rendering.
+// Centralizes contact querying, reading, and recipient list UI rendering.
 
+import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "./chatConfig.js";
 import { ctx } from "./context.js";
@@ -39,7 +40,7 @@ function contactFields({ name, first_name, last_name, nickname, emails: [email =
 // IMPORTANT: Low-level primitive. Prefer using findContactsCandidates() for
 // all app logic. If you must call queryContacts directly, follow the same
 // strategy as findContactsCandidates: run a global query, then fall back to
-// per-book queries on timeout/zero results, parse vCards, and dedupe.
+// per-book queries on timeout/zero results, read the contacts, and dedupe.
 // -----------------------------------------------------------------------------
 export async function queryContacts(searchString, timeoutMs) {
   try {
@@ -70,61 +71,23 @@ export async function queryContacts(searchString, timeoutMs) {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Minimal vCard parser for common fields (FN, N, NICKNAME, EMAIL)
-// -----------------------------------------------------------------------------
-export function parseVCardBasic(vcardText) {
-  const result = {
-    fn: "",
-    firstName: "",
-    lastName: "",
-    nickName: "",
-    emails: [],
-    preferredEmail: "",
-  };
-  if (!vcardText || typeof vcardText !== "string") return result;
-
-  const lines = [];
-  for (const rawLine of vcardText.split(/\r?\n/)) {
-    const line = String(rawLine || "");
-    if (line.startsWith(" ") && lines.length > 0) {
-      lines[lines.length - 1] += line.slice(1);
-    } else {
-      lines.push(line);
+/** The contacts in `rows` as Thunderbird's own code reads them (`browser.tmContact`), the preferred address first in `emails`.
+ * Every value is one line: a line break in a name would read as a line of its own in a search result or a question.
+ * Without a name of its own a contact goes by its first and last name, then its nickname. One that can't be read is left
+ * out. */
+export async function readContacts(rows) {
+  const read = await Promise.all(rows.map(async ({ id, parentId, vCard }) => {
+    try {
+      const fields = await browser.tmContact.read(vCard);
+      const [name, first_name, last_name, nickname] = [fields.name, fields.first_name, fields.last_name, fields.nickname].map(oneLine);
+      const emails = [...new Set(fields.emails.map(oneLine).filter(Boolean))];
+      return { id, parentId, name: name || [first_name, last_name].filter(Boolean).join(" ") || nickname, first_name, last_name, nickname, emails };
+    } catch (e) {
+      log(`[TMDBG Contacts] a contact could not be read: ${e?.name}`, "error");
+      return null;
     }
-  }
-
-  const emailCandidates = [];
-  for (const line of lines) {
-    const up = line.toUpperCase();
-    if (up.startsWith("FN:")) {
-      result.fn = line.slice(3).trim();
-      continue;
-    }
-    if (up.startsWith("N:")) {
-      const parts = line.slice(2).split(";");
-      result.lastName = (parts[0] || "").trim();
-      result.firstName = (parts[1] || "").trim();
-      continue;
-    }
-    if (up.startsWith("NICKNAME:")) {
-      result.nickName = line.slice(9).trim();
-      continue;
-    }
-    if (up.startsWith("EMAIL")) {
-      const [left, value = ""] = line.split(":");
-      const params = left
-        .split(";")
-        .slice(1)
-        .map((p) => p.trim().toUpperCase());
-      const email = value.trim();
-      if (email) emailCandidates.push({ email, params });
-    }
-  }
-  result.emails = emailCandidates.map((e) => e.email);
-  const pref = emailCandidates.find((e) => e.params.some((p) => p.includes("PREF")));
-  result.preferredEmail = (pref ? pref.email : result.emails[0] || "").trim();
-  return result;
+  }));
+  return read.filter(Boolean);
 }
 
 // -----------------------------------------------------------------------------
@@ -132,7 +95,7 @@ export function parseVCardBasic(vcardText) {
 // Returns deduped [{ name, email }]
 //
 // Preferred API for contact lookups. Always use this in tools/modules instead of
-// queryContacts(). Handles timeouts, per-book fallback, vCard parsing, and
+// queryContacts(). Handles timeouts, per-book fallback, reading the contacts, and
 // deduplication.
 // -----------------------------------------------------------------------------
 export async function findContactsCandidates(queryText, options = {}) {
@@ -236,42 +199,10 @@ export async function findContactsCandidates(queryText, options = {}) {
       }
     }
 
-    // Build candidates from properties and vCard; skip entries without any email
-    const candidates = [];
-    const rowsToProcess = aggregatedRows.length > 0 ? aggregatedRows : main.rows;
-    for (const m of rowsToProcess) {
-      const props = m?.properties || {};
-      const vcard = m?.vCard || m?.vcard || "";
-      const parsed = parseVCardBasic(vcard);
-      try {
-        const propKeys = Object.keys(props || {});
-        log(
-          `[TMDBG Contacts] findContactsCandidates: node keys=${Object.keys(m || {}).join(",")} props=${propKeys.join(",")} vCardLen=${vcard ? vcard.length : 0} emails=${parsed.emails.length}`
-        );
-      } catch (_) {}
-
-      const displayName = (props.DisplayName || parsed.fn || "").trim();
-      const firstName = (props.FirstName || parsed.firstName || "").trim();
-      const lastName = (props.LastName || parsed.lastName || "").trim();
-      const nickName = (props.NickName || parsed.nickName || "").trim();
-      const combinedName = [firstName, lastName].filter(Boolean).join(" ").trim();
-      const resolvedName = displayName || combinedName || nickName || "";
-
-      const primaryEmail = (props.PrimaryEmail || parsed.preferredEmail || "").trim();
-      const secondEmail = (props.SecondEmail || parsed.emails[1] || "").trim();
-      const allEmails = [primaryEmail, secondEmail, ...parsed.emails].filter(
-        (e, idx, arr) => e && arr.indexOf(e) === idx
-      );
-
-      if (allEmails.length === 0) {
-        log(
-          `[TMDBG Contacts] findContactsCandidates: skipping contact with no email`
-        );
-        continue;
-      }
-
-      candidates.push({ name: resolvedName, emails: allEmails, primaryEmail });
-    }
+    // Skip contacts without any email
+    const contacts = await readContacts(aggregatedRows.length > 0 ? aggregatedRows : main.rows);
+    const candidates = contacts.filter(({ emails }) => emails.length > 0);
+    log(`[TMDBG Contacts] findContactsCandidates: ${candidates.length} of ${contacts.length} contacts have an email`);
 
     // Dedupe by primary email; keep entry with longer name
     const byEmail = new Map();
@@ -280,7 +211,7 @@ export async function findContactsCandidates(queryText, options = {}) {
         const key = email.toLowerCase();
         const existing = byEmail.get(key);
         if (!existing) {
-          byEmail.set(key, { name: entry.name, email, primaryEmail: entry.primaryEmail });
+          byEmail.set(key, { name: entry.name, email, primaryEmail: entry.emails[0] });
         } else {
           const newNameLen = (entry.name || "").length;
           const oldNameLen = (existing.name || "").length;
@@ -288,7 +219,7 @@ export async function findContactsCandidates(queryText, options = {}) {
             log(
               `[TMDBG Contacts] findContactsCandidates: dedupe chose the longer name`
             );
-            byEmail.set(key, { name: entry.name, email, primaryEmail: entry.primaryEmail });
+            byEmail.set(key, { name: entry.name, email, primaryEmail: entry.emails[0] });
           }
         }
       }
@@ -522,7 +453,7 @@ export async function normalizeRecipients(inputRecipients) {
         continue;
       }
 
-      // Prefer robust candidate finder (handles per-book queries and vCard parsing)
+      // Prefer robust candidate finder (handles per-book queries and reads the contacts)
       let resolvedName = "";
       try {
         const candidates = await findContactsCandidates(email, { timeoutMs, limit: 10 });
