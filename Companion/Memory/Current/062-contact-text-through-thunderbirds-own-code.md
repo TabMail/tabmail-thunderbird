@@ -13,9 +13,13 @@ Facts, measured on Thunderbird 140.17.0 and 162.0:
   from that text undoes the one before. `contacts.list(bookId)` is always current, and it loads the book, after which `get` is
   current too. So `contacts_edit` reads the list once, before the card, and looks up only the contact before saving. Never
   drop the first read: the second is safe only after it. Thunderbird 162 answers `get` correctly.
-- **`contacts.list` freezes the window** (the main thread, in one piece): on 140 about 0.24, 0.5 and 1.5 to 2.2 s for 300,
-  1,000 and 3,000 contacts; on 162 at most 0.15 s. `contacts.get` took at most 15 ms on 140 for a contact without a photo. With a
-  photo of 50 KB, 140 also takes 0.9 to 1.5 s for the lookup and save after the yes.
+- **`contacts.list` holds the main thread in one piece**, with 3,000 contacts Thunderbird added itself for 0.05 to 0.2 s on
+  140 and 162 alike. **On 140 it is much slower for contacts an add-on created or changed:** `contacts.create` and
+  `contacts.update` also store every character of the vCard text as a property of its own ("0", "1", "2" and so on), and that
+  stays after a restart. A book of 3,000 contacts made with `contacts.create` took 0.8 to 1.2 s, and up to 2.2 s on a busy
+  Mac. One save leaves about 100 such properties on a small contact and about 70,000 on one with a 50 KB photo, whose save after
+  the yes then takes 0.5 to 0.9 s on 140. 162 stores none. So fill a test book with Thunderbird's own code
+  (`VCardUtils.vCardToAbCard` and `addCard`), not with `contacts.create`, before timing anything.
 - **The preferred address of vCard 3.0 is `TYPE=PREF`.** 162 turns it into `params.pref` on reading and back on writing; 140
   leaves it among the types and itself takes the first address listed as the preferred one. `tmContact` follows the running
   Thunderbird for which address is first, and leaves one address marked after a change.
