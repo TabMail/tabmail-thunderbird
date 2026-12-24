@@ -615,6 +615,27 @@ describe('a stopped turn that ends late', () => {
     await running;
     expect(streamText).toHaveBeenCalledTimes(2);
   });
+
+  // A retry leaves the input open, so a message can be sent, and answered, while the retried turn goes on.
+  it('an overtaken turn nobody stopped leaves no open call behind for a later answer', async () => {
+    const agentConverse = wholeTurns();
+    executeToolByName.mockResolvedValue({ ok: true });
+    replies = [async (call) => {
+      await agentConverse('second');
+      await call.options.onToolExecution([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, undefined);
+      return DONE;
+    }, DONE, DONE];
+    await agentConverse('first');
+    expect(executeToolByName).toHaveBeenCalledTimes(1);
+    expect(ctx.activeToolCallId).toBeNull();
+
+    const made = agentBubbles.length;
+    await agentConverse('third');
+    expect(agentBubbles).toHaveLength(made + 1);
+    expect(agentBubbles.at(-1).classList.contains('tool')).toBe(false);
+    expect(agentBubbles.at(-1).remove).not.toHaveBeenCalled();
+    expect(streamText).toHaveBeenLastCalledWith(agentBubbles.at(-1), 'Done.');
+  });
 });
 
 // A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both

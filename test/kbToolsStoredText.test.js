@@ -273,7 +273,8 @@ describe('an entry is one line', () => {
     expect(lines()).toEqual([KEPT]);
   });
 
-  it.each(['kb_add', 'reminder_add', 'task_add'])('%s takes a text of unseen characters only as no text', async (tool) => {
+  it.each(['kb_add', 'reminder_add', 'task_add', 'task_edit'])('%s takes a text of unseen characters only as no text', async (tool) => {
+    hold(tool);
     expect((await tools[tool].run('\u{E0041}\n\u202E', {})).error).toBe(`missing ${tools[tool].name}`);
     expect(writes).toEqual([]);
   });

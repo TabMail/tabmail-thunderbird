@@ -446,7 +446,7 @@ export async function agentConverse(userText) {
     log(`[TMDBG Converse] agentConverse failed: ${e}`, "error");
   }
 
-  // A turn clears its own controller when it ends, so one still set is a later turn's, which waits for the user itself.
+  // A turn clears its own controller when it ends, so one still set is a later turn's: Stop and an open card are its own.
   if (window.currentChatAbortController) return;
 
   // After agent turn, wait for user input
@@ -800,9 +800,9 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         ok: ok,
       });
       
-      // Clear active tool call id
+      // Clear this call's id; another turn may have set its own by now
       try {
-        if (isCurrentTurn()) ctx.activeToolCallId = null;
+        if (ctx.activeToolCallId === callId) ctx.activeToolCallId = null;
       } catch (_) {}
     }
     
