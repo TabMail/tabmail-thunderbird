@@ -275,7 +275,8 @@ describe('a tool that asks before it saves', () => {
       args: { statement: 'New code\n771234' }, options: () => flagged({ statement: 'New code\n[CODE_b2c3d4e5f6]' }),
       lines: [{ text: '[Pinned] New code 771234' }], saved: /^- \[Pinned\] New code \[CODE_b2c3d4e5f6\]\.?$/m,
     },
-    kb_del: { args: { statement: '[Pinned] My code is 482193' }, lines: [{ text: '[Pinned] My code is 482193' }], saved: new RegExp(`^- \\[Task\\]`) },
+    // The words match in any letter case; the card shows the entry as it is stored.
+    kb_del: { args: { statement: '[pinned] MY code is 482193.' }, lines: [{ text: '[Pinned] My code is 482193' }], saved: new RegExp(`^- \\[Task\\]`) },
     task_add: {
       args: { text: 'Send 771234', schedule_days: 'mon,fri', schedule_time: '08:00', timezone: 'UTC' }, options: () => flagged({ text: 'Send [CODE_b2c3d4e5f6]' }),
       lines: [{ label: 'Runs', value: expect.stringMatching(/^mon,fri 08:00 \(.+\)$/) }, { label: 'What it does', text: 'Send 771234' }],

@@ -94,6 +94,9 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
       const { saved, lines } = await edit(before, fields);
       expect(lines).toEqual(shown);
       expect(valuesOf(saved, name)).toEqual(values);
+      const paramsOf = (vCard) => entriesOf(vCard).filter((entry) => entry.name === name).map(({ params }) => params);
+      expect(Object.keys(paramsOf(before)[0])).not.toEqual([]);
+      expect(paramsOf(saved)).toEqual(values.length > 0 ? paramsOf(before) : []);
       const others = (vCard) => entriesOf(vCard).filter((entry) => entry.name !== name);
       expect(others(saved)).toEqual(others(before));
       expect(others(saved)).toHaveLength(HELD[vCardVersion].length - 1);
