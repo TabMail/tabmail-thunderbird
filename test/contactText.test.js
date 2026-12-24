@@ -29,6 +29,7 @@ globalThis.browser = {
 };
 
 const { ctx } = await import('../chat/modules/context.js');
+const { changedContact } = await import('../chat/modules/contacts.js');
 const contactsAdd = await import('../chat/tools/contacts_add.js');
 const contactsEdit = await import('../chat/tools/contacts_edit.js');
 
@@ -154,6 +155,43 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
       const addressesOf = (vCard) => entriesOf(vCard).filter(({ name }) => name === 'email');
       expect(addressesOf(saved)).toEqual(addressesOf(before));
       expect(addressesOf(saved)).toHaveLength(2);
+    });
+
+    it.each([{}, { other_emails: [] }])('the other address can become the main one where the first is empty: %j', async (others) => {
+      const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', 'EMAIL;TYPE=home:', 'EMAIL;TYPE=work:kim@example.com']);
+      const { saved, lines } = await edit(before, { email: 'kim@example.com', ...others });
+      expect(lines).toEqual(['Email, now: (none)', 'Email, new: kim@example.com', 'Other emails, now: kim@example.com', 'Other emails, new: (none)']);
+      expect(entriesOf(saved).filter(({ name }) => name === 'email')).toEqual([
+        { name: 'email', value: 'kim@example.com', params: expect.objectContaining({ type: 'work' }) },
+      ]);
+    });
+
+    // Every contact with up to three addresses, some empty, repeated or marked as preferred, and every request.
+    it('any request for addresses is carried out, and what the card doesn\'t show doesn\'t change', async () => {
+      const lists = (values, longest) => (longest === 0 ? [[]] : [...lists(values, longest - 1), ...lists(values, longest - 1)
+        .filter((list) => list.length === longest - 1).flatMap((list) => values.map((value) => [...list, value]))]);
+      const [A, B, C] = ['a@example.com', 'b@example.com', 'c@example.com'];
+      const alike = (one, two) => [one, two].map(([first = '', ...rest]) => [first, ...rest.filter(Boolean).sort()].join()).reduce((x, y) => x === y);
+      const addressesOf = (vCard) => JSON.stringify(entriesOf(vCard).filter(({ name }) => name === 'email'));
+      const wrong = [];
+      let tried = 0;
+      for (const addresses of lists(['', A, B, C], 3)) for (const mark of [-1, addresses.length - 1]) {
+        const marked = vCardVersion === '3.0' ? ';TYPE=pref' : ';PREF=2';
+        const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', ...addresses.map((one, index) => `EMAIL${index === mark ? marked : ''}:${one}`)]);
+        const [first = '', ...rest] = (await browser.tmContact.read(before)).emails;
+        for (const email of [undefined, '', A, C]) for (const other_emails of [undefined, ...lists([A, B, C], 2)]) {
+          const { vCard, before: now, after } = await changedContact(before, { nickname: 'K', email, other_emails });
+          const asked = [email ?? first, ...(other_emails ?? rest)];
+          const cleaned = [...new Set(asked.filter(Boolean))];
+          const reads = (await browser.tmContact.read(vCard)).emails;
+          const carriedOut = alike(reads, asked) || alike(reads, cleaned);
+          const onTheCard = ['Email', 'Other emails'].some((label) => now[label] !== after[label]);
+          if (!carriedOut || (!onTheCard && addressesOf(vCard) !== addressesOf(before))) wrong.push({ addresses, mark, email, other_emails, reads });
+          tried += 1;
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(tried).toBeGreaterThan(9000);
     });
 
     it('an address held twice can be reduced to one, and the card says so', async () => {
