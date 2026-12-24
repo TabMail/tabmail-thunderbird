@@ -76,8 +76,8 @@ function changeContact(contact, { name, first_name, last_name, nickname, email, 
   const [first = "", ...others] = now.emails;
   const asked = [email ?? first, ...(other_emails ?? others)];
   const wanted = asked.filter((one, index) => one && asked.findIndex((other) => other.toLowerCase() === one.toLowerCase()) === index);
-  // Left alone when the card would show no change: the same first address and the same other ones, in any order, as the
-  // contact holds them (one can be there twice) or with one of them repeated in the request.
+  // Left alone when the request names what the contact holds: the same first address and the same other ones, in any order,
+  // as held (one can be there twice) or with one of them repeated in the request.
   const shown = ([one = "", ...rest]) => JSON.stringify([one, ...rest.filter(Boolean).sort()]);
   if (![asked, wanted].some((list) => shown(list) === shown(now.emails))) setEmails(contact, wanted);
   return contact;

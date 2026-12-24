@@ -194,6 +194,19 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
       expect(tried).toBeGreaterThan(9000);
     });
 
+    it('other addresses sent joined in one item, as contacts_search shows them, are read one by one', async () => {
+      const addresses = ['EMAIL;PREF=1:kim@example.com', 'EMAIL;TYPE=work:a@example.com', 'EMAIL;TYPE=home:b@example.com'];
+      const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', ...addresses]);
+      const addressesOf = (vCard) => entriesOf(vCard).filter(({ name }) => name === 'email');
+      const same = await edit(before, { nickname: 'K', other_emails: ['a@example.com, b@example.com'] });
+      expect(same.lines).toEqual(['Nickname, now: (none)', 'Nickname, new: K']);
+      expect(addressesOf(same.saved)).toEqual(addressesOf(before));
+      contacts.update.mockClear();
+      const more = await edit(before, { other_emails: ['a@example.com,b@example.com', 'c@example.com'] });
+      expect(more.lines).toEqual(['Other emails, now: a@example.com, b@example.com', 'Other emails, new: a@example.com, b@example.com, c@example.com']);
+      expect(valuesOf(more.saved, 'email')).toEqual(['kim@example.com', 'a@example.com', 'b@example.com', 'c@example.com']);
+    });
+
     it('an address held twice can be reduced to one, and the card says so', async () => {
       const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', 'EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=home:kim@example.com']);
       const { saved, lines } = await edit(before, { other_emails: [] });

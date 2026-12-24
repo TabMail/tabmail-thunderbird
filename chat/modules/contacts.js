@@ -19,6 +19,9 @@ export async function addressBookName(bookId) {
  * after, both read from the texts themselves, so what is shown is what is saved. */
 export async function changedContact(vCard, { name, first_name, last_name, nickname, email, other_emails }) {
   try {
+    // Several addresses in one item, joined as contacts_search and the card show them, are several: as one, the card would
+    // show no difference.
+    other_emails = other_emails?.flatMap((item) => item.split(",").map((one) => one.trim()));
     const changed = await browser.tmContact.change(vCard, { name, first_name, last_name, nickname, email, other_emails });
     return { vCard: changed, before: contactFields(await browser.tmContact.read(vCard)), after: contactFields(await browser.tmContact.read(changed)) };
   } catch (e) {
