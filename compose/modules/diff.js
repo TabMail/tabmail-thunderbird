@@ -510,9 +510,8 @@ Object.assign(TabMail, {
    * extraction + cursor-traversal + offset-counting skip-lists, so it adds ZERO
    * to the text model and offsets.
    *
-   * Shared by _applyFragmentToEditor (diff.js) and setEditorPlainText (dom.js)
-   * so the two separator-injection paths cannot diverge (a past divergence is
-   * exactly how the dead-zone shipped on one path).
+   * Any code that puts the separator in goes through here (a second way of its
+   * own is exactly how the dead-zone once shipped).
    *
    * @param {DocumentFragment} fragment - The user-region fragment being built.
    * @param {Node} quoteBoundaryNode - The signature/quote node the separator precedes.
@@ -613,7 +612,6 @@ Object.assign(TabMail, {
     }
 
     // If there's a quote boundary, append the separator + editable caret anchor.
-    // Shared with setEditorPlainText so the two injection paths cannot diverge.
     if (quoteBoundaryNode) {
       TabMail._appendQuoteSeparatorWithAnchor(
         fragment,

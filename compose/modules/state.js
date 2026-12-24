@@ -59,13 +59,6 @@ TabMail.state = {
   // A flag to indicate if an IME composition is in progress.
   isIMEComposing: false,
   
-  // --- Undo Snapshot Management ---
-  // Holds a snapshot captured in `beforeinput` that will be completed and
-  // committed to the undo manager in the corresponding `input` event.
-  pendingUndoSnapshot: null,
-  // Whether the baseline (empty) snapshot has been queued/committed.
-  undoBaselineAdded: false,
-  
   // --- Backend Call Tracking ---
   // True while a LOCAL (chunked) correction request is in-flight.
   isLocalRequestInFlight: false,
