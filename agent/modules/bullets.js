@@ -209,6 +209,12 @@ export function fieldValues(bullets) {
   return [...kept.values()];
 }
 
+/** Whether an id stands in `bullet`'s text without its entry, so the bullet can't be read as its value here: it came from
+ * another device to an app version that kept no entries. `patterns` are the filter's own (PrivacyPlaceholderPatterns). */
+export function lacksEntry(bullet, patterns) {
+  return patterns.tokens(bullet.text).some(({ kind, id }) => !(bullet.values ?? []).some((entry) => entry.kind === kind && entry.id.toLowerCase() === id));
+}
+
 function withValues(bullet, values) {
   const { values: _old, ...rest } = bullet;
   return values === undefined ? rest : { ...rest, values };

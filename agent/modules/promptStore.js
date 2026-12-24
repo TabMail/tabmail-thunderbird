@@ -21,9 +21,11 @@
  */
 
 import { BulletSync } from "./bulletSync.js";
-import { displayedSections, fieldValues, isMarkerText, labelValues, parse, render, SYNC_FIELDS, withLabelValues } from "./bullets.js";
+import { displayedSections, fieldValues, isMarkerText, labelValues, lacksEntry, parse, render, SYNC_FIELDS, withLabelValues } from "./bullets.js";
 import { SETTINGS } from "./config.js";
+import { CONFIG_RESOURCE, decodeConfig } from "./privacyFilter/config.js";
 import { readValues } from "./privacyFilter/encoded.js";
+import { PrivacyPlaceholderPatterns } from "./privacyFilter/placeholder.js";
 import { log } from "./utils.js";
 
 const PFX = "[PromptStore] ";
@@ -56,6 +58,7 @@ const PEER_BASE_KEYS = [
 
 const BUNDLED_FILES = { composition: "prompts/user_composition.md", action: "prompts/user_action.md" };
 const CATALOG_FILE = "agent/modules/device-sync-default-catalog.json";
+const FILTER_CONFIG_FILE = `agent/modules/privacyFilter/${CONFIG_RESOURCE}`;
 
 /** What a chat tool answers when the prompt semaphore stayed held through every try (DS-NO-BUSY-UI). */
 export const KB_BUSY_ERROR = "Couldn't save: the knowledge base is busy. Try again in a moment.";
@@ -117,6 +120,25 @@ function fromTuples(tuples) {
 /** The background page's engine; null in every other page. */
 let engine = null;
 let hostReady = null;
+/** The bundled filter config's id patterns, read once at the start; null when it could not be read. */
+let idPatterns = null;
+
+/** Whether `bullet` holds an id whose entry this device lacks. With no patterns none does: the bullets are read, sent and
+ * rewritten as they are. */
+function lacksValue(bullet) {
+  return idPatterns !== null && lacksEntry(bullet, idPatterns);
+}
+
+async function readIdPatterns() {
+  try {
+    const decoded = decodeConfig(await fetchBundled(FILTER_CONFIG_FILE));
+    if (!decoded.ok) throw decoded.error;
+    return new PrivacyPlaceholderPatterns(decoded.config);
+  } catch (e) {
+    log(`${PFX}The id patterns could not be read, so no bullet counts as lacking an entry: ${e}`, "error");
+    return null;
+  }
+}
 
 async function fetchBundled(path) {
   const resp = await fetch(browser.runtime.getURL(path));
@@ -125,8 +147,9 @@ async function fetchBundled(path) {
 }
 
 /**
- * The semaphore's holder: { token, label, timer, changed }, or null. `changed` is the fields its hold saved
- * or must send (DS-SEND), sent before its operation returns.
+ * The semaphore's holder: { token, label, timer, changed, asking }, or null. `changed` is the fields its hold saved
+ * or must send (DS-SEND), sent before its operation returns; `asking`, whether it sends them on connect or Sync Now
+ * (DS-ENTRIES-ASK).
  */
 let holder = null;
 
@@ -214,6 +237,7 @@ export function initPromptStoreHost() {
       const { head, tail } = parse(field, await fetchBundled(BUNDLED_FILES[field]));
       skeletons[field] = { head, tail };
     }
+    idPatterns = await readIdPatterns();
     engine = new BulletSync({
       store,
       fields: SYNC_FIELDS,
@@ -223,6 +247,7 @@ export function initPromptStoreHost() {
       budget: () => SETTINGS.deviceSync.messageMaxBytes,
       error: (message) => log(`${PFX}${message}`, "error"),
       catalog,
+      lacksEntry: lacksValue,
     });
     log(`${PFX}Ready`);
     return engine;
@@ -268,7 +293,7 @@ function grant(label) {
     holder = null;
     handOn();
   }, leaseMs);
-  holder = { token, label, timer, changed: new Set() };
+  holder = { token, label, timer, changed: new Set(), asking: false };
   return token;
 }
 
@@ -301,20 +326,29 @@ function holding(token, seen) {
 async function sendChanged(token) {
   if (holder?.token !== token || holder.changed.size === 0) return;
   const fields = SYNC_FIELDS.filter((field) => holder.changed.has(field));
+  const { asking } = holder;
   holder.changed.clear();
   const { sendMessages } = await import("./deviceSync.js");
   for (const field of fields) {
     const holds = holding(token);
     if (!holds()) return;
-    const outgoing = await engine.outgoing(field, holds);
-    if (outgoing.kind === "messages" && holds()) await sendMessages(field, outgoing.messages);
+    const { messages } = await engine.outgoing(field, holds, { asking });
+    if (messages.length > 0 && holds()) await sendMessages(field, messages);
   }
 }
 
-async function hostRead(token, field) {
+/** `field` as shown, with the labels it shows. `forAI`: a bullet lacking an entry is left out of both. The model would
+ * get its id as ordinary text and give back another bullet, and the commit would delete this one, with its entry, on
+ * every device. Uncaptured, it stays. */
+async function hostRead(token, field, forAI) {
   const holds = holding(token);
-  const { state, captured } = await engine.capture(field, displayedSections(field), holds);
+  let { state, captured } = await engine.capture(field, displayedSections(field), holds);
   if (!holds()) throw changedError("the prompts");
+  if (forAI) {
+    const kept = (bullet) => !lacksValue(bullet);
+    state = { ...state, bullets: state.bullets.filter(kept) };
+    captured = captured?.filter(kept) ?? null;
+  }
   // The text is stored AI text: `values` holds the entries of the ids standing in its bullets.
   return { content: render(field, state), values: fieldValues(state.bullets), captured: captured === null ? null : toTuples(captured), change };
 }
@@ -409,9 +443,13 @@ async function hostOutgoing(token, field) {
   return { outgoing: await engine.outgoing(field, holding(token)) };
 }
 
-/** Marks `fields` to be sent before this hold's operation returns (DS-SEND on connect). */
+/** Marks `fields` to be sent before this hold's operation returns (DS-SEND on connect and Sync Now), each after the ask
+ * for its missing entries (DS-ENTRIES-ASK). */
 function hostSend(token, fields) {
-  if (holder?.token === token) for (const field of fields) holder.changed.add(field);
+  if (holder?.token === token) {
+    for (const field of fields) holder.changed.add(field);
+    holder.asking = true;
+  }
   return { outcome: "saved" };
 }
 
@@ -470,7 +508,7 @@ const OPERATIONS = {
 /** What a holder of the semaphore may do; each checks it still holds it at its start and at its write, and
  * sends what it changed before it returns. */
 const HELD = {
-  read: (message) => hostRead(message.token, message.field),
+  read: (message) => hostRead(message.token, message.field, message.forAI === true),
   write: (message) => hostWrite(message.token, message.field, message.captured, message.content, message.change, readValuesOrNone(message.values)),
   add: (message) => hostAdd(message.token, message.field, (message.items ?? []).map((item) => ({ ...item, values: readValuesOrNone(item.values) }))),
   reset: (message) => hostReset(message.token, message.fields),
@@ -560,9 +598,10 @@ class PromptStoreHold {
   }
 
   /** `field`'s text as the app shows it, the labels it shows (to write against) and the change counter it
-   * was read at. Throws while an upgrade is unsaved (DS-UNSAVED-UPGRADE). */
-  async read(field) {
-    const response = await this.#call("read", { field });
+   * was read at. Throws while an upgrade is unsaved (DS-UNSAVED-UPGRADE). `forAI`: a bullet lacking an entry here is in
+   * neither. */
+  async read(field, { forAI = false } = {}) {
+    const response = await this.#call("read", { field, forAI });
     if (response.captured === null) throw new Error(`${field} could not be saved`);
     return { content: response.content, values: response.values, captured: response.captured, change: response.change };
   }
@@ -742,10 +781,16 @@ export async function withPromptStore(body, { label = "prompt store" } = {}) {
   }
 }
 
-/** DS-AI, first half: `field` read in its own hold, released before the model is asked. Returns { content,
- * captured, change } for `writeAfterRead`. */
+/** DS-AI, first half: `field` read in its own hold, released before the model is asked. A bullet lacking an entry here is
+ * left out, and so is never rewritten. Returns { content, captured, change } for `writeAfterRead`. */
 export function readBeforeAI(field, label) {
-  return withPromptStore((store) => store.read(field), { label });
+  return withPromptStore((store) => store.read(field, { forAI: true }), { label });
+}
+
+/** `text`, the rules an earlier request used, stored with its entries `values`, without the lines that lack an entry: what
+ * `readBeforeAI` leaves out of the rules themselves, for the copy sent beside them. */
+export function withoutLackingLines(text, values) {
+  return text.split("\n").filter((line) => !lacksValue({ text: line, values })).join("\n");
 }
 
 /** DS-AI, second half: `content` saved as `field`'s text against `read` (from `readBeforeAI`), in a new hold.
@@ -841,7 +886,7 @@ export async function defaultTexts(field, section) {
 
 // ─── Background-only: Device Sync ───────────────────────────────────────
 
-/** Sends `fields`' state now (DS-SEND), through the prompt semaphore. */
+/** Sends `fields`' state now, on connect or Sync Now (DS-SEND, DS-ENTRIES-ASK), through the prompt semaphore. */
 export function sendBulletState(fields) {
   return withPromptStore((store) => store.send(fields), { label: "sync send" });
 }

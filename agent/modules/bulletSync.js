@@ -98,6 +98,7 @@ export class BulletSync {
    * @param {() => number} options.budget - the relay's budget for one message (bytes, DS-CHUNK)
    * @param {(message: string) => void} options.error - logs an error: field and reason, label or sizes, never a text
    * @param {Object} options.catalog - the default catalog (DS-DEFAULT)
+   * @param {(bullet: Object) => boolean} options.lacksEntry - whether a bullet holds an id whose entry is missing here
    */
   constructor(options) {
     this.options = options;
@@ -243,11 +244,17 @@ export class BulletSync {
   }
 
   /** What to send for `field` now (DS-WIRE, DS-SEEN-OUT, DS-CHUNK): { kind: "messages", messages }, or
-   * { kind: "oversize", bytes, budget } when one bullet alone is over the budget (DS-OVERSIZE). An upgrade
-   * not saved yet is shown, never sent (DS-UPGRADE step 6: commit, then send). */
-  async outgoing(field, holds) {
+   * { kind: "oversize", bytes, budget, messages } when one bullet alone is over the budget (DS-OVERSIZE). An upgrade
+   * not saved yet is shown, never sent (DS-UPGRADE step 6: commit, then send).
+   * DS-ENTRIES-ASK, `asking` (on connect and Sync Now): when a bullet of `field` lacks an entry here, `messages` starts
+   * with a snapshot with no bullet and nothing seen, an oversize field's too. A device that holds bullets deletes nothing
+   * for it (nothing is seen) and answers with its full state, entries included; equal labels alone get no answer (DS-SEND). */
+  async outgoing(field, holds, { asking = false } = {}) {
     if (Object.keys(await this.upgraded(holds)).length > 0) return { kind: "messages", messages: [] };
     const state = await this.stored(field);
+    const asks = asking && state.bullets.some(this.options.lacksEntry)
+      ? [{ type: "bullet_state", v: 1, field, sender: this.sender, snap: this.options.newID(), part: 1, parts: 1, bullets: [], seen: {} }]
+      : [];
     const names = new Set(state.bullets.map((bullet) => bullet.name));
     for (const name of this.lastMerged.get(field) ?? []) names.add(name);
     const seen = Object.fromEntries([...names].flatMap((name) => (state.seen.has(name) ? [[name, state.seen.get(name)]] : [])));
@@ -263,7 +270,7 @@ export class BulletSync {
       return sent;
     };
     const whole = message(1, 1, tuples);
-    if (byteLength(JSON.stringify(whole)) <= budget) return { kind: "messages", messages: [whole] };
+    if (byteLength(JSON.stringify(whole)) <= budget) return { kind: "messages", messages: [...asks, whole] };
     // Measured with the largest part number there can be, so a part's number never takes it over.
     const most = Math.max(1, tuples.length);
     // A part holding any entries also carries the `values` key.
@@ -278,7 +285,7 @@ export class BulletSync {
       const bytes = byteLength(JSON.stringify(tuple)) + (row === undefined ? 0 : byteLength(JSON.stringify(row)) + 1);
       if (envelope + bytes > budget) {
         this.options.error(`DeviceSync: ${field} not sent: one bullet makes a ${envelope + bytes}-byte message, over the relay's ${budget}`);
-        return { kind: "oversize", bytes: envelope + bytes, budget };
+        return { kind: "oversize", bytes: envelope + bytes, budget, messages: asks };
       }
       const added = group.length === 0 ? bytes : bytes + 1;
       if (size + added > budget) {
@@ -290,7 +297,7 @@ export class BulletSync {
       group.push(tuple);
     }
     groups.push(group);
-    return { kind: "messages", messages: groups.map((bullets, index) => message(index + 1, groups.length, bullets)) };
+    return { kind: "messages", messages: [...asks, ...groups.map((bullets, index) => message(index + 1, groups.length, bullets))] };
   }
 
   async mergeSnapshot(field, bullets, seen, holds) {

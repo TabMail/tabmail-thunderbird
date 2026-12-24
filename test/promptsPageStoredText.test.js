@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore } from './support/bulletDevices.js';
-import { openPage } from './support/promptsPage.js';
+import { openPage, settleMany } from './support/promptsPage.js';
 import { storedTextStub } from './helpers/storedFields.js';
 
 const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
@@ -68,6 +68,26 @@ describe('the prompts page and stored AI text', () => {
     expect(items).toContain('Card ends 771234.');
     expect(items.join('\n')).not.toContain('[CODE_');
     expect(ui.raw('kb')).toContain('My code is 482193.');
+    expect(ui.raw('kb')).not.toContain('[CODE_');
+  });
+
+  it('shows a line decoded as soon as its missing entry arrives, though its text stays the same', async () => {
+    const a = await new BulletDevice('A', new DeviceStore(), new BulletRelay(), { acquireWaitMs: 4000 }).start();
+    const stubs = a.stubs.bind(a);
+    a.stubs = () => ({ ...stubs(), 'agent/modules/storedText.js': decodingStoredText() });
+    await a.add('kb', '', 'My code is [CODE_a1b2c3d4e5].');
+    const ui = await openPage(a);
+    opened.push(ui);
+    expect(ui.items('kb', '')).toContain('My code is [CODE_a1b2c3d4e5].');
+    const { name, n } = await bullet(a, 'My code is [CODE_a1b2c3d4e5].');
+
+    await a.receive({
+      type: 'bullet_state', v: 1, field: 'kb', sender: 'ffffffffffffffff', snap: '0000000000000001', part: 1, parts: 1,
+      bullets: [['', 'My code is [CODE_a1b2c3d4e5].', name, n]], seen: { [name]: n }, values: [[name, n, [CODE]]],
+    });
+    await settleMany();
+
+    expect(ui.items('kb', '')).toContain('My code is 482193.');
     expect(ui.raw('kb')).not.toContain('[CODE_');
   });
 

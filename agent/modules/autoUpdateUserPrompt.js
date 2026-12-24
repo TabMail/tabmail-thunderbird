@@ -9,7 +9,7 @@ import { origKey as actionOrigKey, userPromptKey as actionUserPromptKey } from "
 import * as idb from "./idbStorage.js";
 import { FENCED_JSON_READER, processJSONResponse, sendChat } from "./llm.js";
 import { applyActionPatch } from "./patchApplier.js";
-import { readBeforeAI, writeAfterRead } from "./promptStore.js";
+import { readBeforeAI, withoutLackingLines, writeAfterRead } from "./promptStore.js";
 import {
     getRealSubject,
     getUniqueMessageKey,
@@ -142,7 +142,7 @@ async function _autoUpdateUserPromptOnTagImpl(messageId, action, extra = {}) {
             summary_blurb: encodedText(summary?.blurb || "", summary?.values),
             todos: encodedText(summary?.todos || "", summary?.values),
             original_agent_action: originalAgentAction,
-            original_user_action_prompt: originalUserActionPrompt,
+            original_user_action_prompt: encodedText(withoutLackingLines(originalUserActionPrompt.text, originalUserActionPrompt.values), originalUserActionPrompt.values),
             user_manual_tag: action || "",
             current_user_action_md: encodedText(currentUserActionMd, read.values),
             action_compact_threshold: actionConfig.compact_threshold,
