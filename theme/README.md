@@ -36,8 +36,8 @@ The system automatically:
 ### Using Colors in Content Scripts
 
 ```javascript
-// Palette is auto-injected by compose-autocomplete.js
-// Just read CSS variables:
+// In a compose window the variables come from the registered theme sheet. Never inject a
+// <style> there: Thunderbird sends the whole document. Just read them:
 const insertBg = getComputedStyle(document.documentElement)
   .getPropertyValue('--tm-insert-bg-light').trim();
 ```
@@ -96,7 +96,6 @@ See [README_ARCHITECTURE.md](README_ARCHITECTURE.md) for detailed system design.
 
 ## 🔗 Related Files
 
-- `compose/compose-autocomplete.js` - Injects palette into compose windows
 - `compose/modules/config.js` - Reads colors from CSS variables
 - `agent/modules/tagHelper.js` - Uses tag colors for message tagging
 

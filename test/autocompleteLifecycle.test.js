@@ -47,6 +47,22 @@ function installNativeModel(w) {
   });
 }
 
+// The CSS the background page registers for compose windows. Thunderbird applies it to the page without
+// putting it in the email's document; jsdom only knows <style>, so the tests add it to a page of their own.
+const REGISTERED_CSS = readFileSync(resolve('compose/preview.css'), 'utf8');
+function applyRegisteredCSS(w) {
+  const style = w.document.createElement('style');
+  style.textContent = REGISTERED_CSS;
+  w.document.head.appendChild(style);
+  return style.sheet;
+}
+// jsdom lets an inline style win over `!important`; a browser doesn't. So an important rule is read directly.
+function shown(w, sheet, element, name) {
+  const rule = [...sheet.cssRules].findLast(one => one.selectorText && element.matches(one.selectorText)
+    && one.style.getPropertyPriority(name) === 'important');
+  return (rule?.style ?? w.getComputedStyle(element)).getPropertyValue(name);
+}
+
 function commandCapture(w) {
   let html;
   w.document.execCommand = vi.fn((command, ui, value) => { html = value; return true; });
@@ -524,6 +540,7 @@ it('registered typing and IME handlers invalidate previews and defer requests un
 
 it.each(['keyboard','click'])('the real inline editor restores the compose host before applying formatted text via %s', async mode => {
   const { w, tm, body } = setup('<p>Hello <b>bad</b>.</p><div class="moz-signature">Signature</div>');
+  const sheet = applyRegisteredCSS(w);
   tm.attachAutocomplete(body);
   w.document.designMode = 'on';
   tm.state.correctedText = 'Hello better.';
@@ -552,7 +569,7 @@ it.each(['keyboard','click'])('the real inline editor restores the compose host 
       expect(wrapper.isConnected).toBe(true);
       expect(wrapper._tm_container.style.visibility).toBe('visible');
       expect(wrapper._tm_container.style.opacity).toBe('0');
-      expect(body.style.caretColor).toBe('transparent');
+      expect(shown(w, sheet, body, 'caret-color')).toBe('transparent');
       handoff.push('instruction');
     }
     inputFocus();
@@ -610,7 +627,7 @@ it.each(['keyboard','click'])('the real inline editor restores the compose host 
   expect(tm.state.inlineEditActive).toBe(false);
   expect(body.querySelector('.moz-signature').textContent).toBe('Signature');
   expect(w.document.activeElement === body).toBe(true);
-  expect(body.style.caretColor).not.toBe('transparent');
+  expect(shown(w, sheet, body, 'caret-color')).not.toBe('transparent');
   expect(handoff.slice(0,3)).toEqual(['instruction','window:on','remove']);
   expect(w.document.querySelector('iframe')).toBeNull();
 });
@@ -1766,22 +1783,6 @@ it('a separate Settings disable update reaches an open docked compose window',as
  expect(body.textContent).toBe('This is very useful.');expect(w.document.execCommand).not.toHaveBeenCalled();
 });
 
-// The CSS the background page registers for compose windows. Thunderbird applies it to the page without
-// putting it in the email's document; jsdom only knows <style>, so the tests add it to a page of their own.
-const REGISTERED_CSS = readFileSync(resolve('compose/preview.css'), 'utf8');
-function applyRegisteredCSS(w) {
-  const style = w.document.createElement('style');
-  style.textContent = REGISTERED_CSS;
-  w.document.head.appendChild(style);
-  return style.sheet;
-}
-// jsdom lets an inline style win over `!important`; a browser doesn't. So an important rule is read directly.
-function shown(w, sheet, element, name) {
-  const rule = [...sheet.cssRules].findLast(one => one.selectorText && element.matches(one.selectorText)
-    && one.style.getPropertyPriority(name) === 'important');
-  return (rule?.style ?? w.getComputedStyle(element)).getPropertyValue(name);
-}
-
 // Quoted HTML contains source-formatting whitespace; attaching suggestions must
 // not turn it into authored line breaks. Plaintext still needs wrapping.
 describe('native compose whitespace on attachment', () => {
@@ -1833,24 +1834,34 @@ describe('the email document holds only what the user wrote', () => {
   it.each(['cancel', 'apply'])('after the edit box closes (%s)', reason => {
     const { w, tm, body, email } = compose();
     vi.spyOn(w.document, 'hasFocus').mockReturnValue(true);
+    const modes = [];
+    let mode = 'on';
+    Object.defineProperty(w.document, 'designMode', {
+      configurable: true,
+      get: () => mode,
+      set: value => { modes.push([value, body.getAttribute('contenteditable')]); mode = value; },
+    });
     tm.showInlineEditDropdown();
     const box = w.document.getElementById('tm-inline-edit');
     // The box turns the page's edit mode off; the email itself has to stay editable, or Gecko drops the editor.
-    expect(w.document.designMode).toBe('off');
+    // So it is marked before the mode goes off, and unmarked after the mode is back.
+    expect(modes).toEqual([['off', 'true']]);
     expect(body.getAttribute('contenteditable')).toBe('true');
     expect(w.document.head.innerHTML).toBe('<title>Mine</title>');
     box._tm_cleanup(reason);
-    expect(w.document.designMode).toBe('on');
+    expect(modes).toEqual([['off', 'true'], ['on', 'true']]);
     expect(email()).toBe(EMAIL);
     tm.cleanupEventListeners();
   });
 
-  it('keeps the attributes an email already had', () => {
-    const { w, tm, body, email } = compose('color: red;');
+  it.each(['color: red;', 'color:red;-webkit-nbsp-mode: space', ''])('keeps the attributes an email already had: "%s"', style => {
+    const { w, tm, body, email } = compose();
+    // A style set through the element would be written anew: reformatted, and without what the browser doesn't know.
+    body.setAttribute('style', style);
     body.setAttribute('contenteditable', 'false');
     tm.showInlineEditDropdown();
     w.document.getElementById('tm-inline-edit')._tm_cleanup('cancel');
-    expect(email()).toBe(EMAIL.replace('<body>', '<body style="color: red;" contenteditable="false">'));
+    expect(email()).toBe(EMAIL.replace('<body>', `<body style="${style}" contenteditable="false">`));
     tm.cleanupEventListeners();
   });
 

@@ -15,18 +15,6 @@ window.addEventListener("unhandledrejection", (event) => {
   console.error("❌ Unhandled promise rejection:", event.reason);
 });
 
-// Initialize palette early (async - don't block script load)
-// Use dynamic import since this is loaded as a classic script, not ES module
-(async () => {
-  try {
-    const { injectPaletteIntoDocument } = await import(browser.runtime.getURL('theme/palette/palette.js'));
-    await injectPaletteIntoDocument(document);
-    console.log('[TabMail] Palette CSS injected successfully');
-  } catch (err) {
-    console.error('[TabMail] Failed to inject palette:', err);
-  }
-})();
-
 var TabMail = TabMail || {};
 
 (function (TM) {

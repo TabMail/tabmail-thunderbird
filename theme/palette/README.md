@@ -115,21 +115,14 @@ These are automatically generated and injected into the DOM:
 
 ## 📖 Usage Examples
 
-### 1. Content Scripts (Compose, Chat)
+### 1. Extension pages (Chat, Settings)
 
 ```javascript
 import { injectPaletteIntoDocument } from '../theme/palette/palette.js';
 
-// Inject CSS variables (async - don't block)
-(async () => {
-  try {
-    const paletteModule = await import(browser.runtime.getURL('theme/palette/palette.js'));
-    await paletteModule.injectPaletteIntoDocument(document);
-    console.log('Palette CSS injected');
-  } catch (err) {
-    console.error('Failed to inject palette:', err);
-  }
-})();
+// Inject CSS variables. Never in a compose window: Thunderbird sends the whole document, a <style>
+// included. There the variables come from the registered theme sheet.
+await injectPaletteIntoDocument(document);
 
 // Then use CSS variables
 function cssVar(name) {

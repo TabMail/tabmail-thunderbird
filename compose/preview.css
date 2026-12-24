@@ -10,4 +10,7 @@ body { overflow-wrap: anywhere !important; word-break: break-word !important; di
 /* An email whose own body says `pre`, for example one opened with Edit As New. Only this mode: normal HTML must
    keep collapsing source whitespace, or line breaks in a quoted email's source show as large gaps. */
 body[style*="white-space: pre;"], body[style$="white-space: pre"] { white-space: pre-wrap !important; }
+/* The edit box has its own caret: while it is there, the email's is not painted. A style set on the body tag
+   would make Thunderbird rewrite the style the email brought. */
+body:has(> #tm-inline-edit) { caret-color: transparent !important; }
 @keyframes tmspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
