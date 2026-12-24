@@ -1445,7 +1445,6 @@ Object.assign(TabMail, {
   /**
    * Replace the *user editable* portion of the editor (before any preserved quote)
    * with the given plain text. Newlines (\n) are converted to <br> elements.
-   * The caller is responsible for wrapping this in withUndoPaused if needed.
    * @param {HTMLElement} editor
    * @param {string} plainText
    */

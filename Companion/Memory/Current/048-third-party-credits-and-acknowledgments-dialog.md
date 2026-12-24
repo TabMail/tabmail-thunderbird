@@ -44,7 +44,7 @@ it with its pin, a section in `THIRD_PARTY_LICENSES.md` with a version check, an
   If `wasm/` is ever bundled, its `LICENSE_*` files must ship with it and be credited.
 - `compose/libs/undo-manager.js` was deleted (2026-11-06). It was never loaded (not in the compose
   injection list; `TabMail.undoManager` is never assigned), and it was an independent implementation, not
-  the MIT library it credited.
+  the MIT library it credited. `compose/modules/undo.js`, its only caller and never loaded either, went too.
 
 **Dialog mechanics:**
 - Links open in the user's default browser (`browser.windows.openDefaultBrowser`), like the page's other

@@ -237,6 +237,22 @@ describe('the Settings page status lines keep each status up for its full time (
     expect(status.textContent).toBe('');
   });
 
+  it.each(APPEARANCE.filter(({ replies }) => !replies))('appearance: after a theme change that failed, $name shows in its own color', async (later) => {
+    const fail = { ok: false };
+    const page = openSettings({ 'theme-preference-changed': fail });
+    const status = page.line('appearance-status-text');
+    const ownColor = status.style.color;
+
+    await page.appearance.handleAppearanceChange({ target: { name: 'theme', id: 'theme-dark', value: 'dark' } }, {});
+    expect(status.textContent).toBe('Error applying theme');
+    expect(status.style.color).not.toBe(ownColor);
+
+    fail.ok = true;
+    await page.appearance.handleAppearanceChange({ target: later.target }, {});
+    expect(status.textContent).toBe(later.shows);
+    expect(status.style.color).toBe(ownColor);
+  });
+
   it('autocomplete: a status shown just before an earlier one would hide stays up for the full delay', async () => {
     const page = openSettings();
     const status = page.line('autocomplete-status-text');

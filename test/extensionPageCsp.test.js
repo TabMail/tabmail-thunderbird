@@ -196,10 +196,11 @@ const importsOf = (text, from) => [
 // PDF's text with its font and drawing paths off.
 const vendored = path => /^chat\/libs\/pdfjs\//.test(rel(path));
 
-// The scripts and stylesheets the pages and the background load.
+// The scripts and stylesheets the pages and the background load, and those they name that do not exist.
 function pageCode() {
   const scripts = new Set();
   const styles = new Set();
+  const missing = new Set();
   const queue = manifest.background.scripts.map(s => join(root, s));
   for (const page of filesUnder(root, ['.html'])) {
     const { document } = new JSDOM(readFileSync(page, 'utf8')).window;
@@ -208,16 +209,24 @@ function pageCode() {
   }
   while (queue.length) {
     const path = queue.pop();
-    if (scripts.has(path) || vendored(path) || !existsSync(path)) continue;
+    if (scripts.has(path) || vendored(path)) continue;
+    if (!existsSync(path)) { missing.add(rel(path)); continue; }
     scripts.add(path);
     queue.push(...importsOf(readFileSync(path, 'utf8'), path));
   }
-  for (const path of [...styles]) {
-    if (!existsSync(path)) continue;
+  for (const path of styles) {
+    if (!existsSync(path)) { missing.add(rel(path)); styles.delete(path); continue; }
     for (const ref of cssUrls(readFileSync(path, 'utf8'))) if (ref.endsWith('.css')) styles.add(resolve(dirname(path), ref));
   }
-  return { scripts: [...scripts].filter(existsSync), styles: [...styles].filter(existsSync) };
+  return { scripts: [...scripts], styles: [...styles], missing: [...missing] };
 }
+
+it('every script and stylesheet the pages and the background load exists', () => {
+  const { scripts, styles, missing } = pageCode();
+  expect(scripts.length).toBeGreaterThan(100);
+  expect(styles.length).toBeGreaterThan(3);
+  expect(missing).toEqual([]);
+});
 
 describe('the page policy', () => {
   it('allows images from the add-on only and no frames, and keeps the rest', () => {

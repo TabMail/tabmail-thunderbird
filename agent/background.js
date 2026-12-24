@@ -229,20 +229,6 @@ function setupRuntimeMessageListener() {
         return { ok: true };
     }
 
-    if (message.command === "clear-reminders") {
-        log("Received clear-reminders command from config – clearing stored reminders.");
-        (async () => {
-            try {
-                const { clearReminders } = await import("./modules/reminderGenerator.js");
-                await clearReminders();
-                log("Successfully cleared reminders.");
-            } catch (e) {
-                log(`Failed to clear reminders: ${e}`, "error");
-            }
-        })();
-        return { ok: true };
-    }
-
     if (message.command === "disable-reminder") {
         const { hash } = message;
         log(`Received disable-reminder command for: ${hash}`);

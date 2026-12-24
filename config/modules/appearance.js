@@ -246,6 +246,17 @@ export async function loadAppearanceSettings(SETTINGS) {
   }
 }
 
+/** Show a status on the Appearance line; `color` is for this status only, by default the line's own. */
+function showAppearanceStatus(text, color = "") {
+  const statusEl = $("appearance-status-text");
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.style.color = color;
+  scheduleStatusHide(statusEl, () => {
+    statusEl.textContent = "";
+  });
+}
+
 export async function handleAppearanceChange(e, SETTINGS) {
   // Debug: log all change events
   console.log(`[TMDBG Config] handleAppearanceChange: target.name="${e.target.name}", target.id="${e.target.id}"`);
@@ -287,18 +298,11 @@ export async function handleAppearanceChange(e, SETTINGS) {
     }
     
     // UI feedback
-    const statusEl = $("appearance-status-text");
-    if (statusEl) {
-      if (success) {
-        const themeName = theme.charAt(0).toUpperCase() + theme.slice(1);
-        statusEl.textContent = `✓ Applied: ${themeName} theme`;
-      } else {
-        statusEl.textContent = "Error applying theme";
-        statusEl.style.color = "var(--tag-tm-delete)";
-      }
-      scheduleStatusHide(statusEl, () => {
-        statusEl.textContent = "";
-      });
+    if (success) {
+      const themeName = theme.charAt(0).toUpperCase() + theme.slice(1);
+      showAppearanceStatus(`✓ Applied: ${themeName} theme`);
+    } else {
+      showAppearanceStatus("Error applying theme", "var(--tag-tm-delete)");
     }
   }
 
@@ -308,13 +312,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
     await setShowAiSummariesEnabled(enabled);
     console.log(`[TMDBG Config] Show AI Summaries ${enabled ? "enabled" : "disabled"}`);
 
-    const statusEl = $("appearance-status-text");
-    if (statusEl) {
-      statusEl.textContent = `✓ AI summaries ${enabled ? "shown" : "hidden"}`;
-      scheduleStatusHide(statusEl, () => {
-        statusEl.textContent = "";
-      });
-    }
+    showAppearanceStatus(`✓ AI summaries ${enabled ? "shown" : "hidden"}`);
   }
 
   // Tag by thread checkbox (effective tag by thread)
@@ -326,13 +324,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
     );
 
     // UI feedback
-    const statusEl = $("appearance-status-text");
-    if (statusEl) {
-      statusEl.textContent = `✓ Tag by thread ${enabled ? "enabled" : "disabled"}`;
-      scheduleStatusHide(statusEl, () => {
-        statusEl.textContent = "";
-      });
-    }
+    showAppearanceStatus(`✓ Tag by thread ${enabled ? "enabled" : "disabled"}`);
   }
 
   // Prioritize TabMail tags checkbox
@@ -354,13 +346,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
     }
 
     // UI feedback
-    const statusEl = $("appearance-status-text");
-    if (statusEl) {
-      statusEl.textContent = `✓ TabMail tag priority ${enabled ? "enabled" : "disabled"}`;
-      scheduleStatusHide(statusEl, () => {
-        statusEl.textContent = "";
-      });
-    }
+    showAppearanceStatus(`✓ TabMail tag priority ${enabled ? "enabled" : "disabled"}`);
   }
 
   // Font size: GUI (mail.uifontsize)
@@ -372,13 +358,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
         console.log("[TMDBG Config] GUI font size saved");
 
         // UI feedback
-        const statusEl = $("appearance-status-text");
-        if (statusEl) {
-          statusEl.textContent = `✓ GUI font size: ${fontSize}px`;
-          scheduleStatusHide(statusEl, () => {
-            statusEl.textContent = "";
-          });
-        }
+        showAppearanceStatus(`✓ GUI font size: ${fontSize}px`);
       } catch (err) {
         console.error("[TMDBG Config] Failed to set GUI font size:", err);
       }
@@ -395,13 +375,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
         console.log("[TMDBG Config] Message font size saved");
 
         // UI feedback
-        const statusEl = $("appearance-status-text");
-        if (statusEl) {
-          statusEl.textContent = `✓ Message font size: ${fontSize}px`;
-          scheduleStatusHide(statusEl, () => {
-            statusEl.textContent = "";
-          });
-        }
+        showAppearanceStatus(`✓ Message font size: ${fontSize}px`);
       } catch (err) {
         console.error("[TMDBG Config] Failed to set message font size:", err);
       }
@@ -418,13 +392,7 @@ export async function handleAppearanceChange(e, SETTINGS) {
         console.log("[TMDBG Config] Monospace font size saved");
 
         // UI feedback
-        const statusEl = $("appearance-status-text");
-        if (statusEl) {
-          statusEl.textContent = `✓ Monospace font size: ${fontSize}px`;
-          scheduleStatusHide(statusEl, () => {
-            statusEl.textContent = "";
-          });
-        }
+        showAppearanceStatus(`✓ Monospace font size: ${fontSize}px`);
       } catch (err) {
         console.error("[TMDBG Config] Failed to set monospace font size:", err);
       }
