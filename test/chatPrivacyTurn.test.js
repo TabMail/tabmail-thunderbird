@@ -9,7 +9,7 @@
 // prepares.
 
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_KEY } from "./helpers/privacyFilter.js";
 
 globalThis.browser = {
@@ -79,7 +79,7 @@ function appendSystemBubble() {
 const container = { querySelectorAll: () => [] };
 const window = {};
 
-const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage'], {
+const converse = (names = ['getAgentResponse', 'resumeInterruptedTurn', 'retryLastMessage'], more = {}) => experimentFunctions(resolve('chat/modules/converse.js'), names, {
   document: { getElementById: () => container, createElement: () => ({ style: {}, addEventListener() {} }) },
   window,
   setTimeout,
@@ -89,6 +89,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   createNewAgentBubble: async (label) => {
     const made = bubble();
     made.label = label;
+    if (ctx.awaitingPid || ctx.activePid || ctx.activeToolCallId) made.classList.add('tool'); // as chat.js marks it
     agentBubbles.push(made);
     return made;
   },
@@ -100,6 +101,7 @@ const converse = () => experimentFunctions(resolve('chat/modules/converse.js'), 
   appendTurn,
   generateTurnId: () => `t${Date.now()}`,
   indexTurnToFTS: async () => {},
+  ...more,
 }, {
   '../../agent/modules/llm.js': { sendChat, sendChatLoop: (scope, reader) => new PrivacyToolLoop(reader, scope) },
   '../../agent/modules/privacyFilter/exchange.js': { TEXT_READER },
@@ -518,12 +520,25 @@ describe('a tool still at work when Stop is pressed', () => {
   });
 });
 
-// A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both
-// restored on the device: the chat window shows them, its log names the tool and the error's length.
 // A stopped turn whose request or tool is still running ends after the next turn has begun.
 describe('a stopped turn that ends late', () => {
-  it.each([['its request', false], ['a tool of its own', true]])('through %s, leaves the next turn its Stop, its web-tool bubbles and its open call', async (_, inTool) => {
-    const { getAgentResponse } = converse();
+  // Whole turns, as the send button starts them. Stop is pressed as chat.js does it: abort, then Send mode.
+  function wholeTurns() {
+    window.setChatMode = vi.fn();
+    vi.spyOn(container, 'querySelectorAll').mockImplementation(() => agentBubbles.filter((made) => made.classList.contains('tool') && !made.remove.mock.calls.length));
+    const { agentConverse } = converse(['agentConverse', 'awaitUserInput', 'getAgentResponse'], {
+      consumePendingNudge: () => null, filterAndConvertTurns: async () => [], getUserKBPrompt: async () => ({ text: '' }), buildReminderList: async () => ({ reminders: [] }),
+      resetToolPaginationSessions: () => {}, formatTimestampForAgent: () => '',
+    });
+    return agentConverse;
+  }
+  const mode = () => window.setChatMode.mock.calls.at(-1)?.[0];
+  const held = () => [window.currentChatAbortController, window.onServerToolExecutionsStarted, window.onServerToolExecutionStatus, window.onServerToolExecutionsCompleted];
+  const DONE = { assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } };
+  afterEach(() => { vi.restoreAllMocks(); delete window.setChatMode; });
+
+  it.each([['its request', false], ['a tool of its own', true]])('through %s, leaves the next turn its Stop, its open card and its bubbles', async (_, inTool) => {
+    const agentConverse = wholeTurns();
     const late = Promise.withResolvers();
     const next = Promise.withResolvers();
     executeToolByName.mockImplementationOnce(() => late.promise);
@@ -533,30 +548,77 @@ describe('a stopped turn that ends late', () => {
       return { err: 'User cancelled' };
     }, () => next.promise];
 
-    const stopped = getAgentResponse(ctx.agentConverseMessages);
+    const stopped = agentConverse('first');
     await vi.waitFor(() => expect(sends).toHaveLength(1));
+    const [thinking] = agentBubbles;
     if (inTool) await vi.waitFor(() => expect(executeToolByName).toHaveBeenCalledTimes(1));
     window.currentChatAbortController.abort();
-    const running = getAgentResponse(ctx.agentConverseMessages);
+    window.setChatMode('send');
+
+    window.setChatMode('stop');
+    const running = agentConverse('second');
     await vi.waitFor(() => expect(sends).toHaveLength(2));
-    const held = () => [window.currentChatAbortController, window.onServerToolExecutionsStarted, window.onServerToolExecutionStatus, window.onServerToolExecutionsCompleted];
+    await window.onServerToolExecutionsStarted([{ execution_id: 'e2', display_label: 'Searching', tool_name: 'web_search' }]);
+    const searching = agentBubbles.at(-1);
     const before = held();
-    ctx.activeToolCallId = 'call_2';
+    Object.assign(ctx, { activeToolCallId: 'call_2', awaitingPid: 'call_2' });
     late.resolve({ ok: true });
     await stopped;
 
     expect(before.every(Boolean)).toBe(true);
     expect(held()).toEqual(before);
     expect(window.currentChatAbortController).toBe(sends[1].options.abortController);
+    expect(mode()).toBe('stop');
+    expect(ctx.awaitingPid).toBe('call_2');
     expect(ctx.activeToolCallId).toBe('call_2');
+    expect(thinking.remove).toHaveBeenCalled();
+    expect(searching.remove).not.toHaveBeenCalled();
+    expect(systemBubbles).toEqual([]);
 
-    next.resolve({ assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } });
+    next.resolve(DONE);
     await running;
     expect(held()).toEqual([null, null, null, null]);
+    expect(mode()).toBe('send');
+    expect(ctx.awaitingPid).toBe(0);
     expect(ctx.activeToolCallId).toBeNull();
+    expect(searching.remove).toHaveBeenCalled();
+  });
+
+  it('with no next turn, clears its bubbles and gives the user the chat back', async () => {
+    const agentConverse = wholeTurns();
+    executeToolByName.mockResolvedValueOnce({ ok: true });
+    replies = [async (call) => {
+      await call.options.onToolExecution([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, undefined);
+      window.currentChatAbortController.abort();
+      return { err: 'User cancelled' };
+    }];
+    window.setChatMode('stop');
+    await agentConverse('first');
+    expect(agentBubbles).toHaveLength(2);
+    for (const made of agentBubbles) expect(made.remove).toHaveBeenCalled();
+    expect(held()).toEqual([null, null, null, null]);
+    expect(mode()).toBe('send');
+  });
+
+  it('shows the answer of a turn nobody stopped, also while another turn runs', async () => {
+    const agentConverse = wholeTurns();
+    const next = Promise.withResolvers();
+    let running;
+    replies = [async () => {
+      running = agentConverse('second');
+      await vi.waitFor(() => expect(sends).toHaveLength(2));
+      return DONE;
+    }, () => next.promise];
+    await agentConverse('first');
+    expect(streamText).toHaveBeenCalledTimes(1);
+    next.resolve(DONE);
+    await running;
+    expect(streamText).toHaveBeenCalledTimes(2);
   });
 });
 
+// A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both
+// restored on the device: the chat window shows them, its log names the tool and the error's length.
 describe("a server tool's label and a server error stay out of the chat window's log", () => {
   it('shows the label in its bubble, logged by the tool name', async () => {
     const { getAgentResponse } = converse();

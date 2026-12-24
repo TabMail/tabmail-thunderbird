@@ -446,6 +446,9 @@ export async function agentConverse(userText) {
     log(`[TMDBG Converse] agentConverse failed: ${e}`, "error");
   }
 
+  // A turn clears its own controller when it ends, so one still set is a later turn's, which waits for the user itself.
+  if (window.currentChatAbortController) return;
+
   // After agent turn, wait for user input
   try {
     log(`[TMDBG Converse] Completed agent turn; waiting for user input`);
@@ -862,6 +865,12 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       } catch (_) {}
     }
     serverToolBubbles.clear();
+  }
+
+  // Stopped, and the next turn has begun: the bubbles and the wait for the user are the next turn's.
+  if (chatAbortController.signal.aborted && window.currentChatAbortController) {
+    agentBubble.remove();
+    return;
   }
 
   // Remove "tool" class from the main agent response bubble

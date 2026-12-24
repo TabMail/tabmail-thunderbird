@@ -49,6 +49,7 @@ Recorded 2026-11-27.
     it is not cached, not shared and not taken from a peer, and if it cannot be written the window is
     offered none. A window closed before its reply is written gets nothing stored, on this path or
     the cache-miss path: tab ids start again with Thunderbird, so the row would reach a later window.
+    After a crash, Thunderbird's start clears such rows (`forgetHeldReplies`).
     Opening Reply again writes it again, and a window waits up to 8 s for it (`getSuggestion`). A draft the chat staged for the window
     (`directReplace`) is always used.
 - **One lookup per chat draft (#473).** The tools and `send_email` each used to look the identity up, so
