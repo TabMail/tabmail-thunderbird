@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { runInContext, runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { loadFramesInShadowTrees } from './support/shadowFrames.js';
 
 // The compose modules print from timers and page events, some as this file ends, and a line still on its way
 // to Vitest then fails the whole run. No test here reads what they print.
@@ -16,6 +17,7 @@ function setup(html = '') {
   const dom = new JSDOM(`<body contenteditable="true">${html}</body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   windows.push(w);
+  loadFramesInShadowTrees(w);
   w.browser = { runtime: { getURL: path => `https://example.com/${path}`, sendMessage: vi.fn(), onMessage: { addListener: vi.fn(), removeListener: vi.fn() } }, storage: { local: { set: vi.fn() } } };
   w.Range.prototype.getBoundingClientRect = function () {
     const top = Math.floor(this.startOffset / 30) * 20 + 20;
@@ -219,7 +221,7 @@ it.each(['empty','whitespace'])('keeps %s recovery visible but outside serialize
  await tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper});
  expect(runComposeEdit).toHaveBeenCalledTimes(1);
  expect(wrapper.isConnected).toBe(true);
- const alert=wrapper.querySelector('[role="alert"]') || wrapper.querySelector('.tm-inline-actions').shadowRoot.querySelector('[role="alert"]');
+ const alert=wrapper.querySelector('[role="alert"]') || wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('[role="alert"]');
  expect(alert.textContent).toBe('No usable edit was returned. Please try again.');
  expect(alert.nextElementSibling.className).toBe('tm-compose-actions');
  const warningCSS=alert.getRootNode().querySelector('style').textContent;
@@ -233,10 +235,12 @@ it.each(['empty','whitespace'])('keeps %s recovery visible but outside serialize
  expect(w.document.execCommand).not.toHaveBeenCalled();
  expect(w.document.documentElement.outerHTML).not.toContain(alert.textContent);
  const history=[{userRequest:'Expand the draft'}];
- runComposeEdit.mockResolvedValueOnce({body:'An expanded synthetic draft.',chatHistory:history});
- await tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper});
- expect(runComposeEdit).toHaveBeenCalledTimes(2);
- expect(alert.isConnected).toBe(false);
+ let answer;runComposeEdit.mockReturnValueOnce(new Promise(done=>{answer=done;}));
+ const retry=tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper});
+ await vi.waitFor(()=>expect(runComposeEdit).toHaveBeenCalledTimes(2));
+ // The old message is gone while the new try runs.
+ expect(wrapper.isConnected).toBe(true);expect(alert.isConnected).toBe(false);
+ answer({body:'An expanded synthetic draft.',chatHistory:history});await retry;
  expect(w.document.getElementById('tm-inline-edit')).toBeNull();
  expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe('An expanded synthetic draft.');
  expect(tm.state.editChatHistory).toEqual(history);
@@ -265,10 +269,9 @@ it.each(['structural','native-false','native-throw'])('preserves the instruction
  expect(retry?.isConnected).toBe(true);
  expect(retry._tm_iinput.value).toBe(instruction);
  expect(retry._tm_executing).not.toBe(true);
- const alert=retry.querySelector('.tm-inline-actions').shadowRoot.querySelector('[role="alert"]');
+ const alert=retry.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('[role="alert"]');
  expect(alert.textContent).toContain('could not be applied');
- const authored=body.cloneNode(true);authored.querySelector('#tm-inline-edit').remove();
- expect(authored.innerHTML).toBe(html);
+ expect(body.innerHTML).toBe(html);
  expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe(original);
  expect(tm.state.editChatHistory).toEqual(previous);
  expect(current.to).toEqual(['first@example.com']);
@@ -305,7 +308,7 @@ it.each(['typing','composition'])('does not reopen old instructions over newer %
 
 // Exercise the registered background handler and the actual inline consumer:
 // receiving a proposal is not authorization to write native recipients.
-it.each(['accepted','recipient-only','dismissed','body-refused','body-changed','recipients-changed','empty'])('commits recipient proposals only for accepted current edits: %s',async outcome=>{
+it.each(['accepted','recipient-only','dismissed','sent','body-refused','body-changed','recipients-changed','empty'])('commits recipient proposals only for accepted current edits: %s',async outcome=>{
  const {w,tm,body}=setup('<p>Draft.</p>');
  const {api,current}=await wireBackground(w);
  const history=[{userRequest:'Earlier'}];tm.state.editChatHistory=history;
@@ -316,6 +319,15 @@ it.each(['accepted','recipient-only','dismissed','body-refused','body-changed','
  await vi.waitFor(()=>expect(resolveResult).toBeTypeOf('function'));
  expect(api.compose.setComposeDetails).not.toHaveBeenCalled();
  if(outcome==='dismissed')tm.cancelInlineEditDropdown();
+ if(outcome==='sent'){
+  // The user sends while the edit still runs: the email goes out as it stands, and the answer changes nothing.
+  Object.assign(w.browser.storage,{local:{get:async defaults=>defaults,set:vi.fn()},onChanged:{addListener(){},removeListener(){}}});
+  const asked=w.browser.runtime.onMessage.addListener;asked.mockClear();
+  w.eval(readFileSync(resolve('compose/compose-autocomplete.js'),'utf8'));
+  expect(asked).toHaveBeenCalled();
+  for(const [listener] of asked.mock.calls)await listener({command:'cleanupBeforeSend'},{});
+  expect(wrapper.isConnected).toBe(false);
+ }
  if(outcome==='body-refused')w.document.execCommand.mockReturnValue(false);
  if(outcome==='body-changed')body.firstChild.textContent='Newer draft.';
  if(outcome==='recipients-changed')current.to=['newer@example.com'];
@@ -569,7 +581,7 @@ it.each(['keyboard','click'])('routes a valid recipient edit to its own second c
  tm.showInlineEditDropdown();const wrapper=w.document.getElementById('tm-inline-edit');
  wrapper._tm_iinput.value='Add recipient';
  if(action==='keyboard') wrapper._tm_iinput.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
- else wrapper.querySelector('.tm-inline-actions').shadowRoot.querySelector('button[aria-label="Edit draft"]').click();
+ else wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('button[aria-label="Edit draft"]').click();
  await vi.waitFor(()=>expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe('Expanded second draft.'));
  // Flush completion without a positive-outcome wait that could hide the failed state.
  await vi.waitFor(()=>expect(api.tmComposeRecipients.commit).toHaveBeenCalledTimes(1));
@@ -792,10 +804,10 @@ it('opens the pricing page in the default browser from the "upgrade to Pro" link
  runComposeEdit.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}));
  tm.showInlineEditDropdown();
  const wrapper=w.document.getElementById('tm-inline-edit');
- const edit=tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper,spinner:wrapper.querySelector('.tm-inline-overlay')});
+ const edit=tm._runInlineEditInstruction({instruction:'Expand the draft',wrapper,spinner:wrapper.shadowRoot.querySelector('.tm-inline-overlay')});
  await vi.waitFor(()=>expect(runComposeEdit).toHaveBeenCalledTimes(1));
  globalThis.window._tabmailThrottleCallback('start');
- const link=await vi.waitFor(()=>{const found=wrapper.querySelector('.throttle-link');expect(found).not.toBeNull();return found});
+ const link=await vi.waitFor(()=>{const found=wrapper.shadowRoot.querySelector('.throttle-link');expect(found).not.toBeNull();return found});
  expect(api.windows.openDefaultBrowser).not.toHaveBeenCalled();
  const click=new w.MouseEvent('click',{bubbles:true,cancelable:true});
  link.dispatchEvent(click);

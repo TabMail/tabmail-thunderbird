@@ -32,7 +32,7 @@ Object.assign(TabMail, {
     animation.finished.then(cleanup, cleanup);
   },
   showInlineEditError(wrapper, message) {
-    const root = wrapper.querySelector('.tm-inline-actions').shadowRoot;
+    const root = wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot;
     let error = root.querySelector('.tm-inline-error');
     if (!error) {
       error = document.createElement('div');
@@ -67,7 +67,7 @@ Object.assign(TabMail, {
         return;
       }
 
-      wrapper?.querySelector('.tm-inline-actions')?.shadowRoot.querySelector('.tm-inline-error')?.remove();
+      wrapper?.shadowRoot?.querySelector('.tm-inline-actions')?.shadowRoot.querySelector('.tm-inline-error')?.remove();
       spinner && (spinner.style.display = "flex");
       // Show initial "Thinking..." status below spinner
       try {
@@ -504,7 +504,12 @@ Object.assign(TabMail, {
       // In Thunderbird compose, the document often runs with designMode=on.
       // Mark the dropdown wrapper non-editable so form controls can receive focus.
       wrapper.setAttribute("contenteditable", "false");
-      wrapper.style.cssText = [
+      // A draft can be saved while the box is open, and Thunderbird saves the whole document. So the box is an
+      // element beside the body that is empty and shows nothing by itself: its look and its contents are in the
+      // shadow tree, which is not saved. Only its place and size are set on the element.
+      const boxRoot = wrapper.attachShadow({ mode: "open" });
+      const boxStyle = document.createElement("style");
+      const look = [
         "position: fixed",
         `z-index: ${TabMail.config.inlineEdit.zIndex}`,
         "box-sizing: border-box",
@@ -515,10 +520,18 @@ Object.assign(TabMail, {
         "box-shadow: 0 4px 16px var(--tm-preview-shadow)",
         `padding: 10px ${TabMail.config.preview.padding}px`,
         `font-size: ${TabMail.config.inlineEdit.fontSizeEm}em`,
+        // The email's font is on its body, which the box is not in.
+        `font-family: ${window.getComputedStyle(editor).fontFamily}`,
         "display: flex",
         "flex-direction: column",
         "gap: 6px",
-      ].join(";");
+      ];
+      // Without !important any rule of the email that fits the element (`div`, `*`) would win over :host.
+      boxStyle.textContent = `
+:host { ${look.map(rule => `${rule} !important;`).join(" ")} }
+@keyframes tmspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+`;
+      boxRoot.appendChild(boxStyle);
 
       // Build isolated focus container using an overlay iframe to avoid
       // designMode caret conflicts with the compose editor.
@@ -642,7 +655,7 @@ Object.assign(TabMail, {
       ].join(";");
       topRow.appendChild(container);
       topRow.appendChild(spinner);
-      wrapper.appendChild(topRow);
+      boxRoot.appendChild(topRow);
 
       // Match the suggestion's compact bottom-right keyboard/action row.
       const hint = document.createElement("div");
@@ -689,9 +702,9 @@ Object.assign(TabMail, {
         field.dispatchEvent(new Event("input", {bubbles:true}));
       });
       actionRow.appendChild(TabMail.createComposePlacementToggle());
-      wrapper.appendChild(hint);
+      boxRoot.appendChild(hint);
 
-      document.body.appendChild(wrapper);
+      document.documentElement.appendChild(wrapper);
 
       // Prepare focus grace helpers early so focus code can call them safely
       let focusGraceUntil = 0;

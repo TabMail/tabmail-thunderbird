@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {runInContext} from 'node:vm';
 import {JSDOM} from 'jsdom';
 import {it,expect,vi} from 'vitest';
+import {loadFramesInShadowTrees} from './support/shadowFrames.js';
 vi.mock('../agent/modules/idbStorage.js',()=>({}));
 vi.mock('../agent/modules/utils.js',()=>({getUniqueMessageKey:vi.fn()}));
 vi.mock('../compose/modules/autocompleteGenerator.js',()=>({generateCorrection:vi.fn()}));
@@ -49,6 +50,7 @@ it.each(recoveryCases)('registered send cleanup preserves preview recovery (mode
     vi.useRealTimers();
     dom = new JSDOM('<body contenteditable="true"><p>This is very useful.</p><div class="moz-signature">Signature</div></body>',{url:'https://example.com/compose',runScripts:'outside-only',pretendToBeVisual:true});
     const w = dom.window;
+    loadFramesInShadowTrees(w);
     w.browser = {...api,runtime:{...runtime,onMessage:{addListener:f=>contentMessageListeners.add(f),removeListener:f=>contentMessageListeners.delete(f)}}};
     w.Range.prototype.getBoundingClientRect=()=>({left:8,top:20,right:200,bottom:40,width:192,height:20});
     w.Range.prototype.getClientRects=function(){return [this.getBoundingClientRect()];};

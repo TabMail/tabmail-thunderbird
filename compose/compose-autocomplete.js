@@ -160,7 +160,7 @@ var TabMail = TabMail || {};
             placementChangedDuringInitialization = true;
             TM.state.composeBubblePlacement = changes.composeBubblePlacement.newValue === "bottom" ? "bottom" : "cursor";
             const inlineEditor = document.getElementById('tm-inline-edit');
-            inlineEditor?.querySelector('.tm-inline-actions')?.shadowRoot.querySelector('.tm-placement-toggle')?._tm_updatePlacementLabel?.();
+            inlineEditor?.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('.tm-placement-toggle')?._tm_updatePlacementLabel?.();
             inlineEditor?._tm_reposition?.();
             TM.renderText(TM.state.showDiff && !TM.state.autoHideDiff);
           }
@@ -299,6 +299,8 @@ var TabMail = TabMail || {};
       } catch (e) {
         console.warn("[TabMail CS] cleanupBeforeSend: failed to remove UI hints", e);
       }
+      // An open edit box would be sent with the email: its element, and its mark on the body.
+      TM.cancelInlineEditDropdown();
       // Preview UI is separate from the unchanged compose body.
       TM.hideComposePreview();
       return Promise.resolve();
