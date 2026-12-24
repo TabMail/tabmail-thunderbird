@@ -56,6 +56,7 @@ vi.mock('../agent/modules/idbStorage.js',()=>({}));
 vi.mock('../agent/modules/utils.js',()=>({getUniqueMessageKey:vi.fn()}));
 vi.mock('../compose/modules/autocompleteGenerator.js',()=>({generateCorrection:vi.fn()}));
 vi.mock('../compose/modules/edit.js',()=>({runComposeEdit:vi.fn()}));
+vi.mock('../compose/modules/draftRecipients.js',()=>({addWords:vi.fn(),nameAdded:vi.fn(),recipientsChanged:vi.fn(),close:vi.fn(),forget:vi.fn()}));
 import {runComposeEdit} from '../compose/modules/edit.js';
 import {tbHeaderParser,pillsFromHeader,headerFromPills,composeApiList} from './helpers/tbComposeRecipients.js';
 async function wireBackground(w, requestedTab = 1, version = '145') {
@@ -91,7 +92,7 @@ async function wireBackground(w, requestedTab = 1, version = '145') {
       }
     };
     refreshRows();
-    return {closed:false,document:{activeElement:{focus:vi.fn()},querySelector:vi.fn(selector=>{refreshRows();return root.querySelector(selector)})},
+    return {closed:false,gCurrentIdentity:{},document:{activeElement:{focus:vi.fn()},querySelector:vi.fn(selector=>{refreshRows();return root.querySelector(selector)})},
       GetComposeDetails:()=>Object.fromEntries(['to','cc','bcc'].map(field=>[field,headerFromPills(hp,stores.get(id)[field])])),
       SetComposeDetails:patch=>{api.compose.setComposeDetails(id,Object.fromEntries(Object.entries(patch).map(([key,value])=>[key,pillsFromHeader(hp,value)])));refreshRows();}};
   };
@@ -105,11 +106,13 @@ async function wireBackground(w, requestedTab = 1, version = '145') {
     const schema=JSON.parse(readFileSync(resolve(registration.schema),'utf8')).find(entry=>entry.namespace==='tmComposeRecipients');
     const filename=resolve(registration.parent.script);
     const Experiment=runInNewContext(readFileSync(filename,'utf8')+'\n;tmComposeRecipients;',{
-      ChromeUtils:{importESModule:path=>path==='resource://gre/modules/ExtensionCommon.sys.mjs'?{ExtensionCommon:{ExtensionAPI:class{}}}:path==='resource:///modules/MailServices.sys.mjs'?{MailServices:{headerParser:hp}}:path==='resource:///modules/ExtensionMessages.sys.mjs'?{parseEncodedAddrHeader:(header,emailOnly)=>composeApiList(hp,header,emailOnly)}:(()=>{throw Error('Unknown native module: '+path)})()},
+      ChromeUtils:{importESModule:path=>path==='resource://gre/modules/ExtensionCommon.sys.mjs'?{ExtensionCommon:{ExtensionAPIPersistent:class{},EventManager:class{api(){return{addListener(){}};}}}}:path==='resource:///modules/MailServices.sys.mjs'?{MailServices:{headerParser:hp}}:path==='resource:///modules/ExtensionMessages.sys.mjs'?{parseEncodedAddrHeader:(header,emailOnly)=>composeApiList(hp,header,emailOnly)}:(()=>{throw Error('Unknown native module: '+path)})()},
       Services:{uuid:{generateUUID:()=>({toString:()=>String(++sequence)})}}
     },{filename});
     experiment=new Experiment();
-    const nativeAPI=experiment.getAPI({extension:{tabManager:{get:id=>({type:'messageCompose',nativeTab:id===1?nativeWindow:otherWindow})}}}).tmComposeRecipients;
+    // Thunderbird asks the one experiment for its API once for each page that uses it.
+    const page=()=>experiment.getAPI({extension:{tabManager:{get:id=>({type:'messageCompose',nativeTab:id===1?nativeWindow:otherWindow})}}}).tmComposeRecipients;
+    const nativeAPI=page();api._otherPage=page;
     // Model the schema types used by this API; unknown types fail closed.
     const validate=(value,definition)=>{
       if(definition.optional && value==null)return;
@@ -134,6 +137,7 @@ async function wireBackground(w, requestedTab = 1, version = '145') {
       }
       return nativeAPI[method.name](...args);
     })]));
+    for(const {name} of schema?.events||[])api.tmComposeRecipients[name]={addListener:vi.fn()};
   }
   api._nativeWindow=nativeWindow;api._experiment=experiment;
   globalThis.browser=globalThis.messenger=api;globalThis.window={};
@@ -415,6 +419,33 @@ it('does not allow another compose window to consume a proposal',async()=>{
  expect(await api.tmComposeRecipients.commit(2,p.id,p.baseline,{to:{adds:[{name:'',email:'wrong@example.com'}],removes:[]}})).toBe(false);
  await w.browser.runtime.sendMessage({type:'commitInlineComposeRecipients',recipientEdit:p});
  expect(current.to).toEqual(['first@example.com','new@example.com']);
+});
+it('applies an edit although another page starts to use the API meanwhile',async()=>{
+ const {w}=setup('Draft.');const {api,current}=await wireBackground(w);
+ runComposeEdit.mockResolvedValue({body:'Draft.',ccDelta:{adds:[{email:'proposal@example.com'}],removes:[]}});
+ const {recipientEdit}=await w.browser.runtime.sendMessage({type:'runInlineComposeEdit',body:'Draft.',request:'Update'});
+ await api._otherPage().read(2);
+ expect(await w.browser.runtime.sendMessage({type:'commitInlineComposeRecipients',recipientEdit})).toEqual({applied:true});
+ expect(current.cc).toEqual(['proposal@example.com']);
+});
+it('an edit hands over its words, and once applied whom the draft had before',async()=>{
+ const {w}=setup('Draft.');await wireBackground(w);
+ const {addWords,nameAdded}=await import('../compose/modules/draftRecipients.js');addWords.mockClear();nameAdded.mockClear();
+ runComposeEdit.mockResolvedValue({body:'Draft.',ccDelta:{adds:[{email:'proposal@example.com'}],removes:[]}});
+ const {recipientEdit}=await w.browser.runtime.sendMessage({type:'runInlineComposeEdit',body:'Draft.',request:'Update'});
+ expect(addWords.mock.calls).toEqual([[1,['Update']]]);expect(nameAdded).not.toHaveBeenCalled();
+ expect(await w.browser.runtime.sendMessage({type:'commitInlineComposeRecipients',recipientEdit})).toEqual({applied:true});
+ expect(nameAdded.mock.calls).toEqual([[1,{to:[{name:'',email:'first@example.com'}],cc:[],bcc:[]}]]);
+ // A proposal that is refused names nobody.
+ expect(await w.browser.runtime.sendMessage({type:'commitInlineComposeRecipients',recipientEdit})).toEqual({applied:false});
+ expect(nameAdded).toHaveBeenCalledTimes(1);
+});
+it('the chat hands over the words that led to a draft before its recipients are named',async()=>{
+ const {w}=setup('Draft.');await wireBackground(w);
+ const {addWords,nameAdded}=await import('../compose/modules/draftRecipients.js');addWords.mockClear();nameAdded.mockClear();
+ await w.browser.runtime.sendMessage({type:'nameAddedRecipients',tabId:9,before:null,words:['write to Ann']});
+ expect(addWords.mock.calls).toEqual([[9,['write to Ann']]]);expect(nameAdded.mock.calls).toEqual([[9,null]]);
+ expect(addWords.mock.invocationCallOrder[0]).toBeLessThan(nameAdded.mock.invocationCallOrder[0]);
 });
 it('finishes the native check/write before a queued later user action',async()=>{
  const {w}=setup('Draft.');const {api,current}=await wireBackground(w);

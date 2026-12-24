@@ -40,6 +40,30 @@
         }
       },
       {
+        "id": "Mailboxes",
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "items": {
+              "$ref": "Mailbox"
+            }
+          },
+          "cc": {
+            "type": "array",
+            "items": {
+              "$ref": "Mailbox"
+            }
+          },
+          "bcc": {
+            "type": "array",
+            "items": {
+              "$ref": "Mailbox"
+            }
+          }
+        }
+      },
+      {
         "id": "Delta",
         "type": "object",
         "description": "Mailboxes to add, and addresses to remove (\"*\" removes every recipient of the field).",
@@ -115,8 +139,94 @@
           }
         ],
         "returns": {
-          "type": "boolean"
+          "choices": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "Mailboxes"
+            }
+          ]
+        },
+        "description": "False when the draft no longer fits the proposal. Otherwise writes it and gives the recipients the draft had before."
+      },
+      {
+        "name": "read",
+        "type": "function",
+        "async": true,
+        "description": "The draft's recipients as Thunderbird reads them, but for those the account always copies.",
+        "parameters": [
+          {
+            "name": "tabId",
+            "type": "integer"
+          }
+        ],
+        "returns": {
+          "$ref": "Mailboxes"
         }
+      },
+      {
+        "name": "watch",
+        "type": "function",
+        "async": true,
+        "description": "Fires onChanged for this draft from now on.",
+        "parameters": [
+          {
+            "name": "tabId",
+            "type": "integer"
+          }
+        ]
+      },
+      {
+        "name": "showLines",
+        "type": "function",
+        "async": true,
+        "description": "Shows these lines below the draft's text, in place of the earlier ones. None takes them away.",
+        "parameters": [
+          {
+            "name": "tabId",
+            "type": "integer"
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "type": "string"
+                },
+                "all": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "name": "onChanged",
+        "type": "function",
+        "description": "A watched draft's recipients changed.",
+        "parameters": [
+          {
+            "name": "tabId",
+            "type": "integer"
+          }
+        ]
+      },
+      {
+        "name": "onLinesClosed",
+        "type": "function",
+        "description": "The user closed a draft's lines.",
+        "parameters": [
+          {
+            "name": "tabId",
+            "type": "integer"
+          }
+        ]
       }
     ]
   }

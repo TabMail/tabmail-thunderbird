@@ -23,7 +23,8 @@ function startBackground() {
   const browser = {
     runtime: { onMessage, onSuspend, onSuspendCanceled },
     compose: { onBeforeSend: event(), getComposeDetails: vi.fn(async () => ({ subject: 'Synthetic subject' })) },
-    tabs: { sendMessage },
+    tabs: { sendMessage, onRemoved: event() },
+    tmComposeRecipients: { onChanged: event(), onLinesClosed: event() },
   };
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   let script = source;
@@ -35,7 +36,7 @@ function startBackground() {
   vm.runInNewContext(script, {
     browser, messenger: browser, window: {}, setTimeout: () => 1,
     console: { log() {}, warn() {}, error() {} },
-    Date, performance, idb: {},
+    Date, performance, idb: {}, draftRecipients: {},
   });
   return {
     onMessage, onSuspend, onSuspendCanceled, sendMessage,

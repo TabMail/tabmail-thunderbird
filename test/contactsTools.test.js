@@ -34,6 +34,7 @@ globalThis.browser = {
         for (const [k, v] of Object.entries(obj)) storageData[k] = v;
       }),
     },
+    session: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) },
   },
   addressBooks: {
     list: vi.fn(async () => [{ id: 'book1', name: 'Personal' }]),
@@ -120,6 +121,7 @@ describe('contacts_add', () => {
       expect(result).toBe('Contact created in address book.');
       expect(createdContacts.length).toBe(1);
       expect(createdContacts[0].parentId).toBe('book1');
+      expect(browser.storage.session.set).toHaveBeenLastCalledWith({ contactsSavedByAssistant: [createdContacts[0].id] });
     });
 
     it('should create contact with provided addressbook_id', async () => {
@@ -215,6 +217,7 @@ describe('contacts_edit', () => {
       });
       expect(result).toBe('Contact updated.');
       expect(updatedContacts[0].vCard).toMatch(/^EMAIL;TYPE=PREF:new@example\.com\r?$/im);
+      expect(browser.storage.session.set).toHaveBeenLastCalledWith({ contactsSavedByAssistant: ['existing-contact'] });
     });
 
     it('should preserve existing fields when not provided', async () => {

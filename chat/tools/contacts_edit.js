@@ -5,6 +5,7 @@
 // contacts_edit.js – edit a contact in the main (default) address book
 
 import { oneLine } from "../../agent/modules/storedText.js";
+import { markSavedByAssistant } from "../../agent/modules/userContacts.js";
 import { log } from "../../agent/modules/utils.js";
 import { changedContact } from "../modules/contacts.js";
 import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
@@ -134,6 +135,7 @@ async function save(targetId, parentId, shownVCard, updatedVCard) {
     log(`[TMDBG Tools] contacts_edit: updating contact '${targetId}' in address book '${parentId}' (vCard length=${updatedVCard.length})`);
     // Thunderbird WebExtension API expects a string vCard as the second arg
     await browser.addressBooks.contacts.update(targetId, updatedVCard);
+    await markSavedByAssistant(targetId);
     log(`[TMDBG Tools] contacts_edit: updated contact '${targetId}'`);
     return `Contact updated.`;
   } catch (e) {

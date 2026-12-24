@@ -63,6 +63,14 @@ export const SETTINGS = {
     },
     // Autocomplete and explicitly urgent requests can bypass this limit.
     maxAgentWorkers: 32,
+    // The draft's line that names a recipient the assistant added (addedRecipients.js).
+    addedRecipients: {
+        addressesShown: 3, // Of one field, before "and 2 more"; the iPhone app's value.
+        // A recipient this long, name and address together, is whole in the draft's To. Measured in Thunderbird 162:
+        // its 11 px font takes 5.7 px a character (9 px for the widest letters) from 91 px on, so 40 of them end at
+        // 320 px (450 px) in a window that opens 860 px wide. Thunderbird sets no smallest width.
+        fullyShownCharacters: 40,
+    },
     // The backend's rate limit (429). It names how long to wait: normally 1 to 12 s, at most 60 s.
     aiRequestLimits: {
         rateLimitFallbackSeconds: 5, // For a 429 that names no time; the iPhone app's value.

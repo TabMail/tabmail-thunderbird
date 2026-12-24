@@ -5,6 +5,7 @@
 // contacts_add.js – add a contact to the main (default) address book
 
 import { oneLine } from "../../agent/modules/storedText.js";
+import { markSavedByAssistant } from "../../agent/modules/userContacts.js";
 import { log } from "../../agent/modules/utils.js";
 import { addressBookName, changedContact } from "../modules/contacts.js";
 import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
@@ -100,6 +101,7 @@ async function save(parentId, vCard, norm) {
       `[TMDBG Tools] contacts_add: creating contact in addressbookId='${parentId}' with fields ${Object.keys(norm).filter((k) => norm[k]).join(",")}`
     );
     const id = await browser.addressBooks.contacts.create(parentId, vCard);
+    await markSavedByAssistant(id);
     log(`[TMDBG Tools] contacts_add: created contact id='${id}'`);
     return `Contact created in address book.`;
   } catch (e) {

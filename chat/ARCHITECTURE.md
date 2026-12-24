@@ -91,6 +91,7 @@ Complex user actions (email compose, calendar create, etc.) use a Finite State M
 - `fsm/fsmExec.js` — Coordinator: dispatches FSM based on tool call
 - Each FSM file defines states: list → preview → confirm → execute
 - `modules/saveConfirm.js` + `fsm/saveConfirm.js` — One card for every tool that only saves something (`askBeforeSaving`, ADR-038): the tool gives the card's lines and what to save; a new tool of that kind needs no state of its own
+- `modules/ownWords.js` — What the user typed since the last draft; `fsm/emailCompose.js` hands it to the draft it opens, which names the recipients those words don't ask for (ADR-039)
 
 ### Experiment APIs
 Custom privileged APIs that extend WebExtension capabilities:
