@@ -1907,7 +1907,9 @@ describe('the email document holds only what the user wrote', () => {
   });
 
   it('while the page is laid out by the registered CSS', () => {
-    const own = 'font-family: -moz-fixed; white-space: pre-wrap; width: 72ch;';
+    // The email's own values for the same properties: only an important rule wins over them.
+    const own = 'font-family: -moz-fixed; white-space: pre-wrap; width: 72ch; overflow-wrap: normal; word-break: normal; '
+      + 'display: inline-block; box-sizing: content-box; max-width: 60ch; min-width: 90ch;';
     const { w, tm, body } = compose(own);
     const sheet = applyRegisteredCSS(w);
     expect(body.getAttribute('style')).toBe(own);
