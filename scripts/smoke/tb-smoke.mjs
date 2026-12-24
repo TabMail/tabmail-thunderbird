@@ -24,8 +24,12 @@
 // The smoke profile is its own folder (SMOKE.profileDir), started only with `-profile <dir> -no-remote`, so it never
 // touches another profile or profiles.ini. Output is pass/fail lines and counts only, never mail or account text.
 //
+// Device Sync never connects from a profile this script starts. But a start on the signed-in profile, whatever the command,
+// is a real one: Thunderbird fetches the account's new mail, and the add-on may send it to the backend for summaries.
+//
 // Known limits: check e needs an email with an action in the Inbox. The test mail of `run --full` is sent from the account
-// to itself, which the add-on treats as internal (a summary, then the action "none"), so action generation is not covered. Check e runs in a headless window, not on a real screen.
+// to itself, which the add-on treats as internal (a summary, then the action "none"), so action generation is not covered.
+// Check e runs in a headless window, not on a real screen.
 
 // The command only: it always runs, however the script is reached (a path through a symlink included).
 import { command } from "./harness.mjs";

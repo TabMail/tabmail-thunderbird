@@ -22,7 +22,7 @@ import {
 } from "../scripts/smoke/checks.mjs";
 import {
   INSTALL_SCRIPT, LEFT_OUT, OFFLINE_PREFS, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
-  command, helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, run, runChecks, userJs, withThunderbird,
+  command, helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, run, runChecks, signin, userJs, withThunderbird,
 } from "../scripts/smoke/harness.mjs";
 
 /** The chrome scripts by name, to tell a fake client's calls apart. */
@@ -465,6 +465,42 @@ describe("the smoke profile", () => {
     expect(seen.profile.startsWith(tmpdir())).toBe(true);
     const profileDir = join(mkdtempSync(join(tmpdir(), "tm-smoke-own-")), "profile");
     expect(await started({ profileDir })).toMatchObject({ app: SMOKE.app, profile: profileDir, userJs: userJs(PROFILE_PREFS) });
+  });
+
+  it("looks up Device Sync's servers as this machine on every start: install, install --app, signin and run", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const xpi = fileURLToPath(import.meta.url);
+    const sha = createHash("sha256").update(readFileSync(xpi)).digest("hex");
+    /** The user.js Thunderbird finds at each start `begin` makes, on a new folder instead of the real profile. */
+    const userJsOf = async (begin) => {
+      const found = [];
+      await begin(async (_headless, _body, where) => {
+        const profileDir = join(mkdtempSync(join(tmpdir(), "tm-smoke-start-")), "profile");
+        found.push((await started({ ...where, profileDir })).userJs);
+        return { xpi: {} }; // What an install reads of its first start.
+      });
+      return found;
+    };
+    const starts = {
+      install: await userJsOf((start) => checkInstall(xpi, sha, start)),
+      "install --app": await userJsOf((start) => checkInstall(xpi, sha, onOwnProfile("/apps/thunderbird", start))),
+      signin: await userJsOf((start) => signin(start)),
+      run: await userJsOf((start) => run(false, { prepare: () => {}, start })),
+      "run --full": await userJsOf((start) => run(true, { prepare: () => {}, start })),
+    };
+    vi.restoreAllMocks();
+    expect(Object.values(starts).map((found) => found.length)).toEqual([2, 2, 1, 1, 1]);
+    for (const [name, found] of Object.entries(starts)) {
+      for (const text of found) {
+        expect(text.match(/.*network\.dns\.localDomains.*/g), name).toEqual(['user_pref("network.dns.localDomains", "sync.tabmail.ai,sync.tabmail.dev");']);
+      }
+    }
+  });
+
+  it("names exactly the Device Sync hosts the add-on accepts", () => {
+    const source = readFileSync(new URL("../agent/experiments/tmDeviceSync/tmDeviceSync.sys.mjs", import.meta.url), "utf8");
+    const accepted = [...source.matchAll(/(\[[^\]]*\])\.includes\(uri\.host\)/g)].map(([, hosts]) => JSON.parse(hosts));
+    expect(accepted).toEqual([SMOKE.syncHosts]);
   });
 
   it("hands the command's --app to the install check, and nothing without it", async () => {

@@ -22,7 +22,8 @@ import {
 export { SMOKE };
 
 // The smoke profile's fixed prefs: the Marionette port, app updates and the add-on's own update check off (the
-// version under test stays the one installed), and the first-run prompts and telemetry off.
+// version under test stays the one installed), the first-run prompts and telemetry off, and Device Sync's servers looked up
+// as this machine, so the add-on never syncs from here, whatever its own switch says.
 export const PROFILE_PREFS = {
   "marionette.port": SMOKE.marionettePort,
   "app.update.disabledForTesting": true,
@@ -36,6 +37,7 @@ export const PROFILE_PREFS = {
   "mail.provider.suppress_dialog_on_startup": true,
   "mailnews.start_page.enabled": false,
   "mail.rights.override": true,
+  "network.dns.localDomains": SMOKE.syncHosts.join(","),
 };
 
 export function userJs(prefs) {
@@ -175,10 +177,10 @@ export async function checkInstall(xpi, expected, start = withThunderbird) {
 
 // The one manual step: Thunderbird opens in a window on this profile; a person adds the test account
 // (Thunderbird's Google sign-in) and signs in to TabMail in the add-on's sign-in window, then quits Thunderbird.
-export async function signin() {
+export async function signin(start = withThunderbird) {
   console.log("Thunderbird opens in a window on the smoke profile. In it: add the Google test account");
   console.log("(Google sign-in), then sign in to TabMail in the add-on's window with the same account, then quit (Cmd-Q).");
-  return withThunderbird(false, async (client, exited) => {
+  return start(false, async (client, exited) => {
     const deadline = Date.now() + SMOKE.signinTimeoutMs;
     let accounts = [];
     let done = false;

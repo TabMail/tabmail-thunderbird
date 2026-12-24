@@ -18,6 +18,7 @@ export const SMOKE = {
   connectTimeoutMs: 60000,
   connectRetryMs: 500,
   addonId: "thunderbird@tabmail.ai",
+  syncHosts: ["sync.tabmail.ai", "sync.tabmail.dev"], // Every Device Sync host the add-on accepts (tmDeviceSync.sys.mjs).
   backendDomain: "tabmail.ai", // agent/modules/config.js SETTINGS.backendDomain (production)
   // The search helper's file name, wherever its native host manifest puts it (the .pkg's copy or its own update).
   helperName: "fts_helper",
