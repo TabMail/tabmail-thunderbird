@@ -15,6 +15,22 @@ export async function addressBookName(bookId) {
   return book?.name || bookId;
 }
 
+/** `vCard` ("" for a new contact) with `fields` changed: the new text, and what the card shows of the contact before and
+ * after, both read from the texts themselves, so what is shown is what is saved. */
+export async function changedContact(vCard, { name, first_name, last_name, nickname, email, other_emails }) {
+  try {
+    const changed = await browser.tmContact.change(vCard, { name, first_name, last_name, nickname, email, other_emails });
+    return { vCard: changed, before: contactFields(await browser.tmContact.read(vCard)), after: contactFields(await browser.tmContact.read(changed)) };
+  } catch (e) {
+    log(`[TMDBG Contacts] this Thunderbird did not read or change the contact: ${e?.name}`, "error");
+    return { error: "TabMail could not read or write this contact with this version of Thunderbird, so nothing was saved. The user can change it in Thunderbird's address book." };
+  }
+}
+
+function contactFields({ name, first_name, last_name, nickname, emails: [email = "", ...others] }) {
+  return { Name: name, "First name": first_name, "Last name": last_name, Nickname: nickname, Email: email, "Other emails": others.join(", ") };
+}
+
 // -----------------------------------------------------------------------------
 // Query contacts with a soft timeout
 // IMPORTANT: Low-level primitive. Prefer using findContactsCandidates() for
@@ -54,44 +70,53 @@ export async function queryContacts(searchString, timeoutMs) {
 // -----------------------------------------------------------------------------
 // Minimal vCard parser for common fields (FN, N, NICKNAME, EMAIL)
 // -----------------------------------------------------------------------------
-/**
- * The lines of a vCard, one for each property, long ones joined again.
- * @returns {Array<{raw: string, group: string, name: string, params: string, value: string}>} For
- *   `item1.EMAIL;TYPE=work:kim@example.com`: "item1.", "EMAIL" (in capitals), ";TYPE=work" and the address. A line that is
- *   no property has the name "".
- */
-export function vCardLines(vCard) {
-  const lines = String(vCard || "").replace(/\r?\n[ \t]/g, "").split(/\r?\n/).filter((line) => line.trim());
-  return lines.map((raw) => {
-    const [, group = "", name = "", params = "", value = ""] =
-      /^\s*((?:[\w-]+\.)?)([\w-]+)((?:;(?:"[^"]*"|[^":])*)?):(.*)$/.exec(raw) || [];
-    return { raw, group, name: name.toUpperCase(), params, value: value.trim() };
-  });
-}
-
 export function parseVCardBasic(vcardText) {
   const result = {
     fn: "",
     firstName: "",
     lastName: "",
-    // Behind the last and the first name: the middle names, the titles before the name and those behind it.
-    restOfName: [],
     nickName: "",
     emails: [],
     preferredEmail: "",
   };
   if (!vcardText || typeof vcardText !== "string") return result;
 
-  const emailCandidates = [];
-  for (const { name, params, value } of vCardLines(vcardText)) {
-    if (name === "FN") result.fn = value;
-    if (name === "NICKNAME") result.nickName = value;
-    if (name === "N") {
-      // A semicolon inside a part is written \;
-      const [last = "", first = "", ...rest] = value.split(/(?<!\\);/).map((part) => part.trim());
-      Object.assign(result, { lastName: last, firstName: first, restOfName: rest.slice(0, 3) });
+  const lines = [];
+  for (const rawLine of vcardText.split(/\r?\n/)) {
+    const line = String(rawLine || "");
+    if (line.startsWith(" ") && lines.length > 0) {
+      lines[lines.length - 1] += line.slice(1);
+    } else {
+      lines.push(line);
     }
-    if (name === "EMAIL" && value) emailCandidates.push({ email: value, params: params.toUpperCase().split(";") });
+  }
+
+  const emailCandidates = [];
+  for (const line of lines) {
+    const up = line.toUpperCase();
+    if (up.startsWith("FN:")) {
+      result.fn = line.slice(3).trim();
+      continue;
+    }
+    if (up.startsWith("N:")) {
+      const parts = line.slice(2).split(";");
+      result.lastName = (parts[0] || "").trim();
+      result.firstName = (parts[1] || "").trim();
+      continue;
+    }
+    if (up.startsWith("NICKNAME:")) {
+      result.nickName = line.slice(9).trim();
+      continue;
+    }
+    if (up.startsWith("EMAIL")) {
+      const [left, value = ""] = line.split(":");
+      const params = left
+        .split(";")
+        .slice(1)
+        .map((p) => p.trim().toUpperCase());
+      const email = value.trim();
+      if (email) emailCandidates.push({ email, params });
+    }
   }
   result.emails = emailCandidates.map((e) => e.email);
   const pref = emailCandidates.find((e) => e.params.some((p) => p.includes("PREF")));

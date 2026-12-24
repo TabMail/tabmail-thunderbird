@@ -14,6 +14,7 @@ export const SMOKE = {
   app: join(homedir(), ".tabmail-tb-smoke", "Thunderbird.app", "Contents", "MacOS", "thunderbird"),
   profileDir: join(homedir(), ".tabmail-tb-smoke", "profile"),
   marionettePort: 2830,
+  closedPort: 9, // Nothing listens here: the proxy of an offline profile.
   connectTimeoutMs: 60000,
   connectRetryMs: 500,
   addonId: "thunderbird@tabmail.ai",

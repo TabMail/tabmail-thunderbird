@@ -196,9 +196,12 @@ KB format: `Reminder: Due YYYY/MM/DD [HH:MM], <text>` or `Reminder: <text>` (no 
 
 ---
 
-## Experiment API Inventory (24 APIs) + Upstream Candidacy
+## Experiment API Inventory (25 APIs) + Upstream Candidacy
 
-- **[Full 24-API inventory, the upstream process, and the Tier A/B/C verdicts](Companion/Memory/Current/027-experiment-api-inventory-upstream-candidacy.md)** — the design-principle filter (high-level, no Thunderbird-specific detail, no magic numbers) is the real gate. Tier A: `glodaSearch`, `tmCalendar`, `tmHdr` flags, `threadMessages`, `messageSelection`, `tmMsgNotify`.
+- **[Full 25-API inventory, the upstream process, and the Tier A/B/C verdicts](Companion/Memory/Current/027-experiment-api-inventory-upstream-candidacy.md)** — the design-principle filter (high-level, no Thunderbird-specific detail, no magic numbers) is the real gate. Tier A: `glodaSearch`, `tmCalendar`, `tmHdr` flags, `threadMessages`, `messageSelection`, `tmMsgNotify`.
+
+### Contacts: vCard text
+- **[A contact's text is read and changed only by Thunderbird's own code](Companion/Memory/Current/062-contact-text-through-thunderbirds-own-code.md)** — `tmContact` / `changedContact` / `VCardProperties` / `contacts_edit` / `contacts_add`: no vCard line rewriting in the add-on; `contacts.get` answers an old text on Thunderbird 140 (use `contacts.list`); `TYPE=PREF` differs between 140 and 162; what breaks when Mozilla changes the class
 
 ### Liveness sweep verdicts (2026-06-18, evidence-backed)
 - **[Per-experiment DEAD/KEEP/LIVE verdicts with evidence](Companion/Memory/Current/028-experiment-liveness-sweep-verdicts-2026-06-18.md)** — `threadTooltip`/`threadMessages` DEAD; `tmWebFetch` **KEEP** (an earlier "REPLACEABLE" verdict was WRONG — arbitrary-URL CORS bypass + `describeNetworkError()`); `glodaSearch` LIVE (native FTS stores no `References`/`In-Reply-To`); `staleRowFilter` KEEP pending TB 145 evidence (watch it with `STALE_ROW_FILTER_DEBUG = true`).

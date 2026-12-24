@@ -16,6 +16,8 @@ the knowledge base, scheduled tasks and settings were saved as soon as the assis
   that a removal takes, not the assistant's words for it; each contact field before and after.
 - What the card showed is what is saved. A line or contact that changed while the card was open is left alone. A contact
   keeps everything else it holds as it is (middle names, titles, which address is work or home, phone numbers).
+- A contact's text is changed, and read for the card, by Thunderbird's own contact code (the `tmContact` piece), never by
+  line rewriting of ours. Where that code is missing or refuses, the tool refuses and nothing is saved.
 - With nobody to ask (a scheduled task, a prepared reply, no chat) the tool refuses. Stop ends the card: a later yes saves
   nothing, and a tool still looking something up at Stop opens none.
 - One card for all of them (`askBeforeSaving` in `chat/modules/saveConfirm.js`, states `save_confirm_list` and

@@ -6,13 +6,14 @@
 
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { sha256Of } from "../release-checks.mjs";
 import { SMOKE } from "./config.mjs";
 import { Marionette } from "./marionette.mjs";
 import {
-  ACCOUNT_STATE, ADDON_STATE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
+  ACCOUNT_STATE, ADDON_STATE, CONTACT_PIECE, FIND_TEST_MAIL, READ_CAPTURE, SEND_SELF_MAIL, SMOKE_SUBJECT_PREFIX, START_CAPTURE,
   CHAT_QUERY, CLOSE_CHAT, CLOSE_HOLD_WINDOW, OPEN_CHAT, OPEN_HOLD_WINDOW, REOPEN_AND_PAINT, TAKE_DRAFT, TRASH_TEST_MAIL,
   holdsRealValue, realValueLocations, shownValuesVerdict,
   privacyVerdict, testMail,
@@ -43,30 +44,39 @@ export function userJs(prefs) {
     .join("\n") + "\n";
 }
 
-export function ensureProfile(dir) {
+// For `install --app`: a profile that needs no sign-in, and whose every connection goes to a closed port.
+export const OFFLINE_PREFS = {
+  "network.proxy.type": 1,
+  "network.proxy.http": "127.0.0.1",
+  "network.proxy.http_port": SMOKE.closedPort,
+  "network.proxy.ssl": "127.0.0.1",
+  "network.proxy.ssl_port": SMOKE.closedPort,
+};
+
+export function ensureProfile(dir, prefs = PROFILE_PREFS) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(join(dir, ".."), 0o700);
   chmodSync(dir, 0o700);
-  writeFileSync(join(dir, "user.js"), userJs(PROFILE_PREFS), { mode: 0o600 });
+  writeFileSync(join(dir, "user.js"), userJs(prefs), { mode: 0o600 });
 }
 
 // Thunderbird on the smoke profile only (`-profile`, and `--no-remote` so it never hands off to a running one).
-export function launchArgs({ headless }, baseEnv = process.env) {
-  const args = ["--marionette", "--no-remote", "-profile", SMOKE.profileDir];
+export function launchArgs({ headless, profileDir = SMOKE.profileDir }, baseEnv = process.env) {
+  const args = ["--marionette", "--no-remote", "-profile", profileDir];
   if (headless) args.unshift("--headless");
   const env = { ...baseEnv, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" };
   if (headless) env.MOZ_HEADLESS = "1";
   return { args, env };
 }
 
-export function launch({ headless }) {
-  const { args, env } = launchArgs({ headless });
-  return spawn(SMOKE.app, args, { env, stdio: "ignore", detached: false });
+export function launch({ headless, app = SMOKE.app, profileDir }) {
+  const { args, env } = launchArgs({ headless, profileDir });
+  return spawn(app, args, { env, stdio: "ignore", detached: false });
 }
 
-async function withThunderbird(headless, body) {
-  ensureProfile(SMOKE.profileDir);
-  const child = launch({ headless });
+async function withThunderbird(headless, body, { app, profileDir = SMOKE.profileDir, prefs } = {}) {
+  ensureProfile(profileDir, prefs);
+  const child = launch({ headless, app, profileDir });
   const exited = new Promise((resolve) => child.once("exit", resolve).once("error", resolve));
   let client;
   try {
@@ -78,6 +88,12 @@ async function withThunderbird(headless, body) {
     else child.kill("SIGTERM");
     await exited;
   }
+}
+
+/** Starts another Thunderbird (`app`, its program) on a new, empty, offline profile, the same one each time. */
+export function onOwnProfile(app, run = withThunderbird) {
+  const profileDir = join(mkdtempSync(join(tmpdir(), "tm-smoke-")), "profile");
+  return (headless, body) => run(headless, body, { app, profileDir, prefs: { ...PROFILE_PREFS, ...OFFLINE_PREFS } });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -142,11 +158,15 @@ export async function checkInstall(xpi, expected, start = withThunderbird) {
   const installed = await start(true, (c) => c.chrome(INSTALL_SCRIPT, [xpi], SMOKE.longScriptTimeoutMs));
   console.log(`info a: Thunderbird ${installed.appVersion}; XPI ${installed.xpi.id} ${installed.xpi.version}, install ${installed.outcome}, error ${installed.error}`);
   // A fresh start applies a postponed install, and shows which version Thunderbird actually runs.
-  const addon = await start(true, (c) => c.chrome(ADDON_STATE, [SMOKE.addonId]));
+  const { addon, contact } = await start(true, async (c) => ({
+    addon: await c.chrome(ADDON_STATE, [SMOKE.addonId]),
+    contact: await c.chrome(CONTACT_PIECE, [SMOKE.addonId]),
+  }));
   console.log(`info a: after a restart, add-on ${JSON.stringify(addon)}`);
   const pass = installVerdict(installed, addon);
   console.log(`${pass ? "ok  " : "FAIL"} a: this XPI's version is installed and active`);
-  return pass;
+  console.log(`${contact === "" ? "ok  " : "FAIL"} a: contacts read and changed with this Thunderbird's own code${contact ? `: ${contact}` : ""}`);
+  return pass && contact === "";
 }
 
 // The one manual step: Thunderbird opens in a window on this profile; a person adds the test account

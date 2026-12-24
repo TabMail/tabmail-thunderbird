@@ -1,0 +1,38 @@
+[
+  {
+    "namespace": "tmContact",
+    "description": "Reads and changes the text (vCard) of a contact with Thunderbird's own code. Saves nothing.",
+    "functions": [
+      {
+        "name": "read",
+        "type": "function",
+        "async": true,
+        "description": "The contact's fields: name, first_name, last_name, nickname and emails, the preferred one first.",
+        "parameters": [
+          { "name": "vCard", "type": "string" }
+        ]
+      },
+      {
+        "name": "change",
+        "type": "function",
+        "async": true,
+        "description": "The contact's text with the given fields changed and everything else kept; from an empty text, a new contact.",
+        "parameters": [
+          { "name": "vCard", "type": "string" },
+          {
+            "name": "fields",
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "optional": true },
+              "first_name": { "type": "string", "optional": true },
+              "last_name": { "type": "string", "optional": true },
+              "nickname": { "type": "string", "optional": true },
+              "email": { "type": "string", "optional": true },
+              "other_emails": { "type": "array", "optional": true, "items": { "type": "string" } }
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

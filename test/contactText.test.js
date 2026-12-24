@@ -1,0 +1,211 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// contactText.test.js: contacts_add and contacts_edit through the add-on's piece (browser.tmContact) on Thunderbird's own
+// contact code, of the oldest supported version and of a current one, for contacts of vCard 3.0 and 4.0.
+//
+// Invariants: Thunderbird reads back exactly what the card showed. Whatever nobody asked to change is the same before and
+// after. A Thunderbird whose contact code is gone or differs saves nothing.
+
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { askedBy } from './helpers/confirmedTool.js';
+import { thunderbirdContactCode, tmContact } from './helpers/contactText.js';
+
+vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), saveChatLog: vi.fn() }));
+vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn() }));
+
+const contacts = { list: vi.fn(), create: vi.fn(async () => 'contact-1'), update: vi.fn(async () => {}) };
+globalThis.browser = {
+  storage: { local: { get: vi.fn(async (defaults) => defaults) } },
+  addressBooks: { list: vi.fn(async () => [{ id: 'book1', name: 'Personal' }]), contacts },
+};
+
+const { ctx } = await import('../chat/modules/context.js');
+const contactsAdd = await import('../chat/tools/contacts_add.js');
+const contactsEdit = await import('../chat/tools/contacts_edit.js');
+
+const BOOK = { addressbook_id: 'book1' };
+const PHOTO = `data:image/png;base64,${'iVBORw0KGgoAAAANSUhEUgAA'.repeat(12)}`;
+/** A contact with everything a card can't show, as Thunderbird hands it out. */
+const HELD = {
+  '4.0': ['VERSION:4.0', 'UID:4f0c', 'FN;LANGUAGE=en:Kim Q. Lee', 'N;SORT-AS="Lee,Kim":Lee;Kim;Quinlan;Dr.;Esq.', 'NICKNAME;TYPE=work:Kimmy',
+    'ITEM1.EMAIL;TYPE=work;PREF=1:kim@example.com', 'ITEM1.X-ABLABEL:Office', 'EMAIL;TYPE=home;X-SOURCE=import:home@example.com',
+    'TEL;TYPE=cell;VALUE=TEXT:555-0100', `PHOTO:${PHOTO}`, 'X-CUSTOM1;X-NOTE=a:one\\, two\\; three', 'NOTE:First\\nsecond\\, third', 'CATEGORIES:a,b'],
+  '3.0': ['VERSION:3.0', 'UID:4f0c', 'FN;LANGUAGE=en:Kim Q. Lee', 'N;CHARSET=utf-8:Lee;Kim;Quinlan;Dr.;Esq.', 'NICKNAME;TYPE=work:Kimmy',
+    'ITEM1.EMAIL;TYPE=work,pref:kim@example.com', 'ITEM1.X-ABLABEL:Office', 'EMAIL;TYPE=home;X-SOURCE=import:home@example.com',
+    'TEL;TYPE=cell:555-0100', `PHOTO;ENCODING=b;TYPE=png:${PHOTO.split(',')[1]}`, 'X-CUSTOM1;X-NOTE=a:one\\, two\\; three', 'NOTE:First\\nsecond\\, third', 'CATEGORIES:a,b'],
+};
+const asText = (lines) => ['BEGIN:VCARD', ...lines, 'END:VCARD'].join('\r\n');
+
+it('the copies of Thunderbird\'s contact code are the ones the README pins', () => {
+  const readme = readFileSync(new URL('./fixtures/mozilla/README.md', import.meta.url), 'utf8');
+  for (const file of ['VCardUtils.sys.mjs', 'VCardUtils-esr140.sys.mjs']) {
+    const sha = createHash('sha256').update(readFileSync(new URL(`./fixtures/mozilla/${file}`, import.meta.url))).digest('hex');
+    expect(readme.split('\n').find((line) => line.startsWith(`| \`${file}\``)), file).toContain(sha);
+  }
+});
+
+describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => {
+  const code = thunderbirdContactCode(version);
+  /** Every entry of a contact, by Thunderbird's own reading: the independent judge of what was saved. */
+  const entriesOf = (vCard) => code.VCardProperties.fromVCard(vCard).entries
+    .map(({ name, params, value }) => structuredClone({ name, params, value }));
+  const valuesOf = (vCard, name) => entriesOf(vCard).filter((entry) => entry.name === name).map(({ value }) => value);
+  /** The held contact as Thunderbird writes it, which is how the add-on gets it. */
+  const held = (vCardVersion, lines = HELD[vCardVersion]) => code.VCardProperties.fromVCard(asText(lines)).toVCard();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    browser.tmContact = tmContact(code);
+  });
+
+  async function edit(vCard, fields) {
+    contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard }]);
+    const { card, yes } = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', ...fields });
+    expect(contacts.update).not.toHaveBeenCalled();
+    await yes();
+    expect(contacts.update).toHaveBeenCalledTimes(1);
+    return { saved: contacts.update.mock.calls[0][1], lines: card.lines.slice(1).map(({ label, value }) => `${label}: ${value}`) };
+  }
+
+  describe.each(['3.0', '4.0'])('a contact of vCard %s', (vCardVersion) => {
+    // Which entry each change touches, what its value becomes, and what the card says.
+    it.each([
+      [{ name: 'Lee, Kim; the first' }, 'fn', ['Lee, Kim; the first'], ['Name, now: Kim Q. Lee', 'Name, new: Lee, Kim; the first']],
+      [{ name: '' }, 'fn', [], ['Name, now: Kim Q. Lee', 'Name, new: (none)']],
+      [{ first_name: 'Kimberly' }, 'n', [['Lee', 'Kimberly', 'Quinlan', 'Dr.', 'Esq.']], ['First name, now: Kim', 'First name, new: Kimberly']],
+      [{ last_name: 'King, Jr.; PhD' }, 'n', [['King, Jr.; PhD', 'Kim', 'Quinlan', 'Dr.', 'Esq.']], ['Last name, now: Lee', 'Last name, new: King, Jr.; PhD']],
+      [{ last_name: '' }, 'n', [['', 'Kim', 'Quinlan', 'Dr.', 'Esq.']], ['Last name, now: Lee', 'Last name, new: (none)']],
+      [{ nickname: 'Bob, Bobby\\n' }, 'nickname', ['Bob, Bobby\\n'], ['Nickname, now: Kimmy', 'Nickname, new: Bob, Bobby\\n']],
+      [{ nickname: '' }, 'nickname', [], ['Nickname, now: Kimmy', 'Nickname, new: (none)']],
+    ])('%j changes only that entry, to exactly what the card shows', async (fields, name, values, shown) => {
+      const before = held(vCardVersion);
+      const { saved, lines } = await edit(before, fields);
+      expect(lines).toEqual(shown);
+      expect(valuesOf(saved, name)).toEqual(values);
+      const others = (vCard) => entriesOf(vCard).filter((entry) => entry.name !== name);
+      expect(others(saved)).toEqual(others(before));
+      expect(others(saved)).toHaveLength(HELD[vCardVersion].length - 1);
+    });
+
+    /** The addresses in Thunderbird's order, each with what is said about it. */
+    const addresses = (vCard) => code.VCardProperties.fromVCard(vCard).getAllEntriesSorted('email')
+      .map(({ value, params: { pref: _, type, ...rest } }) => [value, [type ?? []].flat().filter((label) => !/^pref$/i.test(label)).join(), structuredClone(rest)]);
+    const KIM = ['kim@example.com', 'work', { group: 'item1' }];
+    const HOME = ['home@example.com', 'home', { 'x-source': 'import' }];
+    it.each([
+      ['a new first address', { email: 'new@example.com' }, [['new@example.com', '', {}], HOME], ['Email, now: kim@example.com', 'Email, new: new@example.com']],
+      ['a new other address', { other_emails: ['club@example.com'] }, [KIM, ['club@example.com', '', {}]], ['Other emails, now: home@example.com', 'Other emails, new: club@example.com']],
+      ['the other address first', { email: 'home@example.com', other_emails: ['kim@example.com'] }, [HOME, KIM],
+        ['Email, now: kim@example.com', 'Email, new: home@example.com', 'Other emails, now: home@example.com', 'Other emails, new: kim@example.com']],
+      ['another spelling', { email: 'Kim@example.com' }, [['Kim@example.com', ...KIM.slice(1)], HOME], ['Email, now: kim@example.com', 'Email, new: Kim@example.com']],
+      ['no other address', { other_emails: [] }, [KIM], ['Other emails, now: home@example.com', 'Other emails, new: (none)']],
+      ['the first address gone', { email: '' }, [HOME], ['Email, now: kim@example.com', 'Email, new: home@example.com', 'Other emails, now: home@example.com', 'Other emails, new: (none)']],
+      ['one address given twice', { other_emails: ['kim@example.com', 'HOME@example.com', 'home@example.com'] }, [KIM, ['HOME@example.com', ...HOME.slice(1)]],
+        ['Other emails, now: home@example.com', 'Other emails, new: HOME@example.com']],
+    ])('%s: the other addresses keep their labels, and every other entry stays', async (_, fields, expected, shown) => {
+      const before = held(vCardVersion);
+      const { saved, lines } = await edit(before, fields);
+      expect(lines).toEqual(shown);
+      expect(addresses(saved)).toEqual(expected);
+      const others = (vCard) => entriesOf(vCard).filter(({ name }) => name !== 'email');
+      expect(others(saved)).toEqual(others(before));
+    });
+
+    it('a contact whose first address lost that place has one preferred address, for every other program too', async () => {
+      const { saved } = await edit(held(vCardVersion), { email: 'home@example.com', other_emails: ['kim@example.com'] });
+      const marked = saved.split('\r\n').filter((line) => /EMAIL.*PREF/i.test(line));
+      expect(marked).toEqual([expect.stringContaining('home@example.com')]);
+    });
+
+    it('reads values with commas and semicolons as they are, and does not call them a change', async () => {
+      const vCard = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Lee\\, Kim', 'N:Lee\\; PhD;Kim;;;', 'NICKNAME:Kimmy\\, K', 'EMAIL:kim@example.com']);
+      contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard }]);
+      const same = { name: 'Lee, Kim', last_name: 'Lee; PhD', first_name: 'Kim', nickname: 'Kimmy, K', email: 'kim@example.com', other_emails: [] };
+      expect(await contactsEdit.run({ ...BOOK, contact_id: 'contact-1', ...same }, { callId: 'call-1' })).toMatch(/^No change/);
+    });
+
+    it('shows every value of a list, and first the address Thunderbird itself takes as the preferred one', async () => {
+      // Thunderbird 140 does not read the preferred mark of a vCard 3.0 address (TYPE=pref): there it is the first one listed.
+      const [first, other] = version === 140 && vCardVersion === '3.0' ? ['lee@example.com', 'kim@example.com'] : ['kim@example.com', 'lee@example.com'];
+      const pref = vCardVersion === '3.0' ? 'TYPE=pref' : 'PREF=1';
+      const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', 'N:Lee,King;Kim,Ann;;;', 'NICKNAME:Kimmy,K', 'EMAIL:lee@example.com', `EMAIL;${pref}:kim@example.com`]);
+      expect(code.VCardProperties.fromVCard(before).toPropertyMap().get('PrimaryEmail')).toBe(first);
+      const { saved, lines } = await edit(before, { nickname: 'Kay', last_name: 'Lee', first_name: 'Kim', email: 'new@example.com' });
+      expect(lines).toEqual(['First name, now: Kim Ann', 'First name, new: Kim', 'Last name, now: Lee King', 'Last name, new: Lee',
+        'Nickname, now: Kimmy, K', 'Nickname, new: Kay', `Email, now: ${first}`, 'Email, new: new@example.com']);
+      expect(valuesOf(saved, 'nickname')).toEqual(['Kay']);
+      expect(addresses(saved).map(([value]) => value)).toEqual(['new@example.com', other]);
+    });
+
+    it('a name that has only one part gets the others', async () => {
+      const { saved } = await edit(held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Lee', 'N:Lee']), { first_name: 'Kim' });
+      expect(valuesOf(saved, 'n')).toEqual([['Lee', 'Kim', '', '', '']]);
+    });
+  });
+
+  it('a second change keeps the first, also where contacts.get still answers the old text (Thunderbird 140)', async () => {
+    const old = { id: 'contact-1', parentId: 'book1', vCard: held('4.0') };
+    let now = old.vCard;
+    contacts.get = vi.fn(async () => old);
+    contacts.list.mockImplementation(async () => [{ ...old, vCard: now }]);
+    contacts.update.mockImplementation(async (_, vCard) => { now = vCard; });
+    for (const fields of [{ nickname: 'First' }, { name: 'Second' }]) {
+      const { yes } = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', ...fields });
+      expect(await yes()).toBe('Contact updated.');
+    }
+    contacts.update.mockImplementation(async () => {});
+    expect([valuesOf(now, 'nickname'), valuesOf(now, 'fn')]).toEqual([['First'], ['Second']]);
+  });
+
+  it('contacts_add saves exactly what its card shows', async () => {
+    const { card, yes } = await askedBy(contactsAdd, ctx, {
+      ...BOOK, first_name: 'Kim', last_name: 'Lee; PhD, Jr.', nickname: 'Bob, Bobby', email: 'kim@example.com', second_email: 'lee@example.com',
+    });
+    expect(card.lines.map(({ label, value }) => `${label}: ${value}`)).toEqual([
+      'Name: Kim Lee; PhD, Jr.', 'First name: Kim', 'Last name: Lee; PhD, Jr.', 'Nickname: Bob, Bobby', 'Email: kim@example.com',
+      'Other emails: lee@example.com', 'Address book: Personal',
+    ]);
+    await yes();
+    const saved = contacts.create.mock.calls[0][1];
+    expect(entriesOf(saved).map(({ name, value }) => [name, value])).toEqual([
+      ['version', '3.0'], ['fn', 'Kim Lee; PhD, Jr.'], ['nickname', 'Bob, Bobby'], ['n', ['Lee; PhD, Jr.', 'Kim', '', '', '']],
+      ['email', 'kim@example.com'], ['email', 'lee@example.com'],
+    ]);
+    expect(code.VCardProperties.fromVCard(saved).toPropertyMap().get('PrimaryEmail')).toBe('kim@example.com');
+  });
+
+  // Another Thunderbird can lack any of this; each piece the add-on uses is taken away once.
+  const without = (name) => () => {
+    const { VCardProperties } = code;
+    class Changed extends VCardProperties {}
+    Object.defineProperty(name === 'fromVCard' ? Changed : Changed.prototype, name, { value: undefined });
+    if (name !== 'fromVCard') Changed.fromVCard = (vCard) => Object.assign(new Changed(), { entries: VCardProperties.fromVCard(vCard).entries });
+    return { ...code, VCardProperties: Changed };
+  };
+  it.each([
+    ['the module', () => null],
+    ['the class', () => ({ ...code, VCardProperties: undefined })],
+    ['the entry class', () => ({ ...code, VCardPropertyEntry: undefined })],
+    ...['fromVCard', 'toVCard', 'getFirstValue', 'getAllValuesSorted', 'getFirstEntry', 'getAllEntriesSorted', 'addEntry', 'removeEntry', 'clearValues'].map((name) => [name, without(name)]),
+  ])('without %s nothing is asked or saved, and the answer says so', async (_, changedCode) => {
+    contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard: held('4.0') }]);
+    browser.tmContact = tmContact(changedCode());
+    const fields = { name: '', nickname: 'K', email: 'new@example.com' };
+    const refused = { error: expect.stringContaining('nothing was saved') };
+    expect(await contactsEdit.run({ ...BOOK, contact_id: 'contact-1', ...fields }, { callId: 'call-1' })).toEqual(refused);
+    expect(contacts.update).not.toHaveBeenCalled();
+  });
+
+  it('a contact Thunderbird can\'t read, or an add-on without the piece, is refused by both tools', async () => {
+    contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard: 'not a contact' }]);
+    const refused = { error: expect.stringContaining('nothing was saved') };
+    expect(await contactsEdit.run({ ...BOOK, contact_id: 'contact-1', name: 'Kim' }, { callId: 'call-1' })).toEqual(refused);
+    delete browser.tmContact;
+    expect(await contactsAdd.run({ ...BOOK, name: 'Kim' }, { callId: 'call-2' })).toEqual(refused);
+    expect(contacts.create).not.toHaveBeenCalled();
+  });
+});

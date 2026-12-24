@@ -7,6 +7,7 @@
 // Tests contacts tool normalizeArgs, vCard building/updating, run() with mocked browser APIs.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { tmContact } from './helpers/contactText.js';
 
 // ---------------------------------------------------------------------------
 // globalThis.browser mock
@@ -16,6 +17,7 @@ const createdContacts = [];
 const updatedContacts = [];
 
 globalThis.browser = {
+  tmContact: tmContact(),
   storage: {
     local: {
       get: vi.fn(async (keysOrDefault) => {
@@ -41,24 +43,13 @@ globalThis.browser = {
         createdContacts.push({ parentId, vCard, id });
         return id;
       }),
-      get: vi.fn(async function storedContact(id) {
-        if (id === 'existing-contact') {
-          return {
-            id: 'existing-contact',
-            parentId: 'book1',
-            properties: {
-              DisplayName: 'Old Name',
-              PrimaryEmail: 'old@example.com',
-              FirstName: 'Old',
-              LastName: 'Name',
-            },
-            vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Old Name\nN:Name;Old;;;\nEMAIL;TYPE=PREF:old@example.com\nEND:VCARD',
-          };
-        }
-        if (id === 'wrong-book-contact') {
-          return { id: 'wrong-book-contact', parentId: 'book2' };
-        }
-        throw new Error('Contact not found');
+      list: vi.fn(async function storedContacts(parentId) {
+        if (parentId !== 'book1') return [];
+        return [{
+          id: 'existing-contact',
+          parentId: 'book1',
+          vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Old Name\nN:Name;Old;;;\nEMAIL;TYPE=PREF:old@example.com\nEND:VCARD',
+        }];
       }),
       update: vi.fn(async (id, vCard) => {
         updatedContacts.push({ id, vCard });
@@ -100,7 +91,7 @@ import * as contactsEdit from '../chat/tools/contacts_edit.js';
 import { ctx } from '../chat/modules/context.js';
 import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
 
-const storedContact = browser.addressBooks.contacts.get.getMockImplementation();
+const storedContacts = browser.addressBooks.contacts.list.getMockImplementation();
 const contactsAddRun = confirmedTool(contactsAdd, ctx).run;
 const contactsEditRun = confirmedTool(contactsEdit, ctx).run;
 
@@ -152,7 +143,7 @@ describe('contacts_add', () => {
       expect(vCard).toContain('FN:Alice Smith');
       expect(vCard).toContain('N:Smith;Alice;;;');
       expect(vCard).toContain('NICKNAME:Ally');
-      expect(vCard).toContain('EMAIL;TYPE=PREF:alice@example.com');
+      expect(vCard).toMatch(/^EMAIL;TYPE=PREF:alice@example\.com\r?$/im);
       expect(vCard).toContain('EMAIL:alice2@example.com');
       expect(vCard).toContain('BEGIN:VCARD');
       expect(vCard).toContain('END:VCARD');
@@ -163,7 +154,7 @@ describe('contacts_add', () => {
       await contactsAddRun({ name: '  Alice  ', email: '  alice@example.com  ' });
       const vCard = createdContacts[0].vCard;
       expect(vCard).toContain('FN:Alice');
-      expect(vCard).toContain('EMAIL;TYPE=PREF:alice@example.com');
+      expect(vCard).toMatch(/^EMAIL;TYPE=PREF:alice@example\.com\r?$/im);
     });
 
     it('should handle API failure gracefully', async () => {
@@ -218,7 +209,7 @@ describe('contacts_edit', () => {
         email: 'new@example.com',
       });
       expect(result).toBe('Contact updated.');
-      expect(updatedContacts[0].vCard).toContain('EMAIL;TYPE=PREF:new@example.com');
+      expect(updatedContacts[0].vCard).toMatch(/^EMAIL;TYPE=PREF:new@example\.com\r?$/im);
     });
 
     it('should preserve existing fields when not provided', async () => {
@@ -253,7 +244,7 @@ describe('contacts_edit', () => {
       const vCard = updatedContacts[0].vCard;
       // Primary should appear once with PREF
       const emailLines = vCard.split('\n').filter(l => l.startsWith('EMAIL'));
-      const prefLines = emailLines.filter(l => l.includes('PREF'));
+      const prefLines = emailLines.filter(l => /PREF/i.test(l));
       expect(prefLines.length).toBe(1);
       // "other@example.com" should appear as a non-PREF email
       expect(emailLines.some(l => l.includes('other@example.com'))).toBe(true);
@@ -280,7 +271,7 @@ describe('the card before a contact is saved or changed', () => {
     createdContacts.length = 0;
     updatedContacts.length = 0;
     vi.clearAllMocks();
-    browser.addressBooks.contacts.get.mockImplementation(storedContact);
+    browser.addressBooks.contacts.list.mockImplementation(storedContacts);
   });
 
   it('contacts_add shows every field, one line each, and the address book by name; the same is saved, once confirmed', async () => {
@@ -289,7 +280,7 @@ describe('the card before a contact is saved or changed', () => {
     });
     expect(card.lines).toEqual([
       { label: 'Name', value: 'Kim Lee Office' }, { label: 'First name', value: 'Kim' }, { label: 'Last name', value: 'Lee Office' },
-      { label: 'Nickname', value: 'Kim' }, { label: 'Email', value: 'kim@example.com' }, { label: 'Second email', value: 'lee@example.com' },
+      { label: 'Nickname', value: 'Kim' }, { label: 'Email', value: 'kim@example.com' }, { label: 'Other emails', value: 'lee@example.com' },
       { label: 'Address book', value: 'Personal' },
     ]);
     expect(createdContacts).toEqual([]);
@@ -313,56 +304,9 @@ describe('the card before a contact is saved or changed', () => {
 
   it('contacts_edit says when other addresses are removed', async () => {
     const vCard = 'BEGIN:VCARD\nVERSION:3.0\nFN:Kim Lee\nEMAIL;TYPE=PREF:kim@example.com\nEMAIL:lee@example.com\nEND:VCARD';
-    browser.addressBooks.contacts.get.mockImplementationOnce(async () => shownContact(vCard));
+    browser.addressBooks.contacts.list.mockImplementationOnce(async () => [shownContact(vCard)]);
     const { card } = await askedBy(contactsEdit, ctx, { ...EXISTING, other_emails: [] });
     expect(card.lines.slice(1)).toEqual([{ label: 'Other emails, now', value: 'lee@example.com' }, { label: 'Other emails, new', value: '(none)' }]);
-  });
-
-  // Everything a contact can hold beside the fields a card shows; one line is folded, as long ones are.
-  const FULL = ['BEGIN:VCARD', 'VERSION:4.0', 'FN:Kim Q. Lee', 'N:Lee;Kim;Quinlan;Dr.;Esq.', 'NICKNAME:Kimmy', 'EMAIL;TYPE=work;PREF=1:kim@example.com',
-    'EMAIL;TYPE=home:home@example.com', 'EMAIL;TYPE=school:school@example.com', 'TEL;TYPE=cell:555-0100', 'NOTE:First half', ' and second half', 'END:VCARD'];
-  const linesOf = (vCard) => vCard.split('\n').sort();
-  const unfolded = [...FULL.slice(0, 9), 'NOTE:First halfand second half', 'END:VCARD'];
-  it.each([
-    ['a nickname', { nickname: 'K' }, { 'NICKNAME:Kimmy': 'NICKNAME:K' }],
-    ['a nickname that goes', { nickname: '' }, { 'NICKNAME:Kimmy': null }],
-    ['the shown name', { name: 'Kim Lee' }, { 'FN:Kim Q. Lee': 'FN:Kim Lee' }],
-    ['a last name', { last_name: 'Park' }, { 'N:Lee;Kim;Quinlan;Dr.;Esq.': 'N:Park;Kim;Quinlan;Dr.;Esq.' }],
-    ['a first name', { first_name: 'Kimberly' }, { 'N:Lee;Kim;Quinlan;Dr.;Esq.': 'N:Lee;Kimberly;Quinlan;Dr.;Esq.' }],
-    ['the first email', { email: 'new@example.com' }, { 'EMAIL;TYPE=work;PREF=1:kim@example.com': 'EMAIL;TYPE=PREF:new@example.com' }],
-    ['another email', { other_emails: ['home@example.com', 'club@example.com'] }, { 'EMAIL;TYPE=school:school@example.com': 'EMAIL:club@example.com' }],
-    ['the shown name that goes', { name: '' }, { 'FN:Kim Q. Lee': null }],
-    ['the first email that goes', { email: '' }, { 'EMAIL;TYPE=work;PREF=1:kim@example.com': null }],
-    ['which email comes first', { email: 'home@example.com', other_emails: ['kim@example.com', 'school@example.com'] }, {
-      'EMAIL;TYPE=work;PREF=1:kim@example.com': 'EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=home:home@example.com': 'EMAIL;TYPE=home;TYPE=PREF:home@example.com',
-    }],
-  ])('contacts_edit of %s leaves every other line of the contact as it was', async (_, fields, replaced) => {
-    browser.addressBooks.contacts.get.mockImplementation(async () => shownContact(FULL.join('\r\n')));
-    const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, ...fields });
-    await yes();
-    const expected = unfolded.map((line) => (line in replaced ? replaced[line] : line)).filter(Boolean);
-    expect(linesOf(updatedContacts[0].vCard)).toEqual(expected.sort());
-    expect(updatedContacts[0].vCard).toMatch(/^BEGIN:VCARD\nVERSION:4\.0\n[^]*\nEND:VCARD$/);
-  });
-
-  // A field's line can carry more than its name: a parameter, or a group that ties it to other lines.
-  it.each([
-    ['a first name', { first_name: 'Kimberly' }, 'N;CHARSET=utf-8:Lee;Kim;;;', 'N:Lee;Kimberly;;;', ['First name', 'Kim', 'Kimberly']],
-    ['a last name', { last_name: 'Park' }, 'N;SORT-AS="Lee:Kim":Lee;Kim;;;', 'N:Park;Kim;;;', ['Last name', 'Lee', 'Park']],
-    ['a first name beside a last name with a semicolon', { first_name: 'Kimberly' }, 'N:Le\\;e;Kim;;;', 'N:Le\\;e;Kimberly;;;', ['First name', 'Kim', 'Kimberly']],
-    ['a nickname', { nickname: 'K' }, 'NICKNAME;TYPE=work:Kimmy', 'NICKNAME:K', ['Nickname', 'Kimmy', 'K']],
-    ['the shown name', { name: 'Kim Lee' }, 'item1.FN;LANGUAGE=en:Kim', 'FN:Kim Lee', ['Name', 'Kim', 'Kim Lee']],
-    ['the first email', { email: 'new@example.com' }, 'item1.EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=PREF:new@example.com', ['Email', 'kim@example.com', 'new@example.com']],
-    ['another email', { other_emails: ['lee@example.com'] }, 'item1.EMAIL;TYPE="work,pref":kim@example.com', 'item1.EMAIL;TYPE="work,pref":kim@example.com\nEMAIL:lee@example.com', ['Other emails', '(none)', 'lee@example.com']],
-    ['which email comes first', { email: 'lee@example.com', other_emails: ['kim@example.com'] }, 'item1.EMAIL;TYPE="work,pref";X-A=1:kim@example.com',
-      'EMAIL;TYPE=PREF:lee@example.com\nitem1.EMAIL;TYPE=work;X-A=1:kim@example.com', ['Email', 'kim@example.com', 'lee@example.com']],
-  ])('contacts_edit of %s reads its whole line, shows what it held and replaces it', async (_, fields, held, written, [label, now, next]) => {
-    // No VERSION line either: one is added.
-    browser.addressBooks.contacts.get.mockImplementation(async () => shownContact(`BEGIN:VCARD\n${held}\nNOTE:Stays\nEND:VCARD`));
-    const { card, yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, ...fields });
-    expect(card.lines).toEqual(expect.arrayContaining([{ label: `${label}, now`, value: now }, { label: `${label}, new`, value: next }]));
-    await yes();
-    expect(updatedContacts[0].vCard).toBe(`BEGIN:VCARD\nVERSION:3.0\nNOTE:Stays\n${written}\nEND:VCARD`);
   });
 
   // A line break inside a field would add a line to the contact that its card shows as a space.
@@ -388,7 +332,7 @@ describe('the card before a contact is saved or changed', () => {
 
   it('a contact edited while the card was open stays as it is', async () => {
     const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, email: 'new@example.com' });
-    browser.addressBooks.contacts.get.mockImplementationOnce(async () => shownContact('BEGIN:VCARD\nVERSION:3.0\nFN:Someone Else\nEND:VCARD'));
+    browser.addressBooks.contacts.list.mockImplementationOnce(async () => [shownContact('BEGIN:VCARD\nVERSION:3.0\nFN:Someone Else\nEND:VCARD')]);
     expect((await yes()).error).toMatch(/changed while the confirmation was open/);
     expect(updatedContacts).toEqual([]);
   });

@@ -387,3 +387,22 @@ export const ADDON_STATE = `
   const a = await AddonManager.getAddonByID(id);
   return a && { version: a.version, isActive: a.isActive, appDisabled: a.appDisabled, isCompatible: a.isCompatible };
 `;
+
+// The add-on's contact piece (tmContact) on this Thunderbird's own contact code, on made-up text; nothing is saved. A new
+// Thunderbird whose code lacks or changed something the piece uses fails here. Returns "" or what went wrong.
+export const CONTACT_PIECE = `
+  const [id] = arguments;
+  try {
+    const { extension } = WebExtensionPolicy.getByID(id);
+    const piece = extension.apiManager.getAPI("tmContact", extension, "addon_parent").getAPI().tmContact;
+    const added = await piece.change("", { name: "Lee, Kim", last_name: "Lee; PhD", email: "kim@example.com", other_emails: ["lee@example.com"] });
+    const held = added.replace("END:VCARD", "X-SMOKE:kept\\r\\nEND:VCARD");
+    const text = await piece.change(held, { name: "", first_name: "Kim", nickname: "K, Kim", email: "lee@example.com", other_emails: ["new@example.com"] });
+    const read = JSON.stringify(await piece.read(text));
+    const expected = JSON.stringify({ name: "", first_name: "Kim", last_name: "Lee; PhD", nickname: "K, Kim", emails: ["lee@example.com", "new@example.com"] });
+    if (read !== expected) return "read " + read;
+    return text.includes("X-SMOKE:kept") ? "" : "another entry was lost";
+  } catch (e) {
+    return String(e);
+  }
+`;

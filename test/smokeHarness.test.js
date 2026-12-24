@@ -14,14 +14,15 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Marionette, frameCommand, takeFrames } from "../scripts/smoke/marionette.mjs";
+import { thunderbirdContactCode, tmContact } from "./helpers/contactText.js";
 import * as checks from "../scripts/smoke/checks.mjs";
 import {
   REOPEN_AND_PAINT, SMOKE_SUBJECT_PREFIX, TAKE_DRAFT, TEST_CARD, TEST_CODE, TRASH_TEST_MAIL, holdsRealValue, privacyVerdict,
   shownValuesVerdict, testMail,
 } from "../scripts/smoke/checks.mjs";
 import {
-  INSTALL_SCRIPT, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
-  helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, reopenedWindowCheck, runChecks, userJs,
+  INSTALL_SCRIPT, OFFLINE_PREFS, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
+  helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, runChecks, userJs,
 } from "../scripts/smoke/harness.mjs";
 
 /** The chrome scripts by name, to tell a fake client's calls apart. */
@@ -290,9 +291,9 @@ describe("check a: installing the XPI", () => {
       const session = sessions[started++];
       return body({
         chrome: async (script) => {
-          const name = script === INSTALL_SCRIPT ? "INSTALL_SCRIPT" : script === checks.ADDON_STATE ? "ADDON_STATE" : "other";
+          const name = script === INSTALL_SCRIPT ? "INSTALL_SCRIPT" : script === checks.ADDON_STATE ? "ADDON_STATE" : script === checks.CONTACT_PIECE ? "CONTACT_PIECE" : "other";
           asked.push([started, name]);
-          return session[name];
+          return name === "CONTACT_PIECE" ? session[name] ?? "" : session[name];
         },
       });
     };
@@ -307,7 +308,26 @@ describe("check a: installing the XPI", () => {
 
   it("installs in one start, and judges the add-on Thunderbird runs after a restart", async () => {
     const out = await installWith([{ INSTALL_SCRIPT: installed, ADDON_STATE: running("1.9.0") }, { ADDON_STATE: running("2.0.0") }]);
-    expect(out).toEqual({ pass: true, asked: [[1, "INSTALL_SCRIPT"], [2, "ADDON_STATE"]] });
+    expect(out).toEqual({ pass: true, asked: [[1, "INSTALL_SCRIPT"], [2, "ADDON_STATE"], [2, "CONTACT_PIECE"]] });
+  });
+
+  it("fails when the contact piece does not work on this Thunderbird", async () => {
+    const sessions = (contact) => [{ INSTALL_SCRIPT: installed }, { ADDON_STATE: running("2.0.0"), CONTACT_PIECE: contact }];
+    expect((await installWith(sessions("TypeError: gone"))).pass).toBe(false);
+    expect((await installWith(sessions(""))).pass).toBe(true);
+  });
+
+  it("tries the add-on's real contact piece, and says what is wrong when Thunderbird's code changed", async () => {
+    const tried = (piece) => evaluate(checks.CONTACT_PIECE, [SMOKE.addonId], {
+      WebExtensionPolicy: { getByID: (id) => (id === SMOKE.addonId ? { extension: { apiManager: { getAPI: () => ({ getAPI: () => ({ tmContact: piece }) }) } } } : null) },
+    });
+    for (const version of [140, 162]) {
+      const code = thunderbirdContactCode(version);
+      expect(await tried(tmContact(code))).toBe("");
+      expect(await tried(tmContact({ ...code, VCardPropertyEntry: undefined }))).toMatch(/not a constructor/);
+      expect(await tried({ ...tmContact(code), read: async () => ({ name: "" }) })).toBe('read {"name":""}');
+      expect(await tried({ ...tmContact(code), change: async (held, fields) => tmContact(code).change(held.replace(/X-SMOKE.*\r\n/, ""), fields) })).toBe("another entry was lost");
+    }
   });
 
   it("fails when the restarted Thunderbird still runs an earlier version", async () => {
@@ -406,6 +426,23 @@ describe("the smoke profile", () => {
     const mode = (path) => statSync(path).mode & 0o777;
     expect([mode(join(dir, "..")), mode(dir), mode(join(dir, "user.js"))]).toEqual([0o700, 0o700, 0o600]);
     expect(readFileSync(join(dir, "user.js"), "utf8")).toBe(userJs(PROFILE_PREFS));
+  });
+
+  it("starts another Thunderbird only on a new profile of its own, offline, and the same one after the restart", async () => {
+    const starts = [];
+    const start = onOwnProfile("/apps/thunderbird", async (...args) => { starts.push(args); });
+    const body = () => {};
+    await start(true, body);
+    await start(true, body);
+    const [[headless, given, { app, profileDir, prefs }], again] = starts;
+    expect([headless, given, app]).toEqual([true, body, "/apps/thunderbird"]);
+    expect(again[2].profileDir).toBe(profileDir);
+    expect(profileDir.startsWith(tmpdir())).toBe(true);
+    expect(prefs).toEqual({ ...PROFILE_PREFS, ...OFFLINE_PREFS });
+    expect(OFFLINE_PREFS).toMatchObject({ "network.proxy.type": 1, "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": SMOKE.closedPort });
+    ensureProfile(profileDir, prefs);
+    expect(readFileSync(join(profileDir, "user.js"), "utf8")).toBe(userJs(prefs));
+    expect(launchArgs({ headless: true, profileDir }, {}).args.slice(-2)).toEqual(["-profile", profileDir]);
   });
 
   it("writes each pref as a user_pref line", () => {
@@ -1005,6 +1042,13 @@ describe("the command", () => {
       const { status, out } = runCommand(path, ["nothing"]);
       expect(status).toBe(2);
       expect(out).toMatch(/^FAIL usage: tb-smoke\.mjs install/);
+    }
+  });
+
+  it("refuses an --app that is not there, before anything starts", () => {
+    for (const app of [["--app"], ["--app", "/no/such/thunderbird"]]) {
+      const { status, out } = runCommand(command, ["install", "--xpi", command, "--sha256", "0", ...app]);
+      expect([status, out]).toEqual([2, "FAIL --app needs an existing Thunderbird program\n"]);
     }
   });
 
