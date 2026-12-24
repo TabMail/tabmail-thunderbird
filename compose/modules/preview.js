@@ -29,6 +29,7 @@ TabMail.composePreviewCSS = `
 .tm-compose-preview .inserted { background: var(--tm-preview-insert); box-decoration-break: clone; }
 .tm-compose-preview .actions { margin-top: 6px; }
 ${TabMail.composeActionCSS}
+@keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
 .tm-compose-preview .source-underline, .tm-compose-preview .source-deletion { position: fixed; z-index: 0; height: 0; border-bottom-style: solid; border-bottom-width: 1px; border-bottom-color: var(--in-content-accent-color); pointer-events: none; }
 
 .tm-compose-preview .source-deletion { border-bottom-width: 2px; border-bottom-color: var(--tm-preview-delete); }
@@ -191,8 +192,6 @@ Object.assign(TabMail, {
     if (!model.edits.length) {
       // Keep the established caret/arrow hint instead of a sentence bubble.
       const caret = TabMail.createFakeCaret(model.jumpOffset);
-      const caretStyle = document.getElementById('tm-caret-styles');
-      if (caretStyle) root.appendChild(caretStyle.cloneNode(true));
       const arrow = TabMail.createArrow(model.jumpOffset, 'down');
       const range = TabMail.composeRange(index, model.jumpOffset);
       let rect = range.getBoundingClientRect();

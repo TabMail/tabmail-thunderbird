@@ -23,34 +23,6 @@ TabMail.config = {
   DELETED_NEWLINE_VISUAL_CHAR: "⏎",
 
   /**
-   * Visual marker injected after <br> when showNewlines=true.
-   * We use non-breaking spaces so it has consistent width and doesn't collapse.
-   */
-  newlineMarker: {
-    NBSP_COUNT: 2,
-  },
-
-  /**
-   * Compose editor layout/wrapping controls.
-   * In some TB compose contexts (designMode), the editor node can behave like
-   * shrink-to-content, causing user-typed text (and our diff spans) not to wrap
-   * when the compose window is resized. Quotes/signatures may still wrap due to
-   * their own width/white-space styling.
-   */
-  composeWrap: {
-    EDITOR_WIDTH_PERCENT: 98,
-    EDITOR_MAX_WIDTH_PERCENT: 100,
-    EDITOR_MIN_WIDTH_PX: 0,
-  },
-
-  /**
-   * If true, hide the actual newline (<br>) in delete operations, showing
-   * only the visual indicator character. If false, show both the actual
-   * newline and the visual indicator.
-   */
-  HIDE_DELETE_NEWLINES: false,
-
-  /**
    * DEPRECATED - replaced by simple delay with back-off.
    * Throttle interval in milliseconds: after an immediate (leading-edge)
    * trigger, additional triggers are suppressed for this long.

@@ -502,92 +502,26 @@ Object.assign(TabMail, {
     TabMail.cleanupEventListeners();
     
     TabMail.state.editorRef = editor;
-    editor.contentEditable = "true";
     TabMail._eventListeners.attachedEditor = editor;
     TabMail.log.info('events', "Attaching autocomplete listeners to editor:", editor.tagName);
 
-    // ------------------------------------------------------------------
-    // Compose wrapping fix:
-    // In some compose contexts, the editor (often BODY under designMode) inherits
-    // `white-space: pre` (no wrapping). Quotes/signatures may wrap because they
-    // have their own `white-space: pre-wrap` styles, but user content won't.
-    // Only change the non-wrapping pre mode. Normal HTML must keep collapsing
-    // source whitespace: forcing pre-wrap exposes formatting newlines in quoted
-    // replies as large blank gaps. Plaintext pre/pre-wrap still preserves authored
-    // newlines, and descendants with explicit whitespace styles remain intact.
-    // ------------------------------------------------------------------
-    try {
-      if (!TabMail.state._tmComposeWrapFixLogged) {
-        TabMail.state._tmComposeWrapFixLogged = true;
-        try {
-          const cs0 = window.getComputedStyle(editor);
-          TabMail.log.info('events', "Compose wrap BEFORE", {
-            tag: editor && editor.tagName,
-            designMode: document.designMode,
-            inlineWhiteSpace: editor && editor.style && editor.style.whiteSpace,
-            computedWhiteSpace: cs0 && cs0.whiteSpace,
-            computedOverflowWrap: cs0 && (cs0.overflowWrap || cs0.getPropertyValue("overflow-wrap")),
-            computedWordBreak: cs0 && cs0.wordBreak,
-          });
-        } catch (_) {}
-      }
-
-      if (editor && editor.style && typeof editor.style.setProperty === "function") {
-        if (window.getComputedStyle(editor).whiteSpace === "pre") {
-          editor.style.setProperty("white-space", "pre-wrap", "important");
-        }
-        editor.style.setProperty("overflow-wrap", "anywhere", "important");
-        editor.style.setProperty("word-break", "break-word", "important");
-
-        // Also ensure the editor participates in normal block layout and is width-constrained.
-        // This addresses cases where the editor behaves like shrink-to-content, preventing wrap.
-        const wrapCfg = (TabMail.config && TabMail.config.composeWrap) || {};
-        const widthPct =
-          typeof wrapCfg.EDITOR_WIDTH_PERCENT === "number"
-            ? wrapCfg.EDITOR_WIDTH_PERCENT
-            : 100;
-        const maxWidthPct =
-          typeof wrapCfg.EDITOR_MAX_WIDTH_PERCENT === "number"
-            ? wrapCfg.EDITOR_MAX_WIDTH_PERCENT
-            : 100;
-        const minWidthPx =
-          typeof wrapCfg.EDITOR_MIN_WIDTH_PX === "number"
-            ? wrapCfg.EDITOR_MIN_WIDTH_PX
-            : 0;
-
-        editor.style.setProperty("display", "block", "important");
-        editor.style.setProperty("box-sizing", "border-box", "important");
-        editor.style.setProperty("width", `${widthPct}%`, "important");
-        editor.style.setProperty("max-width", `${maxWidthPct}%`, "important");
-        editor.style.setProperty("min-width", `${minWidthPx}px`, "important");
-      }
-
-      if (!TabMail.state._tmComposeWrapFixLoggedAfter) {
-        TabMail.state._tmComposeWrapFixLoggedAfter = true;
-        try {
-          const cs1 = window.getComputedStyle(editor);
-          const r1 = editor && editor.getBoundingClientRect
-            ? editor.getBoundingClientRect()
-            : null;
-          TabMail.log.info('events', "Compose wrap AFTER", {
-            tag: editor && editor.tagName,
-            inlineWhiteSpace: editor && editor.style && editor.style.whiteSpace,
-            inlineDisplay: editor && editor.style && editor.style.display,
-            inlineWidth: editor && editor.style && editor.style.width,
-            inlineMaxWidth: editor && editor.style && editor.style.maxWidth,
-            inlineMinWidth: editor && editor.style && editor.style.minWidth,
-            computedWhiteSpace: cs1 && cs1.whiteSpace,
-            computedOverflowWrap: cs1 && (cs1.overflowWrap || cs1.getPropertyValue("overflow-wrap")),
-            computedWordBreak: cs1 && cs1.wordBreak,
-            computedDisplay: cs1 && cs1.display,
-            rectWidth: r1 ? r1.width : null,
-            clientWidth: editor && typeof editor.clientWidth === "number" ? editor.clientWidth : null,
-            scrollWidth: editor && typeof editor.scrollWidth === "number" ? editor.scrollWidth : null,
-          });
-        } catch (_) {}
-      }
-    } catch (e) {
-      TabMail.log.warn('events', "Compose wrap fix failed:", e);
+    // The editor's wrapping and width come from compose/preview.css. Never set a style or an attribute on
+    // the editor here: Thunderbird sends and saves the whole document, body tag included.
+    if (!TabMail.state._tmComposeWrapLogged) {
+      TabMail.state._tmComposeWrapLogged = true;
+      const shown = window.getComputedStyle(editor);
+      const rect = editor.getBoundingClientRect();
+      TabMail.log.info('events', "Compose wrap", {
+        tag: editor.tagName,
+        designMode: document.designMode,
+        whiteSpace: shown.whiteSpace,
+        overflowWrap: shown.overflowWrap,
+        wordBreak: shown.wordBreak,
+        display: shown.display,
+        rectWidth: rect.width,
+        clientWidth: editor.clientWidth,
+        scrollWidth: editor.scrollWidth,
+      });
     }
 
     // Initialize autocomplete idle time from config

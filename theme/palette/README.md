@@ -10,7 +10,7 @@
 
 ## 🎯 Quick Start
 
-### Content Scripts / ES6 Modules
+### Extension Pages (ES6 Modules)
 
 ```javascript
 // Inject palette CSS (async)
@@ -115,21 +115,14 @@ These are automatically generated and injected into the DOM:
 
 ## 📖 Usage Examples
 
-### 1. Content Scripts (Compose, Chat)
+### 1. Extension pages (Chat, Settings)
 
 ```javascript
 import { injectPaletteIntoDocument } from '../theme/palette/palette.js';
 
-// Inject CSS variables (async - don't block)
-(async () => {
-  try {
-    const paletteModule = await import(browser.runtime.getURL('theme/palette/palette.js'));
-    await paletteModule.injectPaletteIntoDocument(document);
-    console.log('Palette CSS injected');
-  } catch (err) {
-    console.error('Failed to inject palette:', err);
-  }
-})();
+// Inject CSS variables. Never in a compose window: Thunderbird sends the whole document, a <style>
+// included. There the variables come from the registered theme sheet.
+await injectPaletteIntoDocument(document);
 
 // Then use CSS variables
 function cssVar(name) {
@@ -187,7 +180,7 @@ const css = mod.buildPaletteCSSFromData(P);
 ```
 palette.data.json (hex colors + opacities)
     ↓
-    ├─→ MV3/Content Scripts:
+    ├─→ Extension pages:
     │   └─→ fetch() via browser.runtime.getURL()
     │       └─→ palette.build.js generates CSS vars
     │           └─→ Injected into DOM via <style> tag
@@ -210,7 +203,7 @@ palette.data.json (hex colors + opacities)
 
 | Context | Load Method | Builder | Injection |
 |---------|-------------|---------|-----------|
-| **Content Script** | `fetch()` + `browser.runtime.getURL()` | Dynamic `import()` | `<style>` tag |
+| **Extension page** | `fetch()` + `browser.runtime.getURL()` | Dynamic `import()` | `<style>` tag |
 | **Background** | `fetch()` + `browser.runtime.getURL()` | Dynamic `import()` | N/A (uses JS helpers) |
 | **Experiment** | `NetUtil.asyncFetch()` | Sandbox eval (fallback) | AGENT_SHEET |
 

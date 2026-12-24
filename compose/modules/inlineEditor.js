@@ -657,12 +657,6 @@ Object.assign(TabMail, {
       actionRow.setAttribute("spellcheck", "false");
       actionRow.setAttribute("contenteditable", "false");
       actionRoot.append(actionStyle, actionRow);
-      if (!document.getElementById("tm-compose-action-styles")) {
-        const style = document.createElement("style");
-        style.id = "tm-compose-action-styles";
-        style.textContent = TabMail.composeActionCSS;
-        document.head.appendChild(style);
-      }
       hint.spellcheck = false;
       hint.setAttribute("spellcheck", "false");
       hint.style.cssText = "position:relative;z-index:3";
@@ -710,9 +704,13 @@ Object.assign(TabMail, {
       // This is critical - when designMode is ON, focus on iframe elements doesn't work
       let prevDesignMode = null;
       let didToggleDesignMode = false;
+      const ownEditable = editor.getAttribute("contenteditable");
       try {
         prevDesignMode = document.designMode;
         if (prevDesignMode === "on") {
+          // Keeps the email's editor alive while designMode is off; cleanup takes it out again, as the
+          // attribute would go out with the email.
+          editor.contentEditable = "true";
           document.designMode = "off";
           didToggleDesignMode = true;
           console.log(
@@ -728,27 +726,6 @@ Object.assign(TabMail, {
         wrapper.dataset._prevDesignMode = prevDesignMode || "";
         wrapper.dataset._didToggleDesignMode = didToggleDesignMode ? "1" : "0";
       } catch (_) {}
-
-      // While inline is active and we are using designMode toggling, hide the editor's
-      // caret to prevent dual-caret visuals. Restore on cleanup.
-      try {
-        const editorEl = TabMail.state.editorRef;
-        if (editorEl) {
-          if (!editorEl.dataset._tmPrevCaretColor) {
-            editorEl.dataset._tmPrevCaretColor =
-              editorEl.style.caretColor || "";
-          }
-          editorEl.style.caretColor = "transparent";
-          console.log(
-            "[TabMail Edit] Editor caret hidden while inline active."
-          );
-        }
-      } catch (hideCaretErr) {
-        console.warn(
-          "[TabMail Edit] Unable to hide editor caret:",
-          hideCaretErr
-        );
-      }
 
       // Positioning
       const margin = TabMail.config.inlineEdit.marginPx;
@@ -822,17 +799,6 @@ Object.assign(TabMail, {
           .ph { line-height: ${lineH}px; position: absolute; pointer-events: none; opacity: 0.6; left: 0; right: 0; top: 0; transform: none; white-space: normal; overflow: hidden; text-overflow: ellipsis; color: var(--tm-inline-text); }
         `;
         idoc.head.appendChild(style);
-        // Inject keyframes for spinner into top document once
-        try {
-          if (!document.getElementById("tm-inline-keyframes")) {
-            const s = document.createElement("style");
-            s.id = "tm-inline-keyframes";
-            s.textContent =
-              "@keyframes tmspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }";
-            (document.head || document.documentElement).appendChild(s);
-            TabMail.log.debug('inlineEdit', "Injected spinner keyframes");
-          }
-        } catch (_) {}
         const ibox = idoc.createElement("div");
         ibox.className = "box";
         const iinput = idoc.createElement("textarea");
@@ -1216,7 +1182,8 @@ Object.assign(TabMail, {
         TabMail.log.debug('inlineEdit', "Cleaning up inline edit.", { reason });
         if (reason === "apply" && document.hasFocus()) {
           // Keep this ordering: existing instruction input -> restored designMode
-          // -> compose window -> body -> remove popup -> restore body caret color.
+          // -> compose window -> body -> remove popup, which shows the body caret again
+          // (compose/preview.css hides it while the popup is there).
           // On macOS Thunderbird Beta 156, hiding/removing the focused iframe or
           // focusing the body before restoring designMode can leave a valid DOM
           // selection but no painted caret after clicking into an HTML paragraph.
@@ -1247,21 +1214,6 @@ Object.assign(TabMail, {
         } catch {}
         // leave inline edit mode; allow normal rendering to resume
         TabMail.state.inlineEditActive = false;
-        // Restore editor caret visibility
-        try {
-          const editorEl = TabMail.state.editorRef;
-          if (editorEl) {
-            const prev = editorEl.dataset._tmPrevCaretColor || "";
-            editorEl.style.caretColor = prev;
-            delete editorEl.dataset._tmPrevCaretColor;
-            TabMail.log.debug('inlineEdit', "Editor caret restored after inline.");
-          }
-        } catch (showCaretErr) {
-          console.warn(
-            "[TabMail Edit] Unable to restore editor caret:",
-            showCaretErr
-          );
-        }
         // If we locked designMode during inline edit, restore it now.
         try {
           const prev = wrapper.dataset._prevDesignMode || null;
@@ -1278,6 +1230,11 @@ Object.assign(TabMail, {
             "[TabMail Edit] Failed to restore designMode on cleanup:",
             dmCleanupErr
           );
+        }
+        // Only once designMode is back, whichever way it was restored.
+        if (didToggleDesignMode && document.designMode === "on") {
+          if (ownEditable === null) editor.removeAttribute("contenteditable");
+          else editor.setAttribute("contenteditable", ownEditable);
         }
         // After closing, re-arm caret painter without changing selection:
         try {

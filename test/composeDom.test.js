@@ -26,13 +26,11 @@ beforeAll(() => {
         diffLogGrouping: false,
         diffLogDebug: false,
         DELETED_NEWLINE_VISUAL_CHAR: null,
-        HIDE_DELETE_NEWLINES: false,
         getColor: (c) => c || 'inherit',
         colors: {
           insert: { background: '#e6ffe6', text: 'inherit', highlight: { background: '#b3ffb3', text: 'inherit' } },
           delete: { background: '#ffe6e6', text: 'inherit', highlight: { background: '#ffb3b3', text: 'inherit' } },
         },
-        newlineMarker: { NBSP_COUNT: 1 },
         quoteSeparator: {},
       },
       log: { debug: () => {}, info: () => {} },

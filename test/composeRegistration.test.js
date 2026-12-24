@@ -44,6 +44,8 @@ it.each(recoveryCases)('registered send cleanup preserves preview recovery (mode
     await vi.advanceTimersByTimeAsync(500);
     const registrations = api.scripting.compose.registerScripts.mock.calls[0][0];
     expect(api.scripting.compose.unregisterScripts).toHaveBeenCalledTimes(1);
+    // The page's layout comes from this file alone.
+    expect(registrations.flatMap(registration => registration.css || [])).toEqual(['compose/preview.css']);
     vi.useRealTimers();
     dom = new JSDOM('<body contenteditable="true"><p>This is very useful.</p><div class="moz-signature">Signature</div></body>',{url:'https://example.com/compose',runScripts:'outside-only',pretendToBeVisual:true});
     const w = dom.window;
