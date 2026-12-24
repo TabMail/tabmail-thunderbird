@@ -1854,6 +1854,33 @@ describe('the email document holds only what the user wrote', () => {
     tm.cleanupEventListeners();
   });
 
+  it.each([
+    ['Escape in the box', (w, box) => box._tm_iinput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
+    ['a click in the email', w => w.document.querySelector('p').dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }))],
+    ['focus moving to the email', w => w.document.querySelector('p').dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }))],
+    ['the box losing focus', (w, box) => { w.document.activeElement.blur(); box.querySelector('iframe').dispatchEvent(new w.FocusEvent('blur')); }],
+  ])('and shows its cursor again after the edit box closes by %s', async (how, close) => {
+    // An email can bring a cursor colour of its own.
+    const { w, tm, body, email } = compose('caret-color: red;');
+    const sheet = applyRegisteredCSS(w);
+    w.document.head.lastElementChild.remove();
+    Object.assign(tm.config.inlineEdit, { focusGraceMs: 0, focusRefocusMs: 0 });
+    const before = email();
+    tm.showInlineEditDropdown();
+    const box = w.document.getElementById('tm-inline-edit');
+    const focused = vi.spyOn(box._tm_iinput, 'focus');
+    expect(shown(w, sheet, body, 'caret-color')).toBe('transparent');
+    // The box takes the focus again twice just after it opens.
+    await vi.waitFor(() => expect(focused).toHaveBeenCalledTimes(2));
+    close(w, box);
+    await vi.waitFor(() => expect(box.isConnected).toBe(false));
+    expect(shown(w, sheet, body, 'caret-color')).toBe('rgb(255, 0, 0)');
+    expect(tm.state.inlineEditActive).toBe(false);
+    expect(w.document.designMode).toBe('on');
+    expect(email()).toBe(before);
+    tm.cleanupEventListeners();
+  });
+
   it.each(['color: red;', 'color:red;-webkit-nbsp-mode: space', ''])('keeps the attributes an email already had: "%s"', style => {
     const { w, tm, body, email } = compose();
     // A style set through the element would be written anew: reformatted, and without what the browser doesn't know.

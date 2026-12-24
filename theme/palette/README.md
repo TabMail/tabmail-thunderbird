@@ -10,7 +10,7 @@
 
 ## 🎯 Quick Start
 
-### Content Scripts / ES6 Modules
+### Extension Pages (ES6 Modules)
 
 ```javascript
 // Inject palette CSS (async)
@@ -180,7 +180,7 @@ const css = mod.buildPaletteCSSFromData(P);
 ```
 palette.data.json (hex colors + opacities)
     ↓
-    ├─→ MV3/Content Scripts:
+    ├─→ Extension pages:
     │   └─→ fetch() via browser.runtime.getURL()
     │       └─→ palette.build.js generates CSS vars
     │           └─→ Injected into DOM via <style> tag
@@ -203,7 +203,7 @@ palette.data.json (hex colors + opacities)
 
 | Context | Load Method | Builder | Injection |
 |---------|-------------|---------|-----------|
-| **Content Script** | `fetch()` + `browser.runtime.getURL()` | Dynamic `import()` | `<style>` tag |
+| **Extension page** | `fetch()` + `browser.runtime.getURL()` | Dynamic `import()` | `<style>` tag |
 | **Background** | `fetch()` + `browser.runtime.getURL()` | Dynamic `import()` | N/A (uses JS helpers) |
 | **Experiment** | `NetUtil.asyncFetch()` | Sandbox eval (fallback) | AGENT_SHEET |
 

@@ -25,7 +25,7 @@ All colors are defined in **one place**: `palette/palette.data.json`
 The system automatically:
 - ✅ Loads colors from JSON
 - ✅ Generates CSS variables
-- ✅ Injects into DOM (content scripts)
+- ✅ Injects into DOM (extension pages)
 - ✅ Registers as AGENT_SHEET (experiment)
 - ✅ Adapts to light/dark mode
 
