@@ -619,12 +619,13 @@ describe('a stopped turn that ends late', () => {
   // A retry leaves the input open, so a message can be sent, and answered, while the retried turn goes on.
   it('an overtaken turn nobody stopped leaves no open call behind for a later answer', async () => {
     const agentConverse = wholeTurns();
+    let asTool;
     executeToolByName.mockResolvedValue({ ok: true });
     replies = [async (call) => {
       await agentConverse('second');
       await call.options.onToolExecution([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, undefined);
       return DONE;
-    }, DONE, DONE];
+    }, DONE, async () => { asTool = agentBubbles.at(-1).classList.contains('tool'); return DONE; }];
     await agentConverse('first');
     expect(executeToolByName).toHaveBeenCalledTimes(1);
     expect(ctx.activeToolCallId).toBeNull();
@@ -632,7 +633,7 @@ describe('a stopped turn that ends late', () => {
     const made = agentBubbles.length;
     await agentConverse('third');
     expect(agentBubbles).toHaveLength(made + 1);
-    expect(agentBubbles.at(-1).classList.contains('tool')).toBe(false);
+    expect(asTool).toBe(false); // the chat removes a tool's bubble once the turn ends
     expect(agentBubbles.at(-1).remove).not.toHaveBeenCalled();
     expect(streamText).toHaveBeenLastCalledWith(agentBubbles.at(-1), 'Done.');
   });
