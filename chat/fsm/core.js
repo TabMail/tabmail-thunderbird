@@ -15,6 +15,7 @@ import { runStateArchiveExecute, runStateArchiveListEmails } from "./emailArchiv
 import { runStateSendEmail, runStateSendEmailPreview, runStateSendEmailHeadless } from "./emailCompose.js";
 import { runStateDeleteExecute, runStateDeleteListEmails } from "./emailDelete.js";
 import { runStateExecFail, runStateExecSuccess } from "./fsmExec.js";
+import { runStateSaveConfirmExec, runStateSaveConfirmList } from "./saveConfirm.js";
 import { runStateCreateTemplateList, runStateCreateTemplateExec } from "./templateCreate.js";
 import { runStateEditTemplateList, runStateEditTemplateExec } from "./templateEdit.js";
 import { runStateDeleteTemplateList, runStateDeleteTemplateExec } from "./templateDelete.js";
@@ -97,6 +98,13 @@ export async function executeAgentAction() {
       break;
     case "contacts_delete_execute":
       await runStateDeleteContactsExecute();
+      break;
+    // -------- Card before a tool saves something --------
+    case "save_confirm_list":
+      await runStateSaveConfirmList();
+      break;
+    case "save_confirm_exec":
+      await runStateSaveConfirmExec();
       break;
     // -------- Archive workflow states --------
     case "email_archive_list":
@@ -222,6 +230,13 @@ export async function runStatePlanNextAction() {
 
   agentBubble.classList.remove("loading");
   agentBubble.remove();
+
+  // Stopped while the planner ran: its answer belongs to the closed session, never to a card opened since.
+  if ((ctx.activePid || ctx.activeToolCallId || 0) !== pid) {
+    log(`[TMDBG Core] plan_next_action: session pid=${pid} ended while planning, answer dropped`, "warn");
+    delete ctx.fsmSessions[pid];
+    return;
+  }
 
   // Branching is FSM-only now; honour exec_fail justification, otherwise follow action
   if (parsedResp && parsedResp.action === "exec_fail") {

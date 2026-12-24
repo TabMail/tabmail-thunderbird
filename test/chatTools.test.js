@@ -10,6 +10,8 @@
 // modules. We mock all browser-dependent modules and set up globalThis.browser.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { ctx } from '../chat/modules/context.js';
+import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
 import { promptStoreHost } from './support/promptStoreHost.js';
 
 // ---------------------------------------------------------------------------
@@ -219,10 +221,10 @@ vi.mock('../chat/chat.js', () => ({
 }));
 
 // Mock context.js (used by calendar_event_create)
-vi.mock('../chat/modules/context.js', () => ({
-  ctx: { rawUserTexts: [], fsmSessions: {}, state: '' },
-  initFsmSession: vi.fn(),
-}));
+vi.mock('../chat/modules/context.js', () => {
+  const ctx = { rawUserTexts: [], fsmSessions: {}, state: '' };
+  return { ctx, initFsmSession: vi.fn((pid) => (ctx.fsmSessions[pid] = {})) };
+});
 
 // Mock entityResolver.js (used by core.js getToolActivityLabel)
 vi.mock('../chat/modules/entityResolver.js', () => ({
@@ -257,18 +259,18 @@ function clearStorage() {
 const reminderAdd = await import('../chat/tools/reminder_add.js');
 const reminderDel = await import('../chat/tools/reminder_del.js');
 const emailSearch = await import('../chat/tools/email_search.js');
-const kbAdd = await import('../chat/tools/kb_add.js');
-const kbDel = await import('../chat/tools/kb_del.js');
-const taskAdd = await import('../chat/tools/task_add.js');
-const taskDel = await import('../chat/tools/task_del.js');
-const taskEdit = await import('../chat/tools/task_edit.js');
+const kbAdd = confirmedTool(await import('../chat/tools/kb_add.js'), ctx);
+const kbDel = confirmedTool(await import('../chat/tools/kb_del.js'), ctx);
+const taskAdd = confirmedTool(await import('../chat/tools/task_add.js'), ctx);
+const taskDel = confirmedTool(await import('../chat/tools/task_del.js'), ctx);
+const taskEdit = confirmedTool(await import('../chat/tools/task_edit.js'), ctx);
 const memoryRead = await import('../chat/tools/memory_read.js');
 const memorySearch = await import('../chat/tools/memory_search.js');
 const { runOnRound } = await import('./helpers/searchRound.js');
 const runEmailSearch = async (args, options) => (await runOnRound(emailSearch.run, args, options)).result;
 // memory_search as the chat loops run it: on a tool round's recorder, its excerpts read as recorded.
 const runMemorySearch = async (args, options) => (await runOnRound(memorySearch.run, args, options)).result;
-const changeSetting = await import('../chat/tools/change_setting.js');
+const changeSetting = confirmedTool(await import('../chat/tools/change_setting.js'), ctx);
 const inboxRead = await import('../chat/tools/inbox_read.js');
 const calendarSearch = await import('../chat/tools/calendar_search.js');
 const contactsSearch = await import('../chat/tools/contacts_search.js');
@@ -2278,7 +2280,8 @@ describe('the knowledge base tools read, change and save in one hold of the prom
     const result = await calls[name]();
     expect(result?.error).toBeUndefined();
     expect(storageData['user_prompts:user_kb.md']).not.toBe(KB);
-    expect(promptStore.acquires).toHaveLength(1);
+    // A tool that asks first looks once before its card, and reads again as it saves.
+    expect(promptStore.acquires).toHaveLength(name.startsWith('reminder') ? 1 : 2);
     expect(promptStore.holder).toBeNull();
   });
 
@@ -2289,5 +2292,51 @@ describe('the knowledge base tools read, change and save in one hold of the prom
 
     expect(result).toEqual({ error: "Couldn't save: the knowledge base is busy. Try again in a moment." });
     expect(storageData['user_prompts:user_kb.md']).toBe(KB);
+  });
+});
+
+describe('settings the assistant turns on only once confirmed', () => {
+  const SWITCHES = {
+    'privacy.web_search_enabled': { key: 'webSearchEnabled', says: ['by myself', 'when I prepare replies', 'in scheduled tasks', 'when nobody is there'] },
+    'task.enabled': { key: 'task.enabled', says: ['by themselves', 'when nobody is there'] },
+    'compose.autocomplete_enabled': { key: 'autocompleteEnabled', says: ["TabMail's AI", 'while you type'] },
+  };
+  const names = Object.keys(SWITCHES);
+  let tool;
+  beforeEach(async () => {
+    clearStorage();
+    vi.clearAllMocks();
+    tool = await import('../chat/tools/change_setting.js');
+  });
+
+  it.each(names)('%s: the card says what it changes, and it is on only once confirmed', async (setting) => {
+    const { key, says } = SWITCHES[setting];
+    storageData[key] = false;
+    const { card, yes } = await askedBy(tool, ctx, { setting, value: true });
+    for (const words of says) expect(card.lines[0].label).toContain(words);
+    expect(storageData[key]).toBe(false);
+    expect((await yes()).ok).toBe(true);
+    expect(storageData[key]).toBe(true);
+  });
+
+  it.each(names)('%s: turning it off, or on when it is on, asks nothing', async (setting) => {
+    const { key } = SWITCHES[setting];
+    storageData[key] = true;
+    expect((await tool.run({ setting, value: true }, { callId: 'call-1' })).ok).toBe(true);
+    expect((await tool.run({ setting, value: false }, { callId: 'call-1' })).ok).toBe(true);
+    expect(storageData[key]).toBe(false);
+  });
+
+  it.each(names)('%s: with nobody to ask it stays off', async (setting) => {
+    const { key } = SWITCHES[setting];
+    storageData[key] = false;
+    for (const options of [undefined, { callId: 'call-1', headlessRun: {} }]) {
+      expect((await tool.run({ setting, value: true }, options)).error).toContain('requires user interaction');
+    }
+    expect(storageData[key]).toBe(false);
+  });
+
+  it('another setting is saved at once, also from the settings page', async () => {
+    expect((await tool.run({ setting: 'notifications.proactive_enabled', value: true })).ok).toBe(true);
   });
 });

@@ -1,0 +1,54 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// saveConfirm.js – the confirmation card a tool shows before it saves something. The card's states are in
+// chat/fsm/saveConfirm.js; this part draws nothing, so a tool that a settings page or the background also runs can
+// import it.
+
+import { log } from "../../agent/modules/utils.js";
+import { ctx, initFsmSession } from "./context.js";
+
+/** What a card shows can have changed while it was open: nothing is saved then. */
+export const CHANGED_MEANWHILE = "It changed while the confirmation was open, so nothing was saved. Look it up again.";
+
+/**
+ * Shows `card` and runs `save` only once the user has confirmed it. The tool returns what this returns.
+ * @param {string} tool - The tool's name; its module exports `completeExecution = savedOrDeclined`
+ * @param {Object} options - The tool's options. Without a chat (`headlessRun`, no `callId`) nobody can confirm: refused.
+ * @param {{ title: string, lines: Array<{label?: string, value?: string, text?: string}>, question: string,
+ *   done: string | ((saved: any) => string) }} card - `value`: a short value in the label's line; `text`: shown whole,
+ *   exactly as written; `done`: said after a save that worked, or made from its result
+ * @param {() => Promise<any>} save - Saves exactly what the card shows; returns the tool's result
+ */
+export function askBeforeSaving(tool, options, card, save) {
+  const pid = options?.callId;
+  if (!pid || options.headlessRun) {
+    log(`[TMDBG Tools] ${tool}: no chat to confirm in, nothing saved`, "warn");
+    return { ok: false, error: `Tool '${tool}' requires user interaction and cannot run in headless mode` };
+  }
+
+  ctx.activeToolCallId = pid;
+  ctx.toolExecutionMode = tool;
+  Object.assign(initFsmSession(pid, tool), { card, save });
+  ctx.activePid = pid;
+  ctx.awaitingPid = pid;
+  // In the next frame, as every card: by then the chat waits for this call.
+  requestAnimationFrame(async () => {
+    try {
+      ctx.state = "save_confirm_list";
+      const core = await import("../fsm/core.js");
+      await core.executeAgentAction();
+    } catch (e) {
+      log(`[TMDBG Tools] ${tool}: the confirmation failed: ${e}`, "error");
+    }
+  });
+  return { fsm: true, tool, pid, startedAt: Date.now() };
+}
+
+/** The result of a call that asked: what its `save` returned, or that nothing was saved. */
+export async function savedOrDeclined() {
+  const session = ctx.fsmSessions[ctx.activePid || ctx.activeToolCallId || 0];
+  if (session && "saved" in session) return session.saved;
+  return { ok: false, error: `The user didn't confirm, so nothing was saved. ${session?.failReason || ""}`.trim() };
+}

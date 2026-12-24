@@ -4,22 +4,30 @@
 
 // contacts_edit.js – edit a contact in the main (default) address book
 
+import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { parseVCardBasic } from "../modules/contacts.js";
+import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
+
+const EMPTY_VCARD = "BEGIN:VCARD\nVERSION:3.0\nEND:VCARD";
 
 function normalizeArgs(args = {}) {
   const a = args || {};
   const out = {};
   if (typeof a.contact_id === "string") out.contact_id = a.contact_id.trim();
   if (typeof a.addressbook_id === "string") out.addressbook_id = a.addressbook_id.trim();
-  if (typeof a.name === "string") out.name = a.name.trim();
-  if (typeof a.email === "string") out.email = a.email.trim();
+  if (typeof a.name === "string") out.name = oneLine(a.name);
+  if (typeof a.email === "string") out.email = oneLine(a.email);
   if (Array.isArray(a.other_emails)) {
-    out.other_emails = a.other_emails.filter(Boolean).map((s) => String(s).trim()).filter(Boolean);
+    out.other_emails = a.other_emails.filter(Boolean).map((s) => oneLine(String(s))).filter(Boolean);
   }
-  if (typeof a.first_name === "string") out.first_name = a.first_name.trim();
-  if (typeof a.last_name === "string") out.last_name = a.last_name.trim();
-  if (typeof a.nickname === "string") out.nickname = a.nickname.trim();
+  if (typeof a.first_name === "string") out.first_name = oneLine(a.first_name);
+  if (typeof a.last_name === "string") out.last_name = oneLine(a.last_name);
+  if (typeof a.nickname === "string") out.nickname = oneLine(a.nickname);
   return out;
 }
 
@@ -68,6 +76,7 @@ async function ensureContactInDefaultBook(contactId, defaultParentId) {
   }
 }
 
+/** The contact's vCard with `fields` changed, and each change as { label, before, after }. */
 function updateVCard(vCard, fields, currentProps = {}) {
   // Naive but deterministic line-based updater for FN, N, NICKNAME, EMAIL
   try {
@@ -143,7 +152,15 @@ function updateVCard(vCard, fields, currentProps = {}) {
     }
 
     rebuilt.push("END:VCARD");
-    return rebuilt.join("\n");
+    const changes = [
+      { label: "Name", before: currentFN, after: nextFN },
+      { label: "First name", before: currentFirst, after: nextFirst },
+      { label: "Last name", before: currentLast, after: nextLast },
+      { label: "Nickname", before: currentNick, after: nextNick },
+      { label: "Email", before: currentPrimary, after: nextPrimary },
+      { label: "Other emails", before: currentOthers.join(", "), after: finalOthers.join(", ") },
+    ].filter(({ before, after }) => before !== after);
+    return { name: currentFN || currentPrimary, changes, vCard: rebuilt.join("\n") };
   } catch (e) {
     log(`[TMDBG Tools] contacts_edit: updateVCard failed: ${e}`, "error");
     throw e;
@@ -173,8 +190,34 @@ export async function run(args = {}, options = {}) {
     const check = await ensureContactInDefaultBook(targetId, parentId);
     if (!check.ok) return { error: check.error || "Contact not in the specified address book." };
 
-    const currentVCard = check.contact?.vCard || check.contact?.vcard || "BEGIN:VCARD\nVERSION:3.0\nEND:VCARD";
-    const updatedVCard = updateVCard(currentVCard, norm, check.contact?.properties || {});
+    const currentVCard = check.contact?.vCard || check.contact?.vcard || EMPTY_VCARD;
+    const updated = updateVCard(currentVCard, norm, check.contact?.properties || {});
+    if (updated.changes.length === 0) return `No change (the contact already reads like that).`;
+    return askBeforeSaving("contacts_edit", options, {
+      title: "I'm ready to change this contact:",
+      lines: [
+        { label: "Contact", value: updated.name },
+        ...updated.changes.flatMap(({ label, before, after }) => [
+          { label: `${label}, now`, value: before || "(none)" },
+          { label: `${label}, new`, value: after || "(none)" },
+        ]),
+      ],
+      question: "Should I go ahead and change it?",
+      done: "Contact changed.",
+    }, () => save(targetId, parentId, currentVCard, updated.vCard));
+  } catch (e) {
+    log(`[TMDBG Tools] contacts_edit failed: ${e}`, "error");
+    return { error: String(e || "unknown error in contacts_edit") };
+  }
+}
+
+async function save(targetId, parentId, shownVCard, updatedVCard) {
+  try {
+    // The change was made from the contact the card showed.
+    const check = await ensureContactInDefaultBook(targetId, parentId);
+    if (!check.ok) return { error: check.error || "Contact not in the specified address book." };
+    if ((check.contact?.vCard || check.contact?.vcard || EMPTY_VCARD) !== shownVCard) return { error: CHANGED_MEANWHILE };
+
     log(`[TMDBG Tools] contacts_edit: updating contact '${targetId}' in address book '${parentId}' (vCard length=${updatedVCard?.length || 0})`);
     // Thunderbird WebExtension API expects a string vCard as the second arg
     await browser.addressBooks.contacts.update(targetId, String(updatedVCard || ""));

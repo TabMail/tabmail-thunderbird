@@ -5,7 +5,16 @@
 // email_move_to_inbox.js – instant tool to move emails to inbox
 
 import { getInboxForAccount } from "../../agent/modules/inboxContext.js";
+import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
+import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
+import { createToolSessions } from "../modules/toolSessions.js";
+
+export const completeExecution = savedOrDeclined;
+
+// How many emails this turn moved without asking: the first one is, the user is asked from the second on, whether they
+// come in one call or in several.
+const turns = createToolSessions();
 
 async function normalizeArgs(args = {}) {
   const a = args || {};
@@ -56,14 +65,41 @@ export async function run(args = {}, options = {}) {
       return { error: "No valid unique_ids provided" };
     }
 
-    log(`[TMDBG Tools] email_move_to_inbox: Processing ${norm.internalIds.length} messages`);
+    const ids = [...new Set(norm.internalIds)];
+    const turn = turns.of(options.headlessRun);
+    if (ids.length === 1 && !turn.moved) {
+      turn.moved = true;
+      return await moveToInbox(ids);
+    }
+    const one = ids.length === 1;
+    return askBeforeSaving("email_move_to_inbox", options, {
+      title: `I'm ready to move ${one ? "this email" : `these ${ids.length} emails`} to the inbox:`,
+      lines: [{ text: (await Promise.all(ids.map(emailLine))).join("\n") }],
+      question: `Should I go ahead and move ${one ? "it" : "them"}?`,
+      done: (moved) => moved,
+    }, () => moveToInbox(ids));
+  } catch (e) {
+    log(`[TMDBG Tools] email_move_to_inbox failed: ${e}`, "error");
+    return { error: String(e || "unknown error in email_move_to_inbox") };
+  }
+}
+
+/** One email of the card: its subject and sender. */
+async function emailLine(internalId) {
+  const header = await browser.messages.get(internalId);
+  return `- ${oneLine(header?.subject || "(No subject)")}, from ${oneLine(header?.author || "(unknown)")}`;
+}
+
+async function moveToInbox(internalIds) {
+  try {
+    log(`[TMDBG Tools] email_move_to_inbox: Processing ${internalIds.length} messages`);
 
     // Move each message to its account's inbox
     let movedCount = 0;
     let errorCount = 0;
     const errors = [];
 
-    for (const internalId of norm.internalIds) {
+    for (const internalId of internalIds) {
       try {
         // Get the message header
         const header = await browser.messages.get(internalId);
@@ -135,4 +171,7 @@ export async function run(args = {}, options = {}) {
   }
 }
 
-export function resetPaginationSessions() {}
+/** A new user turn: its first email moves without asking. */
+export function resetPaginationSessions() {
+  turns.resetTurn();
+}

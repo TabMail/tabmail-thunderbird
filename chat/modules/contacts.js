@@ -9,6 +9,12 @@ import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "./chatConfig.js";
 import { ctx } from "./context.js";
 
+/** The name of the address book `bookId`, as a confirmation card shows it; the id when it has none. */
+export async function addressBookName(bookId) {
+  const book = (await browser.addressBooks.list()).find(({ id }) => id === bookId);
+  return book?.name || bookId;
+}
+
 // -----------------------------------------------------------------------------
 // Query contacts with a soft timeout
 // IMPORTANT: Low-level primitive. Prefer using findContactsCandidates() for

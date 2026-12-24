@@ -4,18 +4,25 @@
 
 // contacts_add.js – add a contact to the main (default) address book
 
+import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
+import { addressBookName } from "../modules/contacts.js";
+import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
 
 function normalizeArgs(args = {}) {
   const a = args || {};
   const out = {};
   if (typeof a.addressbook_id === "string") out.addressbook_id = a.addressbook_id.trim();
-  if (typeof a.name === "string") out.name = a.name.trim();
-  if (typeof a.email === "string") out.email = a.email.trim();
-  if (typeof a.second_email === "string") out.second_email = a.second_email.trim();
-  if (typeof a.first_name === "string") out.first_name = a.first_name.trim();
-  if (typeof a.last_name === "string") out.last_name = a.last_name.trim();
-  if (typeof a.nickname === "string") out.nickname = a.nickname.trim();
+  if (typeof a.name === "string") out.name = oneLine(a.name);
+  if (typeof a.email === "string") out.email = oneLine(a.email);
+  if (typeof a.second_email === "string") out.second_email = oneLine(a.second_email);
+  if (typeof a.first_name === "string") out.first_name = oneLine(a.first_name);
+  if (typeof a.last_name === "string") out.last_name = oneLine(a.last_name);
+  if (typeof a.nickname === "string") out.nickname = oneLine(a.nickname);
   return out;
 }
 
@@ -90,6 +97,30 @@ export async function run(args = {}, options = {}) {
     }
 
     const vCard = buildVCardFromFields(norm);
+    const name = norm.name || `${norm.first_name || ""} ${norm.last_name || ""}`.trim();
+    const lines = [
+      { label: "Name", value: name },
+      { label: "First name", value: norm.first_name },
+      { label: "Last name", value: norm.last_name },
+      { label: "Nickname", value: norm.nickname },
+      { label: "Email", value: norm.email },
+      { label: "Second email", value: norm.second_email },
+      { label: "Address book", value: await addressBookName(parentId) },
+    ];
+    return askBeforeSaving("contacts_add", options, {
+      title: "I'm ready to save this contact:",
+      lines: lines.filter(({ value }) => value),
+      question: "Should I go ahead and save it?",
+      done: "Contact saved.",
+    }, () => save(parentId, vCard, norm));
+  } catch (e) {
+    log(`[TMDBG Tools] contacts_add failed: ${e}`, "error");
+    return { error: String(e || "unknown error in contacts_add") };
+  }
+}
+
+async function save(parentId, vCard, norm) {
+  try {
     log(
       `[TMDBG Tools] contacts_add: creating contact in addressbookId='${parentId}' with fields ${Object.keys(norm).filter((k) => norm[k]).join(",")}`
     );

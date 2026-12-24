@@ -5,10 +5,16 @@
 // task_del.js – delete a [Task] entry from user_kb.md by text match (TB 145, MV3)
 
 import { SETTINGS } from "../../agent/modules/config.js";
+import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText, removeShownItem } from "../../agent/modules/promptStore.js";
+import { editText, removeShownItem, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedLines, decodedText, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it deletes, except from the Tasks tab, where the user pressed Delete (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
 
 export async function run(args = {}, options = {}) {
   try {
@@ -29,8 +35,10 @@ export async function run(args = {}, options = {}) {
     let statement;
     let kbValues = [];
     const shownLabels = Array.isArray(options?.labels);
-    if (shownLabels) statement = text;
-    const refused = shownLabels ? await removeShownItem("kb", "task_del", options.labels) : await editText("kb", "task_del", async (current, values) => {
+    if (shownLabels) {
+      return await save(() => removeShownItem("kb", "task_del", options.labels), () => ({ statement: text, kbValues }), options);
+    }
+    const edit = async (current, values) => {
       kbValues = values;
       if (!current) {
         log(`[TMDBG Tools] task_del: knowledge base is empty`, "debug");
@@ -83,6 +91,8 @@ export async function run(args = {}, options = {}) {
       }
 
       // Exactly one match — delete it
+      // Once asked, only the task the card showed is deleted.
+      if (statement !== undefined && matches[0] !== statement) return { error: CHANGED_MEANWHILE };
       statement = matches[0];
       log(`[TMDBG Tools] task_del: found match, deleting (len=${statement.length})`);
 
@@ -93,8 +103,27 @@ export async function run(args = {}, options = {}) {
         return { error: "failed to delete scheduled task from knowledge base" };
       }
       return { save: updated };
-    });
+    };
+
+    const stopped = await tryEditText("kb", "task_del", edit);
+    if (stopped) return stopped;
+    return askBeforeSaving("task_del", options, {
+      title: "I found this scheduled task:",
+      lines: taskCardLines(await decodedText(statement, kbValues)),
+      question: "Should I go ahead and delete it?",
+      done: "Scheduled task deleted.",
+    }, () => save(() => editText("kb", "task_del", edit), () => ({ statement, kbValues }), options));
+  } catch (e) {
+    log(`[TMDBG Tools] task_del failed: ${e}`, "error");
+    return { error: String(e || "unknown error in task_del") };
+  }
+}
+
+async function save(remove, removed, options) {
+  try {
+    const refused = await remove();
     if (refused) return refused;
+    const { statement, kbValues } = removed();
 
     // Notify listeners
     try {
@@ -133,7 +162,7 @@ export async function run(args = {}, options = {}) {
 
     log(`[TMDBG Tools] task_del: success`);
     // The model gets the stored line with its own entries (its ids carried); the Tasks tab reads only `ok`.
-    return { ok: true, removed: shownLabels ? statement : storedPiece(options.privacyRound?.recorder, statement, kbValues) };
+    return { ok: true, removed: Array.isArray(options?.labels) ? statement : storedPiece(options.privacyRound?.recorder, statement, kbValues) };
   } catch (e) {
     log(`[TMDBG Tools] task_del failed: ${e}`, "error");
     return { error: String(e || "unknown error in task_del") };

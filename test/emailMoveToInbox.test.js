@@ -7,6 +7,7 @@
 // Tests the run() function with mocked browser APIs and dependencies.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -95,7 +96,10 @@ globalThis.browser = {
 // Import
 // ---------------------------------------------------------------------------
 
-const { run, resetPaginationSessions } = await import('../chat/tools/email_move_to_inbox.js');
+const moveToInbox = await import('../chat/tools/email_move_to_inbox.js');
+const { resetPaginationSessions } = moveToInbox;
+const { ctx } = await import('../chat/modules/context.js');
+const { run } = confirmedTool(moveToInbox, ctx);
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -104,6 +108,8 @@ const { run, resetPaginationSessions } = await import('../chat/tools/email_move_
 describe('email_move_to_inbox run', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    browser.messages.get.mockReset().mockResolvedValue(null);
+    resetPaginationSessions();
   });
 
   it('returns error when no unique_ids provided', async () => {
@@ -220,13 +226,9 @@ describe('email_move_to_inbox run', () => {
     // Second message resolves successfully
     utils.headerIDToWeID.mockResolvedValueOnce(102);
 
-    // First message moves successfully
-    browser.messages.get.mockResolvedValueOnce({
-      id: 101,
-      folder: { accountId: 'acc1', type: 'trash', path: '/Trash' },
-    });
-    // Second message not found
-    browser.messages.get.mockResolvedValueOnce(null);
+    // First message moves successfully, the second is not found
+    browser.messages.get.mockImplementation(async (id) => (id === 101
+      ? { id, folder: { accountId: 'acc1', type: 'trash', path: '/Trash' } } : null));
 
     const result = await run({ unique_ids: ['folder:msg1', 'folder:msg2'] });
     expect(typeof result).toBe('string');
@@ -267,14 +269,7 @@ describe('email_move_to_inbox run', () => {
     utils.headerIDToWeID.mockResolvedValueOnce(101);
     utils.headerIDToWeID.mockResolvedValueOnce(102);
 
-    browser.messages.get.mockResolvedValueOnce({
-      id: 101,
-      folder: { accountId: 'acc1', type: 'trash', path: '/Trash' },
-    });
-    browser.messages.get.mockResolvedValueOnce({
-      id: 102,
-      folder: { accountId: 'acc1', type: 'archive', path: '/Archive' },
-    });
+    browser.messages.get.mockImplementation(async (id) => ({ id, folder: { accountId: 'acc1', type: 'archive', path: '/Archive' } }));
 
     const result = await run({ unique_ids: ['folder:msg1', 'folder:msg2'] });
     expect(result).toBe('Moved 2 emails to inbox.');
@@ -285,5 +280,50 @@ describe('resetPaginationSessions', () => {
   it('is a function that does not throw', () => {
     expect(typeof resetPaginationSessions).toBe('function');
     expect(() => resetPaginationSessions()).not.toThrow();
+  });
+});
+
+describe('moving emails to the inbox asks from the second email of a turn on', () => {
+  const chat = { callId: 'call-1' };
+  const move = (names, options = chat) => moveToInbox.run({ unique_ids: names.map((n) => `folder:${n}`) }, options);
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    resetPaginationSessions();
+    const utils = await import('../agent/modules/utils.js');
+    utils.headerIDToWeID.mockImplementation(async (name) => Number(name));
+    browser.messages.get.mockReset().mockImplementation(async (id) => ({
+      id, subject: `Subject\n${id}`, author: `Kim ${id} <kim${id}@example.com>`, folder: { accountId: 'acc1', type: 'archive', path: '/Archive' },
+    }));
+  });
+
+  it('the first email moves at once, the second one asks', async () => {
+    expect(await move(['1'])).toBe('Moved 1 email to inbox.');
+    expect(await move(['2'])).toMatchObject({ fsm: true });
+    expect(browser.messages.move).toHaveBeenCalledTimes(1);
+  });
+
+  it('several emails in one call ask, each on a line, and all of them move once confirmed', async () => {
+    const { card, yes } = await askedBy(moveToInbox, ctx, { unique_ids: ['folder:1', 'folder:2', 'folder:1'] });
+    expect(card.title).toContain('these 2 emails');
+    expect(card.lines).toEqual([{ text: '- Subject 1, from Kim 1 <kim1@example.com>\n- Subject 2, from Kim 2 <kim2@example.com>' }]);
+    expect(browser.messages.move).not.toHaveBeenCalled();
+    const moved = await yes();
+    expect(card.done(moved)).toBe('Moved 2 emails to inbox.');
+    expect(browser.messages.move.mock.calls.map(([ids]) => ids)).toEqual([[1], [2]]);
+  });
+
+  it('the next turn starts again with one email', async () => {
+    await move(['1']);
+    resetPaginationSessions();
+    expect(await move(['2'])).toBe('Moved 1 email to inbox.');
+  });
+
+  it('a run by itself moves one email at most, and leaves the chat its own first one', async () => {
+    const run = { callId: 'call-1', headlessRun: {} };
+    expect(await move(['1'], run)).toBe('Moved 1 email to inbox.');
+    expect((await move(['2'], run)).error).toContain('requires user interaction');
+    expect((await move(['3', '4'], { headlessRun: {} })).error).toContain('requires user interaction');
+    expect(await move(['5'])).toBe('Moved 1 email to inbox.');
+    expect(browser.messages.move).toHaveBeenCalledTimes(2);
   });
 });

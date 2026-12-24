@@ -6,9 +6,14 @@
 
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText } from "../../agent/modules/promptStore.js";
-import { entryLine, oneLine, storedArgument } from "../../agent/modules/storedText.js";
+import { editText, tryEditText } from "../../agent/modules/promptStore.js";
+import { decodedText, entryLine, oneLine, storedArgument } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
 
 function pinnedEntry(statement) {
   // Prefix with [Pinned] since kb_add is used when user explicitly asks to remember something
@@ -29,8 +34,7 @@ export async function run(args = {}, options = {}) {
     const stored = storedArgument(options, "statement", statement);
     const entry = await entryLine(pinnedEntry(oneLine(normalizeUnicode(stored.text))), stored.values);
 
-    // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "kb_add", (current, values) => {
+    const edit = (current, values) => {
       if (!current) {
         log(`[TMDBG Tools] kb_add: current KB is empty or missing`, "warn");
       }
@@ -48,7 +52,26 @@ export async function run(args = {}, options = {}) {
         return `No change (duplicate or unchanged).`;
       }
       return { save: updated, values: [...values, ...entry.values] };
-    });
+    };
+
+    const stopped = await tryEditText("kb", "kb_add", edit);
+    if (stopped) return stopped;
+    return askBeforeSaving("kb_add", options, {
+      title: "I'm ready to add this to your knowledge base:",
+      lines: [{ text: await decodedText(entry.text, entry.values) }],
+      question: "Should I go ahead and save it?",
+      done: "Added to your knowledge base.",
+    }, () => save(edit));
+  } catch (e) {
+    log(`[TMDBG Tools] kb_add failed: ${e}`, "error");
+    return { error: String(e || "unknown error in kb_add") };
+  }
+}
+
+async function save(edit) {
+  try {
+    // The KB read, changed and saved in one hold of the prompt store.
+    const refused = await editText("kb", "kb_add", edit);
     if (refused) return refused;
 
     // Notify listeners (config UI, etc.)

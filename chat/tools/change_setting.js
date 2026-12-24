@@ -7,6 +7,32 @@
 // KB sync was removed because settings are per-device and KB syncs across devices.
 
 import { log } from "../../agent/modules/utils.js";
+import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
+
+export const completeExecution = savedOrDeclined;
+
+// Settings the assistant turns on only once the user has confirmed it, each with what that changes. Turning one off, and
+// every other setting, is saved at once: easy to see and to undo.
+const ASKED_WHEN_TURNED_ON = {
+  "privacy.web_search_enabled": {
+    title: "I'm ready to turn on web search.",
+    lines: [{ label: "I can then search the web and read web pages by myself, also when I prepare replies and write emails, and in scheduled tasks, when nobody is there." }],
+    question: "Should I go ahead and turn it on?",
+    done: "Web search is on.",
+  },
+  "task.enabled": {
+    title: "I'm ready to turn scheduled tasks back on.",
+    lines: [{ label: "Your scheduled tasks then run at their times by themselves, also when nobody is there." }],
+    question: "Should I go ahead and turn them on?",
+    done: "Scheduled tasks are on.",
+  },
+  "compose.autocomplete_enabled": {
+    title: "I'm ready to turn autocomplete back on.",
+    lines: [{ label: "What you type in a draft then goes to TabMail's AI while you type, so that it can suggest how to go on." }],
+    question: "Should I go ahead and turn it on?",
+    done: "Autocomplete is on.",
+  },
+};
 
 // Setting definitions: key → { type, min, max, default, storageKey }
 const SETTING_DEFS = {
@@ -69,7 +95,7 @@ const SETTING_DEFS = {
   },
 };
 
-export async function run(args = {}) {
+export async function run(args = {}, options = {}) {
   try {
     const settingKey = args?.setting;
     let value = args?.value;
@@ -107,8 +133,19 @@ export async function run(args = {}) {
     const stored = await browser.storage.local.get({ [storeKey]: def.default });
     const previousValue = stored[storeKey];
 
-    // Persist new value
     const effectiveValue = def.type === "number" ? Number(value) : value;
+    const card = effectiveValue === true && previousValue !== true && ASKED_WHEN_TURNED_ON[settingKey];
+    if (card) return askBeforeSaving("change_setting", options, card, () => save(settingKey, storeKey, effectiveValue, previousValue));
+    return await save(settingKey, storeKey, effectiveValue, previousValue);
+  } catch (e) {
+    log(`[TMDBG Tools] change_setting failed: ${e}`, "error");
+    return { error: String(e || "unknown error in change_setting") };
+  }
+}
+
+async function save(settingKey, storeKey, effectiveValue, previousValue) {
+  try {
+    // Persist new value
     log(`[TMDBG Tools] change_setting: WRITING storeKey="${storeKey}" effectiveValue=${effectiveValue} (type=${typeof effectiveValue})`);
     await browser.storage.local.set({ [storeKey]: effectiveValue });
     // Verify write

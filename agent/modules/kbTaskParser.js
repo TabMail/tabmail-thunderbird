@@ -106,6 +106,18 @@ export function parseTasksFromKB(kbText) {
   return results;
 }
 
+/** A task's line (decoded) as a confirmation card shows it: when it runs and the whole instruction. A line in no known
+ * format is shown as it stands. */
+export function taskCardLines(line) {
+  const [task] = parseTasksFromKB(line);
+  if (!task) return [{ text: line.trim().replace(/^-\s*/, "") }];
+  const zone = task.timezone ? ` (${task.timezone})` : "";
+  return [
+    { label: task.kind === "once" ? "Runs once" : "Runs", value: `${task.scheduleDate || task.scheduleDays} ${task.scheduleTime}${zone}` },
+    { label: "What it does", text: task.instruction },
+  ];
+}
+
 /**
  * Expand day specifiers into arrays of lowercase day abbreviations.
  * @param {string} daysStr - e.g., "daily", "weekdays", "weekends", "mon,wed,fri"
