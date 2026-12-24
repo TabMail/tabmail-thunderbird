@@ -41,19 +41,19 @@ vi.mock("../agent/modules/thinkBuffer.js", () => ({ setThink: vi.fn() }));
 vi.mock("../chat/chat.js", () => ({ createNewAgentBubble: async () => ({ classList: { add() {} }, remove() {} }) }));
 vi.mock("../chat/modules/helpers.js", () => ({ setBubbleText: vi.fn(), getUserName: async () => "Example User", getSenderName: async () => "Example User", formatTimestampForAgent: () => "now" }));
 vi.mock("../chat/tools/core.js", () => ({ executeToolsHeadless: async (calls) => calls.map((c) => ({ call_id: c.id, output: "{}" })) }));
-vi.mock("../chat/modules/idTranslator.js", () => ({ createIsolatedContext: () => ({}) }));
+// What two emails can load at once has a stand-in without a factory: while one load gets a factory's stand-in, vitest
+// gives another the real module, read again from the main process. `beforeAll` says what these three answer.
+vi.mock("../chat/modules/idTranslator.js");
+vi.mock("../agent/modules/promptGenerator.js");
+vi.mock("../agent/modules/deviceSync.js");
 vi.mock("../agent/modules/folderUtils.js", () => ({ isInboxFolder: (folder) => folder.type === "inbox" }));
 vi.mock("../agent/modules/senderFilter.js", () => ({ isInternalSender: async (m) => m.internal === true, computeRecipientStatus: async () => "" }));
 vi.mock("../agent/modules/messagePrefilter.js", () => ({ analyzeEmailForReplyFilter: async () => ({ isNoReply: false, hasUnsubscribe: false, skipCachedReply: false }) }));
-vi.mock("../agent/modules/promptGenerator.js", () => ({ getUserActionPrompt: async () => "", getUserCompositionPrompt: async () => "", getUserKBPrompt: async () => ({ text: "", values: [] }) }));
 vi.mock("../agent/modules/tagHelper.js", () => ({ runThreadAggregation: async () => {} }));
 vi.mock("../agent/modules/actionCache.js", () => ({
   beginAutomaticWork: () => ({}), finishAutomaticWork: () => {}, payloadKey: (k) => `action:${k}`, purgeExpired: vi.fn(), purgeMetadataOlderThan: vi.fn(),
   touchAction: async () => {}, getActionForUniqueKey: async (k) => h.idb[`action:${k}`] ?? null,
   setAction: async (m, action) => { h.idb[`action:${keyOf(m.id)}`] = action; return true; },
-}));
-vi.mock("../agent/modules/deviceSync.js", () => ({
-  isConnected: () => h.connected, probeAICache: async (id, field) => h.peer?.[field] ?? null, probeAIEntry: async (id, field) => h.peer?.[field] ?? null,
 }));
 vi.mock("../agent/modules/proactiveCheckin.js", () => ({ onInboxUpdated: vi.fn() }));
 vi.mock("../agent/modules/onMoved.js", () => ({ performLeaveInboxTagCleanup: async (m) => { h.cleaned.push(m.id); return { ok: true }; } }));
@@ -98,6 +98,7 @@ let asked;
 let startedAt;
 let llm;
 let queue;
+let deviceSync;
 let limits;
 let SETTINGS;
 const TIER_OF = { system_prompt_summary: "background", system_prompt_action: "background", system_prompt_compose: "interactive" };
@@ -142,15 +143,19 @@ const pending = () => queue.getProcessMessageQueueStatus().pending;
 const finished = (id) => [`summary:${keyOf(id)}`, `action:${keyOf(id)}`, `reply:${keyOf(id)}`].map((k) => k in h.idb);
 const userRequest = (options = {}) => llm.sendChat([{ role: "user", content: "Hello" }], { ignoreSemaphore: true, ...options });
 
-// Loaded once, one by one: requests loading the same stand-in at once can get the real module (so the sign-in module is
-// the real one, with a stored session).
+// Loaded once, before any test. The sign-in module is the real one, with a stored session.
 beforeAll(async () => {
   vi.spyOn(crypto.subtle, "digest").mockImplementation(async (_name, bytes) => new Uint8Array(createHash("sha256").update(bytes).digest()).buffer);
+  deviceSync = await import("../agent/modules/deviceSync.js");
+  vi.mocked(deviceSync.isConnected).mockImplementation(() => h.connected);
+  for (const probe of [deviceSync.probeAICache, deviceSync.probeAIEntry]) vi.mocked(probe).mockImplementation(async (id, field) => h.peer?.[field] ?? null);
+  const prompts = await import("../agent/modules/promptGenerator.js");
+  for (const prompt of [prompts.getUserActionPrompt, prompts.getUserCompositionPrompt]) vi.mocked(prompt).mockResolvedValue("");
+  vi.mocked(prompts.getUserKBPrompt).mockResolvedValue({ text: "", values: [] });
+  vi.mocked((await import("../chat/modules/idTranslator.js")).createIsolatedContext).mockImplementation(() => ({}));
   for (const load of [
-    () => import("../agent/modules/supabaseAuth.js"), () => import("../agent/modules/deviceSync.js"),
-    () => import("../agent/modules/proactiveCheckin.js"), () => import("../agent/modules/promptGenerator.js"),
-    () => import("../agent/modules/replyGenerator.js"), () => import("../chat/modules/idTranslator.js"),
-    () => import("../chat/modules/helpers.js"), () => import("../chat/chat.js"),
+    () => import("../agent/modules/supabaseAuth.js"), () => import("../agent/modules/proactiveCheckin.js"),
+    () => import("../agent/modules/replyGenerator.js"), () => import("../chat/modules/helpers.js"), () => import("../chat/chat.js"),
   ]) await load();
   ({ SETTINGS } = await import("../agent/modules/config.js"));
   llm = await import("../agent/modules/llm.js");
@@ -166,6 +171,8 @@ beforeEach(() => {
   for (const store of [local, session, h.idb]) for (const k of Object.keys(store)) delete store[k];
   signIn();
   Object.assign(h, { connected: false, peer: null, cleaned: [], bodiesRead: 0 });
+  vi.mocked(deviceSync.isConnected).mockClear();
+  vi.mocked(deviceSync.probeAICache).mockClear();
   streamed = false;
   headers.clear();
   asked = [];
@@ -202,6 +209,13 @@ describe("the harness", () => {
     expect(finished(1)).toEqual([true, true, true]);
     expect(pending()).toBe(0);
     expect(asked.map((r) => r.prompt).sort()).toEqual(["system_prompt_action", "system_prompt_compose", "system_prompt_summary"]);
+  });
+
+  it("emails worked on at once all get the stand-ins, never the real modules", async () => {
+    await deliver(1, 2, 3);
+    expect([1, 2, 3].map(finished)).toEqual(Array(3).fill([true, true, true]));
+    const asking = vi.mocked(deviceSync.probeAICache).mock.calls.map(([id, field]) => `${field} ${id}`);
+    expect(asking.sort()).toEqual(["action", "summary"].flatMap((field) => [1, 2, 3].map((id) => `${field} m${id}@example.com`)));
   });
 });
 
