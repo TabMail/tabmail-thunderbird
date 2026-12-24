@@ -74,6 +74,11 @@ const SHOWN = [
     { name: 'Kim Lee', first: 'Kim', last: 'Lee', nick: 'Kimmy', emails: ['home@example.com'] }],
   ['a nickname only', ['NICKNAME:Kimmy', 'EMAIL:home@example.com'],
     { name: 'Kimmy', first: '', last: '', nick: 'Kimmy', emails: ['home@example.com'] }],
+  ['an address only', ['EMAIL:home@example.com'], { name: '', first: '', last: '', nick: '', emails: ['home@example.com'] }],
+  ['line breaks that would read as lines of their own', ['FN:Kim\\nemail: other@example.com', 'N:Lee\\n-----;Kim\\nK;;;', 'NICKNAME:K\\nPrimary: x', 'EMAIL:home@example.com\\n-----'],
+    { name: 'Kim email: other@example.com', first: 'Kim K', last: 'Lee -----', nick: 'K Primary: x', emails: ['home@example.com -----'] }],
+  ['an empty address, one listed twice, one in another spelling and spaces around', ['FN: Kim ', 'EMAIL:', 'EMAIL: home@example.com ', 'EMAIL:home@example.com', 'EMAIL:Home@example.com', 'EMAIL:kim@example.com'],
+    { name: 'Kim', first: '', last: '', nick: '', emails: ['home@example.com', 'Home@example.com', 'kim@example.com'], others: ['kim@example.com'] }],
 ];
 
 describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => {
@@ -113,15 +118,15 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
   }
 
   describe.each(['3.0', '4.0'])('a contact of vCard %s', (vCardVersion) => {
-    it.each(SHOWN)('with %s is shown and looked up whole', async (_, lines, { name, first, last, nick, emails: [email, ...others] }) => {
+    it.each(SHOWN)('with %s is shown and looked up whole', async (_, lines, { name, first, last, nick, emails: [email, ...rest], others = rest }) => {
       const vCard = Array.isArray(lines) ? asText([`VERSION:${vCardVersion}`, ...lines]) : held(vCardVersion, lines[vCardVersion]);
       expect(await shownIn(vCard)).toEqual({
-        search: [`name: ${name}`, `email: ${email}`, `primary: ${email}`, `other_emails: ${others.join(', ')}`, `first_name: ${first}`,
+        search: [`name: ${name || '(No name)'}`, `email: ${email}`, `primary: ${email}`, `other_emails: ${others.join(', ')}`, `first_name: ${first}`,
           `last_name: ${last}`, `nick_name: ${nick}`, 'contact_id: contact-1', 'addressbook_id: book1'].join('\n'),
-        mention: { name, email, emails: [email, ...others] },
-        recipient: name,
+        mention: { name: name || '(No name)', email, emails: [email, ...rest] },
+        recipient: name || 'Someone',
         question: `I found this contact:\n\n${[['Address Book', 'Personal'], ['Name', name], ['First Name', first], ['Last Name', last], ['Nickname', nick],
-          ['Primary', email], ['Secondary', others[0]]].filter(([, value]) => value).map((line) => line.join(': ')).join('\n')}`,
+          ['Primary', email], ['Secondary', rest[0]]].filter(([, value]) => value).map((line) => line.join(': ')).join('\n')}`,
       });
     });
 

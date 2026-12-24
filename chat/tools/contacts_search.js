@@ -43,7 +43,8 @@ export async function run(args = {}, options = {}) {
     }
 
     // Each contact once, by its id, and only those with an email
-    const rows = [...new Map(rawRows.map((row) => [row.id, row])).values()];
+    const seen = new Set();
+    const rows = rawRows.filter(({ id }) => !seen.has(id) && seen.add(id));
     const candidates = (await readContacts(rows)).filter(({ emails }) => emails.length > 0);
     log(`[TMDBG Tools] contacts_search: ${candidates.length} of ${rows.length} contacts have an email`);
 

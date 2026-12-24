@@ -5,6 +5,7 @@
 // contacts.js – shared address book helpers (TB 140, MV3)
 // Centralizes contact querying, reading, and recipient list UI rendering.
 
+import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "./chatConfig.js";
 import { ctx } from "./context.js";
@@ -71,21 +72,16 @@ export async function queryContacts(searchString, timeoutMs) {
 }
 
 /** The contacts in `rows` as Thunderbird's own code reads them (`browser.tmContact`), the preferred address first in `emails`.
+ * Every value is one line: a line break in a name would read as a line of its own in a search result or a question.
  * Without a name of its own a contact goes by its first and last name, then its nickname. One that can't be read is left
  * out. */
 export async function readContacts(rows) {
   const read = await Promise.all(rows.map(async ({ id, parentId, vCard }) => {
     try {
-      const { name, first_name, last_name, nickname, emails } = await browser.tmContact.read(vCard);
-      return {
-        id,
-        parentId,
-        name: name.trim() || [first_name, last_name].filter(Boolean).join(" ") || nickname,
-        first_name,
-        last_name,
-        nickname,
-        emails: [...new Set(emails.map((email) => email.trim()).filter(Boolean))],
-      };
+      const fields = await browser.tmContact.read(vCard);
+      const [name, first_name, last_name, nickname] = [fields.name, fields.first_name, fields.last_name, fields.nickname].map(oneLine);
+      const emails = [...new Set(fields.emails.map(oneLine).filter(Boolean))];
+      return { id, parentId, name: name || [first_name, last_name].filter(Boolean).join(" ") || nickname, first_name, last_name, nickname, emails };
     } catch (e) {
       log(`[TMDBG Contacts] a contact could not be read: ${e?.name}`, "error");
       return null;

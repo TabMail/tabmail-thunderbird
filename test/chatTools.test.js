@@ -1948,8 +1948,8 @@ describe('TB-071: contacts_search handler logic', () => {
 
   it('returns a contact that was found twice once', async () => {
     const alice = found('contact1', 'Alice Smith', 'alice@example.com');
-    const result = await search([alice, { ...alice }], { query: 'Alice' });
-    expect(result.match(/contact_id:/g)).toHaveLength(1);
+    const result = await search([alice, { ...alice, parentId: 'ab2' }], { query: 'Alice' });
+    expect(result.match(/addressbook_id: \w+/g)).toEqual(['addressbook_id: ab1']);
   });
 
   it('skips contacts with no email', async () => {
