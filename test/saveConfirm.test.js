@@ -22,7 +22,7 @@ vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), saveChatLog: vi.fn()
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { debugLogging: false } }));
 vi.mock('../agent/modules/llm.js', () => ({ FENCED_JSON_READER: {}, sendChat: vi.fn(), processJSONResponse: (text) => JSON.parse(text) }));
 vi.mock('../chatlink/modules/fsm.js', () => ({ relayFsmConfirmation: vi.fn(async () => {}), buildEmailListSummary: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => bubble()) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn() }));
 vi.mock('../chat/modules/converse.js', () => ({ awaitUserInput: vi.fn(), processUserInput: vi.fn() }));
 vi.mock('../chat/modules/helpers.js', () => ({
   cardText: (text) => `text<${text}>`,
@@ -45,6 +45,8 @@ vi.mock('../chat/fsm/templateDownload.js', states('runStateDownloadTemplateList'
 vi.mock('../chat/tools/contacts_add.js', async () => ({ completeExecution: (await import('../chat/modules/saveConfirm.js')).savedOrDeclined }));
 
 const { sendChat } = await import('../agent/modules/llm.js');
+const { relayFsmConfirmation } = await import('../chatlink/modules/fsm.js');
+const { createNewAgentBubble } = await import('../chat/chat.js');
 const { awaitUserInput } = await import('../chat/modules/converse.js');
 const { ctx } = await import('../chat/modules/context.js');
 const { executeAgentAction } = await import('../chat/fsm/core.js');
@@ -82,6 +84,7 @@ function stop() {
 beforeEach(() => {
   vi.clearAllMocks();
   sendChat.mockReset();
+  createNewAgentBubble.mockReset().mockImplementation(async () => bubble());
   shown.length = 0;
   for (const id of Object.keys(ctx.fsmSessions)) delete ctx.fsmSessions[id];
   stop();
@@ -103,6 +106,13 @@ describe('the card before a tool saves', () => {
     expect(awaitUserInput).toHaveBeenCalledTimes(1);
     expect(ctx.awaitingPid).toBe('call-1');
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('goes to WhatsApp whole, with its question', async () => {
+    call(vi.fn());
+    await nextFrame();
+    expect(relayFsmConfirmation).toHaveBeenCalledTimes(1);
+    expect(relayFsmConfirmation).toHaveBeenCalledWith(shown.join('\n\n'), 'yes');
   });
 
   it('saves once after a yes, and the assistant gets the result of that save', async () => {
@@ -171,6 +181,53 @@ describe('the card before a tool saves', () => {
 });
 
 describe('a card whose turn was stopped', () => {
+  // The tool was still looking something up when Stop was pressed.
+  it('is not asked for when Stop came while the tool looked things up: the chat waits for nothing', async () => {
+    const save = vi.fn();
+    const turn = new AbortController();
+    turn.abort();
+    // The next message has started a turn of its own by then.
+    expect(askBeforeSaving('contacts_add', { callId: 'call-1', stopped: turn.signal }, CARD, save)).toEqual({ ok: false, error: expect.stringContaining('nothing was saved') });
+    await nextFrame();
+    expect(shown).toEqual([]);
+    expect(ctx).toMatchObject({ activePid: 0, awaitingPid: 0, activeToolCallId: null, state: null });
+    expect(ctx.fsmSessions).toEqual({});
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  /** Stop comes while the card's `nth` bubble from now is being drawn. */
+  function stopWhileDrawing(nth) {
+    const drawn = [];
+    createNewAgentBubble.mockImplementation(async () => {
+      drawn.push(bubble());
+      if (drawn.length === nth) stop();
+      return drawn.at(-1);
+    });
+    return drawn;
+  }
+
+  it.each([[1, 0], [2, 1]])('Stop while bubble %i of the card is drawn: it goes, and no answer is waited for', async (nth, said) => {
+    const drawn = stopWhileDrawing(nth);
+    call(vi.fn());
+    await nextFrame();
+    expect(drawn).toHaveLength(nth);
+    expect(drawn.at(-1).remove).toHaveBeenCalledTimes(1);
+    expect(shown).toHaveLength(said);
+    expect(ctx.pendingSuggestion).toBe('');
+    expect(awaitUserInput).not.toHaveBeenCalled();
+  });
+
+  it('Stop just after the yes, before the save began: nothing is saved', async () => {
+    const save = vi.fn();
+    call(save);
+    await nextFrame();
+    const drawn = stopWhileDrawing(1);
+    ctx.state = 'save_confirm_exec';
+    await executeAgentAction();
+    expect(save).not.toHaveBeenCalled();
+    expect(drawn[0].remove).toHaveBeenCalledTimes(1);
+  });
+
   it('is not shown when Stop came before it', async () => {
     call(vi.fn());
     stop();

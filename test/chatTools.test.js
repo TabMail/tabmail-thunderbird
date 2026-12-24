@@ -2309,10 +2309,11 @@ describe('settings the assistant turns on only once confirmed', () => {
     tool = await import('../chat/tools/change_setting.js');
   });
 
-  it.each(names)('%s: the card says what it changes, and it is on only once confirmed', async (setting) => {
+  // The assistant may send the value as a word.
+  it.each(names.flatMap((name) => [[name, true], [name, 'true']]))('%s to %j: the card says what it changes, and it is on only once confirmed', async (setting, value) => {
     const { key, says } = SWITCHES[setting];
     storageData[key] = false;
-    const { card, yes } = await askedBy(tool, ctx, { setting, value: true });
+    const { card, yes } = await askedBy(tool, ctx, { setting, value });
     for (const words of says) expect(card.lines[0].label).toContain(words);
     expect(storageData[key]).toBe(false);
     expect((await yes()).ok).toBe(true);

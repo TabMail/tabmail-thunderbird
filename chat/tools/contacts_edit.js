@@ -76,20 +76,14 @@ async function ensureContactInDefaultBook(contactId, defaultParentId) {
   }
 }
 
-/** The contact's vCard with `fields` changed, and each change as { label, before, after }. */
+/** The contact's vCard with `fields` changed, and each change as { label, before, after }. Only the lines of what changes
+ * are rewritten: everything else the contact holds stays, also what a card can't show. */
 function updateVCard(vCard, fields, currentProps = {}) {
-  // Naive but deterministic line-based updater for FN, N, NICKNAME, EMAIL
   try {
-    const lines = String(vCard || "").split(/\r?\n/);
-    let out = [];
-    for (const line of lines) {
-      const up = line.toUpperCase();
-      if (up.startsWith("FN:")) continue;
-      if (up.startsWith("N:")) continue;
-      if (up.startsWith("NICKNAME:")) continue;
-      if (up.startsWith("EMAIL")) continue;
-      out.push(line);
-    }
+    // A line that starts with a space or a tab goes on with the line before it.
+    const lines = String(vCard || "").replace(/\r?\n[ \t]/g, "").split(/\r?\n/).filter(Boolean);
+    const isLineOf = (line, field) => new RegExp(`^${field}[;:]`, "i").test(line);
+    const contentOf = (line) => line.slice(line.indexOf(":") + 1).trim();
 
     // Parse current values to support preservation behaviour
     const parsed = parseVCardBasic(vCard || "");
@@ -129,38 +123,38 @@ function updateVCard(vCard, fields, currentProps = {}) {
       }
     }
 
-    const rebuilt = [];
-    for (const l of out) {
-      if (l === "BEGIN:VCARD" || l === "VERSION:3.0") rebuilt.push(l);
-      else if (l === "END:VCARD") break;
-      else rebuilt.push(l);
-    }
-    if (!rebuilt.includes("BEGIN:VCARD")) rebuilt.unshift("BEGIN:VCARD");
-    if (!rebuilt.find((l) => l.startsWith("VERSION:"))) rebuilt.splice(1, 0, "VERSION:3.0");
-
-    // FN and N
-    if (nextFN) rebuilt.push(`FN:${nextFN}`);
-    rebuilt.push(`N:${nextLast || ""};${nextFirst || ""};;;`);
-
-    // Nickname
-    if (nextNick) rebuilt.push(`NICKNAME:${nextNick}`);
-
-    // Emails: primary then others
-    if (nextPrimary) rebuilt.push(`EMAIL;TYPE=PREF:${nextPrimary}`);
-    for (const e of finalOthers) {
-      rebuilt.push(`EMAIL:${e}`);
-    }
-
-    rebuilt.push("END:VCARD");
+    const otherEmails = { before: currentOthers.join(", "), after: finalOthers.join(", ") };
     const changes = [
       { label: "Name", before: currentFN, after: nextFN },
       { label: "First name", before: currentFirst, after: nextFirst },
       { label: "Last name", before: currentLast, after: nextLast },
       { label: "Nickname", before: currentNick, after: nextNick },
       { label: "Email", before: currentPrimary, after: nextPrimary },
-      { label: "Other emails", before: currentOthers.join(", "), after: finalOthers.join(", ") },
+      { label: "Other emails", ...otherEmails },
     ].filter(({ before, after }) => before !== after);
-    return { name: currentFN || currentPrimary, changes, vCard: rebuilt.join("\n") };
+
+    // Each changed field: its lines go, and these come in their place.
+    const rewritten = {};
+    if (nextFN !== currentFN) rewritten.FN = nextFN ? [`FN:${nextFN}`] : [];
+    if (nextFirst !== currentFirst || nextLast !== currentLast) {
+      // Behind the last and the first name: the middle names, the titles before the name and those behind it.
+      const rest = contentOf(lines.find((line) => isLineOf(line, "N")) || "").split(/(?<!\\);/).slice(2, 5);
+      rewritten.N = [`N:${[nextLast, nextFirst, ...rest, "", "", ""].slice(0, 5).join(";")}`];
+    }
+    if (nextNick !== currentNick) rewritten.NICKNAME = nextNick ? [`NICKNAME:${nextNick}`] : [];
+    if (nextPrimary !== currentPrimary || otherEmails.before !== otherEmails.after) {
+      // An address that stays what it was keeps its line, which can say "work" or "home".
+      const kept = (email) => lines.find((line) => isLineOf(line, "EMAIL") && contentOf(line) === email);
+      rewritten.EMAIL = [
+        ...(nextPrimary ? [(nextPrimary === currentPrimary && kept(nextPrimary)) || `EMAIL;TYPE=PREF:${nextPrimary}`] : []),
+        ...finalOthers.map((email) => (currentOthers.includes(email) && kept(email)) || `EMAIL:${email}`),
+      ];
+    }
+    const changed = Object.keys(rewritten);
+    const body = lines.filter((line) => !/^(BEGIN|END):VCARD$/i.test(line) && !changed.some((field) => isLineOf(line, field)));
+    if (!body.some((line) => isLineOf(line, "VERSION"))) body.unshift("VERSION:3.0");
+    const updated = ["BEGIN:VCARD", ...body, ...changed.flatMap((field) => rewritten[field]), "END:VCARD"];
+    return { name: currentFN || currentPrimary, changes, vCard: updated.join("\n") };
   } catch (e) {
     log(`[TMDBG Tools] contacts_edit: updateVCard failed: ${e}`, "error");
     throw e;

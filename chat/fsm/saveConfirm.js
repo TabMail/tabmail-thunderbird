@@ -23,20 +23,32 @@ function cardLines({ label, value, text }) {
   return [value === undefined ? label : `${label}: ${cardValue(value)}`];
 }
 
+/** A bubble of the card of `session`; null, with none left behind, when Stop came before it was drawn. */
+async function cardBubble(session, label) {
+  const bubble = await createNewAgentBubble(label);
+  if (waitingSession() !== session) {
+    bubble.remove();
+    return null;
+  }
+  bubble.classList.remove("loading");
+  return bubble;
+}
+
 export async function runStateSaveConfirmList() {
-  const card = waitingSession()?.card;
+  const session = waitingSession();
+  const card = session?.card;
   if (!card) {
     log(`[SaveConfirm] No call waits for this confirmation, not shown`, "warn");
     return;
   }
 
-  const agentBubble = await createNewAgentBubble("Preparing preview...");
-  agentBubble.classList.remove("loading");
+  const agentBubble = await cardBubble(session, "Preparing preview...");
+  if (!agentBubble) return;
   const assistantText = [card.title, "", ...card.lines.flatMap(cardLines)].join("\n");
   streamText(agentBubble, assistantText);
 
-  const confirmBubble = await createNewAgentBubble("Thinking...");
-  confirmBubble.classList.remove("loading");
+  const confirmBubble = await cardBubble(session, "Thinking...");
+  if (!confirmBubble) return;
   streamText(confirmBubble, card.question);
 
   try {
@@ -63,6 +75,10 @@ export async function runStateSaveConfirmExec() {
   delete session.save;
 
   const agentBubble = await createNewAgentBubble("Saving...");
+  if (waitingSession() !== session) {
+    agentBubble.remove();
+    return;
+  }
   try {
     session.saved = await save();
   } catch (e) {

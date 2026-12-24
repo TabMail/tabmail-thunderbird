@@ -41,7 +41,7 @@ globalThis.browser = {
         createdContacts.push({ parentId, vCard, id });
         return id;
       }),
-      get: vi.fn(async (id) => {
+      get: vi.fn(async function storedContact(id) {
         if (id === 'existing-contact') {
           return {
             id: 'existing-contact',
@@ -100,6 +100,7 @@ import * as contactsEdit from '../chat/tools/contacts_edit.js';
 import { ctx } from '../chat/modules/context.js';
 import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
 
+const storedContact = browser.addressBooks.contacts.get.getMockImplementation();
 const contactsAddRun = confirmedTool(contactsAdd, ctx).run;
 const contactsEditRun = confirmedTool(contactsEdit, ctx).run;
 
@@ -279,6 +280,7 @@ describe('the card before a contact is saved or changed', () => {
     createdContacts.length = 0;
     updatedContacts.length = 0;
     vi.clearAllMocks();
+    browser.addressBooks.contacts.get.mockImplementation(storedContact);
   });
 
   it('contacts_add shows every field, one line each, and the address book by name; the same is saved, once confirmed', async () => {
@@ -314,6 +316,43 @@ describe('the card before a contact is saved or changed', () => {
     browser.addressBooks.contacts.get.mockImplementationOnce(async () => shownContact(vCard));
     const { card } = await askedBy(contactsEdit, ctx, { ...EXISTING, other_emails: [] });
     expect(card.lines.slice(1)).toEqual([{ label: 'Other emails, now', value: 'lee@example.com' }, { label: 'Other emails, new', value: '(none)' }]);
+  });
+
+  // Everything a contact can hold beside the fields a card shows; one line is folded, as long ones are.
+  const FULL = ['BEGIN:VCARD', 'VERSION:4.0', 'FN:Kim Q. Lee', 'N:Lee;Kim;Quinlan;Dr.;Esq.', 'NICKNAME:Kimmy', 'EMAIL;TYPE=work;PREF=1:kim@example.com',
+    'EMAIL;TYPE=home:home@example.com', 'EMAIL;TYPE=school:school@example.com', 'TEL;TYPE=cell:555-0100', 'NOTE:First half', ' and second half', 'END:VCARD'];
+  const linesOf = (vCard) => vCard.split('\n').sort();
+  const unfolded = [...FULL.slice(0, 9), 'NOTE:First halfand second half', 'END:VCARD'];
+  it.each([
+    ['a nickname', { nickname: 'K' }, { 'NICKNAME:Kimmy': 'NICKNAME:K' }],
+    ['a nickname that goes', { nickname: '' }, { 'NICKNAME:Kimmy': null }],
+    ['the shown name', { name: 'Kim Lee' }, { 'FN:Kim Q. Lee': 'FN:Kim Lee' }],
+    ['a last name', { last_name: 'Park' }, { 'N:Lee;Kim;Quinlan;Dr.;Esq.': 'N:Park;Kim;Quinlan;Dr.;Esq.' }],
+    ['a first name', { first_name: 'Kimberly' }, { 'N:Lee;Kim;Quinlan;Dr.;Esq.': 'N:Lee;Kimberly;Quinlan;Dr.;Esq.' }],
+    ['the first email', { email: 'new@example.com' }, { 'EMAIL;TYPE=work;PREF=1:kim@example.com': 'EMAIL;TYPE=PREF:new@example.com' }],
+    ['another email', { other_emails: ['home@example.com', 'club@example.com'] }, { 'EMAIL;TYPE=school:school@example.com': 'EMAIL:club@example.com' }],
+  ])('contacts_edit of %s leaves every other line of the contact as it was', async (_, fields, replaced) => {
+    browser.addressBooks.contacts.get.mockImplementation(async () => shownContact(FULL.join('\r\n')));
+    const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, ...fields });
+    await yes();
+    const expected = unfolded.map((line) => (line in replaced ? replaced[line] : line)).filter(Boolean);
+    expect(linesOf(updatedContacts[0].vCard)).toEqual(expected.sort());
+    expect(updatedContacts[0].vCard).toMatch(/^BEGIN:VCARD\nVERSION:4\.0\n[^]*\nEND:VCARD$/);
+  });
+
+  // A line break inside a field would add a line to the contact that its card shows as a space.
+  const BROKEN = 'a\nTEL:555-0199';
+  it.each(['name', 'first_name', 'last_name', 'nickname', 'email', 'second_email'])('contacts_add keeps %s on one line', async (field) => {
+    const { yes } = await askedBy(contactsAdd, ctx, { name: 'Kim', email: 'kim@example.com', [field]: BROKEN });
+    await yes();
+    expect(createdContacts[0].vCard).toContain('a TEL:555-0199');
+    expect(createdContacts[0].vCard).not.toMatch(/^TEL:/m);
+  });
+  it.each(['name', 'first_name', 'last_name', 'nickname', 'email', 'other_emails'])('contacts_edit keeps %s on one line', async (field) => {
+    const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, [field]: field === 'other_emails' ? [BROKEN] : BROKEN });
+    await yes();
+    expect(updatedContacts[0].vCard).toContain('a TEL:555-0199');
+    expect(updatedContacts[0].vCard).not.toMatch(/^TEL:/m);
   });
 
   it('contacts_edit that changes nothing asks nothing and saves nothing', async () => {

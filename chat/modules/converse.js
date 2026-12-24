@@ -647,6 +647,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         resultObj = await executeToolByName(name, processedArgs, {
           agentBubble: toolBubble,
           callId: callId,
+          stopped: chatAbortController.signal,
           privacyRound: round,
           forwardedArguments: tc.forwardedArguments,
         });

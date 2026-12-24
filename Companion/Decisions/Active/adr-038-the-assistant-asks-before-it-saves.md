@@ -14,9 +14,10 @@ the knowledge base, scheduled tasks and settings were saved as soon as the assis
   and turning any setting off.
 - The card shows what will be saved, whole: the entry as it will be stored, with its hidden values readable; the stored line
   that a removal takes, not the assistant's words for it; each contact field before and after.
-- What the card showed is what is saved. A line or contact that changed while the card was open is left alone.
+- What the card showed is what is saved. A line or contact that changed while the card was open is left alone. A contact
+  keeps everything else it holds as it is (middle names, titles, which address is work or home, phone numbers).
 - With nobody to ask (a scheduled task, a prepared reply, no chat) the tool refuses. Stop ends the card: a later yes saves
-  nothing.
+  nothing, and a tool still looking something up at Stop opens none.
 - One card for all of them (`askBeforeSaving` in `chat/modules/saveConfirm.js`, states `save_confirm_list` and
   `save_confirm_exec` in `chat/fsm/saveConfirm.js`). A new tool that saves something uses it.
 - Actions the user takes in the app's own pages (the Tasks tab's Delete, the settings page) are not asked about again.

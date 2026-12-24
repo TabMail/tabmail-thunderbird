@@ -346,7 +346,20 @@ describe('a tool that asks before it saves', () => {
     storeKB(KB, [STORED]);
     const tool = await import('../chat/tools/task_del.js');
     const answer = await tool.run({ text: '[Task] Schedule daily 09:00 [UTC], Send 482193' }, { labels: [['kb', 'read 1']] });
-    expect(answer?.fsm).toBeUndefined();
-    expect(answer?.error ?? '').not.toContain('requires user interaction');
+    expect(answer).toMatchObject({ ok: true });
+    // Exactly the labels the tab showed for it go, with no text kept.
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ field: 'kb', captured: [['kb', 'read 1']], content: '' });
+  });
+
+  it('a task that runs once shows its date; a line in no known format is shown as it stands', async () => {
+    const date = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10).replaceAll('-', '/');
+    const once = await ask('task_add', { text: 'Send the report', schedule_date: date, schedule_time: '08:00', timezone: 'UTC' });
+    expect(once.card.lines).toEqual([
+      { label: 'Runs once', value: expect.stringMatching(new RegExp(`^${date} 08:00 \\(.+\\)$`)) }, { label: 'What it does', text: 'Send the report' },
+    ]);
+    storeKB('- [Task] Water the plants');
+    const { card } = await ask('task_del', { text: 'water the plants' });
+    expect(card.lines).toEqual([{ text: '[Task] Water the plants' }]);
   });
 });

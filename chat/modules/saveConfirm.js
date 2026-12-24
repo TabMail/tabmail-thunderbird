@@ -16,6 +16,7 @@ export const CHANGED_MEANWHILE = "It changed while the confirmation was open, so
  * Shows `card` and runs `save` only once the user has confirmed it. The tool returns what this returns.
  * @param {string} tool - The tool's name; its module exports `completeExecution = savedOrDeclined`
  * @param {Object} options - The tool's options. Without a chat (`headlessRun`, no `callId`) nobody can confirm: refused.
+ *   So is a call whose turn was stopped while the tool looked things up (`stopped`): the chat no longer waits for it.
  * @param {{ title: string, lines: Array<{label?: string, value?: string, text?: string}>, question: string,
  *   done: string | ((saved: any) => string) }} card - `value`: a short value in the label's line; `text`: shown whole,
  *   exactly as written; `done`: said after a save that worked, or made from its result
@@ -26,6 +27,10 @@ export function askBeforeSaving(tool, options, card, save) {
   if (!pid || options.headlessRun) {
     log(`[TMDBG Tools] ${tool}: no chat to confirm in, nothing saved`, "warn");
     return { ok: false, error: `Tool '${tool}' requires user interaction and cannot run in headless mode` };
+  }
+  if (options.stopped?.aborted) {
+    log(`[TMDBG Tools] ${tool}: stopped before its confirmation, nothing saved`);
+    return { ok: false, error: "The user stopped this, so nothing was saved." };
   }
 
   ctx.activeToolCallId = pid;
