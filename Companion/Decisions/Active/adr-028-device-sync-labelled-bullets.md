@@ -38,6 +38,12 @@ had touched. Timestamps on the whole field could not tell the cases apart.
   renewed by every commit that saved a change (an edit, a refine, a merge, a legacy import, a reset,
   a restore); if it moved, the AI result is dropped. The one-at-a-time refine chains order the model
   calls and hold nothing of the store; a refine queued before a reset still runs after it.
+- **An AI writer never rewrites a bullet lacking its entry** (2026-12-23, `readBeforeAI`, `lacksEntry`). A bullet can
+  hold an id whose entry this device lacks, when it arrived while an add-on version that kept no entries was
+  installed. It is left out of the text sent and of the captured labels: the model would get the id as ordinary
+  text and return another bullet, and the commit would delete the good one, with its entry, on every device. Ids
+  are read with the bundled filter config's own patterns, loaded once when the background starts; when it can't
+  be read, the log says so and no bullet counts as lacking an entry.
 - **Received messages** are applied one after another in arrival order through one chain. A message
   refused as busy is applied again shortly, holding nothing while it waits; when the connection ends,
   every message still waiting is dropped and peers send their state on the next connect. Past a
