@@ -1443,56 +1443,6 @@ Object.assign(TabMail, {
   },
 
   /**
-   * Replace the *user editable* portion of the editor (before any preserved quote)
-   * with the given plain text. Newlines (\n) are converted to <br> elements.
-   * The caller is responsible for wrapping this in withUndoPaused if needed.
-   * @param {HTMLElement} editor
-   * @param {string} plainText
-   */
-  setEditorPlainText: function (editor, plainText) {
-    if (!editor) return;
-    TabMail._beginProgrammaticSelection();
-    try {
-      const quoteBoundaryNode = TabMail.getQuoteBoundaryNode(editor);
-
-      // Remove existing user content nodes (up to quote boundary if present)
-      const range = document.createRange();
-      range.selectNodeContents(editor);
-      if (quoteBoundaryNode) {
-        range.setEndBefore(quoteBoundaryNode);
-      }
-      range.deleteContents();
-
-      // Build fragment from plain text
-      const frag = document.createDocumentFragment();
-      const lines = plainText.split("\n");
-      lines.forEach((ln, idx) => {
-        if (ln) frag.appendChild(document.createTextNode(ln));
-        if (idx < lines.length - 1) {
-          const br = document.createElement("br");
-          br.setAttribute("_moz_dirty", "");
-          frag.appendChild(br);
-        }
-      });
-
-      // If there's a quote boundary, append the separator + editable caret
-      // anchor via the shared helper (same path as _applyFragmentToEditor).
-      if (quoteBoundaryNode) {
-        TabMail._appendQuoteSeparatorWithAnchor(
-          frag,
-          quoteBoundaryNode,
-          editor,
-          "setEditorPlainText"
-        );
-      }
-
-      editor.insertBefore(frag, quoteBoundaryNode || null);
-    } finally {
-      TabMail._endProgrammaticSelection();
-    }
-  },
-
-  /**
    * A configurable DOM traversal function to accurately count character offsets.
    * This is the core logic that powers cursor position calculations.
    *

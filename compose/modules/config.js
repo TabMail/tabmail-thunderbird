@@ -175,7 +175,6 @@ TabMail.config = {
     core: null,           // Core autocomplete logic (use global LOG_LEVEL)
     inlineEdit: null,     // Inline editor operations (use global LOG_LEVEL)
     dom: null,            // DOM operations (use global LOG_LEVEL)
-    undo: null,           // Undo/redo operations (use global LOG_LEVEL)
   },
 
   // jsdiff removed; always use diff-match-patch with sentence anchoring

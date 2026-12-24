@@ -444,10 +444,6 @@ export async function initConfigPage({
       await browser.runtime.sendMessage({ command: "clear-reply-cache" });
       await updateQuotaDisplay(getBackendUrl);
     }
-    if (e.target.id === "clear-reminders") {
-      await browser.runtime.sendMessage({ command: "clear-reminders" });
-      await updateQuotaDisplay(getBackendUrl);
-    }
 
     // Open archive prompt from Reminders section (does NOT reset flag)
     if (e.target.id === "open-archive-prompt") {
