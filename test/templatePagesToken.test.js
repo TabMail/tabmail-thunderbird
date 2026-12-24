@@ -106,6 +106,7 @@ const PAGES = [
 
 describe("the template pages' calls", () => {
   it.each(PAGES)('refresh an expired token once and store it: %s', async (_name, page, button) => {
+    const earliest = inSeconds(3600);
     const p = await open(page, OLD);
     if (button) {
       p.document.querySelector(button).click();
@@ -114,7 +115,11 @@ describe("the template pages' calls", () => {
     expect(p.calls.length).toBeGreaterThan(0);
     expect(new Set(p.calls.map(([, bearer]) => bearer))).toEqual(new Set(['Bearer new']));
     expect(p.refreshes).toEqual(['refresh-old']);
-    expect(p.values.supabaseSession).toEqual(NEW);
+    // It expires an hour after it was stored: some time between the page's opening and now.
+    const { expires_at } = p.values.supabaseSession;
+    expect(p.values.supabaseSession).toEqual({ ...NEW, expires_at });
+    expect(expires_at).toBeGreaterThanOrEqual(earliest);
+    expect(expires_at).toBeLessThanOrEqual(inSeconds(3600));
   });
 
   it.each(PAGES)('use a token that is still valid as it is: %s', async (_name, page, button) => {
