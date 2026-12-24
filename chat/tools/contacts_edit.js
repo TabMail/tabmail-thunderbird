@@ -6,7 +6,7 @@
 
 import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
-import { parseVCardBasic } from "../modules/contacts.js";
+import { parseVCardBasic, vCardLines } from "../modules/contacts.js";
 import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
@@ -76,14 +76,25 @@ async function ensureContactInDefaultBook(contactId, defaultParentId) {
   }
 }
 
+/** The line of `email` in a contact with `lines`. An address it holds already keeps its line; where it now comes first, or no
+ * longer does, only that is written anew and the rest (work, home, a label) stays. */
+function emailLine(lines, email, first) {
+  const held = lines.find(({ name, value }) => name === "EMAIL" && value.toLowerCase() === email.toLowerCase());
+  if (held?.value === email && /\bPREF\b/i.test(held.params) === first) return held.raw;
+  const kept = (held?.params || "").split(";").filter(Boolean).flatMap((param) => {
+    if (/^PREF(=|$)/i.test(param)) return [];
+    if (!/^TYPE=/i.test(param)) return [param];
+    const types = param.slice("TYPE=".length).replaceAll('"', "").split(",").filter((type) => !/^PREF$/i.test(type.trim()));
+    return types.length > 0 ? [`TYPE=${types.join(",")}`] : [];
+  });
+  return `${held?.group || ""}${["EMAIL", ...kept, ...(first ? ["TYPE=PREF"] : [])].join(";")}:${email}`;
+}
+
 /** The contact's vCard with `fields` changed, and each change as { label, before, after }. Only the lines of what changes
  * are rewritten: everything else the contact holds stays, also what a card can't show. */
 function updateVCard(vCard, fields, currentProps = {}) {
   try {
-    // A line that starts with a space or a tab goes on with the line before it.
-    const lines = String(vCard || "").replace(/\r?\n[ \t]/g, "").split(/\r?\n/).filter(Boolean);
-    const isLineOf = (line, field) => new RegExp(`^${field}[;:]`, "i").test(line);
-    const contentOf = (line) => line.slice(line.indexOf(":") + 1).trim();
+    const lines = vCardLines(vCard);
 
     // Parse current values to support preservation behaviour
     const parsed = parseVCardBasic(vCard || "");
@@ -137,22 +148,15 @@ function updateVCard(vCard, fields, currentProps = {}) {
     const rewritten = {};
     if (nextFN !== currentFN) rewritten.FN = nextFN ? [`FN:${nextFN}`] : [];
     if (nextFirst !== currentFirst || nextLast !== currentLast) {
-      // Behind the last and the first name: the middle names, the titles before the name and those behind it.
-      const rest = contentOf(lines.find((line) => isLineOf(line, "N")) || "").split(/(?<!\\);/).slice(2, 5);
-      rewritten.N = [`N:${[nextLast, nextFirst, ...rest, "", "", ""].slice(0, 5).join(";")}`];
+      rewritten.N = [`N:${[nextLast, nextFirst, ...parsed.restOfName, "", "", ""].slice(0, 5).join(";")}`];
     }
     if (nextNick !== currentNick) rewritten.NICKNAME = nextNick ? [`NICKNAME:${nextNick}`] : [];
     if (nextPrimary !== currentPrimary || otherEmails.before !== otherEmails.after) {
-      // An address that stays what it was keeps its line, which can say "work" or "home".
-      const kept = (email) => lines.find((line) => isLineOf(line, "EMAIL") && contentOf(line) === email);
-      rewritten.EMAIL = [
-        ...(nextPrimary ? [(nextPrimary === currentPrimary && kept(nextPrimary)) || `EMAIL;TYPE=PREF:${nextPrimary}`] : []),
-        ...finalOthers.map((email) => (currentOthers.includes(email) && kept(email)) || `EMAIL:${email}`),
-      ];
+      rewritten.EMAIL = [...(nextPrimary ? [nextPrimary] : []), ...finalOthers].map((email) => emailLine(lines, email, email === nextPrimary));
     }
     const changed = Object.keys(rewritten);
-    const body = lines.filter((line) => !/^(BEGIN|END):VCARD$/i.test(line) && !changed.some((field) => isLineOf(line, field)));
-    if (!body.some((line) => isLineOf(line, "VERSION"))) body.unshift("VERSION:3.0");
+    const body = lines.filter(({ name }) => name !== "BEGIN" && name !== "END" && !changed.includes(name)).map(({ raw }) => raw);
+    if (!lines.some(({ name }) => name === "VERSION")) body.unshift("VERSION:3.0");
     const updated = ["BEGIN:VCARD", ...body, ...changed.flatMap((field) => rewritten[field]), "END:VCARD"];
     return { name: currentFN || currentPrimary, changes, vCard: updated.join("\n") };
   } catch (e) {

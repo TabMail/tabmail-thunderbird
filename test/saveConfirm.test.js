@@ -9,6 +9,7 @@
 // one confirmation saves once.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { experimentFunctions } from './helpers/experimentFunctions.js';
 
 const shown = vi.hoisted(() => []);
 const states = vi.hoisted(() => (...names) => () => Object.fromEntries(names.map((name) => [name, vi.fn()])));
@@ -75,11 +76,11 @@ async function say(action, justification) {
   await nextFrame();
 }
 
-/** What Stop does: the waits end, and the turn's end closes its session. */
-function stop() {
-  ctx.fsmWaiters = {};
-  Object.assign(ctx, { activePid: 0, awaitingPid: 0, activeToolCallId: null });
-}
+/** Stop, as its button does it. */
+const { stopExecution: stop } = experimentFunctions(new URL('../chat/chat.js', import.meta.url), ['stopExecution'], {
+  ctx, window, document, log: vi.fn(), appendSystemBubble: () => ({}), setChatMode: vi.fn(), awaitUserInput: vi.fn(),
+});
+const nextTurn = () => { window.currentChatAbortController = new AbortController(); };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -87,17 +88,20 @@ beforeEach(() => {
   createNewAgentBubble.mockReset().mockImplementation(async () => bubble());
   shown.length = 0;
   for (const id of Object.keys(ctx.fsmSessions)) delete ctx.fsmSessions[id];
-  stop();
-  ctx.state = null;
-  ctx.pendingSuggestion = '';
-  window.currentChatAbortController = new AbortController();
+  Object.assign(ctx, { fsmWaiters: {}, activePid: 0, awaitingPid: 0, activeToolCallId: null, state: null, pendingSuggestion: '' });
+  nextTurn();
 });
 
 describe('the card before a tool saves', () => {
   it('shows every line whole, offers yes, and saves nothing yet', async () => {
     const save = vi.fn();
+    const drawn = [];
+    createNewAgentBubble.mockImplementation(async () => { drawn.push(bubble()); return drawn.at(-1); });
     call(save);
     await nextFrame();
+    // What still carries the loading mark goes with Stop; a card stays.
+    expect(drawn).toHaveLength(2);
+    for (const { classList } of drawn) expect(classList.remove).toHaveBeenCalledWith('loading');
     expect(shown).toEqual([
       "I'm ready to save this:\n\nName: value<Kim>\ntext<one\ntwo>\nWhat it does:\ntext<three>\nA sentence.",
       'Should I go ahead?',
@@ -228,6 +232,25 @@ describe('a card whose turn was stopped', () => {
     expect(drawn[0].remove).toHaveBeenCalledTimes(1);
   });
 
+  // A turn picked up again after a lost connection has no end of its own that would clear this.
+  it('Stop while the yes is still being read: the next message goes to the assistant, not to the card', async () => {
+    let read;
+    sendChat.mockReturnValueOnce(new Promise((resolve) => { read = resolve; }));
+    const save = vi.fn();
+    call(save);
+    await nextFrame();
+    expect(ctx.awaitingPid).toBe('call-1');
+    ctx.state = 'plan_next_action';
+    const reading = executeAgentAction();
+    await nextFrame();
+    stop();
+    read({ assistant: '{"action":"save_confirm_exec"}' });
+    await reading;
+    await nextFrame();
+    expect(save).not.toHaveBeenCalled();
+    expect(ctx.awaitingPid).toBe(0);
+  });
+
   it('is not shown when Stop came before it', async () => {
     call(vi.fn());
     stop();
@@ -257,6 +280,7 @@ describe('a card whose turn was stopped', () => {
     const saving = executeAgentAction();
     await nextFrame();
     stop();
+    nextTurn();
     const second = vi.fn();
     const answered = vi.fn();
     call(second, { id: 'call-2' }).answer.then(answered);
@@ -279,6 +303,7 @@ describe('a card whose turn was stopped', () => {
     const reading = executeAgentAction();
     await nextFrame();
     stop();
+    nextTurn();
     call(second, { id: 'call-2' });
     await nextFrame();
     read({ assistant: '{"action":"save_confirm_exec"}' });

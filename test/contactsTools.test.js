@@ -331,6 +331,11 @@ describe('the card before a contact is saved or changed', () => {
     ['a first name', { first_name: 'Kimberly' }, { 'N:Lee;Kim;Quinlan;Dr.;Esq.': 'N:Lee;Kimberly;Quinlan;Dr.;Esq.' }],
     ['the first email', { email: 'new@example.com' }, { 'EMAIL;TYPE=work;PREF=1:kim@example.com': 'EMAIL;TYPE=PREF:new@example.com' }],
     ['another email', { other_emails: ['home@example.com', 'club@example.com'] }, { 'EMAIL;TYPE=school:school@example.com': 'EMAIL:club@example.com' }],
+    ['the shown name that goes', { name: '' }, { 'FN:Kim Q. Lee': null }],
+    ['the first email that goes', { email: '' }, { 'EMAIL;TYPE=work;PREF=1:kim@example.com': null }],
+    ['which email comes first', { email: 'home@example.com', other_emails: ['kim@example.com', 'school@example.com'] }, {
+      'EMAIL;TYPE=work;PREF=1:kim@example.com': 'EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=home:home@example.com': 'EMAIL;TYPE=home;TYPE=PREF:home@example.com',
+    }],
   ])('contacts_edit of %s leaves every other line of the contact as it was', async (_, fields, replaced) => {
     browser.addressBooks.contacts.get.mockImplementation(async () => shownContact(FULL.join('\r\n')));
     const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, ...fields });
@@ -338,6 +343,26 @@ describe('the card before a contact is saved or changed', () => {
     const expected = unfolded.map((line) => (line in replaced ? replaced[line] : line)).filter(Boolean);
     expect(linesOf(updatedContacts[0].vCard)).toEqual(expected.sort());
     expect(updatedContacts[0].vCard).toMatch(/^BEGIN:VCARD\nVERSION:4\.0\n[^]*\nEND:VCARD$/);
+  });
+
+  // A field's line can carry more than its name: a parameter, or a group that ties it to other lines.
+  it.each([
+    ['a first name', { first_name: 'Kimberly' }, 'N;CHARSET=utf-8:Lee;Kim;;;', 'N:Lee;Kimberly;;;', ['First name', 'Kim', 'Kimberly']],
+    ['a last name', { last_name: 'Park' }, 'N;SORT-AS="Lee:Kim":Lee;Kim;;;', 'N:Park;Kim;;;', ['Last name', 'Lee', 'Park']],
+    ['a first name beside a last name with a semicolon', { first_name: 'Kimberly' }, 'N:Le\\;e;Kim;;;', 'N:Le\\;e;Kimberly;;;', ['First name', 'Kim', 'Kimberly']],
+    ['a nickname', { nickname: 'K' }, 'NICKNAME;TYPE=work:Kimmy', 'NICKNAME:K', ['Nickname', 'Kimmy', 'K']],
+    ['the shown name', { name: 'Kim Lee' }, 'item1.FN;LANGUAGE=en:Kim', 'FN:Kim Lee', ['Name', 'Kim', 'Kim Lee']],
+    ['the first email', { email: 'new@example.com' }, 'item1.EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=PREF:new@example.com', ['Email', 'kim@example.com', 'new@example.com']],
+    ['another email', { other_emails: ['lee@example.com'] }, 'item1.EMAIL;TYPE="work,pref":kim@example.com', 'item1.EMAIL;TYPE="work,pref":kim@example.com\nEMAIL:lee@example.com', ['Other emails', '(none)', 'lee@example.com']],
+    ['which email comes first', { email: 'lee@example.com', other_emails: ['kim@example.com'] }, 'item1.EMAIL;TYPE="work,pref";X-A=1:kim@example.com',
+      'EMAIL;TYPE=PREF:lee@example.com\nitem1.EMAIL;TYPE=work;X-A=1:kim@example.com', ['Email', 'kim@example.com', 'lee@example.com']],
+  ])('contacts_edit of %s reads its whole line, shows what it held and replaces it', async (_, fields, held, written, [label, now, next]) => {
+    // No VERSION line either: one is added.
+    browser.addressBooks.contacts.get.mockImplementation(async () => shownContact(`BEGIN:VCARD\n${held}\nNOTE:Stays\nEND:VCARD`));
+    const { card, yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, ...fields });
+    expect(card.lines).toEqual(expect.arrayContaining([{ label: `${label}, now`, value: now }, { label: `${label}, new`, value: next }]));
+    await yes();
+    expect(updatedContacts[0].vCard).toBe(`BEGIN:VCARD\nVERSION:3.0\nNOTE:Stays\n${written}\nEND:VCARD`);
   });
 
   // A line break inside a field would add a line to the contact that its card shows as a space.
