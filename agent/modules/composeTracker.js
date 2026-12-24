@@ -73,6 +73,15 @@ export function consumeSendInitiated(tabId) {
 	}
 }
 
+/**
+ * Clear the replies held for the last run's compose windows, when Thunderbird starts. Closing a window clears its own
+ * (below), but a crash skips that, and tab ids are given again from the start: a new window would be offered the reply
+ * held for an old one.
+ */
+export async function forgetHeldReplies() {
+    await idb.remove((await idb.getAllKeys()).filter((key) => key.startsWith("activePrecompose:")));
+}
+
 // Auto-untrack compose windows when the tab is closed.
 if (!_onRemovedListener) {
     _onRemovedListener = async (tabId) => {

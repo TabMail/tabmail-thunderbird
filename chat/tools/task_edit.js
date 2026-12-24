@@ -31,6 +31,7 @@ export async function run(args = {}, options = {}) {
     // Stored AI text: a new instruction is the model's own form of the text, its ids in place, with their entries.
     const argument = args.text ? storedArgument(options, "text", args.text) : null;
     const stored = argument && await entryLine(normalizeUnicode(argument.text), argument.values);
+    if (stored && !stored.text) return { error: "missing text" };
 
     // Sets the task it replaces and the new one. Each is stored (encoded); `entries` decode them: the KB's and the new
     // text's.

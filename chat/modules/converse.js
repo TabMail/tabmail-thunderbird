@@ -487,6 +487,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
   // Create AbortController for this chat operation and expose it globally
   const chatAbortController = new AbortController();
   window.currentChatAbortController = chatAbortController;
+  // A turn stopped by the user can end after the next one has begun: what is then set is the next turn's.
+  const isCurrentTurn = () => window.currentChatAbortController === chatAbortController;
   
   // Track server-side tool bubbles for status updates
   const serverToolBubbles = new Map();  // execution_id -> bubble element
@@ -797,7 +799,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       
       // Clear active tool call id
       try {
-        ctx.activeToolCallId = null;
+        if (isCurrentTurn()) ctx.activeToolCallId = null;
       } catch (_) {}
     }
     
@@ -845,10 +847,13 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     log(`[CONVERSE] sendChat completed in ${relayMs}ms`);
     
     // Clear the global references and handlers
-    window.currentChatAbortController = null;
-    window.onServerToolExecutionsStarted = null;
-    window.onServerToolExecutionStatus = null;
-    window.onServerToolExecutionsCompleted = null;
+    if (isCurrentTurn()) {
+      ctx.activeToolCallId = null;
+      window.currentChatAbortController = null;
+      window.onServerToolExecutionsStarted = null;
+      window.onServerToolExecutionStatus = null;
+      window.onServerToolExecutionsCompleted = null;
+    }
     
     // Clean up any remaining server-side tool bubbles
     for (const bubble of serverToolBubbles.values()) {
@@ -859,13 +864,6 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     serverToolBubbles.clear();
   }
 
-  // CRITICAL: Clear activeToolCallId
-  try {
-    ctx.activeToolCallId = null;
-  } catch (e) {
-    log(`[CONVERSE] Failed to clear activeToolCallId: ${e}`, "warn");
-  }
-  
   // Remove "tool" class from the main agent response bubble
   try {
     if (agentBubble && agentBubble.classList && agentBubble.classList.contains("tool")) {

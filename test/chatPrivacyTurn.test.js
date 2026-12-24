@@ -520,6 +520,43 @@ describe('a tool still at work when Stop is pressed', () => {
 
 // A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both
 // restored on the device: the chat window shows them, its log names the tool and the error's length.
+// A stopped turn whose request or tool is still running ends after the next turn has begun.
+describe('a stopped turn that ends late', () => {
+  it.each([['its request', false], ['a tool of its own', true]])('through %s, leaves the next turn its Stop, its web-tool bubbles and its open call', async (_, inTool) => {
+    const { getAgentResponse } = converse();
+    const late = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    executeToolByName.mockImplementationOnce(() => late.promise);
+    replies = [async (call) => {
+      if (inTool) await call.options.onToolExecution([{ id: 'call_1', function: { name: 'inbox_read', arguments: '{}' } }], null, undefined);
+      else await late.promise;
+      return { err: 'User cancelled' };
+    }, () => next.promise];
+
+    const stopped = getAgentResponse(ctx.agentConverseMessages);
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    if (inTool) await vi.waitFor(() => expect(executeToolByName).toHaveBeenCalledTimes(1));
+    window.currentChatAbortController.abort();
+    const running = getAgentResponse(ctx.agentConverseMessages);
+    await vi.waitFor(() => expect(sends).toHaveLength(2));
+    const held = () => [window.currentChatAbortController, window.onServerToolExecutionsStarted, window.onServerToolExecutionStatus, window.onServerToolExecutionsCompleted];
+    const before = held();
+    ctx.activeToolCallId = 'call_2';
+    late.resolve({ ok: true });
+    await stopped;
+
+    expect(before.every(Boolean)).toBe(true);
+    expect(held()).toEqual(before);
+    expect(window.currentChatAbortController).toBe(sends[1].options.abortController);
+    expect(ctx.activeToolCallId).toBe('call_2');
+
+    next.resolve({ assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } });
+    await running;
+    expect(held()).toEqual([null, null, null, null]);
+    expect(ctx.activeToolCallId).toBeNull();
+  });
+});
+
 describe("a server tool's label and a server error stay out of the chat window's log", () => {
   it('shows the label in its bubble, logged by the tool name', async () => {
     const { getAgentResponse } = converse();

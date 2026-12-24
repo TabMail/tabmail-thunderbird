@@ -34,7 +34,8 @@ vi.mock('../agent/modules/idbStorage.js', () => ({
     return { [key]: value };
   }),
   set: vi.fn(async (rows) => { Object.assign(h.store, structuredClone(rows)); }),
-  remove: vi.fn(async (key) => { delete h.store[key]; }),
+  remove: vi.fn(async (keys) => { for (const key of [keys].flat()) delete h.store[key]; }),
+  getAllKeys: vi.fn(async () => Object.keys(h.store)),
 }));
 vi.mock('../agent/modules/utils.js', async importOriginal => ({
   ...(await importOriginal()),
@@ -50,7 +51,8 @@ vi.mock('../agent/modules/deviceSync.js', () => ({ probeAIEntry: vi.fn(async () 
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: vi.fn() }));
 
-import { initComposeHandlers } from '../agent/modules/composeTracker.js';
+import { readFileSync } from 'node:fs';
+import { forgetHeldReplies, initComposeHandlers } from '../agent/modules/composeTracker.js';
 import { probeAIEntry } from '../agent/modules/deviceSync.js';
 import { sendChat } from '../agent/modules/llm.js';
 
@@ -165,4 +167,32 @@ describe('a reply window is offered a reply signed as the identity it sends from
     expect(h.store[KEY]).toMatchObject({ reply: 'Written now, [CODE_a1b2c3d4e5].', values: [CODE] });
     expect(offered()).toEqual({ content: 'Written now, [CODE_a1b2c3d4e5].', values: [CODE], directReplace: false });
   });
+
+  // Closing a window clears what is held for it, a crash does not, and tab ids are given again after a start.
+  it('after a crash, the next start clears what was held for the old windows and nothing else', async () => {
+    h.store[KEY] = PREPARED;
+    await openReply('main1');
+    expect(offered().content).toBe(PREPARED.reply);
+    await startThunderbird();
+    await vi.waitFor(() => expect(offered()).toBeUndefined());
+    expect(h.store).toEqual({ [KEY]: PREPARED });
+  });
+
+  it('a store that cannot be read at the start stops nothing else that runs then', async () => {
+    const { getAllKeys } = await import('../agent/modules/idbStorage.js');
+    getAllKeys.mockRejectedValueOnce(new Error('synthetic failure'));
+    const ran = await startThunderbird();
+    expect(ran).toEqual(['enforceMailSyncPrefs', 'checkAndShowWelcomeWizard']);
+  });
 });
+
+/** Runs background.js's own start listener with the real `forgetHeldReplies`; the other steps it ran, in order. */
+async function startThunderbird() {
+  const source = readFileSync(new URL('../agent/background.js', import.meta.url), 'utf8');
+  const [, body] = source.match(/browser\.runtime\.onStartup\.addListener\(async \(\) => \{\n([\s\S]*?)\n\}\);/);
+  const ran = [];
+  const step = name => async () => { ran.push(name); };
+  const start = new Function('log', 'forgetHeldReplies', 'enforceMailSyncPrefs', 'checkAndShowWelcomeWizard', `return (async () => {${body}})();`);
+  await start(() => {}, forgetHeldReplies, step('enforceMailSyncPrefs'), step('checkAndShowWelcomeWizard'));
+  return ran;
+}
