@@ -4,8 +4,10 @@
 
 // missingEntries.test.js — a bullet holding an id whose entry this device lacks, as one synced to an add-on
 // version that kept no entries is. An AI writer neither sends, rewords nor deletes it; a user's edit and a chat
-// tool still read it. Which ids count is read from the bundled filter config; when that can't be read, the
-// device reads and writes as before and says so in its log.
+// tool still read it. On connect and on Sync Now the device asks for its entry (DS-ENTRIES-ASK): the exact
+// messages are here, the outcome between devices is in the shared vectors (`entries-...`). Which ids count is
+// read from the bundled filter config; when that can't be read, the device reads, writes and sends as before and
+// says so in its log.
 
 import { describe, expect, it } from 'vitest';
 import { lacksEntry } from '../agent/modules/bullets.js';
@@ -106,6 +108,113 @@ describe('every other reader of such a bullet', () => {
 
     await a.delete('kb', '', LACKING);
     expect((await bullets(a, 'kb')).map((bullet) => bullet.text)).toEqual([HOLDING, ORDINARY]);
+  });
+});
+
+describe('what a device sends (DS-ENTRIES-ASK)', () => {
+  const HELD = [['', 'Plain [NOTE] [CODE_short]', PEER, 1], ['', HOLDING, PEER, 2]];
+  const values = [[PEER, 2, [CODE]]];
+
+  /** A started device whose knowledge base holds `bullets`, the rules and the writing style empty. */
+  async function sender(bullets, { stored, ...options } = {}) {
+    const store = new DeviceStore();
+    storeStates(store, { kb: { bullets, seen: { [PEER]: bullets.length } } });
+    if (stored) store.values['bullet_state:kb'].values = stored;
+    const relay = new BulletRelay();
+    const a = await new BulletDevice('A', store, relay, options).start();
+    /** Every bullet_state sent since the last call, as sent, its sender and snapshot ids written S and N. */
+    let taken = 0;
+    const snaps = new Set();
+    const sent = () => {
+      const texts = [...relay.snapshots.values()].flatMap((snapshot) => snapshot.parts);
+      const fresh = texts.slice(taken);
+      taken = texts.length;
+      return fresh.map((text) => {
+        const { sender: from, snap, parts } = JSON.parse(text);
+        if (parts === 1) expect(snaps.has(snap), 'each snapshot has its own id').toBe(false);
+        snaps.add(snap);
+        expect(from).toBe(a.prompts.engine.sender);
+        return text.replace(from, 'S').replace(snap, 'N');
+      });
+    };
+    return { a, sent };
+  }
+
+  const empty = (field) => `{"type":"bullet_state","v":1,"field":"${field}","sender":"S","snap":"N","part":1,"parts":1,"bullets":[],"seen":{}}`;
+  const LACKING_STATE = `{"type":"bullet_state","v":1,"field":"kb","sender":"S","snap":"N","part":1,"parts":1,"bullets":[["","${LACKING}","${PEER}",1]],"seen":{"${PEER}":1}}`;
+
+  it('with every entry: its three states, byte for byte, and nothing else, on connect and on Sync Now', async () => {
+    const { a, sent } = await sender(HELD, { stored: values });
+    const states = [
+      `{"type":"bullet_state","v":1,"field":"kb","sender":"S","snap":"N","part":1,"parts":1,"bullets":${JSON.stringify(HELD)},"seen":{"${PEER}":2},"values":${JSON.stringify(values)}}`,
+      empty('composition'),
+      empty('action'),
+    ];
+    await a.connect();
+    expect(sent()).toEqual(states);
+    await a.sync.syncNow();
+    expect(sent()).toEqual(states);
+  });
+
+  it('lacking an entry: first an empty snapshot of that field with nothing seen, then its states; not after a change', async () => {
+    const { a, sent } = await sender([['', LACKING, PEER, 1]]);
+    await a.connect();
+    expect(sent()).toEqual([empty('kb'), LACKING_STATE, empty('composition'), empty('action')]);
+    await a.sync.syncNow();
+    expect(sent()).toEqual([empty('kb'), LACKING_STATE, empty('composition'), empty('action')]);
+
+    await a.add('kb', '', 'Synthetic new note.');
+    const after = sent().map((text) => JSON.parse(text));
+    expect(after.map((message) => message.bullets.length)).toEqual([2]);
+  });
+
+  it('lacking an entry in a field of many parts, or in one too large to send: the ask still goes first', async () => {
+    const many = await sender(Array.from({ length: 12 }, (_, i) => ['', `${LACKING} ${i + 1}`, PEER, i + 1]), { budget: 500 });
+    await many.a.connect();
+    const [ask, ...parts] = many.sent().filter((text) => text.includes('"field":"kb"'));
+    expect(ask).toBe(empty('kb'));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.flatMap((text) => JSON.parse(text).bullets)).toHaveLength(12);
+
+    const large = await sender([['', LACKING, PEER, 1], ['', 'x'.repeat(600), PEER, 2]], { budget: 500 });
+    await large.a.connect();
+    expect(large.sent()).toEqual([empty('kb'), empty('composition'), empty('action')]);
+    // Too large to send and lacking none: the field sends nothing, as before.
+    const complete = await sender([['', 'x'.repeat(600), PEER, 1]], { budget: 500 });
+    await complete.a.connect();
+    expect(complete.sent()).toEqual([empty('composition'), empty('action')]);
+  });
+
+  it('a text that only looks like an id is asked for once per connect, and never changes on either device', async () => {
+    const typed = 'Mine [CODE_a1b2c3d4e5]';
+    const relay = new BulletRelay();
+    const devices = ['A', 'B'].map((id) => new BulletDevice(id, new DeviceStore(), relay));
+    const settled = async () => { while (await relay.deliverOldest()) { /* every pending part */ } };
+    for (const each of devices) await each.start();
+    const [a, b] = devices;
+    await a.add('kb', '', typed);
+    for (const each of devices) await each.connect();
+    await settled();
+    const held = await bullets(a, 'kb');
+    expect(held.map((bullet) => bullet.text)).toContain(typed);
+    for (let i = 0; i < 3; i += 1) {
+      const before = [relay.sent('A', 'kb'), relay.sent('B', 'kb')];
+      await a.disconnect();
+      await a.connect();
+      await settled();
+      // The ask and the state; one answer.
+      expect([relay.sent('A', 'kb') - before[0], relay.sent('B', 'kb') - before[1]]).toEqual([2, 1]);
+      expect(await bullets(a, 'kb')).toEqual(held);
+      expect(await bullets(b, 'kb')).toEqual(held);
+    }
+  });
+
+  it('with the bundled filter config unreadable: its states and no ask', async () => {
+    const { a, sent } = await sender([['', LACKING, PEER, 1]], {
+      fetch: (url, init, bundled) => (String(url).endsWith(FILTER_CONFIG) ? { ok: false, status: 404 } : bundled(url, init)),
+    });
+    await a.connect();
+    expect(sent()).toEqual([LACKING_STATE, empty('composition'), empty('action')]);
   });
 });
 

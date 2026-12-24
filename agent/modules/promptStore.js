@@ -147,8 +147,9 @@ async function fetchBundled(path) {
 }
 
 /**
- * The semaphore's holder: { token, label, timer, changed }, or null. `changed` is the fields its hold saved
- * or must send (DS-SEND), sent before its operation returns.
+ * The semaphore's holder: { token, label, timer, changed, asking }, or null. `changed` is the fields its hold saved
+ * or must send (DS-SEND), sent before its operation returns; `asking`, whether it sends them on connect or Sync Now
+ * (DS-ENTRIES-ASK).
  */
 let holder = null;
 
@@ -246,6 +247,7 @@ export function initPromptStoreHost() {
       budget: () => SETTINGS.deviceSync.messageMaxBytes,
       error: (message) => log(`${PFX}${message}`, "error"),
       catalog,
+      lacksEntry: lacksValue,
     });
     log(`${PFX}Ready`);
     return engine;
@@ -291,7 +293,7 @@ function grant(label) {
     holder = null;
     handOn();
   }, leaseMs);
-  holder = { token, label, timer, changed: new Set() };
+  holder = { token, label, timer, changed: new Set(), asking: false };
   return token;
 }
 
@@ -324,13 +326,14 @@ function holding(token, seen) {
 async function sendChanged(token) {
   if (holder?.token !== token || holder.changed.size === 0) return;
   const fields = SYNC_FIELDS.filter((field) => holder.changed.has(field));
+  const { asking } = holder;
   holder.changed.clear();
   const { sendMessages } = await import("./deviceSync.js");
   for (const field of fields) {
     const holds = holding(token);
     if (!holds()) return;
-    const outgoing = await engine.outgoing(field, holds);
-    if (outgoing.kind === "messages" && holds()) await sendMessages(field, outgoing.messages);
+    const { messages } = await engine.outgoing(field, holds, { asking });
+    if (messages.length > 0 && holds()) await sendMessages(field, messages);
   }
 }
 
@@ -440,9 +443,13 @@ async function hostOutgoing(token, field) {
   return { outgoing: await engine.outgoing(field, holding(token)) };
 }
 
-/** Marks `fields` to be sent before this hold's operation returns (DS-SEND on connect). */
+/** Marks `fields` to be sent before this hold's operation returns (DS-SEND on connect and Sync Now), each after the ask
+ * for its missing entries (DS-ENTRIES-ASK). */
 function hostSend(token, fields) {
-  if (holder?.token === token) for (const field of fields) holder.changed.add(field);
+  if (holder?.token === token) {
+    for (const field of fields) holder.changed.add(field);
+    holder.asking = true;
+  }
   return { outcome: "saved" };
 }
 
@@ -873,7 +880,7 @@ export async function defaultTexts(field, section) {
 
 // ─── Background-only: Device Sync ───────────────────────────────────────
 
-/** Sends `fields`' state now (DS-SEND), through the prompt semaphore. */
+/** Sends `fields`' state now, on connect or Sync Now (DS-SEND, DS-ENTRIES-ASK), through the prompt semaphore. */
 export function sendBulletState(fields) {
   return withPromptStore((store) => store.send(fields), { label: "sync send" });
 }

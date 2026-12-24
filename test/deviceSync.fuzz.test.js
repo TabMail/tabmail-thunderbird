@@ -13,7 +13,11 @@
 //   checked at every step; at the end every label still held somewhere is held everywhere.
 // - I2 (convergence): connected and settled, every device holds the same labels.
 // - I3 (bounded messages): each snapshot's `seen` names exactly the bullets it carries and the ones in
-//   the last snapshot the sender merged for that field (DS-SEEN-OUT), and settling ends.
+//   the last snapshot the sender merged for that field (DS-SEEN-OUT), and settling ends. Only a device lacking
+//   an entry sends the message that carries and names nothing for a field it holds bullets in (DS-ENTRIES-ASK).
+// - I4 (entries): some texts hold an id with its entry, and some devices lose their entries, as an add-on version
+//   that kept none leaves them. Once settled, a label any device held with its entry has it everywhere, also when
+//   one device lost its entries and nothing else differs.
 // - R11: a signed-out device sends no bullet_state until it signs in again.
 //
 // A failure names its seed and step; DEVICE_SYNC_FUZZ_SEEDS runs more seeds.
@@ -28,6 +32,10 @@ const maxDevices = 6;
 /** More deliveries than settling ever needs: messages that never stop (I3). */
 const maxDeliveries = 50000;
 const words = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota', 'kappa', 'lambda', 'mu'];
+/** Texts holding an id, each with its entry. */
+const hidden = [['a1b2c3d4e5', '482193'], ['k3m9q2x7wd', '731904']].map(([id, value]) => ({ text: `code [CODE_${id}]`, values: [{ kind: 'CODE', id, value }] }));
+/** Whether a bullet of this test holds an id without its entry. */
+const lacksEntry = (bullet) => hidden.some(({ text }) => text === bullet.text) && bullet.values === undefined;
 const future = '2099-01-01T00:00:00.000Z';
 
 function random(seed) {
@@ -79,6 +87,8 @@ class Fuzz {
     this.cleared = false;
     this.unique = 0;
     this.violations = [];
+    /** Every message sent that carries and names nothing: { from, field }. */
+    this.asks = [];
     this.log = [];
     this.hookRelay();
   }
@@ -182,6 +192,7 @@ class Fuzz {
     this.sending.set(message.snap, parts);
     if (parts.filter(Boolean).length < message.parts) return;
     this.sending.delete(message.snap);
+    if (message.parts === 1 && message.bullets.length === 0 && Object.keys(message.seen).length === 0) this.asks.push({ from, field: message.field });
     const own = new Set(parts.flatMap((part) => part.bullets.map(([, , name]) => name)));
     const merged = this.merged.get(`${from}|${message.field}`) ?? new Set();
     const extra = Object.keys(message.seen).filter((name) => !own.has(name) && !merged.has(name));
@@ -324,6 +335,18 @@ class Fuzz {
       await device.disconnect();
       return false;
     }
+    if (roll < 0.55) {
+      // An add-on version that keeps no entries ran on the device.
+      await this.loseEntries(device);
+      return false;
+    }
+    if (roll < 0.58) {
+      const { text, values } = this.pick(hidden);
+      const section = this.section(field);
+      this.log.push(`${device.id} add ${field}/${section} ${text}`);
+      await device.add(field, section, text, values);
+      return false;
+    }
     if (roll < 0.65) {
       const section = this.section(field);
       const text = this.text();
@@ -432,6 +455,54 @@ class Fuzz {
     return false;
   }
 
+  /** `device` started again without its entries, not connected. */
+  async loseEntries(device) {
+    this.log.push(`${device.id} loses its entries`);
+    this.reads.delete(device);
+    this.forgetMerged(device);
+    await device.disconnect();
+    for (const field of SYNC_FIELDS) delete device.store.values[`bullet_state:${field}`]?.values;
+    await device.restart();
+  }
+
+  /** The labels some device holds with every entry of its text. */
+  async readable() {
+    const labels = new Set();
+    for (const device of this.devices) for (const field of SYNC_FIELDS) for (const bullet of (await device.state(field)).bullets) if (bullet.values !== undefined) labels.add(key(field, bullet));
+    return labels;
+  }
+
+  /** I4: a bullet of `readable` a device holds without its entry. */
+  async unreadable(readable) {
+    for (const device of this.devices) {
+      for (const field of SYNC_FIELDS) {
+        for (const bullet of (await device.state(field)).bullets) if (readable.has(key(field, bullet)) && lacksEntry(bullet)) return `I4: ${device.id} lacks the entry of "${bullet.text}" (${key(field, bullet)})`;
+      }
+    }
+    return undefined;
+  }
+
+  /** Settled, one device loses its entries and connects again by itself: every label is the same everywhere, so only its
+   * ask brings them back (DS-ENTRIES-ASK). Returns how many of its bullets lost one. */
+  async loseEntriesOnceSettled() {
+    const device = this.pick(this.devices);
+    await this.loseEntries(device);
+    let lost = 0;
+    const complete = [];
+    for (const field of SYNC_FIELDS) {
+      const { bullets } = await device.state(field);
+      const lacking = bullets.filter(lacksEntry).length;
+      lost += lacking;
+      if (lacking === 0 && bullets.length > 0) complete.push(field);
+    }
+    this.asks = [];
+    await device.connect();
+    // A field holding bullets and every entry sends no message that names nothing.
+    for (const { from, field } of this.asks) if (from === device.id && complete.includes(field)) this.violations.push(`I3: ${from} asked for ${field}, which lacks no entry`);
+    await this.deliverAll();
+    return lost;
+  }
+
   /** The labels `device` shows for a text a user deletes there. */
   async markDeleted(device, field, section, text) {
     for (const bullet of (await device.state(field)).bullets) if (bullet.section === section && bullet.text === text) this.deleted.add(key(field, bullet));
@@ -457,6 +528,10 @@ class Fuzz {
     for (const device of this.devices) await device.disconnect();
     this.signedOut.clear();
     for (const device of this.devices) await device.connect();
+    await this.deliverAll();
+  }
+
+  async deliverAll() {
     let deliveries = 0;
     while (await this.relay.deliverOldest()) {
       deliveries += 1;
@@ -474,6 +549,7 @@ afterEach(() => {
 });
 
 test(`Device Sync keeps every bullet no user deleted, converges, and goes quiet (${seeds} seeds)`, { timeout: 1200000 }, async () => {
+  let lost = 0;
   for (let seed = 1; seed <= seeds; seed += 1) {
     // Let the test runner's own messages through between seeds.
     vi.useRealTimers();
@@ -498,6 +574,7 @@ test(`Device Sync keeps every bullet no user deleted, converges, and goes quiet 
         }
       }
       const bullets = await fuzz.bulletsHeld();
+      const readable = await fuzz.readable();
       await fuzz.settle();
       if (fuzz.violations.length > 0) fail(`settling: ${fuzz.violations.join('; ')}`);
       const after = await fuzz.held();
@@ -505,6 +582,13 @@ test(`Device Sync keeps every bullet no user deleted, converges, and goes quiet 
         if (after.labels.has(label) || after.items.has(itemKey(field, bullet)) || fuzz.justified(field, bullet)) continue;
         fail(`I1: "${bullet.text}" (${label}) gone after settling, and no user deleted it`);
       }
+      const unread = await fuzz.unreadable(readable);
+      if (unread !== undefined) fail(unread);
+      const settled = await fuzz.readable();
+      lost += await fuzz.loseEntriesOnceSettled();
+      if (fuzz.violations.length > 0) fail(`losing entries once settled: ${fuzz.violations.join('; ')}`);
+      const stillUnread = await fuzz.unreadable(settled);
+      if (stillUnread !== undefined) fail(`losing entries once settled: ${stillUnread}`);
       // I2: every device holds the same labels.
       for (const field of SYNC_FIELDS) {
         const first = JSON.stringify((await fuzz.devices[0].state(field)).bullets.map((bullet) => key(field, bullet)).sort());
@@ -519,4 +603,5 @@ test(`Device Sync keeps every bullet no user deleted, converges, and goes quiet 
     }
   }
   expect(seeds).toBeGreaterThan(0);
+  expect(lost, 'control: a settled device lost an entry').toBeGreaterThan(0);
 });
