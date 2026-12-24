@@ -6,7 +6,7 @@
 
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { sha256Of } from "../release-checks.mjs";
@@ -44,7 +44,8 @@ export function userJs(prefs) {
     .join("\n") + "\n";
 }
 
-// For `install --app`: a profile that needs no sign-in, and whose every connection goes to a closed port.
+// For `install --app`: a profile that needs no sign-in, and whose Thunderbird sends every connection of its own to a closed
+// port. (The search helper is a program of its own.)
 export const OFFLINE_PREFS = {
   "network.proxy.type": 1,
   "network.proxy.http": "127.0.0.1",
@@ -69,18 +70,21 @@ export function launchArgs({ headless, profileDir = SMOKE.profileDir }, baseEnv 
   return { args, env };
 }
 
-export function launch({ headless, app = SMOKE.app, profileDir }) {
+function launch({ headless, app, profileDir }, spawnProgram) {
   const { args, env } = launchArgs({ headless, profileDir });
-  return spawn(app, args, { env, stdio: "ignore", detached: false });
+  return spawnProgram(app, args, { env, stdio: "ignore", detached: false });
 }
 
-async function withThunderbird(headless, body, { app, profileDir = SMOKE.profileDir, prefs } = {}) {
+/** Runs `body` on a started Thunderbird: the smoke's own, or `app` on `profileDir` with `prefs`. `system` stands in for the
+ * real program and connection in the harness's tests. */
+export async function withThunderbird(headless, body, { app = SMOKE.app, profileDir = SMOKE.profileDir, prefs } = {}, system = {}) {
+  const { spawnProgram = spawn, connect = Marionette.connect } = system;
   ensureProfile(profileDir, prefs);
-  const child = launch({ headless, app, profileDir });
+  const child = launch({ headless, app, profileDir }, spawnProgram);
   const exited = new Promise((resolve) => child.once("exit", resolve).once("error", resolve));
   let client;
   try {
-    client = await Marionette.connect(SMOKE.marionettePort, SMOKE.connectTimeoutMs, SMOKE.connectRetryMs);
+    client = await connect(SMOKE.marionettePort, SMOKE.connectTimeoutMs, SMOKE.connectRetryMs);
     await client.startChromeSession();
     return await body(client, exited, child.pid);
   } finally {
@@ -372,4 +376,18 @@ export async function checkTestMail(client, key, mail, marker, results) {
 
     results.push(reopenedWindowCheck(await reopenMainWindow(client, key)));
     await chatChecks(client, mail, marker, results);
+}
+
+/** Runs the command line `args` (without node and the script) and returns its exit code; throws on a wrong one. */
+export async function command(args, actions = { checkInstall, run, signin }) {
+  const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  if (args[0] === "install") {
+    const [xpi, sha, app] = ["--xpi", "--sha256", "--app"].map(value);
+    if (!xpi || !sha || !existsSync(xpi)) throw new Error("install needs --xpi <existing file> --sha256 <hex>");
+    if (args.includes("--app") && !(app && existsSync(app))) throw new Error("--app needs an existing Thunderbird program");
+    return (await actions.checkInstall(xpi, sha, app && onOwnProfile(app))) ? 0 : 1;
+  }
+  if (args[0] === "signin") return (await actions.signin()) ? 0 : 1;
+  if (args[0] === "run") return (await actions.run()) ? 0 : 1;
+  throw new Error("usage: tb-smoke.mjs install --xpi <file> --sha256 <hex> [--app <program>] | signin | run");
 }

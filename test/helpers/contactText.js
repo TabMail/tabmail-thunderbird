@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ICAL from '../fixtures/mozilla/Ical.sys.mjs';
+import { checkAgainst } from './calendarSchemaCheck.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const VERSIONS = { 140: 'VCardUtils-esr140.sys.mjs', 162: 'VCardUtils.sys.mjs' };
@@ -20,7 +21,19 @@ export function thunderbirdContactCode(version = 162) {
   });
 }
 
-/** browser.tmContact on `contactCode`; its results as a page gets them, copied. */
+const FUNCTIONS = JSON.parse(read('../../chat/experiments/tmContact/schema.json'))[0].functions;
+
+/** `args` as Thunderbird hands them on: refused when they are not what schema.json declares, a field left out as null. */
+function asDeclared(name, args) {
+  const { parameters } = FUNCTIONS.find((declared) => declared.name === name);
+  return parameters.map((parameter, index) => {
+    checkAgainst(parameter, args[index], `${name}.${parameter.name}`);
+    if (parameter.type !== 'object') return args[index];
+    return Object.fromEntries(Object.keys(parameter.properties).map((key) => [key, structuredClone(args[index][key] ?? null)]));
+  });
+}
+
+/** browser.tmContact on `contactCode`: arguments and results as Thunderbird passes them. */
 export function tmContact(contactCode = thunderbirdContactCode()) {
   const modules = {
     'resource://gre/modules/ExtensionCommon.sys.mjs': { ExtensionCommon: { ExtensionAPI: class {} } },
@@ -31,7 +44,7 @@ export function tmContact(contactCode = thunderbirdContactCode()) {
   });
   const api = new Api().getAPI().tmContact;
   return {
-    read: async (vCard) => structuredClone(await api.read(vCard)),
-    change: async (vCard, fields) => api.change(vCard, structuredClone(fields)),
+    read: async (...args) => structuredClone(await api.read(...asDeclared('read', args))),
+    change: async (...args) => api.change(...asDeclared('change', args)),
   };
 }

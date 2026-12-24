@@ -17,7 +17,9 @@ Facts, measured on Thunderbird 140.17.0 and 162.0:
   Thunderbird for which address is first, and leaves one address marked after a change.
 - An untouched read and write is not byte-equal: a group is written in capitals and quotes that are not needed go. Compare
   contacts by their entries, not their text.
-- A `NICKNAME` with several values comes as an array in vCard 4.0; so can a part of `N`.
+- A `NICKNAME` with several values comes as an array; so can a part of `N`.
+- Thunderbird hands a field left out of a call to the piece as null, and refuses a call with a field `schema.json` does not
+  name. `test/helpers/contactText.js` does the same.
 
 Tests: `test/contactText.test.js` runs both tools through the real piece on copies of Thunderbird's own code of both versions
 (`test/fixtures/mozilla`), and takes each method the piece uses away once. The copies do not follow Thunderbird: a changed

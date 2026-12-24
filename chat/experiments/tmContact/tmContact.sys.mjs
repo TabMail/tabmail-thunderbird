@@ -74,9 +74,11 @@ function changeContact(contact, { name, first_name, last_name, nickname, email, 
     setText(contact, "n", parts);
   }
   const [first = "", ...others] = now.emails;
-  const emails = [email ?? first, ...(other_emails ?? others)].filter(Boolean);
-  const wanted = emails.filter((one, index) => emails.findIndex((other) => other.toLowerCase() === one.toLowerCase()) === index);
-  if (JSON.stringify(wanted) !== JSON.stringify(now.emails)) setEmails(contact, wanted);
+  const emails = [email ?? first, ...(other_emails ?? others)];
+  // Compared as they are: a repeated or empty address the contact holds goes only with a change of its addresses.
+  if (JSON.stringify(emails) !== JSON.stringify(now.emails)) {
+    setEmails(contact, emails.filter((one, index) => one && emails.findIndex((other) => other.toLowerCase() === one.toLowerCase()) === index));
+  }
   return contact;
 }
 

@@ -121,6 +121,21 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
       expect(marked).toEqual([expect.stringContaining('home@example.com')]);
     });
 
+    // A server or an import can give a contact the same address twice, or an empty one.
+    it.each([
+      ['the same address twice', ['EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=home:kim@example.com'], { email: 'kim@example.com', other_emails: ['kim@example.com'] }],
+      ['an empty address', ['EMAIL;TYPE=home:', 'EMAIL;TYPE=work:kim@example.com'], {}],
+    ])('a contact that holds %s keeps it when something else changes', async (_, emails, same) => {
+      const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', 'NICKNAME:K', ...emails]);
+      const { saved, lines } = await edit(before, { nickname: 'Kay' });
+      expect(lines).toEqual(['Nickname, now: K', 'Nickname, new: Kay']);
+      const addressesOf = (vCard) => entriesOf(vCard).filter(({ name }) => name === 'email');
+      expect(addressesOf(saved)).toEqual(addressesOf(before));
+      expect(addressesOf(saved)).toHaveLength(2);
+      const answer = await contactsEdit.run({ ...BOOK, contact_id: 'contact-1', nickname: 'K', ...same }, { callId: 'call-same' });
+      expect(answer).toMatch(/^No change/);
+    });
+
     it('reads values with commas and semicolons as they are, and does not call them a change', async () => {
       const vCard = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Lee\\, Kim', 'N:Lee\\; PhD;Kim;;;', 'NICKNAME:Kimmy\\, K', 'EMAIL:kim@example.com']);
       contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard }]);
@@ -159,6 +174,25 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
     }
     contacts.update.mockImplementation(async () => {});
     expect([valuesOf(now, 'nickname'), valuesOf(now, 'fn')]).toEqual([['First'], ['Second']]);
+  });
+
+  it('the preferred mark the add-on used to write, TYPE=PREF alone, moves with the first place', async () => {
+    const before = ['BEGIN:VCARD', 'VERSION:3.0', 'FN:Kim', 'N:;Kim;;;', 'EMAIL;TYPE=PREF:kim@example.com', 'EMAIL:home@example.com', 'END:VCARD'].join('\n');
+    const { saved } = await edit(before, { email: 'home@example.com', other_emails: ['kim@example.com'] });
+    const written = saved.split('\r\n').filter((line) => line.startsWith('EMAIL'));
+    expect(written.filter((line) => /PREF/i.test(line))).toEqual([expect.stringMatching(/:home@example\.com$/)]);
+    expect(written).toContain('EMAIL:kim@example.com');
+  });
+
+  it('a contact with only an address is saved with nothing else, and the contact is named by it on a later card', async () => {
+    const { card, yes } = await askedBy(contactsAdd, ctx, { ...BOOK, email: 'kim@example.com' });
+    expect(card.lines.map(({ label }) => label)).toEqual(['Email', 'Address book']);
+    await yes();
+    const saved = contacts.create.mock.calls[0][1];
+    expect(entriesOf(saved).map(({ name, value }) => [name, value])).toEqual([['version', '3.0'], ['email', 'kim@example.com']]);
+    contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard: saved }]);
+    const later = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', nickname: 'K' });
+    expect(later.card.lines[0]).toEqual({ label: 'Contact', value: 'kim@example.com' });
   });
 
   it('contacts_add saves exactly what its card shows', async () => {

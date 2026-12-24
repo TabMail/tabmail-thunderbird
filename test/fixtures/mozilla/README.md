@@ -11,7 +11,8 @@ Public License 2.0, like this repository.
 | `CalDateTime.sys.mjs` | `calendar/base/src/CalDateTime.sys.mjs` | `d37e2a6644317141b17ba8839e4fc1f1bbb822ea8389a997a9241b2eb7b2010d` |
 | `CalDuration.sys.mjs` | `calendar/base/src/CalDuration.sys.mjs` | `db8c9afb17c48e742cc8f3037ff0eaac96619b3d35856097f22ee7dd02a46d8b` |
 
-The contact code, for `test/contactText.test.js`, in the two versions it differs in:
+The contact code, for `test/contactText.test.js`, in the two versions it differs in (both run on the `Ical.sys.mjs` above,
+which is newer than 140's own; the piece was also run in Thunderbird 140.17.0 itself):
 
 | File | Source | SHA-256 |
 |---|---|---|

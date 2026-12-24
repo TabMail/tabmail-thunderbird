@@ -22,37 +22,9 @@
 // the action "none"), so action generation is not covered. Check e runs in a headless window, not on a real screen.
 
 // The command only: it always runs, however the script is reached (a path through a symlink included).
-import { existsSync } from "node:fs";
-import { checkInstall, onOwnProfile, run, signin } from "./harness.mjs";
+import { command } from "./harness.mjs";
 
-function arg(name) {
-  const i = process.argv.indexOf(name);
-  return i > 0 ? process.argv[i + 1] : undefined;
-}
-
-async function main() {
-  const command = process.argv[2];
-  if (command === "install") {
-    const xpi = arg("--xpi");
-    const sha = arg("--sha256");
-    if (!xpi || !sha || !existsSync(xpi)) throw new Error("install needs --xpi <existing file> --sha256 <hex>");
-    const app = arg("--app");
-    if (process.argv.includes("--app") && !(app && existsSync(app))) throw new Error("--app needs an existing Thunderbird program");
-    process.exitCode = (await checkInstall(xpi, sha, app && onOwnProfile(app))) ? 0 : 1;
-    return;
-  }
-  if (command === "signin") {
-    process.exitCode = (await signin()) ? 0 : 1;
-    return;
-  }
-  if (command === "run") {
-    process.exitCode = (await run()) ? 0 : 1;
-    return;
-  }
-  throw new Error("usage: tb-smoke.mjs install --xpi <file> --sha256 <hex> [--app <program>] | signin | run");
-}
-
-main().catch((e) => {
+command(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
   console.log(`FAIL ${e.message}`);
   process.exitCode = 2;
 });

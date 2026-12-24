@@ -23,6 +23,7 @@ chat/
 │   ├── glodaSearch/        # Thunderbird full-text search (Gloda)
 │   ├── messageSelection/   # Get currently selected messages
 │   ├── tmCalendar/         # Calendar read/write operations
+│   ├── tmContact/          # A contact's text, read and changed with Thunderbird's own code
 │   └── tmWebFetch/         # Web page fetching
 │
 ├── fsm/                    # Finite State Machines for multi-step actions
