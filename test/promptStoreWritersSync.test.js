@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { parse as parseModule } from 'acorn';
 import { describe, expect, it } from 'vitest';
 import { BulletDevice, BulletRelay, DeviceStore, PROMPT_KEYS } from './support/bulletDevices.js';
+import { confirmedTool } from './helpers/confirmedTool.js';
 import { kbAnswer, plain, textAnswer, storedTextStub } from './helpers/storedFields.js';
 
 const ROOT = new URL('../', import.meta.url);
@@ -30,6 +31,9 @@ const normalizeUnicode = addOnNormalizeUnicode();
 const TYPED = 'Don’t email “Bob” on weekends.';
 
 const WRITER_FILES = [
+  'agent/modules/kbTaskParser.js',
+  'chat/modules/context.js',
+  'chat/modules/saveConfirm.js',
   'agent/modules/patchApplier.js',
   'agent/modules/knowledgebase.js',
   'agent/modules/gregorianDate.js',
@@ -94,6 +98,7 @@ function device(id, index, relay, store = new DeviceStore()) {
   return new BulletDevice(id, store, relay, {
     name: (k) => `${hex(index)}${hex(k)}`,
     files: WRITER_FILES,
+    globals: { requestAnimationFrame: () => 0 },
     stubs: writerStubs(),
   });
 }
@@ -102,7 +107,8 @@ async function quiesce(relay) {
   while (await relay.deliverOldest()) { /* every pending part */ }
 }
 
-const tool = (path, args) => (a) => a.realm.require(path).run(args);
+/** A chat tool's call on a device; one that asks first is confirmed. */
+const tool = (path, args) => (a) => confirmedTool(a.realm.require(path), a.realm.require('chat/modules/context.js').ctx).run(args);
 
 const CHAT_TURNS = [1, 2, 3].flatMap((i) => [{ _id: `u${i}`, role: 'user', content: `Question ${i}` }, { _id: `a${i}`, role: 'assistant', content: `Answer ${i}` }]);
 

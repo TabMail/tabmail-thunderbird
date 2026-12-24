@@ -6,9 +6,14 @@
 
 import { SETTINGS } from "../../agent/modules/config.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText } from "../../agent/modules/promptStore.js";
+import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedLines, oneLine } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
 
 function buildDelPatch(statement) {
   // Create a KB patch using existing normalization in applyKBPatch path
@@ -27,8 +32,10 @@ export async function run(args = {}, options = {}) {
 
     log(`[TMDBG Tools] kb_del: starting with statement len=${statement.length}`);
 
-    // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "kb_del", async (current, values) => {
+    // The stored line the statement matched, and as the card shows it.
+    let found = null;
+    let shown = "";
+    const edit = async (current, values) => {
       if (!current) {
         log(`[TMDBG Tools] kb_del: current KB is empty or missing`, "warn");
         return { error: "knowledge base is empty" };
@@ -51,8 +58,31 @@ export async function run(args = {}, options = {}) {
         log(`[TMDBG Tools] kb_del: no-op (statement not found)`);
         return { error: "statement not found in knowledge base" };
       }
+      // Once asked, only the line the card showed is removed.
+      if (found !== null && lines[index] !== found) return { error: CHANGED_MEANWHILE };
+      found = lines[index];
+      shown = decoded[index].replace(/^-\s*/, "");
       return { save: updated };
-    });
+    };
+
+    const stopped = await tryEditText("kb", "kb_del", edit);
+    if (stopped) return stopped;
+    return askBeforeSaving("kb_del", options, {
+      title: "I found this in your knowledge base:",
+      lines: [{ text: shown }],
+      question: "Should I go ahead and remove it?",
+      done: "Removed from your knowledge base.",
+    }, () => save(edit));
+  } catch (e) {
+    log(`[TMDBG Tools] kb_del failed: ${e}`, "error");
+    return { error: String(e || "unknown error in kb_del") };
+  }
+}
+
+async function save(edit) {
+  try {
+    // The KB read, changed and saved in one hold of the prompt store.
+    const refused = await editText("kb", "kb_del", edit);
     if (refused) return refused;
 
     // Notify listeners (config UI, etc.)

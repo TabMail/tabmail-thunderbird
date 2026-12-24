@@ -789,6 +789,16 @@ export async function editText(field, label, edit) {
   }
 }
 
+/** What `editText` would answer for `edit`, with nothing saved: null when it would save. For a tool that asks the user
+ * before it saves; its `edit` runs again, on the text of that moment, once the user has confirmed. */
+export async function tryEditText(field, label, edit) {
+  const outcome = await editText(field, `${label} (before asking)`, async (text, values) => {
+    const result = await edit(text, values);
+    return typeof result?.save === "string" ? { wouldSave: true } : result;
+  });
+  return outcome?.wouldSave ? null : outcome;
+}
+
 /** One shown knowledge-base item removed by the labels the screen showed for it (DS-DISPLAYED), in one
  * hold. Returns null when removed, { error: ALREADY_REMOVED } when none of them was live any more, or an
  * error result (KB_BUSY_ERROR while the store stays busy). */

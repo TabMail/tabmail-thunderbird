@@ -485,6 +485,39 @@ describe("a chat tool's error text stays out of the log", () => {
   });
 });
 
+// Stop can come while a tool is still looking something up. The tool that would then ask the user (askBeforeSaving, the
+// real one here) must not make the chat wait for a call of a turn that is over, also when the next turn has begun.
+describe('a tool still at work when Stop is pressed', () => {
+  it('asks nothing, and the chat waits for nothing', async () => {
+    const { ctx: chat } = await import('../chat/modules/context.js');
+    const { askBeforeSaving } = await import('../chat/modules/saveConfirm.js');
+    const { getAgentResponse } = converse();
+    const save = vi.fn();
+    Object.assign(chat, ctx);
+    ctx = chat;
+    executeToolByName.mockImplementationOnce(async (name, _args, options) => {
+      window.currentChatAbortController.abort();
+      window.currentChatAbortController = new AbortController();
+      Object.assign(ctx, { activePid: null, activeToolCallId: null });
+      return askBeforeSaving(name, options, { title: '', lines: [], question: '', done: '' }, save);
+    });
+    let returned;
+    replies = [(call) => (async () => {
+      returned = await call.options.onToolExecution([{ id: 'call_1', function: { name: 'kb_add', arguments: '{}' } }], null, undefined);
+      return { assistant: 'Done.', assistant_encoded: { text: 'Done.', values: [] } };
+    })()];
+
+    await getAgentResponse(ctx.agentConverseMessages);
+
+    expect(executeToolByName).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(returned)).toContain('nothing was saved');
+    expect(ctx.activePid).toBeNull();
+    expect(ctx.fsmSessions).toEqual({});
+    expect(ctx.fsmWaiters).toEqual({});
+    expect(save).not.toHaveBeenCalled();
+  });
+});
+
 // A server tool's label quotes its query ("Searching the web: <query>") and a server error what it was given, both
 // restored on the device: the chat window shows them, its log names the tool and the error's length.
 describe("a server tool's label and a server error stay out of the chat window's log", () => {

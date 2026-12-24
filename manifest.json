@@ -263,6 +263,14 @@
         "paths": [["tmPreviewGate"]]
       }
     },
+    "tmContact": {
+      "schema": "chat/experiments/tmContact/schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "script": "chat/experiments/tmContact/tmContact.sys.mjs",
+        "paths": [["tmContact"]]
+      }
+    },
     "tmWebFetch": {
       "schema": "chat/experiments/tmWebFetch/schema.json",
       "parent": {

@@ -7,6 +7,7 @@
 // Tests contacts tool normalizeArgs, vCard building/updating, run() with mocked browser APIs.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { tmContact } from './helpers/contactText.js';
 
 // ---------------------------------------------------------------------------
 // globalThis.browser mock
@@ -16,6 +17,7 @@ const createdContacts = [];
 const updatedContacts = [];
 
 globalThis.browser = {
+  tmContact: tmContact(),
   storage: {
     local: {
       get: vi.fn(async (keysOrDefault) => {
@@ -41,24 +43,18 @@ globalThis.browser = {
         createdContacts.push({ parentId, vCard, id });
         return id;
       }),
+      list: vi.fn(async function storedContacts(parentId) {
+        if (parentId !== 'book1') return [];
+        return [{
+          id: 'existing-contact',
+          parentId: 'book1',
+          vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Old Name\nN:Name;Old;;;\nEMAIL;TYPE=PREF:old@example.com\nEND:VCARD',
+        }];
+      }),
       get: vi.fn(async (id) => {
-        if (id === 'existing-contact') {
-          return {
-            id: 'existing-contact',
-            parentId: 'book1',
-            properties: {
-              DisplayName: 'Old Name',
-              PrimaryEmail: 'old@example.com',
-              FirstName: 'Old',
-              LastName: 'Name',
-            },
-            vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Old Name\nN:Name;Old;;;\nEMAIL;TYPE=PREF:old@example.com\nEND:VCARD',
-          };
-        }
-        if (id === 'wrong-book-contact') {
-          return { id: 'wrong-book-contact', parentId: 'book2' };
-        }
-        throw new Error('Contact not found');
+        const found = (await storedContacts('book1')).find((contact) => contact.id === id);
+        if (!found) throw new Error(`contact with id=${id} could not be found.`);
+        return found;
       }),
       update: vi.fn(async (id, vCard) => {
         updatedContacts.push({ id, vCard });
@@ -88,19 +84,6 @@ vi.mock('../chat/chat.js', () => ({
   createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })),
 }));
 
-vi.mock('../chat/modules/context.js', () => ({
-  ctx: {
-    activePid: 0,
-    awaitingPid: 0,
-    activeToolCallId: null,
-    fsmSessions: Object.create(null),
-    state: null,
-    toolExecutionMode: null,
-    rawUserTexts: [],
-  },
-  initFsmSession: vi.fn(),
-}));
-
 vi.mock('../chat/fsm/core.js', () => ({
   executeAgentAction: vi.fn(async () => {}),
 }));
@@ -108,8 +91,14 @@ vi.mock('../chat/fsm/core.js', () => ({
 // ---------------------------------------------------------------------------
 // Import after mocks
 // ---------------------------------------------------------------------------
-import { run as contactsAddRun } from '../chat/tools/contacts_add.js';
-import { run as contactsEditRun } from '../chat/tools/contacts_edit.js';
+import * as contactsAdd from '../chat/tools/contacts_add.js';
+import * as contactsEdit from '../chat/tools/contacts_edit.js';
+import { ctx } from '../chat/modules/context.js';
+import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
+
+const storedContacts = browser.addressBooks.contacts.list.getMockImplementation();
+const contactsAddRun = confirmedTool(contactsAdd, ctx).run;
+const contactsEditRun = confirmedTool(contactsEdit, ctx).run;
 
 describe('contacts_add', () => {
   beforeEach(() => {
@@ -159,7 +148,7 @@ describe('contacts_add', () => {
       expect(vCard).toContain('FN:Alice Smith');
       expect(vCard).toContain('N:Smith;Alice;;;');
       expect(vCard).toContain('NICKNAME:Ally');
-      expect(vCard).toContain('EMAIL;TYPE=PREF:alice@example.com');
+      expect(vCard).toMatch(/^EMAIL;TYPE=PREF:alice@example\.com\r?$/im);
       expect(vCard).toContain('EMAIL:alice2@example.com');
       expect(vCard).toContain('BEGIN:VCARD');
       expect(vCard).toContain('END:VCARD');
@@ -170,7 +159,7 @@ describe('contacts_add', () => {
       await contactsAddRun({ name: '  Alice  ', email: '  alice@example.com  ' });
       const vCard = createdContacts[0].vCard;
       expect(vCard).toContain('FN:Alice');
-      expect(vCard).toContain('EMAIL;TYPE=PREF:alice@example.com');
+      expect(vCard).toMatch(/^EMAIL;TYPE=PREF:alice@example\.com\r?$/im);
     });
 
     it('should handle API failure gracefully', async () => {
@@ -225,7 +214,7 @@ describe('contacts_edit', () => {
         email: 'new@example.com',
       });
       expect(result).toBe('Contact updated.');
-      expect(updatedContacts[0].vCard).toContain('EMAIL;TYPE=PREF:new@example.com');
+      expect(updatedContacts[0].vCard).toMatch(/^EMAIL;TYPE=PREF:new@example\.com\r?$/im);
     });
 
     it('should preserve existing fields when not provided', async () => {
@@ -260,7 +249,7 @@ describe('contacts_edit', () => {
       const vCard = updatedContacts[0].vCard;
       // Primary should appear once with PREF
       const emailLines = vCard.split('\n').filter(l => l.startsWith('EMAIL'));
-      const prefLines = emailLines.filter(l => l.includes('PREF'));
+      const prefLines = emailLines.filter(l => /PREF/i.test(l));
       expect(prefLines.length).toBe(1);
       // "other@example.com" should appear as a non-PREF email
       expect(emailLines.some(l => l.includes('other@example.com'))).toBe(true);
@@ -275,5 +264,98 @@ describe('contacts_edit', () => {
       });
       expect(result).toBe('Contact updated.');
     });
+  });
+});
+
+describe('the card before a contact is saved or changed', () => {
+  const EXISTING = { addressbook_id: 'book1', contact_id: 'existing-contact' };
+  const shownContact = (vCard) => ({ id: 'existing-contact', parentId: 'book1', properties: {}, vCard });
+  beforeEach(() => {
+    for (const key of Object.keys(storageData)) delete storageData[key];
+    storageData.defaultAddressBookId = 'book1';
+    createdContacts.length = 0;
+    updatedContacts.length = 0;
+    vi.clearAllMocks();
+    browser.addressBooks.contacts.list.mockImplementation(storedContacts);
+  });
+
+  it('contacts_add shows every field, one line each, and the address book by name; the same is saved, once confirmed', async () => {
+    const { card, yes } = await askedBy(contactsAdd, ctx, {
+      first_name: 'Kim\u202E', last_name: 'Lee\nOffice', nickname: 'K\u2066im', email: 'kim\u{E0041}@example.com', second_email: 'lee@example.com',
+    });
+    expect(card.lines).toEqual([
+      { label: 'Name', value: 'Kim Lee Office' }, { label: 'First name', value: 'Kim' }, { label: 'Last name', value: 'Lee Office' },
+      { label: 'Nickname', value: 'Kim' }, { label: 'Email', value: 'kim@example.com' }, { label: 'Other emails', value: 'lee@example.com' },
+      { label: 'Address book', value: 'Personal' },
+    ]);
+    expect(createdContacts).toEqual([]);
+    expect((await yes()).error).toBeUndefined();
+    expect(createdContacts).toHaveLength(1);
+    for (const field of ['Kim', 'Lee Office', 'kim@example.com', 'lee@example.com']) expect(createdContacts[0].vCard).toContain(field);
+    expect(createdContacts[0].vCard).not.toMatch(/[\u202E\u2066\u{E0041}]/u);
+  });
+
+  it('contacts_edit shows each field that changes, before and after, and nothing else', async () => {
+    const { card, yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, last_name: 'Name', email: 'new@example.com' });
+    expect(card.lines).toEqual([
+      { label: 'Contact', value: 'Old Name' },
+      { label: 'Email, now', value: 'old@example.com' }, { label: 'Email, new', value: 'new@example.com' },
+    ]);
+    expect(updatedContacts).toEqual([]);
+    await yes();
+    expect(updatedContacts).toHaveLength(1);
+    expect(updatedContacts[0].vCard).toContain('new@example.com');
+  });
+
+  it('contacts_edit says when other addresses are removed', async () => {
+    const vCard = 'BEGIN:VCARD\nVERSION:3.0\nFN:Kim Lee\nEMAIL;TYPE=PREF:kim@example.com\nEMAIL:lee@example.com\nEND:VCARD';
+    browser.addressBooks.contacts.list.mockImplementationOnce(async () => [shownContact(vCard)]);
+    const { card } = await askedBy(contactsEdit, ctx, { ...EXISTING, other_emails: [] });
+    expect(card.lines.slice(1)).toEqual([{ label: 'Other emails, now', value: 'lee@example.com' }, { label: 'Other emails, new', value: '(none)' }]);
+  });
+
+  // A line break inside a field would add a line to the contact that its card shows as a space.
+  const BROKEN = 'a\nTEL:555-0199';
+  it.each(['name', 'first_name', 'last_name', 'nickname', 'email', 'second_email'])('contacts_add keeps %s on one line', async (field) => {
+    const { yes } = await askedBy(contactsAdd, ctx, { name: 'Kim', email: 'kim@example.com', [field]: BROKEN });
+    await yes();
+    expect(createdContacts[0].vCard).toContain('a TEL:555-0199');
+    expect(createdContacts[0].vCard).not.toMatch(/^TEL:/m);
+  });
+  it.each(['name', 'first_name', 'last_name', 'nickname', 'email', 'other_emails'])('contacts_edit keeps %s on one line', async (field) => {
+    const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, [field]: field === 'other_emails' ? [BROKEN] : BROKEN });
+    await yes();
+    expect(updatedContacts[0].vCard).toContain('a TEL:555-0199');
+    expect(updatedContacts[0].vCard).not.toMatch(/^TEL:/m);
+  });
+
+  it('contacts_edit that changes nothing asks nothing and saves nothing', async () => {
+    const answer = await contactsEdit.run({ ...EXISTING, last_name: 'Name' }, { callId: 'call-1' });
+    expect(answer).toMatch(/^No change/);
+    expect(updatedContacts).toEqual([]);
+  });
+
+  it.each([
+    ['edited', async (now) => ({ ...now, vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Someone Else\nEND:VCARD' }), /changed while the confirmation was open/],
+    ['moved to another address book', async (now) => ({ ...now, parentId: 'book2' }), /changed while the confirmation was open/],
+    ['deleted', async () => { throw new Error('contact with id=existing-contact could not be found.'); }, /could not be found/],
+  ])('a contact %s while the card was open stays as it is', async (_, meanwhile, refusal) => {
+    const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, email: 'new@example.com' });
+    const now = (await storedContacts('book1'))[0];
+    browser.addressBooks.contacts.get.mockImplementationOnce(() => meanwhile(now));
+    expect((await yes()).error).toMatch(refusal);
+    expect(updatedContacts).toEqual([]);
+  });
+
+  it.each([
+    ['contacts_add', contactsAdd, { name: 'Kim', email: 'kim@example.com' }],
+    ['contacts_edit', contactsEdit, { ...EXISTING, email: 'new@example.com' }],
+  ])('%s with nobody to ask saves nothing', async (_, tool, args) => {
+    expect(tool.fsm).toBe(true);
+    for (const options of [undefined, {}, { callId: 'call-1', headlessRun: {} }]) {
+      expect((await tool.run(args, options)).error).toContain('requires user interaction');
+    }
+    expect(createdContacts).toEqual([]);
+    expect(updatedContacts).toEqual([]);
   });
 });

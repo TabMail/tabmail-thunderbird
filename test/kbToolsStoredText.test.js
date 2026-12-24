@@ -10,6 +10,8 @@
 // background (test/support/promptStoreHost.js) that keeps the field as markdown.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ctx } from '../chat/modules/context.js';
+import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
 import { promptStoreHost } from './support/promptStoreHost.js';
 
 const storage = {};
@@ -30,13 +32,13 @@ globalThis.browser = {
   runtime: { sendMessage: vi.fn(async (message) => host.answer(message)) },
 };
 
-const kbAdd = await import('../chat/tools/kb_add.js');
-const kbDel = await import('../chat/tools/kb_del.js');
+const kbAdd = confirmedTool(await import('../chat/tools/kb_add.js'), ctx);
+const kbDel = confirmedTool(await import('../chat/tools/kb_del.js'), ctx);
 const reminderAdd = await import('../chat/tools/reminder_add.js');
 const reminderDel = await import('../chat/tools/reminder_del.js');
-const taskAdd = await import('../chat/tools/task_add.js');
-const taskEdit = await import('../chat/tools/task_edit.js');
-const taskDel = await import('../chat/tools/task_del.js');
+const taskAdd = confirmedTool(await import('../chat/tools/task_add.js'), ctx);
+const taskEdit = confirmedTool(await import('../chat/tools/task_edit.js'), ctx);
+const taskDel = confirmedTool(await import('../chat/tools/task_del.js'), ctx);
 const { clearExecutionState } = await import('../agent/modules/taskScheduler.js');
 const { hashReminder } = await import('../agent/modules/reminderStateStore.js');
 const { getTaskHash } = await import('../agent/modules/kbTaskParser.js');
@@ -260,5 +262,105 @@ describe('an entry is one line', () => {
   it.each(['kb_add', 'reminder_add', 'task_add'])('%s takes a text of unseen characters only as no text', async (tool) => {
     expect((await tools[tool].run('\u{E0041}\n\u202E', {})).error).toBe(`missing ${tools[tool].name}`);
     expect(writes).toEqual([]);
+  });
+});
+
+describe('a tool that asks before it saves', () => {
+  const TASK = '[Task] Schedule daily 09:00 [UTC], Send [CODE_a1b2c3d4e5]';
+  const KB = `- [Pinned] My code is [CODE_a1b2c3d4e5]\n- ${TASK}`;
+  const ask = async (name, args, options) => askedBy(await import(`../chat/tools/${name}.js`), ctx, args, options);
+  // Each tool, the lines its card shows, and the text saved once the user confirmed.
+  const cases = {
+    kb_add: {
+      args: { statement: 'New code\n771234' }, options: () => flagged({ statement: 'New code\n[CODE_b2c3d4e5f6]' }),
+      lines: [{ text: '[Pinned] New code 771234' }], saved: /^- \[Pinned\] New code \[CODE_b2c3d4e5f6\]\.?$/m,
+    },
+    // The words match in any letter case; the card shows the entry as it is stored.
+    kb_del: { args: { statement: '[pinned] MY code is 482193.' }, lines: [{ text: '[Pinned] My code is 482193' }], saved: new RegExp(`^- \\[Task\\]`) },
+    task_add: {
+      args: { text: 'Send 771234', schedule_days: 'mon,fri', schedule_time: '08:00', timezone: 'UTC' }, options: () => flagged({ text: 'Send [CODE_b2c3d4e5f6]' }),
+      lines: [{ label: 'Runs', value: expect.stringMatching(/^mon,fri 08:00 \(.+\)$/) }, { label: 'What it does', text: 'Send 771234' }],
+      saved: /^- \[Task\] Schedule mon,fri 08:00 \[[^\]]+\], Send \[CODE_b2c3d4e5f6\]\.?$/m,
+    },
+    task_edit: {
+      args: { find_text: 'send 482193', schedule_time: '10:00' },
+      lines: [
+        { label: 'Now:' }, { label: 'Runs', value: 'daily 09:00 (UTC)' }, { label: 'What it does', text: 'Send 482193' },
+        { label: 'New:' }, { label: 'Runs', value: 'daily 10:00 (UTC)' }, { label: 'What it does', text: 'Send 482193' },
+      ],
+      saved: /^- \[Task\] Schedule daily 10:00 \[UTC\], Send \[CODE_a1b2c3d4e5\]\.?$/m,
+    },
+    task_del: {
+      args: { text: 'send 482193' }, lines: [{ label: 'Runs', value: 'daily 09:00 (UTC)' }, { label: 'What it does', text: 'Send 482193' }],
+      saved: /^- \[Pinned\] My code is \[CODE_a1b2c3d4e5\]$/,
+    },
+  };
+  const names = Object.keys(cases);
+
+  it.each(names)('%s shows the whole text as it is saved, and saves only once confirmed', async (name) => {
+    const { args, options = () => flagged({}), lines, saved } = cases[name];
+    storeKB(KB, [STORED]);
+    const { card, yes } = await ask(name, args, options());
+    expect(card.lines).toEqual(lines);
+    expect(writes).toEqual([]);
+    expect((await yes()).error).toBeUndefined();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toMatch(saved);
+  });
+
+  it.each(names)('%s with nobody to ask saves nothing', async (name) => {
+    storeKB(KB, [STORED]);
+    const tool = await import(`../chat/tools/${name}.js`);
+    expect(tool.fsm).toBe(true);
+    for (const options of [{}, { callId: 'call-1', headlessRun: {} }]) {
+      expect((await tool.run(cases[name].args, { ...cases[name].options?.() ?? flagged({}), ...options })).error).toContain('requires user interaction');
+    }
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['kb_del', 'task_edit', 'task_del'])('%s changes nothing when the line it showed was replaced meanwhile', async (name) => {
+    const { args } = cases[name];
+    storeKB(KB, [STORED]);
+    const { yes } = await ask(name, args, flagged({}));
+    storeKB(KB.replace('[Pinned] My code is', '[pinned] my code is').replace(', Send [', ', Then send ['), [STORED]);
+    expect((await yes()).error).toMatch(/changed while the confirmation was open/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each(names)('%s keeps what was added elsewhere while its card was open', async (name) => {
+    const { args, options = () => flagged({}) } = cases[name];
+    storeKB(KB, [STORED]);
+    const { yes } = await ask(name, args, options());
+    storeKB(`${KB}\n- [Pinned] Added elsewhere`, [STORED]);
+    await yes();
+    expect(writes[0].content).toContain('[Pinned] Added elsewhere');
+  });
+
+  it('a text already in the knowledge base, or not in it, asks nothing', async () => {
+    storeKB('- [Pinned] I like tea.');
+    const [add, del] = [await import('../chat/tools/kb_add.js'), await import('../chat/tools/kb_del.js')];
+    expect((await add.run({ statement: 'I like tea.' }, { callId: 'call-1' })).fsm).toBeUndefined();
+    expect((await del.run({ statement: '[Pinned] I like coffee' }, { callId: 'call-1' })).error).toMatch(/not found/);
+  });
+
+  it('a task deleted from the Tasks tab, where the user pressed Delete, is not asked about again', async () => {
+    storeKB(KB, [STORED]);
+    const tool = await import('../chat/tools/task_del.js');
+    const answer = await tool.run({ text: '[Task] Schedule daily 09:00 [UTC], Send 482193' }, { labels: [['kb', 'read 1']] });
+    expect(answer).toMatchObject({ ok: true });
+    // Exactly the labels the tab showed for it go, with no text kept.
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ field: 'kb', captured: [['kb', 'read 1']], content: '' });
+  });
+
+  it('a task that runs once shows its date; a line in no known format is shown as it stands', async () => {
+    const date = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10).replaceAll('-', '/');
+    const once = await ask('task_add', { text: 'Send the report', schedule_date: date, schedule_time: '08:00', timezone: 'UTC' });
+    expect(once.card.lines).toEqual([
+      { label: 'Runs once', value: expect.stringMatching(new RegExp(`^${date} 08:00 \\(.+\\)$`)) }, { label: 'What it does', text: 'Send the report' },
+    ]);
+    storeKB('- [Task] Water the plants');
+    const { card } = await ask('task_del', { text: 'water the plants' });
+    expect(card.lines).toEqual([{ text: '[Task] Water the plants' }]);
   });
 });

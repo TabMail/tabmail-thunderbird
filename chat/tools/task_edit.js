@@ -7,10 +7,16 @@
 // Only provided fields are changed; omitted fields keep their current values.
 
 import { SETTINGS } from "../../agent/modules/config.js";
+import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText } from "../../agent/modules/promptStore.js";
+import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedLines, decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
 
 const TASK_SCHEDULE_REGEX = /^\[Task\]\s*Schedule\s+([\w,]+)\s+(\d{2}:\d{2})(?:\s+\[([^\]]+)\])?,\s*(.+)$/i;
 const TASK_ONCE_REGEX = /^\[Task\]\s*Once\s+(\d{4}\/\d{2}\/\d{2})\s+(\d{2}:\d{2})(?:\s+\[([^\]]+)\])?,\s*(.+)$/i;
@@ -26,11 +32,11 @@ export async function run(args = {}, options = {}) {
     const argument = args.text ? storedArgument(options, "text", args.text) : null;
     const stored = argument && await entryLine(normalizeUnicode(argument.text), argument.values);
 
-    // The KB read, changed and saved in one hold of the prompt store, setting the task it replaces and the new one.
-    // Each is stored (encoded); `entries` decode them: the KB's and the new text's.
+    // Sets the task it replaces and the new one. Each is stored (encoded); `entries` decode them: the KB's and the new
+    // text's.
     let oldStatement, currentInstruction, newInstruction, newEntry;
     let entries = [];
-    const refused = await editText("kb", "task_edit", async (current, values) => {
+    const edit = async (current, values) => {
       entries = [...values, ...(stored?.values ?? [])];
       // Load current KB and find matching task. The find text (restored words) is matched against each line
       // decoded; the stored line is what is replaced.
@@ -56,8 +62,10 @@ export async function run(args = {}, options = {}) {
         };
       }
 
-      const oldLine = matches[0];
-      oldStatement = oldLine.replace(/^-\s*/, "");
+      const found = matches[0].replace(/^-\s*/, "");
+      // Once asked, only the task the card showed is changed.
+      if (oldStatement !== undefined && found !== oldStatement) return { error: CHANGED_MEANWHILE };
+      oldStatement = found;
 
       // Parse the existing task to extract current values
       let currentDays = null, currentDate = null, currentTime = null, currentTz = null;
@@ -115,8 +123,29 @@ export async function run(args = {}, options = {}) {
         return { error: "Failed to add updated task entry." };
       }
       return { save: updated, values: entries };
-    });
+    };
+
+    const stopped = await tryEditText("kb", "task_edit", edit);
+    if (stopped) return stopped;
+    const [before, after] = await Promise.all([oldStatement, newEntry].map((text) => decodedText(text, entries)));
+    return askBeforeSaving("task_edit", options, {
+      title: "I'm ready to change this scheduled task. It runs by itself, also when nobody is there:",
+      lines: [{ label: "Now:" }, ...taskCardLines(before), { label: "New:" }, ...taskCardLines(after)],
+      question: "Should I go ahead and change it?",
+      done: "Scheduled task changed.",
+    }, () => save(edit, () => ({ oldStatement, currentInstruction, newInstruction, newEntry, entries }), options));
+  } catch (e) {
+    log(`[TMDBG Tools] task_edit failed: ${e}`, "error");
+    return { error: String(e || "unknown error in task_edit") };
+  }
+}
+
+async function save(edit, edited, options) {
+  try {
+    // The KB read, changed and saved in one hold of the prompt store.
+    const refused = await editText("kb", "task_edit", edit);
     if (refused) return refused;
+    const { oldStatement, currentInstruction, newInstruction, newEntry, entries } = edited();
 
     // Notify listeners
     try {

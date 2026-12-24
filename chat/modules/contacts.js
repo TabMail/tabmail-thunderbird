@@ -9,6 +9,31 @@ import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "./chatConfig.js";
 import { ctx } from "./context.js";
 
+/** The name of the address book `bookId`, as a confirmation card shows it; the id when it has none. */
+export async function addressBookName(bookId) {
+  const book = (await browser.addressBooks.list()).find(({ id }) => id === bookId);
+  return book?.name || bookId;
+}
+
+/** `vCard` ("" for a new contact) with `fields` changed: the new text, and what the card shows of the contact before and
+ * after, both read from the texts themselves, so what is shown is what is saved. */
+export async function changedContact(vCard, { name, first_name, last_name, nickname, email, other_emails }) {
+  try {
+    // Several addresses in one item, joined as contacts_search and the card show them, are several: as one, the card would
+    // show no difference.
+    other_emails = other_emails?.flatMap((item) => item.split(",").map((one) => one.trim()));
+    const changed = await browser.tmContact.change(vCard, { name, first_name, last_name, nickname, email, other_emails });
+    return { vCard: changed, before: contactFields(await browser.tmContact.read(vCard)), after: contactFields(await browser.tmContact.read(changed)) };
+  } catch (e) {
+    log(`[TMDBG Contacts] this Thunderbird did not read or change the contact: ${e?.name}`, "error");
+    return { error: "TabMail could not read or write this contact with this version of Thunderbird, so nothing was saved. The user can change it in Thunderbird's address book." };
+  }
+}
+
+function contactFields({ name, first_name, last_name, nickname, emails: [email = "", ...others] }) {
+  return { Name: name, "First name": first_name, "Last name": last_name, Nickname: nickname, Email: email, "Other emails": others.join(", ") };
+}
+
 // -----------------------------------------------------------------------------
 // Query contacts with a soft timeout
 // IMPORTANT: Low-level primitive. Prefer using findContactsCandidates() for

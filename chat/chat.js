@@ -156,6 +156,8 @@ async function stopExecution() {
       if (ctx) {
         ctx.activeToolCallId = null;
         ctx.activePid = null;
+        // The next message is a new one, never the answer to a card of the turn stopped here.
+        ctx.awaitingPid = 0;
       }
 
       // 5. Show system message that user stopped

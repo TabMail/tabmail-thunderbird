@@ -195,6 +195,10 @@
 
 - **[Full ADR](Companion/Decisions/Active/adr-036-chat-history-sends-saved-reasoning.md)** — 2026-12-21: saved reasoning / `thinking` / `saveThinking` / `loadThinkingBatch` / `turnsToLLMMessages`: every assistant turn sent to the model carries its reasoning; the client never drops, trims or withholds it; stored encoded with its entries as answers are (`thinking_encoded`), so private values stay hidden when it is sent; any other change is made on the backend; iOS the same (`ChatStore.turnsToMessages`, `thinkingContent`)
 
+## ADR-038: The Assistant Asks Before It Saves
+
+- **[Full ADR](Companion/Decisions/Active/adr-038-the-assistant-asks-before-it-saves.md)** — 2026-12-23: confirmation card / `askBeforeSaving` / `savedOrDeclined` / `save_confirm_list` / `save_confirm_exec`: contacts, knowledge base, scheduled tasks, turning on web search, scheduled tasks or autocomplete, and moving emails to the inbox from the second one on are saved only after the user's yes; the card shows exactly what is saved; refused with nobody to ask; the backend's two states go first; iOS the same (ADR-IOS-024)
+
 ## Template for New Decisions
 
 ```markdown

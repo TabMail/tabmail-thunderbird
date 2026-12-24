@@ -5,10 +5,16 @@
 // task_add.js – create a [Task] entry in user_kb.md with automatic formatting (TB 145, MV3)
 
 import { SETTINGS } from "../../agent/modules/config.js";
+import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText } from "../../agent/modules/promptStore.js";
-import { entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
+import { editText, tryEditText } from "../../agent/modules/promptStore.js";
+import { decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
+
+// FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
+export const fsm = true;
+export const completeExecution = savedOrDeclined;
 
 const VALID_DAYS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 const VALID_PRESETS = new Set(["daily", "weekdays", "weekends"]);
@@ -165,8 +171,7 @@ export async function run(args = {}, options = {}) {
     const shownEntry = formatTaskEntry(text, { scheduleDays, scheduleDate, scheduleTime });
     log(`[TMDBG Tools] task_add: formatted entry len=${entry.length}`);
 
-    // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "task_add", (current, values) => {
+    const edit = (current, values) => {
       // Load current KB and check max tasks
 
       const taskCount = current.split("\n").filter(line => {
@@ -191,7 +196,26 @@ export async function run(args = {}, options = {}) {
         return `No change (duplicate task entry).`;
       }
       return { save: updated, values: [...values, ...entryValues] };
-    });
+    };
+
+    const stopped = await tryEditText("kb", "task_add", edit);
+    if (stopped) return stopped;
+    return askBeforeSaving("task_add", options, {
+      title: "I'm ready to add this scheduled task. It runs by itself, also when nobody is there:",
+      lines: taskCardLines(await decodedText(entry, entryValues)),
+      question: "Should I go ahead and add it?",
+      done: "Scheduled task added.",
+    }, () => save(edit, { text, shownEntry, entry, entryValues }, options));
+  } catch (e) {
+    log(`[TMDBG Tools] task_add failed: ${e}`, "error");
+    return { error: String(e || "unknown error in task_add") };
+  }
+}
+
+async function save(edit, { text, shownEntry, entry, entryValues }, options) {
+  try {
+    // The KB read, changed and saved in one hold of the prompt store.
+    const refused = await editText("kb", "task_add", edit);
     if (refused) return refused;
 
     // Notify listeners

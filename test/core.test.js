@@ -230,8 +230,6 @@ describe('isFsmTool', () => {
     expect(isFsmTool('calendar_search')).toBe(false);
     expect(isFsmTool('calendar_read')).toBe(false);
     expect(isFsmTool('contacts_search')).toBe(false);
-    expect(isFsmTool('kb_add')).toBe(false);
-    expect(isFsmTool('kb_del')).toBe(false);
     expect(isFsmTool('memory_search')).toBe(false);
     expect(isFsmTool('memory_read')).toBe(false);
     expect(isFsmTool('web_read')).toBe(false);
