@@ -495,11 +495,13 @@ Object.assign(TabMail, {
           user-select: none;
           -moz-user-select: none;
         `;
+        // Thunderbird saves the whole document, so the words stay in the shadow tree.
+        overlay.attachShadow({ mode: "open" });
         document.documentElement.appendChild(overlay);
       }
 
       const direction = isAbove ? "up" : "down";
-      overlay.textContent = direction === "down" ? "Press Tab to jump ↓" : "Press Tab to jump ↑";
+      overlay.shadowRoot.textContent = direction === "down" ? "Press Tab to jump ↓" : "Press Tab to jump ↑";
 
       if (direction === "down") {
         overlay.style.top = "";

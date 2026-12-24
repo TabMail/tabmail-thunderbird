@@ -6,12 +6,14 @@ import { resolve } from 'node:path';
 import { runInContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { loadFramesInShadowTrees } from './support/shadowFrames.js';
 
 const windows = [];
 function setup(html = '') {
   const dom = new JSDOM(`<body contenteditable="true">${html}</body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   windows.push(w);
+  loadFramesInShadowTrees(w);
   w.browser = { runtime: { getURL: path => `https://example.com/${path}`, sendMessage: vi.fn(), onMessage: { addListener: vi.fn(), removeListener: vi.fn() } }, storage: { local: { set: vi.fn() } } };
   w.Range.prototype.getBoundingClientRect = function () {
     const top = Math.floor(this.startOffset / 30) * 20 + 20;
@@ -560,7 +562,7 @@ it.each(['keyboard','click'])('the real inline editor restores the compose host 
   tm.renderComposePreview();
   expect(tm.state.previewView).toBeNull();
   expect(parseFloat(wrapper.style.width)).toBe(w.innerWidth - 2 * tm.config.preview.margin);
-  const input = wrapper.querySelector('iframe').contentDocument.querySelector('textarea');
+  const input = wrapper.shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
   input.value = 'Correct the wording';
   const handoff = [];
   const inputFocus = input.focus.bind(input);
@@ -583,17 +585,17 @@ it.each(['keyboard','click'])('the real inline editor restores the compose host 
   vi.spyOn(wrapper, 'remove').mockImplementation(() => {
     handoff.push('remove');
     expect(w.document.activeElement).toBe(body);
-    expect(w.document.querySelectorAll('iframe')).toHaveLength(1);
+    expect(wrapper.shadowRoot.querySelectorAll('iframe')).toHaveLength(1);
     removeWrapper();
   });
-  const actionRoot = wrapper.querySelector('.tm-inline-actions').shadowRoot;
+  const actionRoot = wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot;
   const actions = [...actionRoot.querySelectorAll('button')];
   expect(actionRoot.querySelector('style').textContent).toBe(tm.composeActionCSS);
-  expect(wrapper.textContent).not.toContain('Esc');
+  expect(wrapper.shadowRoot.textContent).not.toContain('Esc');
   expect(actionRoot.querySelector('.tm-compose-actions').getAttribute('contenteditable')).toBe('false');
   expect(actions.map(b=>b.textContent)).toEqual(['Enter Edit draft','Esc Dismiss','⇧Enter Newline','Dock at bottom']);
   expect(actionRoot.querySelector('.tm-compose-actions')).not.toBeNull();
-  expect(wrapper.querySelector('.tm-inline-actions').getAttribute('spellcheck')).toBe('false');
+  expect(wrapper.shadowRoot.querySelector('.tm-inline-actions').getAttribute('spellcheck')).toBe('false');
   // jsdom loads no style inside a shadow tree, so the same text is read in the page's head.
   const actionStyle=w.document.createElement('style');actionStyle.textContent=actionRoot.querySelector('style').textContent;w.document.head.appendChild(actionStyle);
   const actionSheet=actionStyle.sheet;
@@ -602,7 +604,7 @@ it.each(['keyboard','click'])('the real inline editor restores the compose host 
   expect(hoverRule.style.color).toBe('var(--tm-preview-text)');
   expect(actions.every(button=>button.matches(hoverRule.selectorText.split(',')[0].replace(':hover','')))).toBe(true);
   expect(actions.every(button=>!button.style.background && !button.style.color)).toBe(true);
-  expect(wrapper.querySelector('.tm-inline-overlay').style.background).toBe('transparent');
+  expect(wrapper.shadowRoot.querySelector('.tm-inline-overlay').style.background).toBe('transparent');
   const ph=input.ownerDocument.querySelector('.ph');
   expect(input.ownerDocument.defaultView.getComputedStyle(input).paddingLeft).toBe('0px');
   expect(input.ownerDocument.defaultView.getComputedStyle(ph).left).toBe('0px');
@@ -894,7 +896,9 @@ it.each([[-40,'↑'],[1200,'↓']])('keeps the offscreen cursor prompt outside t
  w.HTMLElement.prototype.getBoundingClientRect=function(){return this.classList.contains('tm-fake-caret')?{left:20,right:22,top,bottom:top+20,width:2,height:20}:originalRect.call(this);};
  tm.state.correctedText='Hello. This is good.';tm.renderComposePreview();
  const overlay=w.document.getElementById('tm-jump-overlay');
- expect(overlay?.textContent).toBe(`Press Tab to jump ${direction}`);expect(overlay.parentElement).toBe(w.document.documentElement);
+ expect(overlay?.shadowRoot.textContent).toBe(`Press Tab to jump ${direction}`);expect(overlay.parentElement).toBe(w.document.documentElement);
+ // A draft saved now, in a plain text window too, must not hold the words.
+ expect(w.document.documentElement.textContent).not.toContain('Press Tab');
  expect(overlay.style.background).toBe('var(--tm-preview-bg)');expect((tm.state.previewView?.root.querySelector('.preview') ?? null)).toBeNull();expect(body.innerHTML).toBe(before);
  tm.dismissComposeSuggestion();expect(w.document.getElementById('tm-jump-overlay')).toBeNull();expect((tm.state.previewView?.root.querySelector('.tm-fake-caret') ?? null)).toBeNull();
 });
@@ -991,11 +995,11 @@ it.each(['keyboard','click'])('registered inline cancellation via %s unlocks new
  body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
  const wrapper=w.document.getElementById('tm-inline-edit');expect(wrapper).not.toBeNull();expect(tm.state.inlineEditActive).toBe(true);
  expect(w.document.designMode).toBe('off');
- const input=wrapper.querySelector('iframe').contentDocument.querySelector('textarea');input.value='Rewrite wording';
+ const input=wrapper.shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');input.value='Rewrite wording';
  input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  expect(execution).toHaveBeenCalledTimes(1);expect(w.browser.runtime.sendMessage).toHaveBeenCalledTimes(1);expect(wrapper._tm_executing).toBe(true);
  const pending=execution.mock.results[0].value;
- if(mode==='click') wrapper.querySelector('.tm-inline-actions').shadowRoot.querySelector('button[aria-label="Dismiss"]').click();
+ if(mode==='click') wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('button[aria-label="Dismiss"]').click();
  else input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
  expect(tm.state.inlineEditActive).toBe(false);expect(w.document.designMode).toBe('on');expect(w.document.getElementById('tm-inline-edit')).toBeNull();
  vi.spyOn(tm,'scheduleTrigger').mockImplementation(()=>{});
@@ -1078,7 +1082,7 @@ it.each(['plain','html'])('sends the complete body for a %s Cmd-K expansion and 
   return {body:expanded};
  });
  body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
- const input=w.document.getElementById('tm-inline-edit').querySelector('iframe').contentDocument.querySelector('textarea');
+ const input=w.document.getElementById('tm-inline-edit').shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
  input.value='Make it longer';input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe(expanded));
  expect(w.browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({type:'runInlineComposeEdit',body:original}));
@@ -1096,12 +1100,12 @@ it.each([
  tm.attachAutocomplete(body);w.document.designMode='on';
  w.browser.runtime.sendMessage.mockImplementation(async message=>message.type==='runInlineComposeEdit'?{body:result}:undefined);
  body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
- const input=w.document.getElementById('tm-inline-edit').querySelector('iframe').contentDocument.querySelector('textarea');
+ const input=w.document.getElementById('tm-inline-edit').shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
  input.value='Address the team';input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  if(applied){
   await vi.waitFor(()=>expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe(applied));
  }else{
-  await vi.waitFor(()=>expect(w.document.getElementById('tm-inline-edit').querySelector('.tm-inline-actions').shadowRoot.querySelector('.tm-inline-error')).not.toBeNull());
+  await vi.waitFor(()=>expect(w.document.getElementById('tm-inline-edit').shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('.tm-inline-error')).not.toBeNull());
   expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe(original);
   expect(w.document.execCommand).not.toHaveBeenCalled();
  }
@@ -1115,7 +1119,7 @@ it('Cmd-K keeps lines the user wrote below a delimiter the model added',async()=
  const result='Hello,\nThanks,\n-- \nPrivate  signature';
  w.browser.runtime.sendMessage.mockImplementation(async message=>message.type==='runInlineComposeEdit'?{body:result}:undefined);
  body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
- const input=w.document.getElementById('tm-inline-edit').querySelector('iframe').contentDocument.querySelector('textarea');
+ const input=w.document.getElementById('tm-inline-edit').shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
  input.value='Separate my contact details';input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe(result));
 });
@@ -1127,7 +1131,7 @@ it('Cmd-K keeps a signature delimiter the user typed in an HTML draft',async()=>
  const result='Hello,\nThank you very much.\n-- \nPat Mobile';
  w.browser.runtime.sendMessage.mockImplementation(async message=>message.type==='runInlineComposeEdit'?{body:result}:undefined);
  body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
- const input=w.document.getElementById('tm-inline-edit').querySelector('iframe').contentDocument.querySelector('textarea');
+ const input=w.document.getElementById('tm-inline-edit').shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
  input.value='Warmer thanks';input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(tm.extractUserAndQuoteTexts(body).originalUserMessage.replaceAll('\u00A0',' ')).toBe(result));
  expect(body.textContent.split('Private signature')).toHaveLength(2);
@@ -1148,7 +1152,7 @@ it.each(['success','empty','whitespace','error','native-failure','dismissed'])('
  await tm._runInlineEditInstruction({instruction:'Expand',wrapper});
  expect(tm.state.editChatHistory).toEqual(outcome==='success'?candidate:previous);
  if(outcome==='empty'||outcome==='whitespace'||outcome==='error'){
-  expect(wrapper.isConnected).toBe(true);expect(wrapper.querySelector('.tm-inline-actions').shadowRoot.querySelector('[role="alert"]').textContent).toContain('Please try again');
+  expect(wrapper.isConnected).toBe(true);expect(wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('[role="alert"]').textContent).toContain('Please try again');
   expect(w.document.documentElement.outerHTML).not.toContain('No usable edit was returned');
   expect(tm.extractUserAndQuoteTexts(body).originalUserMessage).toBe('Draft.');
   expect(wrapper._tm_executing).toBe(false);expect(w.document.execCommand).not.toHaveBeenCalled();
@@ -1298,10 +1302,10 @@ it('Cmd-K uses shared docked margins, grows upward, resizes, and removes its lis
   const {w,tm}=setup('A draft.');tm.state.composeBubblePlacement='bottom';tm.showInlineEditDropdown();
   const wrapper=w.document.getElementById('tm-inline-edit');
   expect(wrapper.style.bottom).toBe('8px');expect(wrapper.style.top).toBe('auto');expect(wrapper.style.left).toBe('8px');
-  const input=wrapper.querySelector('iframe').contentDocument.querySelector('textarea');
+  const input=wrapper.shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
   Object.defineProperty(input,'scrollHeight',{configurable:true,value:180});
   input.value='Several\nlines\nof\ninstructions';input.dispatchEvent(new w.Event('input'));
-  expect(wrapper.querySelector('iframe').style.height).not.toBe('0px');
+  expect(wrapper.shadowRoot.querySelector('iframe').style.height).not.toBe('0px');
   expect(wrapper.style.bottom).toBe('8px');expect(wrapper.style.top).toBe('auto');
   w.innerWidth=500;w.innerHeight=300;w.dispatchEvent(new w.Event('resize'));
   expect(wrapper.style.width).toBe('484px');expect(wrapper.style.maxHeight).toBe('284px');
@@ -1366,7 +1370,7 @@ it('typing removes both painted underline kinds without touching draft content',
 });
 it('instructions grow below the cap and then scroll at the cap',()=>{
  const {w,tm,body}=setup('A draft.');tm.state.composeBubblePlacement='bottom';tm.showInlineEditDropdown();
- const wrapper=w.document.getElementById('tm-inline-edit'),frame=wrapper.querySelector('iframe'),input=frame.contentDocument.querySelector('textarea');
+ const wrapper=w.document.getElementById('tm-inline-edit'),frame=wrapper.shadowRoot.querySelector('iframe'),input=frame.contentDocument.querySelector('textarea');
  const change=(text,height)=>{input.value=text;Object.defineProperty(input,'scrollHeight',{configurable:true,value:height});input.dispatchEvent(new w.Event('input'))};
  change('One line',16);expect(frame.style.height).toBe('16px');
  change('One\nTwo\nThree',48);expect(frame.style.height).toBe('48px');
@@ -1464,7 +1468,7 @@ it('Cmd-K clamps measured geometry during growth, resize, and live placement cha
  };
  tm.showInlineEditDropdown();const wrapper=w.document.getElementById('tm-inline-edit');
  expect(wrapper.style.top).toBe('172px');expect(wrapper.style.left).toBe('20px');expect(wrapper.style.width).toBe('472px');
- const input=wrapper.querySelector('iframe').contentDocument.querySelector('textarea');
+ const input=wrapper.shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
  height=120;overflow=true;Object.defineProperty(input,'scrollHeight',{configurable:true,value:96});
  input.value='More\nlines';input.dispatchEvent(new w.Event('input'));overflow=false;
  expect(wrapper.style.top).toBe('112px');expect(wrapper.style.left).toBe('20px');
@@ -1481,7 +1485,7 @@ it.each(['cursor','bottom'])('reflowing %s instructions recalculates height and 
  const {w,tm,body}=setup('Draft.');
  tm.state.composeBubblePlacement=placement;w.innerWidth=1000;tm.showInlineEditDropdown();
  const wrapper=w.document.getElementById('tm-inline-edit');
- const frame=wrapper.querySelector('iframe');
+ const frame=wrapper.shadowRoot.querySelector('iframe');
  const input=frame.contentDocument.querySelector('textarea');
  const text='Please preserve the opening, make the second paragraph more concise, and use a warmer closing. '.repeat(2);
  Object.defineProperty(input,'scrollHeight',{configurable:true,get(){return parseFloat(wrapper.style.width)>700?32:96;}});
@@ -1529,7 +1533,7 @@ it('shrinking instructions moves a previously clamped editor back toward its car
  };
  tm.showInlineEditDropdown();const wrapper=w.document.getElementById('tm-inline-edit');
  expect(wrapper.style.top).toBe('152px');
- const input=wrapper.querySelector('iframe').contentDocument.querySelector('textarea');
+ const input=wrapper.shadowRoot.querySelector('iframe').contentDocument.querySelector('textarea');
  height=40;Object.defineProperty(input,'scrollHeight',{configurable:true,value:16});input.value='Short';input.dispatchEvent(new w.Event('input'));
  const rect=wrapper.getBoundingClientRect();expect(rect.top).toBe(Math.min(200+tm.config.inlineEdit.marginPx,240-height-tm.config.preview.margin));
  expect(input.value).toBe('Short');wrapper._tm_cleanup();expect(body.textContent).toBe('Draft.');expect(w.document.execCommand).not.toHaveBeenCalled();
@@ -1571,7 +1575,7 @@ it('a live fresh dock-to-cursor switch accommodates the whole visible suggestion
 });
 it('a docked editor that exceeds the compose viewport keeps its instruction and controls scrollable',()=>{
  const {w,tm,body}=setup('Draft.');w.innerWidth=500;w.innerHeight=80;tm.state.composeBubblePlacement='bottom';tm.showInlineEditDropdown();
- const wrapper=w.document.getElementById('tm-inline-edit'),frame=wrapper.querySelector('iframe'),input=frame.contentDocument.querySelector('textarea');
+ const wrapper=w.document.getElementById('tm-inline-edit'),frame=wrapper.shadowRoot.querySelector('iframe'),input=frame.contentDocument.querySelector('textarea');
  const instruction='One\nTwo\nThree\nFour\nFive\nSix';input.value=instruction;
  Object.defineProperty(input,'scrollHeight',{configurable:true,value:96});input.dispatchEvent(new w.Event('input'));
  Object.defineProperty(wrapper,'clientHeight',{get:()=>parseFloat(wrapper.style.maxHeight)});
@@ -1858,7 +1862,7 @@ describe('the email document holds only what the user wrote', () => {
     ['Escape in the box', (w, box) => box._tm_iinput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
     ['a click in the email', w => w.document.querySelector('p').dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }))],
     ['focus moving to the email', w => w.document.querySelector('p').dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }))],
-    ['the box losing focus', (w, box) => { w.document.activeElement.blur(); box.querySelector('iframe').dispatchEvent(new w.FocusEvent('blur')); }],
+    ['the box losing focus', (w, box) => { const tree = box.shadowRoot; tree.activeElement?.blur(); tree.querySelector('iframe').dispatchEvent(new w.FocusEvent('blur')); }],
   ])('and shows its cursor again after the edit box closes by %s', async (how, close) => {
     // An email can bring a cursor colour of its own.
     const { w, tm, body, email } = compose('caret-color: red;');
@@ -1878,6 +1882,127 @@ describe('the email document holds only what the user wrote', () => {
     expect(tm.state.inlineEditActive).toBe(false);
     expect(w.document.designMode).toBe('on');
     expect(email()).toBe(before);
+    tm.cleanupEventListeners();
+  });
+
+  // Thunderbird autosaves while the edit box is open, and shows a kept draft again.
+  it('while the edit box is open', () => {
+    const { w, tm, body, email } = compose();
+    const sheet = applyRegisteredCSS(w);
+    w.document.head.lastElementChild.remove();
+    expect(shown(w, sheet, body, 'caret-color')).not.toBe('transparent');
+    tm.showInlineEditDropdown();
+    const box = w.document.getElementById('tm-inline-edit');
+    box._tm_iinput.value = 'Make it shorter';
+    // The email's cursor is hidden while the box has its own, by the registered CSS.
+    expect(shown(w, sheet, body, 'caret-color')).toBe('transparent');
+    // What is saved of the box is an empty element that shows nothing.
+    expect(box.innerHTML).toBe('');
+    expect(Array.from(box.style, name => name).filter(name => !['left', 'top', 'bottom', 'width', 'max-height', 'overflow-y'].includes(name))).toEqual([]);
+    expect(email()).toBe(EMAIL.replace('<body>', '<body contenteditable="true">') + box.outerHTML);
+    box._tm_cleanup('cancel');
+    expect(shown(w, sheet, body, 'caret-color')).not.toBe('transparent');
+    expect(email()).toBe(EMAIL);
+    // Its look, the spinner's motion included, is in the shadow tree. The email's own rules for a `div` would win
+    // over :host, so every one of the box's is important.
+    const css = box.shadowRoot.querySelector('style').textContent;
+    const look = css.match(/:host \{([^}]*)\}/)[1].split(';').map(rule => rule.trim()).filter(Boolean);
+    expect(look.filter(rule => !rule.endsWith(' !important'))).toEqual([]);
+    expect(look.map(rule => rule.split(':')[0]).sort()).toEqual(['background', 'border', 'border-radius', 'box-shadow', 'box-sizing', 'color', 'display', 'flex-direction', 'font-family', 'font-size', 'gap', 'padding', 'position', 'z-index']);
+    expect(css).toContain('@keyframes tmspin');
+    tm.cleanupEventListeners();
+  });
+
+  const KEPT_BOX = '<div id="tm-inline-edit" contenteditable="false" style="left: 8px; top: 29px; width: 843px;"></div>';
+  // What version 1.12.7 put into the page: its box, the body's marks, and styles in the head.
+  const OLD_BOX = '<div id="tm-inline-edit" contenteditable="false" style="position: fixed; background: red;"><div>Thinking…</div></div>';
+  const OLD_HEAD = '<style id="tabmail-nl-style">.nl{}</style><style id="tm-caret-styles">.c{}</style><style id="tm-compose-action-styles">.a{}</style><style id="tm-inline-keyframes">@keyframes tmspin{}</style>';
+  const OWN = 'style="caret-color: rgb(0, 0, 0); -webkit-nbsp-mode: space"';
+  it.each([
+    ['this version', '', 'contenteditable="true"', KEPT_BOX, ''],
+    ['this version, its box dropped as Thunderbird 140 does', '', 'contenteditable="true"', '', ''],
+    ['this version, the email with a cursor colour of its own', '', `${OWN} contenteditable="true"`, KEPT_BOX, OWN],
+    ['an earlier version', OLD_HEAD, 'style="color: red; caret-color: transparent;" contenteditable="true" data-_tm-prev-caret-color=""', OLD_BOX, 'style="color: red;"'],
+    ['an earlier version, the email with a cursor colour of its own', OLD_HEAD, 'style="caret-color: transparent;" contenteditable="true" data-_tm-prev-caret-color="green"', OLD_BOX, 'style="caret-color: green;"'],
+    ['an earlier version, opened there and its box used again', OLD_HEAD, 'style="color: red; caret-color: transparent;" contenteditable="true" data-_tm-prev-caret-color="transparent"', OLD_BOX + OLD_BOX, 'style="color: red;"'],
+    ['the hint of a change out of view', '', OWN, '<div id="tm-jump-overlay" contenteditable="false" style="position: fixed; bottom: 16px;"></div>', OWN],
+    ['the same hint, by an earlier version', '', OWN, '<div id="tm-jump-overlay" contenteditable="false" style="position: fixed; bottom: 16px;">Press Tab to jump ↓</div>', OWN],
+    ['a hint', '', OWN, '<div id="tm-compose-preview" data-tabmail-ui="" contenteditable="false"></div>', OWN],
+    ['"Enable suggestions"', '', OWN, '<div id="tm-compose-hints-banner" data-tabmail-ui="" contenteditable="false"></div>', OWN],
+    ['nothing of TabMail, the body marked by the email', '', 'contenteditable="false"', '', 'contenteditable="false"'],
+  ])('in a draft saved with the box or a hint open, opened again: %s', (_, head, marks, kept, own) => {
+    const { w, tm } = setup();
+    const page = (inHead, attributes, inBody) => `<head><style>p{margin:0}</style>${inHead}</head><body${attributes && ` ${attributes}`}><p>Hi Ann,</p>${inBody}</body>`;
+    w.document.documentElement.innerHTML = page(head, marks, kept);
+    w.document.designMode = 'on';
+    tm.attachAutocomplete(w.document.body);
+    expect(w.document.documentElement.innerHTML).toBe(page('', own, ''));
+    tm.cleanupEventListeners();
+  });
+
+  it('and stays editable when only its mark makes it so', () => {
+    const { w, tm, body } = setup('<p>Hi Ann,</p>');
+    expect(w.document.designMode).not.toBe('on');
+    tm.attachAutocomplete(body);
+    expect(body.getAttribute('contenteditable')).toBe('true');
+    tm.cleanupEventListeners();
+  });
+
+  it("shows the edit box's own words in the font of the email", () => {
+    const { w, tm } = compose('font-family: monospace;');
+    tm.showInlineEditDropdown();
+    const box = w.document.getElementById('tm-inline-edit');
+    expect(box.shadowRoot.querySelector('style').textContent).toContain('font-family: monospace !important;');
+    box._tm_cleanup('cancel');
+    tm.cleanupEventListeners();
+  });
+
+  it('when the email holds an editable part of its own, which is then taken for the editor', () => {
+    const { w, tm } = setup();
+    const page = '<head></head><body><p>Hi Ann,</p><div contenteditable="true" style="caret-color: red">Copied from a web page</div></body>';
+    w.document.documentElement.innerHTML = page;
+    w.document.designMode = 'on';
+    tm.attachAutocomplete(w.document.querySelector('[contenteditable="true"]'));
+    expect(w.document.documentElement.innerHTML).toBe(page);
+    tm.cleanupEventListeners();
+  });
+
+  it('when an email is sent while the edit box is open', async () => {
+    const { dom, w, tm, email } = compose();
+    w.browser.storage = storageFor({}, new Set());
+    const file = resolve('compose/compose-autocomplete.js');
+    runInContext(readFileSync(file, 'utf8'), dom.getInternalVMContext(), { filename: file });
+    tm.showInlineEditDropdown();
+    expect(email()).not.toBe(EMAIL);
+    for (const [listener] of w.browser.runtime.onMessage.addListener.mock.calls) await listener({ command: 'cleanupBeforeSend' }, {});
+    expect(email()).toBe(EMAIL);
+    expect(w.document.designMode).toBe('on');
+    // A box that cannot close properly goes too, and never holds the send up.
+    tm.showInlineEditDropdown();
+    w.document.getElementById('tm-inline-edit')._tm_cleanup = () => { throw new Error('synthetic'); };
+    for (const [listener] of w.browser.runtime.onMessage.addListener.mock.calls) await expect(Promise.resolve(listener({ command: 'cleanupBeforeSend' }, {}))).resolves.toBeUndefined();
+    expect(w.document.getElementById('tm-inline-edit')).toBeNull();
+    tm.cleanupEventListeners();
+  });
+
+  it('stays open while its own buttons are used', async () => {
+    const { w, tm } = compose();
+    Object.assign(tm.config.inlineEdit, { focusGraceMs: 0, focusRefocusMs: 0 });
+    tm.showInlineEditDropdown();
+    const box = w.document.getElementById('tm-inline-edit');
+    const focused = vi.spyOn(box._tm_iinput, 'focus');
+    await vi.waitFor(() => expect(focused).toHaveBeenCalledTimes(2));
+    box._tm_iinput.value = 'Make it shorter';
+    const button = box.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('button');
+    button.focus();
+    button.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, composed: true }));
+    button.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true, composed: true }));
+    box.shadowRoot.querySelector('iframe').dispatchEvent(new w.FocusEvent('blur', { composed: true }));
+    await new Promise(done => setTimeout(done, 20));
+    expect(w.document.activeElement).toBe(box);
+    expect(box.isConnected).toBe(true);
+    expect(box._tm_iinput.value).toBe('Make it shorter');
+    box._tm_cleanup('cancel');
     tm.cleanupEventListeners();
   });
 
@@ -1918,7 +2043,6 @@ describe('the email document holds only what the user wrote', () => {
       'overflow-wrap': 'anywhere', 'word-break': 'break-word', display: 'block', 'box-sizing': 'border-box',
       width: '98%', 'max-width': '100%', 'min-width': '0',
     });
-    expect(REGISTERED_CSS).toContain('@keyframes tmspin');
     tm.cleanupEventListeners();
   });
 });
@@ -1974,7 +2098,7 @@ it.each([false,true])('Cmd-K placement round trip preserves instruction; first f
  const file=resolve('compose/compose-autocomplete.js');runInContext(readFileSync(file,'utf8'),dom.getInternalVMContext(),{filename:file});
  await vi.waitFor(()=>expect(tm._eventListeners.attachedEditor).toBe(body));
  tm.showInlineEditDropdown();const wrapper=w.document.getElementById('tm-inline-edit');wrapper._tm_iinput.value='Preserve the greeting.';
- const button=wrapper.querySelector('.tm-inline-actions').shadowRoot.querySelector('.tm-placement-toggle');
+ const button=wrapper.shadowRoot.querySelector('.tm-inline-actions').shadowRoot.querySelector('.tm-placement-toggle');
  expect(button.textContent).toBe('Dock at bottom');expect(saved.composeBubblePlacement).toBe('cursor');
  if(failFirst){
   button.click();await vi.waitFor(()=>expect(button.disabled).toBe(false),{timeout:350});
@@ -2017,7 +2141,7 @@ it.each(['suggestion','inline'])('active Appearance mirrors the real %s placemen
  await vi.waitFor(()=>expect(tm._eventListeners.attachedEditor).toBe(body));
  tm.state.correctedText='This is useful.';tm.renderText(true);
  expect(settings.control.value).toBe('cursor');expect(saved.composeBubblePlacement).toBe('cursor');
- const root=kind==='suggestion'?tm.state.previewView.root:(tm.showInlineEditDropdown(),w.document.querySelector('.tm-inline-actions').shadowRoot);
+ const root=kind==='suggestion'?tm.state.previewView.root:(tm.showInlineEditDropdown(),w.document.getElementById('tm-inline-edit').shadowRoot.querySelector('.tm-inline-actions').shadowRoot);
  root.querySelector('.tm-placement-toggle').click();
  await vi.waitFor(()=>expect(saved.composeBubblePlacement).toBe('bottom'));
  expect(tm.state.composeBubblePlacement).toBe('bottom');

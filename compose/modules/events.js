@@ -505,6 +505,17 @@ Object.assign(TabMail, {
     TabMail._eventListeners.attachedEditor = editor;
     TabMail.log.info('events', "Attaching autocomplete listeners to editor:", editor.tagName);
 
+    // A draft saved while the edit box, a hint or "Enable suggestions" was open holds its element. Up to version
+    // 1.12.7 the page's styles too, and the box moved the body's own cursor colour into an attribute (its own
+    // "transparent" when such a draft was opened there and the box used again).
+    const {body} = document;
+    for (const kept of document.querySelectorAll("#tm-inline-edit, #tm-compose-preview, #tm-compose-hints-banner, #tm-compose-action-styles, #tm-inline-keyframes, #tm-caret-styles, #tabmail-nl-style")) kept.remove();
+    if (body.dataset._tmPrevCaretColor !== undefined) {
+      body.style.caretColor = body.dataset._tmPrevCaretColor.replace("transparent", "");
+      delete body.dataset._tmPrevCaretColor;
+    }
+    // Thunderbird 140 drops the box itself from such a draft. In design mode the body needs no mark of its own.
+    if (document.designMode === "on" && body.getAttribute("contenteditable") === "true") body.removeAttribute("contenteditable");
     // The editor's wrapping and width come from compose/preview.css. Never set a style or an attribute on
     // the editor here: Thunderbird sends and saves the whole document, body tag included.
     if (!TabMail.state._tmComposeWrapLogged) {
