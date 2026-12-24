@@ -10,6 +10,7 @@ vi.mock('../agent/modules/idbStorage.js',()=>({}));
 vi.mock('../agent/modules/utils.js',()=>({getUniqueMessageKey:vi.fn()}));
 vi.mock('../compose/modules/autocompleteGenerator.js',()=>({generateCorrection:vi.fn()}));
 vi.mock('../compose/modules/edit.js',()=>({runComposeEdit:vi.fn()}));
+vi.mock('../compose/modules/draftRecipients.js',()=>({addWords:vi.fn(),nameAdded:vi.fn(),recipientsChanged:vi.fn(),close:vi.fn(),forget:vi.fn()}));
 
 // The background page's modules, loaded once with the file: their first load takes far longer than any
 // later one, too much for one test's time on a busy machine.
@@ -31,7 +32,8 @@ it.each(recoveryCases)('registered send cleanup preserves preview recovery (mode
   const api = {
     runtime,
     storage:{local:{get:vi.fn(async defaults=>defaults),set:vi.fn()},onChanged:{addListener:vi.fn(),removeListener:vi.fn()}},
-    tabs:{sendMessage:vi.fn(async(tabId,message)=>{expect(tabId).toBe(1);for(const listener of contentMessageListeners)await listener(message,{},()=>{});})},
+    tabs:{sendMessage:vi.fn(async(tabId,message)=>{expect(tabId).toBe(1);for(const listener of contentMessageListeners)await listener(message,{},()=>{});}),onRemoved:{addListener:vi.fn()}},
+    tmComposeRecipients:{onChanged:{addListener:vi.fn()},onLinesClosed:{addListener:vi.fn()}},
     compose:{onBeforeSend:{addListener:vi.fn()},getComposeDetails:vi.fn(async()=>({body:dom.window.document.documentElement.outerHTML})),setComposeDetails:vi.fn()},
     scripting:{compose:{unregisterScripts:vi.fn(async()=>{}),registerScripts:vi.fn(async()=>{})}},
   };

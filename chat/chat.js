@@ -16,6 +16,7 @@ import { cleanupScrollObservers, initAggressiveScrollStick, isAtBottom, scrollTo
 import { mergeIdMapFromHeadless, persistIdMapImmediate, remapUniqueId } from "./modules/idTranslator.js";
 import { checkAndInsertWelcomeBack, initAndGreetUser, insertProactiveNudge, insertTaskResultBubble } from "./modules/init.js";
 import { cleanupMentionAutocomplete, clearContentEditable, extractMarkdownFromContentEditable, initMentionAutocomplete } from "./modules/mentionAutocomplete.js";
+import { suggestionTaken, userWrote } from "./modules/ownWords.js";
 import { saveMetaImmediate } from "./modules/persistentChatStore.js";
 import { initChatLink, disconnectChatLink } from "../chatlink/modules/core.js";
 import { addToolBubbleToGroup, cleanupToolGroups, isToolCollapseEnabled } from "./modules/toolCollapse.js";
@@ -916,6 +917,7 @@ window.addEventListener("DOMContentLoaded", async () => {
           e.preventDefault();
           // Accept suggestion as user input
           log(`[TMDBG Chat] Accepting suggestion via Tab`, "info");
+          suggestionTaken();
           createNewUserBubble(suggestion);
           clearContentEditable(textarea);
           adjustHeight();
@@ -952,6 +954,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         const txt = extractMarkdownFromContentEditable(textarea).trim();
         log(`[TMDBG Chat] Enter pressed, sending message (len=${txt.length})`, "info");
         if (txt) {
+          userWrote(txt);
           createNewUserBubble(txt);
           clearContentEditable(textarea);
           adjustHeight();
@@ -992,6 +995,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       const txt = extractMarkdownFromContentEditable(textarea).trim();
       log(`[TMDBG Chat] Send button clicked, message len=${txt.length}`, "info");
       if (txt) {
+        userWrote(txt);
         createNewUserBubble(txt);
         clearContentEditable(textarea);
         adjustHeight();

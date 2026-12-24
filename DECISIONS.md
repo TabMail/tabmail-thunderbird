@@ -199,6 +199,10 @@
 
 - **[Full ADR](Companion/Decisions/Active/adr-038-the-assistant-asks-before-it-saves.md)** — 2026-12-23: confirmation card / `askBeforeSaving` / `savedOrDeclined` / `save_confirm_list` / `save_confirm_exec`: contacts, knowledge base, scheduled tasks, turning on web search, scheduled tasks or autocomplete, and moving emails to the inbox from the second one on are saved only after the user's yes; the card shows exactly what is saved; refused with nobody to ask; the backend's two states go first; iOS the same (ADR-IOS-024)
 
+## ADR-039: A Draft Names the Recipients the Assistant Added
+
+- **[Full ADR](Companion/Decisions/Active/adr-039-a-draft-names-recipients-the-assistant-added.md)** — 2026-12-23: "Added to Cc: ..." bubble below the text of a draft / `findAddedRecipients` / `draftRecipients.js` / `ownWords.js` / `userContacts.js` / `tmComposeRecipients.showLines`: recipients the user's own words don't ask for are named, nothing is refused; drawn in the compose window because anything in the email's document lands in saved drafts; one short To recipient of a new email has no line (`fullyShownCharacters`); Collected Addresses and contacts the assistant saved don't count; cases shared with iOS (`added-recipients-cases.json`, ADR-IOS-130)
+
 ## Template for New Decisions
 
 ```markdown

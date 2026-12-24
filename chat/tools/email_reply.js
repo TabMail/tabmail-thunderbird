@@ -306,6 +306,9 @@ async function _runEmailReply(args = {}, options = {}) {
     `[TMDBG Tools] email_reply: reply-all defaults → to=${defaultTo.length} cc=${defaultCc.length}`
   );
 
+  // Whom the reply goes to before the assistant changes it: the opened draft names only those it adds (emailCompose.js).
+  ctx.composeDraft.replyAll = { to: defaultTo, cc: defaultCc, bcc: [] };
+
   // Apply the LLM's add/remove deltas on top of the reply-all defaults.
   // `*` as an email in a remove list = clear the entire field.
   function applyDelta(base, adds, removes) {

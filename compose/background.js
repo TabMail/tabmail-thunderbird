@@ -14,6 +14,7 @@ import { getUniqueMessageKey } from "../agent/modules/utils.js";
 import { getSenderName } from "../chat/modules/helpers.js";
 import { generateCorrection } from "./modules/autocompleteGenerator.js";
 import { runComposeEdit } from "./modules/edit.js";
+import * as draftRecipients from "./modules/draftRecipients.js";
 
 /**
  * Listens for messages from the content script, fetches a suggestion from the
@@ -222,8 +223,14 @@ async function handleRuntimeMessage(message, sender) {
         `[TabMail BG]   Applying recipient deltas: to=${summary("to")} cc=${summary("cc")} bcc=${summary("bcc")}`
       );
     }
-    const applied = await messenger.tmComposeRecipients.commit(tabId, proposal.id, details, deltas);
-    return { applied };
+    const before = await messenger.tmComposeRecipients.commit(tabId, proposal.id, details, deltas);
+    // Not waited for: it can read the address books, and the edit is done.
+    if (before) draftRecipients.nameAdded(tabId, before);
+    return { applied: !!before };
+
+  } else if (message.type === "nameAddedRecipients") {
+    await draftRecipients.addWords(message.tabId, message.words);
+    await draftRecipients.nameAdded(message.tabId, message.before);
 
   } else if (message.type === "runInlineComposeEdit") {
     const inlineEditStartTime = performance.now();
@@ -232,6 +239,7 @@ async function handleRuntimeMessage(message, sender) {
     try {
       const senderTabId = sender?.tab?.id;
       const operationId = await messenger.tmComposeRecipients.begin(senderTabId);
+      await draftRecipients.addWords(senderTabId, [message.request]);
       
       // Set up throttle callback to relay messages to this tab
       window._tabmailThrottleCallback = (action) => {
@@ -627,6 +635,7 @@ function setupRuntimeMessageListener() {
         case "rejectSuggestion":
         case "runInlineComposeEdit":
         case "commitInlineComposeRecipients":
+        case "nameAddedRecipients":
         case "initialTriggerCheck":
         case "openPricingPage":
           // IMPORTANT: Only these return a Promise.
@@ -646,6 +655,10 @@ function setupRuntimeMessageListener() {
   browser.runtime.onMessage.addListener(composeRuntimeMessageListener);
   console.log("[TabMail Compose] Runtime message listener setup complete");
 }
+
+messenger.tmComposeRecipients.onChanged.addListener(draftRecipients.recipientsChanged);
+messenger.tmComposeRecipients.onLinesClosed.addListener(draftRecipients.close);
+messenger.tabs.onRemoved.addListener(draftRecipients.forget);
 
 // Initialize the runtime message listener
 setupRuntimeMessageListener();

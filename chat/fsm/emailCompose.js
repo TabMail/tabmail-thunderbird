@@ -18,6 +18,7 @@ import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { getSendingIdentity, initialiseEmailCompose, streamText } from "../modules/helpers.js";
 import { createNewAgentBubble } from "../chat.js";
 import { awaitUserInput } from "../modules/converse.js";
+import { ownWordsForDraft } from "../modules/ownWords.js";
 import { isChatLinkMessage } from "../../chatlink/modules/core.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 import { waitForComposeReady, setComposeBody, sendComposedEmail } from "../../chatlink/modules/compose.js";
@@ -130,6 +131,11 @@ export async function validateAndNormalizeRecipientSets(
   return { ok: true, recipients, cc, bcc };
 }
 
+/** The opened draft names the recipients it did not have `before`, and the user did not ask for. */
+async function nameAddedRecipients(tabId, before) {
+  await browser.runtime.sendMessage({ type: "nameAddedRecipients", tabId, before, words: await ownWordsForDraft() });
+}
+
 // ---------------------------------------------------------------------------
 // send_email – open compose window and wait until closed
 // ---------------------------------------------------------------------------
@@ -151,6 +157,8 @@ export async function runStateSendEmail() {
     // identity the window sends from prefers (its composeHtml), the window's own rule
     // (#472). The first account's first identity is not necessarily that identity.
     let tabId = null;
+    // Whom the draft goes to before the assistant changes it: nobody, but for a reply.
+    let before = null;
     if (ctx.composeDraft.replyToId) {
       // For replies from chat, update the reply cache before opening compose window
       // This prevents race condition with composeTracker.js and ensures consistent behavior
@@ -216,6 +224,7 @@ export async function runStateSendEmail() {
         typeof replyTab === "object" && replyTab !== null && "id" in replyTab
           ? replyTab.id
           : replyTab;
+      before = await browser.tmComposeRecipients.read(tabId).catch(() => ({ ...ctx.composeDraft.replyAll }));
       // Apply recipients/cc override after beginReply if provided
       try {
         const hasTo =
@@ -240,6 +249,8 @@ export async function runStateSendEmail() {
           if (toList) update.to = toList;
           if (ccList) update.cc = ccList;
           if (bccList) update.bcc = bccList;
+          // A field that is overwritten started from the add-on's own reply-all list, the others hold Thunderbird's.
+          for (const field of Object.keys(update)) before[field] = ctx.composeDraft.replyAll[field];
           await browser.compose.setComposeDetails(tabId, update);
           console.log(
             `[Compose/send_email] Applied overrides to reply compose tab ${tabId}: to=${
@@ -348,6 +359,9 @@ export async function runStateSendEmail() {
       }
     }
     // console.log(`[TMDBG Compose] beginNew returned`, newTab, "-> using id", tabId);
+
+    nameAddedRecipients(tabId, before).catch((e) =>
+      log(`[Compose/send_email] Failed to name the added recipients: ${e?.name}`, "error"));
 
     // Track the compose window so that the background script knows it is open.
     trackComposeWindow(tabId);

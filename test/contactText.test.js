@@ -24,7 +24,7 @@ const contacts = {
   update: vi.fn(async () => {}),
 };
 globalThis.browser = {
-  storage: { local: { get: vi.fn(async (defaults) => defaults) } },
+  storage: { local: { get: vi.fn(async (defaults) => defaults) }, session: { get: async () => ({}), set: async () => {} } },
   addressBooks: { list: vi.fn(async () => [{ id: 'book1', name: 'Personal' }]), contacts },
 };
 

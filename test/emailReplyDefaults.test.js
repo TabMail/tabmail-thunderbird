@@ -79,6 +79,20 @@ it('reads each entry\'s own name and address: a name holding brackets, quotes or
   ]);
 });
 
+it('keeps whom the reply goes to before the assistant adds or removes anyone', async () => {
+  repliedHeader = messages.add({ from: 'Boss <boss@example.com>', to: 'me@example.com', cc: 'peer@example.net' }, { subject: 'Synthetic subject' });
+  sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
+  const tool = await import('../chat/tools/email_reply.js');
+  await tool.run(
+    { unique_id: 'synthetic-message', request: 'Write a synthetic note', add_cc: [{ email: 'records@example.net' }], remove_cc: [{ email: 'peer@example.net' }] },
+    { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
+  );
+  await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
+  const { cc, replyAll } = shared.calls[0].draft;
+  expect(cc).toEqual([{ name: '', email: 'records@example.net' }]);
+  expect(replyAll).toEqual({ to: [{ name: 'Boss', email: 'boss@example.com' }], cc: [{ name: '', email: 'peer@example.net' }], bcc: [] });
+});
+
 it('leaves out the user\'s own address by its mailbox address only, never by a name', async () => {
   const { recipients, cc } = await replyDefaults(
     'Boss <boss@example.com>',

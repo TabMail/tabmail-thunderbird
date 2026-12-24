@@ -10,6 +10,7 @@ vi.mock('../agent/modules/idbStorage.js',()=>({}));
 vi.mock('../agent/modules/utils.js',()=>({getUniqueMessageKey:vi.fn()}));
 vi.mock('../compose/modules/autocompleteGenerator.js',()=>({generateCorrection:vi.fn()}));
 vi.mock('../compose/modules/edit.js',()=>({runComposeEdit:vi.fn()}));
+vi.mock('../compose/modules/draftRecipients.js',()=>({addWords:vi.fn(),nameAdded:vi.fn(),recipientsChanged:vi.fn(),close:vi.fn(),forget:vi.fn()}));
 it('disabled-control writer cannot leave UI wording in a reopened plaintext draft after beforeSend',async()=>{
  const dom=new JSDOM('<body contenteditable="true">AUTHORED ROUNDTRIP MARKER</body>',{runScripts:'outside-only'}),w=dom.window;
  w.TabMail={state:{autocompleteDisabled:true},setAutocompleteEnabled:vi.fn()};
@@ -33,7 +34,8 @@ it('disabled-control writer cannot leave UI wording in a reopened plaintext draf
  const api={runtime:{onMessage:{addListener:vi.fn(),removeListener:vi.fn()},getURL:p=>p},
   compose:{getComposeDetails:vi.fn(async()=>({...stored})),setComposeDetails:vi.fn(async(_,patch)=>Object.assign(stored,patch)),onBeforeSend:{addListener:f=>beforeSend=f}},
   scripting:{compose:{unregisterScripts:vi.fn(async()=>{}),registerScripts:vi.fn(async()=>{})}},
-  tabs:{sendMessage:vi.fn(async()=>{})}};
+  tmComposeRecipients:{onChanged:{addListener:vi.fn()},onLinesClosed:{addListener:vi.fn()}},
+  tabs:{sendMessage:vi.fn(async()=>{}),onRemoved:{addListener:vi.fn()}}};
  globalThis.browser=globalThis.messenger=api;globalThis.window={};
  await import('../compose/background.js');
  expect(typeof beforeSend).toBe('function');await beforeSend({id:1});

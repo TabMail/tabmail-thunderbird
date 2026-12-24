@@ -11,12 +11,13 @@ vi.mock('../agent/modules/promptGenerator.js',()=>({getUserCompositionPrompt:vi.
 vi.mock('../agent/modules/utils.js',()=>({log:vi.fn(),getUniqueMessageKey:vi.fn()}));
 vi.mock('../chat/modules/helpers.js',()=>({formatTimestampForAgent:()=> '2026-09-13'}));
 vi.mock('../compose/modules/edit.js',()=>({runComposeEdit:vi.fn()}));
+vi.mock('../compose/modules/draftRecipients.js',()=>({recipientsChanged:vi.fn(),close:vi.fn(),forget:vi.fn()}));
 import {sendChat} from '../agent/modules/llm.js';
 import {set} from '../agent/modules/idbStorage.js';
 let api,context,listeners;
 beforeAll(async()=>{
  vi.useFakeTimers();listeners=new Set();
- api={runtime:{getURL:x=>`https://example.com/${x}`,onMessage:{addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f)},sendMessage:vi.fn(message=>{
+ api={tmComposeRecipients:{onChanged:{addListener:vi.fn()},onLinesClosed:{addListener:vi.fn()}},tabs:{onRemoved:{addListener:vi.fn()}},runtime:{getURL:x=>`https://example.com/${x}`,onMessage:{addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f)},sendMessage:vi.fn(message=>{
    for(const f of listeners){const result=f(message,{tab:{id:123}});if(result!==undefined)return result;}throw Error('No registered handler');
  })},compose:{onBeforeSend:{addListener:vi.fn()},getComposeDetails:vi.fn(async()=>({subject:'Synthetic subject',from:'sender@example.com',to:['recipient@example.com'],cc:[]}))},scripting:{compose:{unregisterScripts:vi.fn(async()=>{}),registerScripts:vi.fn(async()=>{})}}};
  globalThis.browser=globalThis.messenger=api;
