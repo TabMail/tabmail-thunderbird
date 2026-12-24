@@ -36,17 +36,21 @@ const WRITERS = [
 
 const FILTER_CONFIG = 'privacy-filter-config.json';
 
-/** A device whose stored `field` holds the three bullets. `sent` collects each text its model is given; the model
- * replaces every one of the three bullets it is shown by one rewritten bullet. */
-async function device(field, { config } = {}) {
+/** A device whose stored `field` holds the three bullets, or the first alone (`onlyLacking`), and whose email to tag was
+ * given its action with the rules `usedRules`. `requests` collects each request its model is given and `sent` the text
+ * of `field` in it; the model replaces every one of the three bullets it is shown by one rewritten bullet. */
+async function device(field, { config, onlyLacking = false, usedRules = '' } = {}) {
   const section = SECTION[field];
   const store = new DeviceStore();
-  storeStates(store, { [field]: { bullets: [[section, LACKING, PEER, 1], [section, HOLDING, PEER, 2], [section, ORDINARY, PEER, 3]], seen: { [PEER]: 3 } } });
-  store.values[`bullet_state:${field}`].values = [[PEER, 2, [CODE]]];
+  const stored = [[section, LACKING, PEER, 1], [section, HOLDING, PEER, 2], [section, ORDINARY, PEER, 3]];
+  storeStates(store, { [field]: { bullets: onlyLacking ? stored.slice(0, 1) : stored, seen: { [PEER]: 3 } } });
+  if (!onlyLacking) store.values[`bullet_state:${field}`].values = [[PEER, 2, [CODE]]];
   const sent = [];
+  const requests = [];
   const sendChat = async ([request]) => {
     const text = plain(field === 'kb' ? request.current_user_kb_md : request.current_user_action_md);
     sent.push(text);
+    requests.push(request);
     if (field === 'kb') return kbAnswer(`- ${REWRITTEN}`);
     const removed = [LACKING, HOLDING, ORDINARY].filter((rule) => text.includes(rule)).map((rule) => `DEL\narchive\n${rule}`);
     return textAnswer(JSON.stringify({ patch: [...removed, `ADD\narchive\n${REWRITTEN}`].join('\n') }));
@@ -59,7 +63,7 @@ async function device(field, { config } = {}) {
       'chat/modules/helpers.js': { formatTimestampForAgent: () => 'now', renderToPlainText: async (text) => text },
       'chat/modules/persistentChatStore.js': { getTurnsAfterCursor: (turns) => turns, sendableTurn: () => true, advanceCursor() {}, saveMeta() {}, indexTurnToFTS: async () => {} },
       'agent/modules/actionCache.js': { origKey: (key) => `original:${key}`, userPromptKey: (key) => `original-prompt:${key}` },
-      'agent/modules/idbStorage.js': { get: async (key) => ({ [key]: key.startsWith('summary:') ? { subject: 'Subject', blurb: 'Blurb' } : key.startsWith('original:') ? 'reply' : '' }) },
+      'agent/modules/idbStorage.js': { get: async (key) => ({ [key]: key.startsWith('summary:') ? { subject: 'Subject', blurb: 'Blurb' } : key.startsWith('original:') ? 'reply' : usedRules }) },
       'agent/modules/kbReminderGenerator.js': { generateKBReminders: async () => {} },
       'agent/modules/storedText.js': storedTextStub(),
     },
@@ -72,7 +76,7 @@ async function device(field, { config } = {}) {
   await a.start();
   a.realm.context.browser.messages = { get: async () => ({ author: 'sender@example.com' }) };
   a.realm.context.browser.runtime.sendMessage = async () => {};
-  return { a, sent };
+  return { a, sent, requests };
 }
 
 const bullets = async (a, field) => (await a.state(field)).bullets;
@@ -91,6 +95,37 @@ describe('an AI writer and a bullet lacking its entry', () => {
     expect(after.find((bullet) => bullet.text === LACKING)).toEqual({ section: SECTION[field], text: LACKING, name: PEER, n: 1 });
     // The write went through: the bullets it was shown are replaced.
     expect(after.map((bullet) => bullet.text)).toEqual([LACKING, REWRITTEN]);
+  });
+
+  const RULES = [LACKING, HOLDING, ORDINARY].map((rule) => `- ${rule}`).join('\n');
+  it.each([
+    ['with their entries', { text: RULES, values: [CODE] }, `- ${HOLDING}\n- ${ORDINARY}`, [CODE]],
+    ['as plain text, before entries were kept', RULES, `- ${ORDINARY}`, []],
+  ])('an action-rule update leaves it out of the rules the email got its action by too, stored %s', async (_, usedRules, text, values) => {
+    const { a, requests } = await device('action', { usedRules });
+    await rules(a).autoUpdateUserPromptOnTag(1, 'archive');
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].original_user_action_prompt).toEqual({ text, values });
+    expect(JSON.stringify(requests[0])).not.toContain(LACKING);
+  });
+
+  it('Compress sends nothing when no other bullet is stored', async () => {
+    const { a, requests } = await device('kb', { onlyLacking: true });
+    const before = await bullets(a, 'kb');
+    expect(await knowledge(a).kbCompress()).toEqual({ ok: true });
+    expect(requests).toEqual([]);
+    expect(await bullets(a, 'kb')).toEqual(before);
+  });
+
+  it('the periodic refine sends an empty knowledge base when no other bullet is stored, and adds to it', async () => {
+    const { a, sent } = await device('kb', { onlyLacking: true });
+    const [before] = await bullets(a, 'kb');
+    await knowledge(a).periodicKbUpdate(CHAT_TURNS, {});
+    expect(sent).toEqual(['']);
+    const after = await bullets(a, 'kb');
+    expect(after.map((bullet) => bullet.text)).toEqual([LACKING, REWRITTEN]);
+    expect(after[0]).toEqual(before);
   });
 });
 

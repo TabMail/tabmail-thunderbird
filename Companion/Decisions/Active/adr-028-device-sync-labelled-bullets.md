@@ -41,7 +41,9 @@ had touched. Timestamps on the whole field could not tell the cases apart.
 - **An AI writer never rewrites a bullet lacking its entry** (2026-12-23, `readBeforeAI`, `lacksEntry`). A bullet can
   hold an id whose entry this device lacks, when it arrived while an add-on version that kept no entries was
   installed. It is left out of the text sent and of the captured labels: the model would get the id as ordinary
-  text and return another bullet, and the commit would delete the good one, with its entry, on every device. Ids
+  text and return another bullet, and the commit would delete the good one, with its entry, on every device. The
+  rules an email got its action by, sent beside the current ones after a tag, lose the same lines
+  (`withoutLackingLines`). Ids
   are read with the bundled filter config's own patterns, loaded once when the background starts; when it can't
   be read, the log says so and no bullet counts as lacking an entry.
 - **Received messages** are applied one after another in arrival order through one chain. A message
@@ -69,7 +71,8 @@ had touched. Timestamps on the whole field could not tell the cases apart.
   normal state: a device holding bullets deletes nothing for it and answers with its full state. `seen` must stay
   empty: with names in it, the same message deletes bullets everywhere. The normal state must follow, since the
   receiver's own `seen` names what it merged last. Nothing is stored, no timer or trigger is added, and a device
-  lacking no entry sends exactly its states. Same as iOS ADR-IOS-098 and the shared vectors `entries-...`.
+  lacking no entry sends exactly its states. A field too large to send sends the ask alone; a bullet deleted
+  elsewhere may then stay until its state goes out again, and nothing is lost. Same as iOS ADR-IOS-098 and the shared vectors `entries-...`.
 - **Released apps.** `prompt_state` still carries templates, disabled reminders, the task cache and
   the action config. This app sends request_state only for those four, and answers any
   request_state and sends every `prompt_state` with the three texts empty at epoch zero, which

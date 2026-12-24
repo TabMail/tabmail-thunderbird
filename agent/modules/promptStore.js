@@ -787,6 +787,12 @@ export function readBeforeAI(field, label) {
   return withPromptStore((store) => store.read(field, { forAI: true }), { label });
 }
 
+/** `text`, the rules an earlier request used, stored with its entries `values`, without the lines that lack an entry: what
+ * `readBeforeAI` leaves out of the rules themselves, for the copy sent beside them. */
+export function withoutLackingLines(text, values) {
+  return text.split("\n").filter((line) => !lacksValue({ text: line, values })).join("\n");
+}
+
 /** DS-AI, second half: `content` saved as `field`'s text against `read` (from `readBeforeAI`), in a new hold.
  * Throws a `changed` error, with nothing saved, when the change counter moved since that read (the result is
  * dropped), and a `busy` one when the semaphore stayed held. Returns { outcome: "saved" | "unchanged" }. */
