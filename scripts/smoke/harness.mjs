@@ -216,18 +216,37 @@ function helperCheck(parentPid) {
     `helper processes started by the smoke Thunderbird ${found.processes}, using the smoke profile ${found.underProfile}`);
 }
 
-export async function run() {
+function prepareRun() {
   ensureProfile(SMOKE.profileDir);
   mkdirSync(SMOKE.actorDir, { recursive: true, mode: 0o700 });
   copyFileSync(new URL("./actors/TmSmokeChild.sys.mjs", import.meta.url), join(SMOKE.actorDir, "TmSmokeChild.sys.mjs"));
-  const marker = randomBytes(6).toString("hex");
-  const mail = testMail(marker);
-  return withThunderbird(true, (client, _exited, thunderbirdPid) => runChecks(client, thunderbirdPid, mail, marker));
 }
 
-/** Checks b to i on a started smoke Thunderbird, in order; true when every one passed. `steps` stands in for check b
- * and the test mail's checks in the harness's tests. */
-export async function runChecks(client, thunderbirdPid, mail, marker, steps = { helper: helperCheck, testMail: checkTestMail }) {
+/** The release run on the signed-in profile. Only `full` makes a test mail, so a plain run has none to send. The
+ * harness's tests stand in for `prepare` and `start`. */
+export async function run(full = false, { prepare = prepareRun, start = withThunderbird } = {}) {
+  prepare();
+  const marker = randomBytes(6).toString("hex");
+  const mail = full ? testMail(marker) : null;
+  return start(true, (client, _exited, thunderbirdPid) => runChecks(client, thunderbirdPid, mail, marker));
+}
+
+/** What a run without a test mail did not try, printed as its last line whatever happened before. */
+export const LEFT_OUT = "LEFT OUT, not tried: c (backend answers), d (a new mail's action), f (chat answer), g (reply draft), "
+  + "h (what the requests carry), i (move to Trash). `run --full` tries them: it sends a mail, for a throwaway or own test account only.";
+
+/** The checks on a started smoke Thunderbird, in order; true when every one it tried passed. With a test mail, b to i;
+ * without one (`mail` null), only those that send and save nothing: b, c without the backend's answers, and e. `steps`
+ * stands in for check b, check e's window and the test mail's checks in the harness's tests. */
+export async function runChecks(client, thunderbirdPid, mail, marker, steps) {
+  try {
+    return await checksInOrder(client, thunderbirdPid, mail, marker, { helper: helperCheck, reopen: reopenMainWindow, testMail: checkTestMail, ...steps });
+  } finally {
+    if (!mail) console.log(LEFT_OUT);
+  }
+}
+
+async function checksInOrder(client, thunderbirdPid, mail, marker, steps) {
   const results = [];
   await client.chrome(START_CAPTURE, [SMOKE.backendDomain]);
   const addon = await client.chrome(ADDON_STATE, [SMOKE.addonId]);
@@ -238,6 +257,11 @@ export async function runChecks(client, thunderbirdPid, mail, marker, steps = { 
   const key = accounts[0].key;
   await sleep(SMOKE.helperSettleMs);
   results.push(steps.helper(thunderbirdPid));
+
+  if (!mail) {
+    results.push(reopenedWindowCheck(await steps.reopen(client, key)));
+    return allPassed(results);
+  }
 
   // A killed run never reached its clean-up: its copies go to Trash before this run sends its own.
   const leftovers = await client.chrome(TRASH_TEST_MAIL, [key, SMOKE_SUBJECT_PREFIX], SMOKE.longScriptTimeoutMs);
@@ -388,6 +412,6 @@ export async function command(args, actions = { checkInstall, onOwnProfile, run,
     return (await actions.checkInstall(xpi, sha, app && actions.onOwnProfile(app))) ? 0 : 1;
   }
   if (args[0] === "signin") return (await actions.signin()) ? 0 : 1;
-  if (args[0] === "run") return (await actions.run()) ? 0 : 1;
-  throw new Error("usage: tb-smoke.mjs install --xpi <file> --sha256 <hex> [--app <program>] | signin | run");
+  if (args[0] === "run") return (await actions.run(args.includes("--full"))) ? 0 : 1;
+  throw new Error("usage: tb-smoke.mjs install --xpi <file> --sha256 <hex> [--app <program>] | signin | run [--full]");
 }

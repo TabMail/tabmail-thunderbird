@@ -21,8 +21,8 @@ import {
   shownValuesVerdict, testMail,
 } from "../scripts/smoke/checks.mjs";
 import {
-  INSTALL_SCRIPT, OFFLINE_PREFS, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
-  command, helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, runChecks, userJs, withThunderbird,
+  INSTALL_SCRIPT, LEFT_OUT, OFFLINE_PREFS, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
+  command, helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, run, runChecks, userJs, withThunderbird,
 } from "../scripts/smoke/harness.mjs";
 
 /** The chrome scripts by name, to tell a fake client's calls apart. */
@@ -480,6 +480,12 @@ describe("the smoke profile", () => {
     expect([await command(["run"], actions), await command(["signin"], actions)]).toEqual([1, 0]);
   });
 
+  it("makes the run full only by its named switch", async () => {
+    const run = vi.fn(async () => true);
+    for (const args of [["run"], ["run", "full"], ["run", "--ful"], ["run", "--full"]]) expect(await command(args, { run })).toBe(0);
+    expect(run.mock.calls).toEqual([[false], [false], [false], [true]]);
+  });
+
   it("writes each pref as a user_pref line", () => {
     expect(userJs({ "a.b": true, "c.d": 2830, "e.f": "x" })).toBe(
       'user_pref("a.b", true);\nuser_pref("c.d", 2830);\nuser_pref("e.f", "x");\n');
@@ -769,6 +775,55 @@ describe("the run's checks in order", () => {
     const client = scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] });
     expect(await checks(client, async () => { throw new Error("must not run"); })).toBe(false);
     expect(client.calls.map(([name]) => name)).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE"]);
+  });
+
+  /** A run without a test mail; `tabs` is what check e's window shows. Its test mail step must never start. */
+  async function plainRun(client, { helper = () => true, reopen = async () => painted } = {}) {
+    const pending = runChecks(client, 77, null, "m1", { helper, reopen, testMail: async () => { throw new Error("must not run"); } });
+    const settled = pending.catch((e) => e.message);
+    await vi.runAllTimersAsync();
+    return { result: await settled, lines: console.log.mock.calls.map(([line]) => line) };
+  }
+  const view = (withAction, rows) => ({ layout: "x", withAction, painted: rows });
+  const painted = { closed: true, opened: true, tabs: [1, 2].map(() => ({ cards: view(3, 3), table: view(3, 3) })) };
+
+  it("without --full sends nothing, moves nothing and asks the chat nothing, and says last what it left out", async () => {
+    const client = signedIn(2);
+    const { result, lines } = await plainRun(client);
+    expect(result).toBe(true);
+    expect(client.calls.map(([name]) => name)).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE"]);
+    expect(lines.slice(0, -1).map((line) => line.slice(0, 6))).toEqual(["ok   c", "ok   c", "ok   e"]);
+    expect(lines.at(-1)).toBe(LEFT_OUT);
+    for (const check of ["c (backend", "d (", "f (", "g (", "h (", "i ("]) expect(LEFT_OUT).toContain(check);
+    expect(LEFT_OUT).not.toMatch(/\b[abe] \(|ok /);
+  });
+
+  it("without --full still fails on a failed check, and names what it left out however it ends", async () => {
+    const unpainted = { ...painted, tabs: [painted.tabs[0], { ...painted.tabs[1], table: view(3, 2) }] };
+    const runs = [
+      [await plainRun(signedIn(2), { helper: () => false }), false],
+      [await plainRun(signedIn(2), { reopen: async () => unpainted }), false],
+      [await plainRun(signedIn(2, null)), false],
+      [await plainRun(scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] })), false],
+      [await plainRun(signedIn(2), { reopen: async () => { throw new Error("window gone"); } }), "window gone"],
+    ];
+    for (const [{ result, lines }, expected] of runs) expect([result, lines.at(-1)]).toEqual([expected, LEFT_OUT]);
+  });
+
+  it("makes a test mail only for a full run", async () => {
+    // Without a signed-in account both stop early: the left-out line tells a run without a test mail.
+    const start = (_headless, body) => body(scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] }), null, 77);
+    const lastLine = async (full) => {
+      expect(await run(full, { prepare: () => {}, start })).toBe(false);
+      return console.log.mock.calls.at(-1)[0];
+    };
+    expect([await lastLine(), await lastLine(false)]).toEqual([LEFT_OUT, LEFT_OUT]);
+    expect(await lastLine(true)).toBe("FAIL c: 0 Google account(s) with OAuth");
+  });
+
+  it("with a test mail names nothing as left out", async () => {
+    expect(await checks(signedIn(2), async (_c, _k, _m, _k2, results) => { results.push(true); })).toBe(true);
+    expect(console.log.mock.calls.flat().join("\n")).not.toContain("LEFT OUT");
   });
 
   it("fails the run when the request capture is lost after the test mail arrived", async () => {
