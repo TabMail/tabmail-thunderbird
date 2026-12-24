@@ -469,12 +469,14 @@ describe("the smoke profile", () => {
 
   it("hands the command's --app to the install check, and nothing without it", async () => {
     const given = [];
-    const actions = { checkInstall: async (...args) => { given.push(args); return true; }, run: async () => false, signin: async () => true };
+    const actions = {
+      checkInstall: async (...args) => { given.push(args); return true; }, onOwnProfile: (app) => `${app} on its own profile`, run: async () => false, signin: async () => true,
+    };
     const xpi = fileURLToPath(import.meta.url);
     const install = ["install", "--xpi", xpi, "--sha256", "ab"];
     expect(await command([...install, "--app", process.execPath], actions)).toBe(0);
     expect(await command(install, actions)).toBe(0);
-    expect(given).toEqual([[xpi, "ab", expect.any(Function)], [xpi, "ab", undefined]]);
+    expect(given).toEqual([[xpi, "ab", `${process.execPath} on its own profile`], [xpi, "ab", undefined]]);
     expect([await command(["run"], actions), await command(["signin"], actions)]).toEqual([1, 0]);
   });
 

@@ -74,11 +74,12 @@ function changeContact(contact, { name, first_name, last_name, nickname, email, 
     setText(contact, "n", parts);
   }
   const [first = "", ...others] = now.emails;
-  const emails = [email ?? first, ...(other_emails ?? others)];
-  // Compared as they are: a repeated or empty address the contact holds goes only with a change of its addresses.
-  if (JSON.stringify(emails) !== JSON.stringify(now.emails)) {
-    setEmails(contact, emails.filter((one, index) => one && emails.findIndex((other) => other.toLowerCase() === one.toLowerCase()) === index));
-  }
+  const held = now.emails.filter(Boolean);
+  const asked = [email ?? first, ...(other_emails ?? others)].filter(Boolean);
+  const wanted = asked.filter((one, index) => asked.findIndex((other) => other.toLowerCase() === one.toLowerCase()) === index);
+  // Left alone when the same addresses are asked for: as the contact holds them (one can be there twice), or with one of them
+  // repeated in the request. The card could not show what setEmails does then.
+  if (![asked, wanted].some((list) => JSON.stringify(list) === JSON.stringify(held))) setEmails(contact, wanted);
   return contact;
 }
 

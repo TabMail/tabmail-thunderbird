@@ -379,13 +379,13 @@ export async function checkTestMail(client, key, mail, marker, results) {
 }
 
 /** Runs the command line `args` (without node and the script) and returns its exit code; throws on a wrong one. */
-export async function command(args, actions = { checkInstall, run, signin }) {
+export async function command(args, actions = { checkInstall, onOwnProfile, run, signin }) {
   const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   if (args[0] === "install") {
     const [xpi, sha, app] = ["--xpi", "--sha256", "--app"].map(value);
     if (!xpi || !sha || !existsSync(xpi)) throw new Error("install needs --xpi <existing file> --sha256 <hex>");
     if (args.includes("--app") && !(app && existsSync(app))) throw new Error("--app needs an existing Thunderbird program");
-    return (await actions.checkInstall(xpi, sha, app && onOwnProfile(app))) ? 0 : 1;
+    return (await actions.checkInstall(xpi, sha, app && actions.onOwnProfile(app))) ? 0 : 1;
   }
   if (args[0] === "signin") return (await actions.signin()) ? 0 : 1;
   if (args[0] === "run") return (await actions.run()) ? 0 : 1;

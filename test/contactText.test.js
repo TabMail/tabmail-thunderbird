@@ -17,7 +17,12 @@ import { thunderbirdContactCode, tmContact } from './helpers/contactText.js';
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), saveChatLog: vi.fn() }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn() }));
 
-const contacts = { list: vi.fn(), create: vi.fn(async () => 'contact-1'), update: vi.fn(async () => {}) };
+const contacts = {
+  list: vi.fn(),
+  get: vi.fn(async (wanted) => (await contacts.list('book1')).find(({ id }) => id === wanted)),
+  create: vi.fn(async () => 'contact-1'),
+  update: vi.fn(async () => {}),
+};
 globalThis.browser = {
   storage: { local: { get: vi.fn(async (defaults) => defaults) } },
   addressBooks: { list: vi.fn(async () => [{ id: 'book1', name: 'Personal' }]), contacts },
@@ -38,6 +43,8 @@ const HELD = {
     'ITEM1.EMAIL;TYPE=work,pref:kim@example.com', 'ITEM1.X-ABLABEL:Office', 'EMAIL;TYPE=home;X-SOURCE=import:home@example.com',
     'TEL;TYPE=cell:555-0100', `PHOTO;ENCODING=b;TYPE=png:${PHOTO.split(',')[1]}`, 'X-CUSTOM1;X-NOTE=a:one\\, two\\; three', 'NOTE:First\\nsecond\\, third', 'CATEGORIES:a,b'],
 };
+/** An address marked as preferred, or on 4.0 as the second choice after one that is not listed first. */
+const MARKED = { '3.0': 'EMAIL;TYPE=pref:kim@example.com', '4.0': 'EMAIL;PREF=2:kim@example.com' };
 const asText = (lines) => ['BEGIN:VCARD', ...lines, 'END:VCARD'].join('\r\n');
 
 it('the copies of Thunderbird\'s contact code are the ones the README pins', () => {
@@ -136,6 +143,26 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
       expect(answer).toMatch(/^No change/);
     });
 
+    it.each([
+      ['every address, one repeated', ['EMAIL:lee@example.com', MARKED[vCardVersion]], ({ emails }) => ({ email: emails[0], other_emails: emails })],
+      ['every address as the other ones', ['EMAIL:lee@example.com', MARKED[vCardVersion]], ({ emails }) => ({ other_emails: emails })],
+      ['the only address, beside an empty one', ['EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=home:'], () => ({ email: 'kim@example.com', other_emails: [] })],
+    ])('a request that names %s, changes no address', async (_, emails, named) => {
+      const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', ...emails]);
+      const { saved, lines } = await edit(before, { nickname: 'Kay', ...named(await browser.tmContact.read(before)) });
+      expect(lines).toEqual(['Nickname, now: (none)', 'Nickname, new: Kay']);
+      const addressesOf = (vCard) => entriesOf(vCard).filter(({ name }) => name === 'email');
+      expect(addressesOf(saved)).toEqual(addressesOf(before));
+      expect(addressesOf(saved)).toHaveLength(2);
+    });
+
+    it('an address held twice can be reduced to one, and the card says so', async () => {
+      const before = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Kim', 'EMAIL;TYPE=work:kim@example.com', 'EMAIL;TYPE=home:kim@example.com']);
+      const { saved, lines } = await edit(before, { other_emails: [] });
+      expect(lines).toEqual(['Other emails, now: kim@example.com', 'Other emails, new: (none)']);
+      expect(valuesOf(saved, 'email')).toEqual(['kim@example.com']);
+    });
+
     it('reads values with commas and semicolons as they are, and does not call them a change', async () => {
       const vCard = held(vCardVersion, [`VERSION:${vCardVersion}`, 'FN:Lee\\, Kim', 'N:Lee\\; PhD;Kim;;;', 'NICKNAME:Kimmy\\, K', 'EMAIL:kim@example.com']);
       contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard }]);
@@ -162,18 +189,35 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
     });
   });
 
-  it('a second change keeps the first, also where contacts.get still answers the old text (Thunderbird 140)', async () => {
-    const old = { id: 'contact-1', parentId: 'book1', vCard: held('4.0') };
-    let now = old.vCard;
-    contacts.get = vi.fn(async () => old);
-    contacts.list.mockImplementation(async () => [{ ...old, vCard: now }]);
-    contacts.update.mockImplementation(async (_, vCard) => { now = vCard; });
-    for (const fields of [{ nickname: 'First' }, { name: 'Second' }]) {
-      const { yes } = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', ...fields });
-      expect(await yes()).toBe('Contact updated.');
+  // Thunderbird 140: a contact created since it started is answered by contacts.get with its first text until its book is
+  // listed once, and with the current text from then on.
+  it('a contact created just now can be edited twice in a row, and not over a change made by hand, with one read of the list each', async () => {
+    const created = { id: 'contact-1', parentId: 'book1', vCard: held('4.0') };
+    let now = created.vCard;
+    let listed = false;
+    const answer = { list: contacts.list, get: contacts.get, update: contacts.update };
+    Object.assign(contacts, {
+      list: vi.fn(async () => { listed = true; return [{ ...created, vCard: now }]; }),
+      get: vi.fn(async () => (listed ? { ...created, vCard: now } : created)),
+      update: vi.fn(async (_, vCard) => { now = vCard; }),
+    });
+    try {
+      now = now.replace('Quinlan', 'Q.'); // A change before the book is listed: contacts.get doesn't know of it.
+      for (const fields of [{ nickname: 'First' }, { name: 'Second' }]) {
+        const { yes } = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', ...fields });
+        expect(await yes()).toBe('Contact updated.');
+      }
+      expect(contacts.list).toHaveBeenCalledTimes(2);
+      expect([valuesOf(now, 'nickname'), valuesOf(now, 'fn'), valuesOf(now, 'n')[0][2]]).toEqual([['First'], ['Second'], 'Q.']);
+      const { yes } = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', nickname: 'Third' });
+      const byHand = now.replace('Second', 'By hand');
+      now = byHand;
+      expect((await yes()).error).toMatch(/changed while the confirmation was open/);
+      expect(now).toBe(byHand);
+      expect(contacts.update).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.assign(contacts, answer);
     }
-    contacts.update.mockImplementation(async () => {});
-    expect([valuesOf(now, 'nickname'), valuesOf(now, 'fn')]).toEqual([['First'], ['Second']]);
   });
 
   it('the preferred mark the add-on used to write, TYPE=PREF alone, moves with the first place', async () => {

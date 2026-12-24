@@ -10,8 +10,12 @@ Facts, measured on Thunderbird 140.17.0 and 162.0:
 
 - **`contacts.get` can answer an old text on Thunderbird 140.** For a contact created since Thunderbird started, in an address
   book whose contacts nothing has listed yet, it keeps answering the text from before the last `contacts.update`; a change made
-  from that text undoes the one before. `contacts.list(bookId)` is always current, and `contacts_edit` reads the contact from
-  it (3,000 contacts: about 1 s on 140, 0.1 s on 162). Thunderbird 162 answers `get` correctly.
+  from that text undoes the one before. `contacts.list(bookId)` is always current, and it loads the book, after which `get` is
+  current too. So `contacts_edit` reads the list once, before the card, and looks up only the contact before saving. Never
+  drop the first read: the second is safe only after it. Thunderbird 162 answers `get` correctly.
+- **`contacts.list` freezes the window** (the main thread, in one piece): on 140 about 0.24, 0.5 and 1.5 to 2.2 s for 300,
+  1,000 and 3,000 contacts; on 162 at most 0.15 s. `contacts.get` took at most 15 ms on 140 for a contact without a photo. With a
+  photo of 50 KB, 140 also takes 0.9 to 1.5 s for the lookup and save after the yes.
 - **The preferred address of vCard 3.0 is `TYPE=PREF`.** 162 turns it into `params.pref` on reading and back on writing; 140
   leaves it among the types and itself takes the first address listed as the preferred one. `tmContact` follows the running
   Thunderbird for which address is first, and leaves one address marked after a change.

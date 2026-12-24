@@ -64,7 +64,8 @@ async function getDefaultAddressBookId() {
 async function ensureContactInDefaultBook(contactId, defaultParentId) {
   try {
     // Not contacts.get: for a contact created since Thunderbird started, Thunderbird 140 answers it with the text before
-    // the last change, and the next change would undo that one. The list is always current.
+    // the last change, and the next change would undo that one. The list is always current, and it loads the book, which is
+    // what makes contacts.get in save() current too: without this read, that one is not safe.
     const c = (await browser.addressBooks.contacts.list(defaultParentId)).find(({ id }) => id === contactId);
     if (!c) {
       log(`[TMDBG Tools] contacts_edit: contact '${contactId}' not in book '${defaultParentId}'`, "error");
@@ -125,10 +126,10 @@ export async function run(args = {}, options = {}) {
 
 async function save(targetId, parentId, shownVCard, updatedVCard) {
   try {
-    // The change was made from the contact the card showed.
-    const check = await ensureContactInDefaultBook(targetId, parentId);
-    if (!check.ok) return { error: check.error || "Contact not in the specified address book." };
-    if (vCardOf(check.contact) !== shownVCard) return { error: CHANGED_MEANWHILE };
+    // The change was made from the contact the card showed. contacts.get is current here only because run() has listed the
+    // book (ensureContactInDefaultBook); a second list would freeze Thunderbird 140 once more with a large book.
+    const contact = await browser.addressBooks.contacts.get(targetId);
+    if (contact.parentId !== parentId || vCardOf(contact) !== shownVCard) return { error: CHANGED_MEANWHILE };
 
     log(`[TMDBG Tools] contacts_edit: updating contact '${targetId}' in address book '${parentId}' (vCard length=${updatedVCard.length})`);
     // Thunderbird WebExtension API expects a string vCard as the second arg

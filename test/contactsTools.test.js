@@ -51,6 +51,11 @@ globalThis.browser = {
           vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Old Name\nN:Name;Old;;;\nEMAIL;TYPE=PREF:old@example.com\nEND:VCARD',
         }];
       }),
+      get: vi.fn(async (id) => {
+        const found = (await storedContacts('book1')).find((contact) => contact.id === id);
+        if (!found) throw new Error(`contact with id=${id} could not be found.`);
+        return found;
+      }),
       update: vi.fn(async (id, vCard) => {
         updatedContacts.push({ id, vCard });
       }),
@@ -330,10 +335,15 @@ describe('the card before a contact is saved or changed', () => {
     expect(updatedContacts).toEqual([]);
   });
 
-  it('a contact edited while the card was open stays as it is', async () => {
+  it.each([
+    ['edited', async (now) => ({ ...now, vCard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Someone Else\nEND:VCARD' }), /changed while the confirmation was open/],
+    ['moved to another address book', async (now) => ({ ...now, parentId: 'book2' }), /changed while the confirmation was open/],
+    ['deleted', async () => { throw new Error('contact with id=existing-contact could not be found.'); }, /could not be found/],
+  ])('a contact %s while the card was open stays as it is', async (_, meanwhile, refusal) => {
     const { yes } = await askedBy(contactsEdit, ctx, { ...EXISTING, email: 'new@example.com' });
-    browser.addressBooks.contacts.list.mockImplementationOnce(async () => [shownContact('BEGIN:VCARD\nVERSION:3.0\nFN:Someone Else\nEND:VCARD')]);
-    expect((await yes()).error).toMatch(/changed while the confirmation was open/);
+    const now = (await storedContacts('book1'))[0];
+    browser.addressBooks.contacts.get.mockImplementationOnce(() => meanwhile(now));
+    expect((await yes()).error).toMatch(refusal);
     expect(updatedContacts).toEqual([]);
   });
 
