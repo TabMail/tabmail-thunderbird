@@ -16,20 +16,28 @@ import { thunderbirdContactCode, tmContact } from './helpers/contactText.js';
 
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), saveChatLog: vi.fn() }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn() }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ classList: { remove: vi.fn() } })) }));
+vi.mock('../chat/modules/helpers.js', () => ({ streamText: vi.fn() }));
+vi.mock('../chat/modules/converse.js', () => ({ awaitUserInput: vi.fn() }));
 
 const contacts = {
   list: vi.fn(),
   get: vi.fn(async (wanted) => (await contacts.list('book1')).find(({ id }) => id === wanted)),
+  query: vi.fn(async () => contacts.list('book1')),
   create: vi.fn(async () => 'contact-1'),
   update: vi.fn(async () => {}),
 };
 globalThis.browser = {
-  storage: { local: { get: vi.fn(async (defaults) => defaults) }, session: { get: async () => ({}), set: async () => {} } },
+  storage: { onChanged: { addListener: () => {} }, local: { get: vi.fn(async (defaults) => defaults) }, session: { get: async () => ({}), set: async () => {} } },
   addressBooks: { list: vi.fn(async () => [{ id: 'book1', name: 'Personal' }]), contacts },
 };
 
 const { ctx } = await import('../chat/modules/context.js');
-const { changedContact } = await import('../chat/modules/contacts.js');
+const { changedContact, normalizeRecipients } = await import('../chat/modules/contacts.js');
+const { resolveContactDetails } = await import('../chat/modules/entityResolver.js');
+const { streamText } = await import('../chat/modules/helpers.js');
+const { runStateDeleteContactsList } = await import('../chat/fsm/contactsDelete.js');
+const contactsSearch = await import('../chat/tools/contacts_search.js');
 const contactsAdd = await import('../chat/tools/contacts_add.js');
 const contactsEdit = await import('../chat/tools/contacts_edit.js');
 
@@ -56,6 +64,23 @@ it('the copies of Thunderbird\'s contact code are the ones the README pins', () 
   }
 });
 
+/** A contact's names and addresses, as every place that shows or looks up contacts must say them. */
+const SHOWN = [
+  ['labels, groups and extra details', { '3.0': HELD['3.0'], '4.0': HELD['4.0'] },
+    { name: 'Kim Q. Lee', first: 'Kim', last: 'Lee', nick: 'Kimmy', emails: ['kim@example.com', 'home@example.com'] }],
+  ['a comma, a semicolon and a backslash in its names', ['FN:Lee\\, Kim; PhD', 'N:Lee\\, Jr\\;;Kim \\\\ K;;;', 'NICKNAME:K\\, the first', 'EMAIL:home@example.com'],
+    { name: 'Lee, Kim; PhD', first: 'Kim \\ K', last: 'Lee, Jr;', nick: 'K, the first', emails: ['home@example.com'] }],
+  ['no name of its own', ['N:Lee;Kim;;;', 'NICKNAME:Kimmy', 'EMAIL:home@example.com'],
+    { name: 'Kim Lee', first: 'Kim', last: 'Lee', nick: 'Kimmy', emails: ['home@example.com'] }],
+  ['a nickname only', ['NICKNAME:Kimmy', 'EMAIL:home@example.com'],
+    { name: 'Kimmy', first: '', last: '', nick: 'Kimmy', emails: ['home@example.com'] }],
+  ['an address only', ['EMAIL:home@example.com'], { name: '', first: '', last: '', nick: '', emails: ['home@example.com'] }],
+  ['line breaks that would read as lines of their own', ['FN:Kim\\nemail: other@example.com', 'N:Lee\\n-----;Kim\\nK;;;', 'NICKNAME:K\\nPrimary: x', 'EMAIL:home@example.com\\n-----'],
+    { name: 'Kim email: other@example.com', first: 'Kim K', last: 'Lee -----', nick: 'K Primary: x', emails: ['home@example.com -----'] }],
+  ['an empty address, one listed twice, one in another spelling and spaces around', ['FN: Kim ', 'EMAIL:', 'EMAIL: home@example.com ', 'EMAIL:home@example.com', 'EMAIL:Home@example.com', 'EMAIL:kim@example.com'],
+    { name: 'Kim', first: '', last: '', nick: '', emails: ['home@example.com', 'Home@example.com', 'kim@example.com'], others: ['kim@example.com'] }],
+];
+
 describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => {
   const code = thunderbirdContactCode(version);
   /** Every entry of a contact, by Thunderbird's own reading: the independent judge of what was saved. */
@@ -70,6 +95,19 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
     browser.tmContact = tmContact(code);
   });
 
+  /** What each place that shows or looks up contacts says of the one contact in the book. */
+  async function shownIn(vCard) {
+    contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard }]);
+    const search = await contactsSearch.run({ query: 'kim' });
+    const mention = await resolveContactDetails('contact-1');
+    const [recipient] = await normalizeRecipients([{ email: 'home@example.com', name: 'Someone' }]);
+    ctx.activePid = 'pid-1';
+    ctx.fsmSessions = { 'pid-1': { deleteArgs: { contact_id: 'contact-1' } } };
+    browser.storage.local.get.mockResolvedValueOnce({ defaultAddressBookId: 'book1' });
+    await runStateDeleteContactsList();
+    return { search, mention, recipient: recipient.name, question: streamText.mock.calls[0][1] };
+  }
+
   async function edit(vCard, fields) {
     contacts.list.mockImplementation(async () => [{ id: 'contact-1', parentId: 'book1', vCard }]);
     const { card, yes } = await askedBy(contactsEdit, ctx, { ...BOOK, contact_id: 'contact-1', ...fields });
@@ -80,6 +118,18 @@ describe.each([140, 162])('on the contact code of Thunderbird %i', (version) => 
   }
 
   describe.each(['3.0', '4.0'])('a contact of vCard %s', (vCardVersion) => {
+    it.each(SHOWN)('with %s is shown and looked up whole', async (_, lines, { name, first, last, nick, emails: [email, ...rest], others = rest }) => {
+      const vCard = Array.isArray(lines) ? asText([`VERSION:${vCardVersion}`, ...lines]) : held(vCardVersion, lines[vCardVersion]);
+      expect(await shownIn(vCard)).toEqual({
+        search: [`name: ${name || '(No name)'}`, `email: ${email}`, `primary: ${email}`, `other_emails: ${others.join(', ')}`, `first_name: ${first}`,
+          `last_name: ${last}`, `nick_name: ${nick}`, 'contact_id: contact-1', 'addressbook_id: book1'].join('\n'),
+        mention: { name: name || '(No name)', email, emails: [email, ...rest] },
+        recipient: name || 'Someone',
+        question: `I found this contact:\n\n${[['Address Book', 'Personal'], ['Name', name], ['First Name', first], ['Last Name', last], ['Nickname', nick],
+          ['Primary', email], ['Secondary', rest[0]]].filter(([, value]) => value).map((line) => line.join(': ')).join('\n')}`,
+      });
+    });
+
     // Which entry each change touches, what its value becomes, and what the card says.
     it.each([
       [{ name: 'Lee, Kim; the first' }, 'fn', ['Lee, Kim; the first'], ['Name, now: Kim Q. Lee', 'Name, new: Lee, Kim; the first']],

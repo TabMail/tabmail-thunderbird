@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ctx } from '../chat/modules/context.js';
 import { askedBy, confirmedTool } from './helpers/confirmedTool.js';
+import { tmContact } from './helpers/contactText.js';
 import { promptStoreHost } from './support/promptStoreHost.js';
 
 // ---------------------------------------------------------------------------
@@ -28,6 +29,7 @@ promptStore.saved = async ({ field, content }) => {
 };
 
 globalThis.browser = {
+  tmContact: tmContact(),
   storage: {
     local: {
       get: vi.fn(async (keysOrDefault) => {
@@ -233,9 +235,9 @@ vi.mock('../chat/modules/entityResolver.js', () => ({
 }));
 
 // Mock contacts.js (used by contacts_search)
-vi.mock('../chat/modules/contacts.js', () => ({
+vi.mock('../chat/modules/contacts.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   findContactsRawRows: vi.fn(async () => []),
-  parseVCardBasic: vi.fn(() => ({ fn: '', emails: [], firstName: '', lastName: '', nickName: '', preferredEmail: '' })),
 }));
 
 // Mock templateManager.js (imported by promptGenerator)
@@ -274,6 +276,7 @@ const changeSetting = confirmedTool(await import('../chat/tools/change_setting.j
 const inboxRead = await import('../chat/tools/inbox_read.js');
 const calendarSearch = await import('../chat/tools/calendar_search.js');
 const contactsSearch = await import('../chat/tools/contacts_search.js');
+const { findContactsRawRows } = await import('../chat/modules/contacts.js');
 
 // ---------------------------------------------------------------------------
 // TB-050: Each tool exports a `run` function
@@ -1904,129 +1907,59 @@ describe('TB-071: contacts_search handler logic', () => {
   });
 
   it('returns empty string when no contacts found', async () => {
-    const { findContactsRawRows } = await import('../chat/modules/contacts.js');
     findContactsRawRows.mockResolvedValueOnce([]);
     const result = await contactsSearch.run({ query: 'nobody' });
     expect(result).toBe('');
   });
 
-  it('returns formatted contact details when contacts found', async () => {
-    const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
-    findContactsRawRows.mockResolvedValueOnce([
-      {
-        id: 'contact1',
-        parentId: 'ab1',
-        properties: {
-          DisplayName: 'Alice Smith',
-          FirstName: 'Alice',
-          LastName: 'Smith',
-          PrimaryEmail: 'alice@example.com',
-        },
-        vCard: '',
-      },
-    ]);
-    parseVCardBasic.mockReturnValueOnce({
-      fn: 'Alice Smith',
-      emails: [],
-      firstName: 'Alice',
-      lastName: 'Smith',
-      nickName: '',
-      preferredEmail: 'alice@example.com',
-    });
+  /** A contact as Thunderbird hands it to the add-on: its text and its ids. */
+  const found = (id, name, ...emails) => ({
+    id, parentId: 'ab1', type: 'contact',
+    vCard: ['BEGIN:VCARD', 'VERSION:4.0', `FN:${name}`, `N:${name.split(' ').reverse().join(';')};;;`, `NICKNAME:${name[0]}illy`,
+      ...emails.map((email) => `EMAIL:${email}`), 'END:VCARD'].join('\r\n'),
+  });
+  const search = async (rows, args) => {
+    findContactsRawRows.mockResolvedValueOnce(rows);
+    return contactsSearch.run(args);
+  };
 
-    const result = await contactsSearch.run({ query: 'Alice' });
-    expect(typeof result).toBe('string');
-    expect(result).toContain('name: Alice Smith');
-    expect(result).toContain('email: alice@example.com');
-    expect(result).toContain('contact_id: contact1');
-    expect(result).toContain('addressbook_id: ab1');
-    expect(result).toContain('first_name: Alice');
-    expect(result).toContain('last_name: Smith');
+  it('returns every detail of a contact found', async () => {
+    expect(await search([found('contact1', 'Alice Smith', 'alice@example.com', 'home@example.com')], { query: 'Alice' })).toBe([
+      'name: Alice Smith', 'email: alice@example.com', 'primary: alice@example.com', 'other_emails: home@example.com',
+      'first_name: Alice', 'last_name: Smith', 'nick_name: Ailly', 'contact_id: contact1', 'addressbook_id: ab1'].join('\n'));
   });
 
   // A contact's names and addresses are the user's: the search logs ids and counts, the result keeps the details.
   it('logs no name, address or query of the contacts it returns', async () => {
     const { log } = await import('../agent/modules/utils.js');
-    const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
-    findContactsRawRows.mockResolvedValueOnce([
-      { id: 'contact1', parentId: 'ab1', properties: { DisplayName: 'Quill Feather', FirstName: 'Quill', LastName: 'Feather', NickName: 'Quilly', PrimaryEmail: 'quill@example.com', SecondEmail: 'feather@example.com' }, vCard: '' },
-    ]);
-    parseVCardBasic.mockReturnValueOnce({ fn: 'Quill Feather', emails: ['quillwork@example.com'], firstName: 'Quill', lastName: 'Feather', nickName: 'Quilly', preferredEmail: 'quill@example.com' });
     log.mockClear();
 
-    const result = await contactsSearch.run({ query: 'quill' });
+    const result = await search([found('contact1', 'Quill Feather', 'quill@example.com', 'quillwork@example.com'),
+      { ...found('contact2', 'Quill Two'), vCard: 'no contact of quill' }], { query: 'quill' });
 
-    // Non-vacuous: the details reach the result, and the search logged the contact it processed.
+    // Non-vacuous: the details reach the result, the search logged the contact it processed and the one it could not read.
     expect(result).toContain('name: Quill Feather');
     expect(result).toContain('quillwork@example.com');
     const logged = log.mock.calls.map(([message]) => String(message));
     expect(logged.some((message) => message.includes("processing id='contact1'"))).toBe(true);
+    expect(logged.some((message) => message.includes('a contact could not be read'))).toBe(true);
     expect(logged.filter((message) => /quill|feather/i.test(message))).toEqual([]);
   });
 
-  it('deduplicates contacts by id', async () => {
-    const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
-    findContactsRawRows.mockResolvedValueOnce([
-      {
-        id: 'contact1',
-        parentId: 'ab1',
-        properties: { DisplayName: 'Alice', PrimaryEmail: 'alice@example.com' },
-        vCard: '',
-      },
-      {
-        id: 'contact1', // same ID - should be skipped
-        parentId: 'ab1',
-        properties: { DisplayName: 'Alice', PrimaryEmail: 'alice@example.com' },
-        vCard: '',
-      },
-    ]);
-    parseVCardBasic.mockReturnValue({
-      fn: '', emails: [], firstName: '', lastName: '', nickName: '', preferredEmail: '',
-    });
-
-    const result = await contactsSearch.run({ query: 'Alice' });
-    expect(typeof result).toBe('string');
-    // Should contain only one contact entry
-    const contactMatches = result.split('contact_id:');
-    expect(contactMatches.length).toBe(2); // split produces 1 empty + 1 match
+  it('returns a contact that was found twice once', async () => {
+    const alice = found('contact1', 'Alice Smith', 'alice@example.com');
+    const result = await search([alice, { ...alice, parentId: 'ab2' }], { query: 'Alice' });
+    expect(result.match(/addressbook_id: \w+/g)).toEqual(['addressbook_id: ab1']);
   });
 
   it('skips contacts with no email', async () => {
-    const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
-    findContactsRawRows.mockResolvedValueOnce([
-      {
-        id: 'contact1',
-        parentId: 'ab1',
-        properties: { DisplayName: 'No Email Person' },
-        vCard: '',
-      },
-    ]);
-    parseVCardBasic.mockReturnValueOnce({
-      fn: 'No Email Person', emails: [], firstName: '', lastName: '', nickName: '', preferredEmail: '',
-    });
-
-    const result = await contactsSearch.run({ query: 'No Email' });
-    expect(result).toBe('');
+    expect(await search([found('contact1', 'No Email')], { query: 'No Email' })).toBe('');
   });
 
-  it('respects limit parameter', async () => {
-    const { findContactsRawRows, parseVCardBasic } = await import('../chat/modules/contacts.js');
-    const rows = Array.from({ length: 10 }, (_, i) => ({
-      id: `c${i}`,
-      parentId: 'ab1',
-      properties: { DisplayName: `Person ${i}`, PrimaryEmail: `p${i}@test.com` },
-      vCard: '',
-    }));
-    findContactsRawRows.mockResolvedValueOnce(rows);
-    parseVCardBasic.mockReturnValue({
-      fn: '', emails: [], firstName: '', lastName: '', nickName: '', preferredEmail: '',
-    });
-
-    const result = await contactsSearch.run({ query: 'Person', limit: 3 });
-    expect(typeof result).toBe('string');
-    // Should only have 3 contacts (limit=3)
-    const contactMatches = (result.match(/contact_id:/g) || []).length;
-    expect(contactMatches).toBe(3);
+  it('returns the longest names, up to the limit', async () => {
+    const rows = [1, 2, 3, 4].map((n) => found(`c${n}`, `Person ${'x'.repeat(n)}`, `p${n}@example.com`));
+    const result = await search(rows, { query: 'Person', limit: 2 });
+    expect(result.match(/contact_id: \w+/g)).toEqual(['contact_id: c4', 'contact_id: c3']);
   });
 });
 

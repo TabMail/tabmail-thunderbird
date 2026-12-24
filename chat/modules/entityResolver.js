@@ -6,6 +6,7 @@
 // Thunderbird 145, MV3
 
 import { log, resolveUniqueMessageKey } from "../../agent/modules/utils.js";
+import { readContacts } from "./contacts.js";
 
 /**
  * Resolve contact details from a contact ID
@@ -24,42 +25,9 @@ export async function resolveContactDetails(contactId) {
       return null;
     }
     
-    // Parse vCard to extract name and emails (same as markdown.js)
-    const vCard = contact.vCard || contact.vcard || "";
-    const nameMatch = vCard.match(/FN:(.+)/);
-    
-    // Extract all email addresses
-    const emailMatches = vCard.match(/EMAIL[^:]*:([^\r\n]+)/g) || [];
-    const emails = emailMatches.map(match => {
-      const email = match.split(':')[1]?.trim();
-      return email;
-    }).filter(Boolean);
-    
-    const name = nameMatch ? nameMatch[1].trim() : "";
-    const primaryEmail = emails[0] || "";
-    
-    // If vCard parsing fails, try properties as fallback
-    if (!name && contact.properties) {
-      const props = contact.properties;
-      const displayName = props.DisplayName || "";
-      const firstName = props.FirstName || "";
-      const lastName = props.LastName || "";
-      const combinedName = [firstName, lastName].filter(Boolean).join(" ").trim();
-      const fallbackName = displayName || combinedName || "";
-      const fallbackEmail = props.PrimaryEmail || "";
-      
-      return {
-        name: fallbackName || "(No name)",
-        email: fallbackEmail || primaryEmail,
-        emails: fallbackEmail ? [fallbackEmail, ...emails.filter(e => e !== fallbackEmail)] : emails,
-      };
-    }
-    
-    return {
-      name: name || "(No name)",
-      email: primaryEmail,
-      emails: emails,
-    };
+    const [read] = await readContacts([contact]);
+    if (!read) return null;
+    return { name: read.name || "(No name)", email: read.emails[0] || "", emails: read.emails };
   } catch (e) {
     log(`[EntityResolver] Failed to resolve contact (id len=${String(contactId).length}): ${e}`, "warn");
     return null;
