@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Main agent file.
-import { initComposeHandlers } from "./modules/composeTracker.js";
+import { forgetHeldReplies, initComposeHandlers } from "./modules/composeTracker.js";
 import { primeProactiveAlarmListener } from "./modules/proactiveCheckin.js";
 import { SETTINGS } from "./modules/config.js";
 import { attachDeviceSyncTransportListener, setAICacheProbeHandler } from "./modules/deviceSync.js";
@@ -1278,6 +1278,7 @@ attachUntaggedCoverageListener();
  * On addon startup, automatically run a smart index.
  */
 browser.runtime.onStartup.addListener(async () => {
+    forgetHeldReplies().catch((e) => log(`[ComposeTracker] Held replies not cleared at startup: ${e}`, "warn"));
     log("Addon startup: Indexing is disabled; skipping smart index.");
     log("[TMDBG Prefs] onStartup: calling enforceMailSyncPrefs");
     await enforceMailSyncPrefs();

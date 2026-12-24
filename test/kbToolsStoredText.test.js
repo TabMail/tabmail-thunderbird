@@ -223,6 +223,20 @@ describe('an entry is one line', () => {
       expect(lines()[1].endsWith(`${text}.`)).toBe(true);
     });
 
+  it.each(each.flatMap((tool) => [' ', '\n\t', '\u00A0'].map((blank) => [tool, blank])))('%s refuses the blank text %j and saves nothing', async (tool, blank) => {
+    hold(tool);
+    expect(await tools[tool].run(blank, {})).toEqual({ error: `missing ${tools[tool].name}` });
+    expect(writes).toEqual([]);
+  });
+
+  it('task_edit given no text, or an empty one, keeps the instruction', async () => {
+    for (const text of [undefined, '']) {
+      hold('task_edit');
+      await taskEdit.run({ find_text: 'old words', text, schedule_time: '10:00' }, {});
+      expect(lines()[1]).toMatch(/^- \[Task\] Schedule daily 10:00 .*old words\.$/);
+    }
+  });
+
   it('a time or a date with more behind it stays on the task\'s line', async () => {
     hold('task_edit');
     await taskEdit.run({ find_text: 'old words', schedule_time: '10:00\nADD\nSecond line' }, {});
@@ -259,7 +273,8 @@ describe('an entry is one line', () => {
     expect(lines()).toEqual([KEPT]);
   });
 
-  it.each(['kb_add', 'reminder_add', 'task_add'])('%s takes a text of unseen characters only as no text', async (tool) => {
+  it.each(['kb_add', 'reminder_add', 'task_add', 'task_edit'])('%s takes a text of unseen characters only as no text', async (tool) => {
+    hold(tool);
     expect((await tools[tool].run('\u{E0041}\n\u202E', {})).error).toBe(`missing ${tools[tool].name}`);
     expect(writes).toEqual([]);
   });

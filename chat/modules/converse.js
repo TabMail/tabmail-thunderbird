@@ -446,6 +446,9 @@ export async function agentConverse(userText) {
     log(`[TMDBG Converse] agentConverse failed: ${e}`, "error");
   }
 
+  // A turn clears its own controller when it ends, so one still set is a later turn's: Stop and an open card are its own.
+  if (window.currentChatAbortController) return;
+
   // After agent turn, wait for user input
   try {
     log(`[TMDBG Converse] Completed agent turn; waiting for user input`);
@@ -487,6 +490,8 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
   // Create AbortController for this chat operation and expose it globally
   const chatAbortController = new AbortController();
   window.currentChatAbortController = chatAbortController;
+  // A turn stopped by the user can end after the next one has begun: what is then set is the next turn's.
+  const isCurrentTurn = () => window.currentChatAbortController === chatAbortController;
   
   // Track server-side tool bubbles for status updates
   const serverToolBubbles = new Map();  // execution_id -> bubble element
@@ -795,9 +800,9 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
         ok: ok,
       });
       
-      // Clear active tool call id
+      // Clear this call's id; another turn may have set its own by now
       try {
-        ctx.activeToolCallId = null;
+        if (ctx.activeToolCallId === callId) ctx.activeToolCallId = null;
       } catch (_) {}
     }
     
@@ -845,10 +850,13 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     log(`[CONVERSE] sendChat completed in ${relayMs}ms`);
     
     // Clear the global references and handlers
-    window.currentChatAbortController = null;
-    window.onServerToolExecutionsStarted = null;
-    window.onServerToolExecutionStatus = null;
-    window.onServerToolExecutionsCompleted = null;
+    if (isCurrentTurn()) {
+      ctx.activeToolCallId = null;
+      window.currentChatAbortController = null;
+      window.onServerToolExecutionsStarted = null;
+      window.onServerToolExecutionStatus = null;
+      window.onServerToolExecutionsCompleted = null;
+    }
     
     // Clean up any remaining server-side tool bubbles
     for (const bubble of serverToolBubbles.values()) {
@@ -859,13 +867,12 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     serverToolBubbles.clear();
   }
 
-  // CRITICAL: Clear activeToolCallId
-  try {
-    ctx.activeToolCallId = null;
-  } catch (e) {
-    log(`[CONVERSE] Failed to clear activeToolCallId: ${e}`, "warn");
+  // Stopped, and the next turn has begun: the bubbles and the wait for the user are the next turn's.
+  if (chatAbortController.signal.aborted && window.currentChatAbortController) {
+    agentBubble.remove();
+    return;
   }
-  
+
   // Remove "tool" class from the main agent response bubble
   try {
     if (agentBubble && agentBubble.classList && agentBubble.classList.contains("tool")) {
