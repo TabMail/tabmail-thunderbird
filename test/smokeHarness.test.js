@@ -21,8 +21,8 @@ import {
   shownValuesVerdict, testMail,
 } from "../scripts/smoke/checks.mjs";
 import {
-  INSTALL_SCRIPT, OFFLINE_PREFS, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
-  command, helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, runChecks, userJs, withThunderbird,
+  INSTALL_SCRIPT, LEFT_OUT, OFFLINE_PREFS, PROFILE_PREFS, SMOKE, allPassed, chatTurn, checkInstall, checkTestMail, ensureProfile, helperProcesses,
+  command, helperVerdict, installVerdict, launchArgs, oauthGoogleAccounts, onOwnProfile, reopenedWindowCheck, run, runChecks, signin, userJs, withThunderbird,
 } from "../scripts/smoke/harness.mjs";
 
 /** The chrome scripts by name, to tell a fake client's calls apart. */
@@ -467,6 +467,42 @@ describe("the smoke profile", () => {
     expect(await started({ profileDir })).toMatchObject({ app: SMOKE.app, profile: profileDir, userJs: userJs(PROFILE_PREFS) });
   });
 
+  it("looks up Device Sync's servers as this machine on every start: install, install --app, signin and run", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const xpi = fileURLToPath(import.meta.url);
+    const sha = createHash("sha256").update(readFileSync(xpi)).digest("hex");
+    /** The user.js Thunderbird finds at each start `begin` makes, on a new folder instead of the real profile. */
+    const userJsOf = async (begin) => {
+      const found = [];
+      await begin(async (_headless, _body, where) => {
+        const profileDir = join(mkdtempSync(join(tmpdir(), "tm-smoke-start-")), "profile");
+        found.push((await started({ ...where, profileDir })).userJs);
+        return { xpi: {} }; // What an install reads of its first start.
+      });
+      return found;
+    };
+    const starts = {
+      install: await userJsOf((start) => checkInstall(xpi, sha, start)),
+      "install --app": await userJsOf((start) => checkInstall(xpi, sha, onOwnProfile("/apps/thunderbird", start))),
+      signin: await userJsOf((start) => signin(start)),
+      run: await userJsOf((start) => run(false, { prepare: () => {}, start })),
+      "run --full": await userJsOf((start) => run(true, { prepare: () => {}, start })),
+    };
+    vi.restoreAllMocks();
+    expect(Object.values(starts).map((found) => found.length)).toEqual([2, 2, 1, 1, 1]);
+    for (const [name, found] of Object.entries(starts)) {
+      for (const text of found) {
+        expect(text.match(/.*network\.dns\.localDomains.*/g), name).toEqual(['user_pref("network.dns.localDomains", "sync.tabmail.ai,sync.tabmail.dev");']);
+      }
+    }
+  });
+
+  it("names exactly the Device Sync hosts the add-on accepts", () => {
+    const source = readFileSync(new URL("../agent/experiments/tmDeviceSync/tmDeviceSync.sys.mjs", import.meta.url), "utf8");
+    const accepted = [...source.matchAll(/(\[[^\]]*\])\.includes\(uri\.host\)/g)].map(([, hosts]) => JSON.parse(hosts));
+    expect(accepted).toEqual([SMOKE.syncHosts]);
+  });
+
   it("hands the command's --app to the install check, and nothing without it", async () => {
     const given = [];
     const actions = {
@@ -478,6 +514,12 @@ describe("the smoke profile", () => {
     expect(await command(install, actions)).toBe(0);
     expect(given).toEqual([[xpi, "ab", `${process.execPath} on its own profile`], [xpi, "ab", undefined]]);
     expect([await command(["run"], actions), await command(["signin"], actions)]).toEqual([1, 0]);
+  });
+
+  it("makes the run full only by its named switch", async () => {
+    const run = vi.fn(async () => true);
+    for (const args of [["run"], ["run", "full"], ["run", "--ful"], ["run", "--full"]]) expect(await command(args, { run })).toBe(0);
+    expect(run.mock.calls).toEqual([[false], [false], [false], [true]]);
   });
 
   it("writes each pref as a user_pref line", () => {
@@ -769,6 +811,55 @@ describe("the run's checks in order", () => {
     const client = scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] });
     expect(await checks(client, async () => { throw new Error("must not run"); })).toBe(false);
     expect(client.calls.map(([name]) => name)).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE"]);
+  });
+
+  /** A run without a test mail; `tabs` is what check e's window shows. Its test mail step must never start. */
+  async function plainRun(client, { helper = () => true, reopen = async () => painted } = {}) {
+    const pending = runChecks(client, 77, null, "m1", { helper, reopen, testMail: async () => { throw new Error("must not run"); } });
+    const settled = pending.catch((e) => e.message);
+    await vi.runAllTimersAsync();
+    return { result: await settled, lines: console.log.mock.calls.map(([line]) => line) };
+  }
+  const view = (withAction, rows) => ({ layout: "x", withAction, painted: rows });
+  const painted = { closed: true, opened: true, tabs: [1, 2].map(() => ({ cards: view(3, 3), table: view(3, 3) })) };
+
+  it("without --full sends nothing, moves nothing and asks the chat nothing, and says last what it left out", async () => {
+    const client = signedIn(2);
+    const { result, lines } = await plainRun(client);
+    expect(result).toBe(true);
+    expect(client.calls.map(([name]) => name)).toEqual(["START_CAPTURE", "ADDON_STATE", "ACCOUNT_STATE"]);
+    expect(lines.slice(0, -1).map((line) => line.slice(0, 6))).toEqual(["ok   c", "ok   c", "ok   e"]);
+    expect(lines.at(-1)).toBe(LEFT_OUT);
+    for (const check of ["c (backend", "d (", "f (", "g (", "h (", "i ("]) expect(LEFT_OUT).toContain(check);
+    expect(LEFT_OUT).not.toMatch(/\b[abe] \(|ok /);
+  });
+
+  it("without --full still fails on a failed check, and names what it left out however it ends", async () => {
+    const unpainted = { ...painted, tabs: [painted.tabs[0], { ...painted.tabs[1], table: view(3, 2) }] };
+    const runs = [
+      [await plainRun(signedIn(2), { helper: () => false }), false],
+      [await plainRun(signedIn(2), { reopen: async () => unpainted }), false],
+      [await plainRun(signedIn(2, null)), false],
+      [await plainRun(scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] })), false],
+      [await plainRun(signedIn(2), { reopen: async () => { throw new Error("window gone"); } }), "window gone"],
+    ];
+    for (const [{ result, lines }, expected] of runs) expect([result, lines.at(-1)]).toEqual([expected, LEFT_OUT]);
+  });
+
+  it("makes a test mail only for a full run", async () => {
+    // Without a signed-in account both stop early: the left-out line tells a run without a test mail.
+    const start = (_headless, body) => body(scriptedClient({ ADDON_STATE: () => ({ isActive: true }), ACCOUNT_STATE: () => [] }), null, 77);
+    const lastLine = async (full) => {
+      expect(await run(full, { prepare: () => {}, start })).toBe(false);
+      return console.log.mock.calls.at(-1)[0];
+    };
+    expect([await lastLine(), await lastLine(false)]).toEqual([LEFT_OUT, LEFT_OUT]);
+    expect(await lastLine(true)).toBe("FAIL c: 0 Google account(s) with OAuth");
+  });
+
+  it("with a test mail names nothing as left out", async () => {
+    expect(await checks(signedIn(2), async (_c, _k, _m, _k2, results) => { results.push(true); })).toBe(true);
+    expect(console.log.mock.calls.flat().join("\n")).not.toContain("LEFT OUT");
   });
 
   it("fails the run when the request capture is lost after the test mail arrived", async () => {
