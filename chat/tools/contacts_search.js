@@ -7,7 +7,7 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
-import { findContactsRawRows, parseVCardBasic } from "../modules/contacts.js";
+import { findContactsRawRows, readContacts } from "../modules/contacts.js";
 
 export async function run(args = {}, options = {}) {
   try {
@@ -42,100 +42,28 @@ export async function run(args = {}, options = {}) {
       return "";
     }
 
-    // Process raw rows to create candidates with proper deduplication
-    const candidates = [];
-    const emailToRow = new Map();
-    const seenContactIds = new Set();
-
-    for (const m of rawRows) {
-      try {
-        const props = m?.properties || {};
-        const vcard = m?.vCard || m?.vcard || "";
-        const parsed = parseVCardBasic(vcard);
-        const id = m?.id || "";
-        const addressbookId = m?.parentId || m?.parentid || m?.parent_id || "";
-
-        // Skip if we've already seen this contact ID (prevents duplicates)
-        if (id && seenContactIds.has(id)) {
-          log(`[TMDBG Tools] contacts_search: skipping duplicate contact_id='${id}'`);
-          continue;
-        }
-        if (id) seenContactIds.add(id);
-
-        // Extract contact information
-        const displayName = (props.DisplayName || parsed.fn || "").trim();
-        const firstName = (props.FirstName || parsed.firstName || "").trim();
-        const lastName = (props.LastName || parsed.lastName || "").trim();
-        const nickName = (props.NickName || parsed.nickName || "").trim();
-        const combinedName = [firstName, lastName].filter(Boolean).join(" ").trim();
-        const resolvedName = displayName || combinedName || nickName || "";
-
-        const primaryEmail = (props.PrimaryEmail || parsed.preferredEmail || "").trim();
-        const secondEmail = (props.SecondEmail || "").trim();
-        const allEmailsRaw = [primaryEmail, secondEmail, ...parsed.emails].filter(Boolean);
-        const allEmails = Array.from(new Set(allEmailsRaw.map((e) => String(e).trim())));
-
-        if (allEmails.length === 0) {
-          log(`[TMDBG Tools] contacts_search: skipping contact with no email (id='${id}')`);
-          continue;
-        }
-
-        // Create candidate with all necessary data
-        const candidate = {
-          name: resolvedName,
-          email: primaryEmail || allEmails[0], // Use primary email or first available
-          primaryEmail: primaryEmail,
-          emails: allEmails,
-          id: id,
-          addressbookId: addressbookId,
-          firstName: firstName,
-          lastName: lastName,
-          nickName: nickName,
-          props: props,
-          parsed: parsed,
-          rawRow: m
-        };
-
-        candidates.push(candidate);
-
-        // Build email-to-row mapping for this candidate
-        for (const email of allEmails) {
-          const k = String(email).toLowerCase();
-          if (!emailToRow.has(k)) {
-            emailToRow.set(k, candidate);
-          }
-        }
-
-      } catch (e) {
-        log(`[TMDBG Tools] contacts_search: failed to process raw row: ${e}`, "warn");
-      }
-    }
-
-    log(`[TMDBG Tools] contacts_search: processed ${candidates.length} unique candidates, emailToRow.size=${emailToRow.size}`);
+    // Each contact once, by its id, and only those with an email
+    const rows = [...new Map(rawRows.map((row) => [row.id, row])).values()];
+    const candidates = (await readContacts(rows)).filter(({ emails }) => emails.length > 0);
+    log(`[TMDBG Tools] contacts_search: ${candidates.length} of ${rows.length} contacts have an email`);
 
     // Apply limit and sort by name length (prefer longer names)
     const sortedCandidates = candidates
-      .sort((a, b) => (b.name || "").length - (a.name || "").length)
+      .sort((a, b) => b.name.length - a.name.length)
       .slice(0, limit);
 
-    const lines = sortedCandidates.map((candidate) => {
-      const name = candidate.name || "(No name)";
-      const selectedEmail = candidate.email || "";
-      const primaryResolved = candidate.primaryEmail || selectedEmail || "";
-      const others = candidate.emails.filter((e) => e.toLowerCase() !== primaryResolved.toLowerCase());
-
-      log(`[TMDBG Tools] contacts_search: processing id='${candidate.id}' addressbookId='${candidate.addressbookId}'`);
-
+    const lines = sortedCandidates.map(({ id, parentId, name, first_name, last_name, nickname, emails: [primary, ...others] }) => {
+      log(`[TMDBG Tools] contacts_search: processing id='${id}' addressbookId='${parentId}'`);
       return [
-        `name: ${name}`,
-        `email: ${selectedEmail}`,
-        `primary: ${primaryResolved}`,
-        `other_emails: ${others.join(", ")}`,
-        `first_name: ${candidate.firstName}`,
-        `last_name: ${candidate.lastName}`,
-        `nick_name: ${candidate.nickName}`,
-        `contact_id: ${candidate.id}`,
-        `addressbook_id: ${candidate.addressbookId}`,
+        `name: ${name || "(No name)"}`,
+        `email: ${primary}`,
+        `primary: ${primary}`,
+        `other_emails: ${others.filter((email) => email.toLowerCase() !== primary.toLowerCase()).join(", ")}`,
+        `first_name: ${first_name}`,
+        `last_name: ${last_name}`,
+        `nick_name: ${nickname}`,
+        `contact_id: ${id}`,
+        `addressbook_id: ${parentId}`,
       ].join("\n");
     });
 
@@ -143,7 +71,7 @@ export async function run(args = {}, options = {}) {
     log(`[TMDBG Tools] contacts_search: returning ${sortedCandidates.length} entries with IDs`);
     
     // Add a note about contact editability if we have contacts from different address books
-    const addressbookIds = [...new Set(sortedCandidates.map(c => c.addressbookId).filter(Boolean))];
+    const addressbookIds = [...new Set(sortedCandidates.map(c => c.parentId).filter(Boolean))];
     if (addressbookIds.length > 1) {
       log(`[TMDBG Tools] contacts_search: contacts found in ${addressbookIds.length} different address books - only contacts in the default book can be edited/deleted`);
     }

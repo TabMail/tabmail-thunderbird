@@ -126,7 +126,6 @@ vi.mock('../agent/modules/inboxContext.js', () => ({
 // Mock contacts.js (imported by contacts_search)
 vi.mock('../chat/modules/contacts.js', () => ({
   findContactsRawRows: vi.fn(async () => []),
-  parseVCardBasic: vi.fn(() => ({})),
 }));
 
 // Mock promptGenerator

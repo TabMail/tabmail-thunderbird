@@ -7,6 +7,7 @@
 // Tests contact, event, and email resolution functions.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { tmContact } from './helpers/contactText.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -41,6 +42,7 @@ vi.mock('../agent/modules/utils.js', () => {
 // ---------------------------------------------------------------------------
 
 globalThis.browser = {
+  tmContact: tmContact(),
   addressBooks: {
     contacts: {
       get: vi.fn(async () => null),
@@ -103,32 +105,6 @@ describe('resolveContactDetails', () => {
     expect(result.emails).toHaveLength(2);
     expect(result.emails).toContain('bob@work.com');
     expect(result.emails).toContain('bob@home.com');
-  });
-
-  it('falls back to properties when vCard has no FN', async () => {
-    browser.addressBooks.contacts.get.mockResolvedValue({
-      vCard: '',
-      properties: {
-        DisplayName: 'Charlie Brown',
-        PrimaryEmail: 'charlie@example.com',
-      },
-    });
-    const result = await resolveContactDetails('contact-3');
-    expect(result.name).toBe('Charlie Brown');
-    expect(result.email).toBe('charlie@example.com');
-  });
-
-  it('uses FirstName + LastName when DisplayName is missing', async () => {
-    browser.addressBooks.contacts.get.mockResolvedValue({
-      vCard: '',
-      properties: {
-        FirstName: 'Diana',
-        LastName: 'Prince',
-        PrimaryEmail: 'diana@example.com',
-      },
-    });
-    const result = await resolveContactDetails('contact-4');
-    expect(result.name).toBe('Diana Prince');
   });
 
   it('returns (No name) when no name info is available', async () => {

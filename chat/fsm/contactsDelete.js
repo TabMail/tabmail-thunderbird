@@ -6,7 +6,7 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
-import { parseVCardBasic } from "../modules/contacts.js";
+import { readContacts } from "../modules/contacts.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
 import { streamText } from "../modules/helpers.js";
@@ -28,30 +28,19 @@ async function resolveAddressBookName(parentId) {
   return parentId || "(Unknown book)";
 }
 
-function formatContactForDisplay(c, bookName) {
-  try {
-    const props = c?.properties || {};
-    const vcard = c?.vCard || c?.vcard || "";
-    const parsed = parseVCardBasic(vcard);
-    const lines = [];
-    if (bookName) lines.push(`Address Book: ${bookName}`);
-    const displayName = (props.DisplayName || parsed.fn || "").trim();
-    const firstName = (props.FirstName || parsed.firstName || "").trim();
-    const lastName = (props.LastName || parsed.lastName || "").trim();
-    const nickName = (props.NickName || parsed.nickName || "").trim();
-    const primary = (props.PrimaryEmail || parsed.preferredEmail || "").trim();
-    const second = (props.SecondEmail || parsed.emails[1] || "").trim();
-
-    if (displayName) lines.push(`Name: ${displayName}`);
-    if (firstName) lines.push(`First Name: ${firstName}`);
-    if (lastName) lines.push(`Last Name: ${lastName}`);
-    if (nickName) lines.push(`Nickname: ${nickName}`);
-    if (primary) lines.push(`Primary: ${primary}`);
-    if (second) lines.push(`Secondary: ${second}`);
-    return lines.join("\n");
-  } catch (e) {
-    return "(Failed to format contact)";
-  }
+async function formatContactForDisplay(c, bookName) {
+  const [contact] = await readContacts([c]);
+  if (!contact) return "(Failed to format contact)";
+  const { name, first_name, last_name, nickname, emails: [primary, second] } = contact;
+  const lines = [];
+  if (bookName) lines.push(`Address Book: ${bookName}`);
+  if (name) lines.push(`Name: ${name}`);
+  if (first_name) lines.push(`First Name: ${first_name}`);
+  if (last_name) lines.push(`Last Name: ${last_name}`);
+  if (nickname) lines.push(`Nickname: ${nickname}`);
+  if (primary) lines.push(`Primary: ${primary}`);
+  if (second) lines.push(`Secondary: ${second}`);
+  return lines.join("\n");
 }
 
 async function getDefaultAddressBookId() {
@@ -153,14 +142,7 @@ export async function runStateDeleteContactsList() {
   } catch (_) {}
 
   const details = await fetchContactDetailsById(contactId);
-  try {
-    const keys = Object.keys(details || {}).join(",");
-    const pkeys = Object.keys(details?.properties || {}).join(",");
-    const vlen = (details?.vCard || details?.vcard || "").length;
-    log(
-      `[ContactsDelete] details keys=${keys} propKeys=${pkeys} vCardLen=${vlen}`
-    );
-  } catch (_) {}
+  log(`[ContactsDelete] details vCardLen=${(details?.vCard || "").length}`);
   const bookName = await resolveAddressBookName(
     details?.parentId || details?.parentid || details?.parent_id || ""
   );
@@ -168,7 +150,7 @@ export async function runStateDeleteContactsList() {
   agentBubble.classList.remove("loading");
   let assistantText = "";
   if (details) {
-    const formatted = formatContactForDisplay(details, bookName);
+    const formatted = await formatContactForDisplay(details, bookName);
     assistantText = `I found this contact:\n\n${formatted}`;
     streamText(agentBubble, assistantText);
   } else {
