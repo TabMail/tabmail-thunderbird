@@ -547,14 +547,16 @@ function setRuleOnItem(item, value) {
 
 // The date, on the user's clock, on which a series would have repeated next had
 // its rule no end: the same rule without its end, expanded by Thunderbird. Null
-// for a series with no end or with more than one rule, when nothing follows, and
+// for a series with no end, with two (UNTIL and COUNT; Thunderbird stops at the
+// earlier) or with more than one rule, when nothing follows, and
 // for one Thunderbird would expand for long: a rule finer than a day, or an end
 // more than SERIES_REACH_YEARS after its start (UNTIL=99991231 for "never").
 function nextAfterEndOf(item) {
   try {
     const rules = ruleValuesOfItem(item);
-    const [, key, value] = (rules.length === 1 && /(?:^|;)\s*(UNTIL|COUNT)=([^;]+)/i.exec(rules[0])) || [];
-    if (!key || !repeatsAtStartTimeOnly(rules[0])) return null;
+    const ends = rules.length === 1 ? [...rules[0].matchAll(/(?:^|;)\s*(UNTIL|COUNT)=([^;]+)/gi)] : [];
+    if (ends.length !== 1 || !repeatsAtStartTimeOnly(rules[0])) return null;
+    const [, key, value] = ends[0];
     const horizon = item.startDate.clone();
     horizon.year += SERIES_REACH_YEARS;
     const byCount = key.toUpperCase() === "COUNT";
@@ -840,10 +842,9 @@ const EDIT_EVENT_NOT_FOUND_ERROR = "event not found: the event_id may not refer 
 // anything else moves. A change between all-day and timed is made with a new
 // start, which has reset the changed occurrences and the excluded dates
 // already (resetChangedOccurrences), so only the dates the same edit excludes
-// and the added dates are left to refuse here. A new rule
-// is written in the start's value type and replaces each UNTIL, so a series
-// whose only such date is its end takes the change with its rule given again
-// (on its own day: a new rule is refused with a move to another day).
+// and the added dates are left to refuse here, and an end date, unless the edit
+// gives a new rule, which is written in the start's value type (the edit tool
+// refuses every rule, so from there an end date is always refused).
 const KIND_CHANGE_ERROR = "changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app";
 function kindChangeError(item, oldStart, patch) {
   const info = item.recurrenceInfo;

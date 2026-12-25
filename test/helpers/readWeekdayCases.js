@@ -91,6 +91,8 @@ export function readWeekdayCases(tzid) {
         return series;
       }],
       ['a series that ends more than a hundred years after its start', () => timed('FREQ=YEARLY;COUNT=101')],
+      ['a rule with both a count and an end date, the end date reached first', () => timed(`FREQ=WEEKLY;COUNT=10;UNTIL=${instant('2099-11-15', 23)}`)],
+      ['a rule with both, the count reached first', () => timed(`FREQ=WEEKLY;UNTIL=${instant('2099-11-15', 23)};COUNT=3`)],
       ['a series that ends in the year 9999', () => timed('FREQ=WEEKLY;UNTIL=99991231T235959Z')],
       ['a series of a million meetings', () => timed('FREQ=DAILY;COUNT=1000000')],
       ['a rule finer than a day', () => timed(`FREQ=HOURLY;UNTIL=${instant(MONDAY, 12)}`)],
@@ -100,6 +102,19 @@ export function readWeekdayCases(tzid) {
       const read = await readSeries();
       expect(read.text).not.toContain('after_series_end');
       expect((await readOccurrence(read.start_iso)).text).not.toContain('after_series_end');
+    });
+
+    // Thunderbird would go through every meeting up to that end, so the rule must not even be built.
+    it.each([
+      ['a series with an end soon after its start', `FREQ=WEEKLY;UNTIL=${instant('2099-11-15', 23)}`, true],
+      ['one that ends on a date more than a hundred years after its start', 'FREQ=WEEKLY;UNTIL=22500101T235959Z', false],
+    ])('expands %s: %s', async (_what, rule, expands) => {
+      const { ctx } = onCalendar([timed(rule)], tzid);
+      const { Cc } = ctx;
+      let built = 0;
+      ctx.Cc = new Proxy({}, { get: (_t, key) => { if (key === '@mozilla.org/calendar/recurrence-rule;1') built += 1; return Cc[key]; } });
+      expect(nextOf(await readOccurrence(iso(MONDAY, 9)))[0]).toBe(expands ? '2099-11-16' : null);
+      expect(built > 0).toBe(expands);
     });
 
     it('not when Thunderbird fails to expand the rule, and the event is still read', async () => {

@@ -35,7 +35,7 @@ weekdays there, so for a series with an end the tool also prints `next_date_afte
 series would have had next (`nextAfterEndOf` in the bridge: the same rule without its end, expanded by Thunderbird). It is on
 the user's clock, as every date the tool prints, so for a series kept in another zone it can differ from `until`'s frame. It is
 left out where Thunderbird would expand for long, a daily series to the year 9999 about 23 seconds: an end more than 100
-years after the start, or a rule finer than a day.
+years after the start, or a rule finer than a day. It is also left out for a rule with both a count and an end date.
 
 **Older add-ons:** the backend serves `which_ones` from protocol 2.0.2 only, so an installed add-on keeps its own rules.
 

@@ -438,8 +438,8 @@ same design (tabmail-ios #421).
     and the split's following part, made before the same-start return, since `compare` takes only the date of a
     DATE) is refused, on its own day as on another, when the series still carries a non-rule item once the new start has
     reset its changed occurrences and excluded dates (`resetChangedOccurrences`): an added date (RDATE) or a date the
-    same edit excludes (`exdates_add`) ("change it in the calendar app"), or, without a new rule, a rule with UNTIL ("give
-    the repeat rule again ... in the same edit"; a new rule is written in the start's value type). Thunderbird's
+    same edit excludes (`exdates_add`) ("change it in the calendar app"), or, without a new rule, a rule with UNTIL
+    (same refusal; the edit tool lets no new rule through, topic 065). Thunderbird's
     `onStartDateChange` does compute a UTC amount between a DATE (its digits at UTC midnight) and a time, and
     moves those dates by it in their own value type, so they leave their occurrences: changed occurrences are
     duplicated, excluded dates come back (also so on main, before #287). A DATE EXDATE removes a timed

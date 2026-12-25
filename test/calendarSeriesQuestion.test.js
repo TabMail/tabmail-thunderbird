@@ -388,6 +388,16 @@ describe('dates taken out of a series (Q7)', () => {
     ]);
   });
 
+  it('of a series at midnight, a bare date is that day on the card and in the calendar, west of UTC too', async () => {
+    const loaded = onCalendar([series({ hour: 0 })], LA);
+    const run = await edit({ event_id: 'ser', which_ones: 'one', exdates_add: [day(3)] });
+    shown(run);
+    const [year, month, date] = day(3).split('-');
+    expect(run.changes.trim().split('\n')[1]).toContain(`${year}/${month}/${date}`);
+    const gone = loaded.calendar.items[0].recurrenceInfo.getRecurrenceItems().filter((r) => r.isNegative && r.date).map((r) => digits(r.date));
+    expect(gone).toEqual([iso(day(3), 0)]);
+  });
+
   it('a date that is no occurrence is refused, however it is written', async () => {
     for (const date of [iso(day(1), 11), 'next Thursday']) {
       const loaded = onCalendar([series()], LA);
