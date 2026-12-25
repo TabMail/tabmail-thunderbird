@@ -55,14 +55,17 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const { loadCalendarBridge, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem } = await import('./helpers/calendarBridgeHarness.js');
-const { run: editRun, completeExecution } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
+const { completeExecution } = editTool;
 const { runStateEditCalendarEventExec, runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
 const { streamText } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const editRun = inBridgeWords(editTool, ctx);
 
 const bridgeUrl = fileURLToPath(new URL('../chat/experiments/tmCalendar/tmCalendar.sys.mjs', import.meta.url));
 
@@ -245,18 +248,6 @@ describe('a repeating event: "" removes the field from every occurrence the edit
     }
   });
 
-  it('"this_and_following", location "": that occurrence and every later one have no location, the earlier ones keep it', async () => {
-    const { before, after, stored, reported } = await confirmEdit(series(), { edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), location: '' });
-    expectReportedDone(reported);
-    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-    for (const [key, was] of before) {
-      expect(after.get(key), key).toEqual(key >= slotKey(3) ? { ...was, location: '' } : was);
-    }
-    // The following part, a new series, holds no location.
-    const following = stored.find((it) => it.id !== 'standup');
-    expect(following).toBeTruthy();
-    expect(following.getProperty('LOCATION')).toBeNull();
-  });
 });
 
 // Guards for the one comparison (restatedFields): "" over a field that is
@@ -289,19 +280,4 @@ describe('"" over a location or notes that are already empty is no change', () =
     for (const [key, was] of before) expect(after.get(key), key).toEqual({ ...was, title: 'Standup (new)' });
   });
 
-  it('a split at an occurrence with no place of its own: "" is restated there, and the later ones keep the series\' place', async () => {
-    const master = series({ changed: [{ n: 3, properties: { LOCATION: null } }] });
-    const { card, before, after, reported } = await confirmEdit(master, {
-      edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), title: 'Standup (new)', location: '',
-    });
-    expectReportedDone(reported);
-    expect(before.get(slotKey(3)).location).toBe('');
-    expect(before.get(slotKey(4)).location).toBe('Room A');
-    expect(card).toContain('**Title:**');
-    expect(card).not.toContain('**Location:**');
-    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-    for (const [key, was] of before) {
-      expect(after.get(key), key).toEqual(key >= slotKey(3) ? { ...was, title: 'Standup (new)' } : was);
-    }
-  });
 });

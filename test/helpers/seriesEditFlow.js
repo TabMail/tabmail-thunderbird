@@ -14,6 +14,7 @@ import { fakeEvent, fakeRecurrenceInfo, recurrenceItem, recurrenceDate } from '.
 import { withCardValues } from './cardValues.js';
 import { nativeLoaded, at, digits } from './nativeCalendarDates.js';
 import { checked } from './calendarSchemaCheck.js';
+import { inBridgeWords } from './bridgeWords.js';
 
 let mods = null;
 async function modules() {
@@ -82,7 +83,7 @@ export async function edit(args, { confirm = true } = {}) {
   ctx.fsmSessions[pid] = {};
   ctx.state = null;
   helpers.streamText.mockClear();
-  await tool.run({ calendar_id: 'cal1', ...args }, { callId: pid });
+  await inBridgeWords(tool, ctx)({ calendar_id: 'cal1', ...args }, { callId: pid });
   for (let i = 0; i < 2000 && !ctx.state; i++) await new Promise((r) => setTimeout(r, 1));
   const sess = ctx.fsmSessions[pid];
   const out = { sess, card: null, header: null, changes: null };
@@ -137,7 +138,7 @@ export async function remove(args, { confirm = true } = {}) {
   ctx.state = null;
   helpers.streamText.mockClear();
   relay.relayFsmConfirmation.mockClear();
-  await tool.run({ calendar_id: 'cal1', ...args }, { callId: pid });
+  await inBridgeWords(tool, ctx)({ calendar_id: 'cal1', ...args }, { callId: pid });
   for (let i = 0; i < 2000 && !ctx.state; i++) await new Promise((r) => setTimeout(r, 1));
   const sess = ctx.fsmSessions[pid];
   const out = { sess, card: null, relayed: null, done: null };

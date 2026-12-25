@@ -9,18 +9,11 @@
 export const fsm = true;
 
 import { log } from "../../agent/modules/utils.js";
-import { createNewAgentBubble } from "../chat.js";
+import { appendSystemBubble, createNewAgentBubble } from "../chat.js";
+import { cardShownFor, occurrencesMeant } from "../modules/calendarSeries.js";
 import { ctx, initFsmSession } from "../modules/context.js";
 import { toNaiveIso } from "../modules/helpers.js";
 import { canonicalShownIso } from "../modules/repeatedHour.js";
-
-// The scopes a delete of a repeating event takes (delete_scope), as the edit's
-// edit_scope. There is no default: the user is asked when it is unclear.
-const DELETE_SCOPES = ["this_only", "this_and_following", "all"];
-
-// The question for the user when a repeating event is to be deleted and the
-// call names no scope.
-const ASK_DELETE_SCOPE = "This event repeats. Ask the user \"Just this one, this and following, or all of them?\" (unless their words already said which), then call calendar_event_delete again with delete_scope 'this_only', 'this_and_following' or 'all', and for 'this_only' or 'this_and_following' with recurrence_id (the occurrence's start_iso as calendar_event_read shows it).";
 
 function normalizeArgs(args = {}) {
   const a = args || {};
@@ -32,14 +25,14 @@ function normalizeArgs(args = {}) {
   // calendar_id is required for disambiguation
   if (typeof a.calendar_id === "string" && a.calendar_id) out.calendar_id = a.calendar_id;
 
-  // recurrence_id — the start of the occurrence to delete, or to delete from,
-  // as the read tools show it, with its UTC offset in the hour the clocks
-  // repeat (null when it is not a date: refused below).
+  // recurrence_id — the start of the occurrence to delete, as the read tools
+  // show it, with its UTC offset in the hour the clocks repeat (null when it
+  // is not a date: refused below).
   if (typeof a.recurrence_id === "string" && a.recurrence_id) out.recurrence_id = canonicalShownIso(a.recurrence_id) ?? toNaiveIso(a.recurrence_id);
 
-  // delete_scope — "this_only" | "this_and_following" | "all". Any other value
-  // is kept, so it is refused by name rather than dropped.
-  if (typeof a.delete_scope === "string" && a.delete_scope.trim()) out.delete_scope = a.delete_scope.toLowerCase().trim();
+  // which_ones — which occurrences of a repeating event the user means
+  // (calendarSeries.js makes it the bridge's delete_scope).
+  if (typeof a.which_ones === "string") out.which_ones = a.which_ones.toLowerCase().trim();
 
   // Include invitation properties
   if (typeof a.send_invitations === "boolean") {
@@ -94,11 +87,13 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
     }
   } catch (_) {}
 
-  const failOut = async (reason) => {
+  // `line` is what the add-on itself writes into the chat above the assistant's answer.
+  const failOut = async (reason, line = null) => {
     log(`[TMDBG Tools] calendar_event_delete: failed (len=${String(reason).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].failReason = reason;
     } catch (_) {}
+    if (line) appendSystemBubble().querySelector(".bubble-content").textContent = line;
     ctx.state = "exec_fail";
     const core = await import("../fsm/core.js");
     await core.executeAgentAction();
@@ -133,7 +128,9 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
   // The event as the card shows it: the occurrence recurrence_id names, unless
   // the whole series goes. A read that fails is stashed as it is, and the list
   // state reports it (no card, nothing deleted).
-  let details = await safeFetchEventDetails(norm.event_id, norm.delete_scope === "all" ? null : norm.recurrence_id);
+  const whichOnes = norm.which_ones;
+  delete norm.which_ones;
+  let details = await safeFetchEventDetails(norm.event_id, norm.recurrence_id);
   if (details?.ok) {
     log(`[TMDBG Tools] calendar_event_delete: pre-fetched event details for id=${norm.event_id}`);
   } else {
@@ -143,27 +140,17 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
   if (!details?.ok) {
     // Reported by the list state.
   } else if (!details.isRecurring) {
-    // An event that does not repeat is deleted as it is; a scope means nothing.
-    delete norm.delete_scope;
+    // An event that does not repeat is deleted as it is; which_ones means nothing.
     delete norm.recurrence_id;
   } else {
-    // A repeating event: the scope is named (never a default), and an
-    // occurrence scope names its occurrence.
-    if (!norm.delete_scope) {
-      await failOut(ASK_DELETE_SCOPE);
+    const meant = occurrencesMeant({ whichOnes, recurrenceId: norm.recurrence_id, details, deleting: true });
+    if (meant.error) {
+      await failOut(meant.error, meant.line);
       return;
     }
-    if (!DELETE_SCOPES.includes(norm.delete_scope)) {
-      await failOut(`delete_scope "${norm.delete_scope}" is not one of 'this_only', 'this_and_following' or 'all'. ${ASK_DELETE_SCOPE}`);
-      return;
-    }
-    if (norm.delete_scope !== "all" && !norm.recurrence_id) {
-      await failOut(`delete_scope '${norm.delete_scope}' needs recurrence_id: the occurrence's start_iso as calendar_event_read shows it (every occurrence of a repeating event has the series' event_id).`);
-      return;
-    }
-    // This and every later occurrence, from the first: the whole series.
-    if (norm.delete_scope === "this_and_following" && details.recurrenceIdIsFirst === true) {
-      norm.delete_scope = "all";
+    norm.delete_scope = meant.scope;
+    if (norm.delete_scope === "all" && norm.recurrence_id) {
+      delete norm.recurrence_id;
       const series = await safeFetchEventDetails(norm.event_id, null);
       if (!series?.ok) {
         await failOut(`could not read this event (${series?.error || "unknown error"}); try again`);
@@ -171,7 +158,6 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
       }
       details = series;
     }
-    if (norm.delete_scope === "all") delete norm.recurrence_id;
 
     // Every delete the bridge would refuse (an occurrence that is not one, a
     // series it cannot cut there, ...) is refused here, before the card: the
@@ -189,6 +175,9 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
       return;
     }
   }
+
+  // The card uses up the user's answer about this series.
+  if (details?.ok) cardShownFor(details);
 
   // Enter FSM state and stash delete args
   ctx.state = "calendar_event_delete_list";

@@ -348,6 +348,9 @@ same design (tabmail-ios #421).
   success. Superseded: the values were parsed as raw times and
   written as given after the time change, so a moved occurrence named by its printed start was not removed, and
   on a moved series the value named a time no occurrence had any more.
+- **Since protocol 2.0.2 (#465) the edit tool refuses every repeat rule** on an existing event ([which occurrences a call
+  means](065-which-occurrences-of-a-repeating-event-a-call-means.md)), so the edit half of the next point and of `recurrenceArgError` above is
+  no longer reached from the tool.
 - **Restated rules with `other` parts are refused,** for every edit scope: an edit that restates the rule of a
   series whose stored rule has `other` parts is refused before the card by `otherPartsRefusal`, because restating
   would drop those parts. The stored rule is fetched with the edit's `calendar_id`; when it cannot be read, a
@@ -458,6 +461,8 @@ same design (tabmail-ios #421).
     from a later occurrence dropped the earlier ones and shifted UNTIL, EXDATEs and exceptions for attendees.
   - Daylight saving (open): when the shift itself crosses a change, the UTC amount leaves the moved
     EXDATEs/RDATEs/RECURRENCE-IDs an hour off the wall-clock occurrences (Thunderbird's own behaviour).
+- **Since protocol 2.0.2 (#465)** the assistant names no scope: it gives `which_ones`, and what follows here about
+  `edit_scope` is the bridge's ([which occurrences a call means](065-which-occurrences-of-a-repeating-event-a-call-means.md)).
 - **Edit scope (#274):** only `this_only` (explicit, or a `recurrence_id` with no `edit_scope`) edits one
   occurrence. `edit_scope` `all` edits the series and ignores `recurrence_id` (except for a time change, above): the bridge's lookup in
   `modifyCalendarEvent` reads `recurrence_id` (through `occurrenceNamedBy`) only for `this_only`. Before #274 the lookup always resolved the
@@ -537,6 +542,10 @@ same design (tabmail-ios #421).
 
 ## Deleting by scope (#373)
 
+**Since protocol 2.0.2 (#465)** the tool takes `which_ones`, asks before every occurrence is deleted and refuses a delete
+from one date on ([which occurrences a call means](065-which-occurrences-of-a-repeating-event-a-call-means.md)). The scopes, the cut and the routing
+below are the bridge's, or how the tool was before.
+
 - `calendar_event_delete` takes `delete_scope` ('this_only', 'this_and_following', 'all') and `recurrence_id` for a
   repeating event, as the edit takes `edit_scope`. **No default scope:** a repeating event with none is refused before
   the card with the question "Just this one, this and following, or all of them?"; an unknown value is refused by
@@ -590,11 +599,6 @@ same design (tabmail-ios #421).
 - Split tests assert OCCURRENCES: for each start kind and for an unbounded, a COUNT and an UNTIL rule with EXDATEs,
   RDATEs and changed occurrences on both sides of the split, the two parts' occurrences together equal the series'.
   The same loop pins the earlier part's UNTIL in its start's value type for every kind, floating included (no Z).
-- `test/calendarSplitFloatingWest.test.js` and `test/calendarSplitFloatingEast.test.js` (cases in
-  `test/helpers/floatingSplitCases.js`, Los Angeles and Sydney, on Thunderbird's own dates) split floating timed
-  series (daily at 00:00 to 23:30, and six-hourly): the named occurrence and every later one are the following
-  part's only, every earlier one stays in the earlier part, and the earlier part's UNTIL is floating and before
-  the named occurrence (#392).
 - `seriesOccurrences` drops a changed occurrence whose RECURRENCE-ID an EXDATE names, as `calculateDates` does;
   excluded-date tests assert the occurrence is gone, so an EXDATE at a moved occurrence's start (not its id) fails.
   `test/calendarOccurrenceRoundTrip.test.js` feeds a changed occurrence's printed start, through the edit tool's
@@ -636,7 +640,7 @@ same design (tabmail-ios #421).
   every refusal is made by the check, the split's new-rule write failure and its refusal to stop repeating at an
   occurrence changed on its own included (before #339 these two came after the check, so the card was shown for an
   edit the write then refused). Everything above works on clones. The tool keeps only its own argument checks (a
-  date it cannot read, `event_id`, a rule on one occurrence, `recurrenceArgError`, `otherPartsRefusal`), the
+  date it cannot read, `event_id`, a repeat rule, which occurrences are meant, note 065), the
   question when no occurrence is named on another date, and its refusal when it cannot read the event to route.
   Deleted copies: "edit_scope needs recurrence_id" (in the tool and in the edit flow; the bridge's message took the
   tool's wording, which names how to find it), and the tool's "new repeat rule with a move to another day", which

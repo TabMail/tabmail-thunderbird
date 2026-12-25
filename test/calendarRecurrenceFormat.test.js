@@ -1563,7 +1563,7 @@ describe('excluded dates name occurrences by their start, as the read tools show
           ...fields, exdates_add: ['2099-10-20T17:00:00', '2099-10-21T17:00:00'], check_only,
         });
         expect(res).toMatchObject({ ok: false });
-        expect(res.error).toMatch(/^an edit of one occurrence \(edit_scope 'this_only'\) cannot also remove other occurrences: retry this edit without exdates_add, then remove each other occurrence with calendar_event_delete/);
+        expect(res.error).toMatch(/^an edit of one occurrence cannot also remove other occurrences: retry this edit without exdates_add, then remove the others in an edit of their own that gives only exdates_add/);
       }
       expect(modifications).toEqual([]);
       expect(calendar.items).toEqual([master]);

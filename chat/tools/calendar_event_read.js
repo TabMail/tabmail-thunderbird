@@ -4,6 +4,7 @@
 
 // calendar_event_read.js – returns detailed entry/entries matching by calendar and start time
 
+import { formatGregorianDay } from "../../agent/modules/gregorianDate.js";
 import { log } from "../../agent/modules/utils.js";
 import { readEachCalendar, withUnreadNote } from "../modules/calendarUnread.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
@@ -169,6 +170,11 @@ function safeGetCalendarName(cals, id) {
   } catch (_) { return String(id || ""); }
 }
 
+// The weekday of a printed date, on a line of its own: the assistant gets it
+// wrong when it works it out itself, and the *_iso values stay as the other
+// tools take them.
+const weekdayLine = (label, iso) => `${label}: ${formatGregorianDay(iso.slice(0, 10), { weekday: "long" })}`;
+
 function formatDetailed(it, cal) {
   const lines = [
     `calendar_id: ${cal.id}`,
@@ -188,13 +194,17 @@ function formatDetailed(it, cal) {
     lines.push(`recurrence_id: ${startIso}`);
   }
 
+  const endIso = allDayFrame ? `${it.endDay || it.startDay}T00:00:00` : toShownIso(new Date(it.endMs).getTime());
   lines.push(`title: ${it.title || "(No title)"}`,
     `start_iso: ${startIso}`,
-    `end_iso: ${allDayFrame ? `${it.endDay || it.startDay}T00:00:00` : toShownIso(new Date(it.endMs).getTime())}`,
+    weekdayLine("start_weekday", startIso),
+    `end_iso: ${endIso}`,
+    weekdayLine("end_weekday", endIso),
     `all_day: ${it.isAllDay ? "yes" : "no"}`);
   if (it.isRecurring) lines.push(`recurring: yes`);
   const recurrenceLine = formatRecurrenceLine(it.recurrence);
   if (recurrenceLine) lines.push(recurrenceLine);
+  if (it.recurrence?.until) lines.push(weekdayLine("until_weekday", it.recurrence.until));
   if (it.location) lines.push(`Location: ${it.location}`);
   if (it.organizer) lines.push(`Organizer: ${it.organizer}`);
   if (typeof it.transparency === "string") {
@@ -311,14 +321,15 @@ function formatFromDetails(details) {
   lines.push(`title: ${details.title || "(No title)"}`);
   
   const shown = shownEventTimesIso(details);
-  if (shown.start_iso) lines.push(`start_iso: ${shown.start_iso}`);
-  if (shown.end_iso) lines.push(`end_iso: ${shown.end_iso}`);
+  if (shown.start_iso) lines.push(`start_iso: ${shown.start_iso}`, weekdayLine("start_weekday", shown.start_iso));
+  if (shown.end_iso) lines.push(`end_iso: ${shown.end_iso}`, weekdayLine("end_weekday", shown.end_iso));
   
   lines.push(`all_day: ${details.isAllDay ? "yes" : "no"}`);
   
   if (details.isRecurring) lines.push(`recurring: yes`);
   const recurrenceLine = formatRecurrenceLine(details.recurrence);
   if (recurrenceLine) lines.push(recurrenceLine);
+  if (details.recurrence?.until) lines.push(weekdayLine("until_weekday", details.recurrence.until));
   if (details.location) lines.push(`Location: ${details.location}`);
   if (details.organizer) {
     // Clean up organizer - remove mailto: prefix if present

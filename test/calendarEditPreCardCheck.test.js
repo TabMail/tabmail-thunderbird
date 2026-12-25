@@ -28,7 +28,7 @@ vi.mock('../chat/modules/helpers.js', async () => {
   const actual = await vi.importActual('../chat/modules/helpers.js');
   return { toNaiveIso: actual.toNaiveIso, toIsoNoMs: actual.toIsoNoMs, streamText: vi.fn() };
 });
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/modules/context.js', () => ({
   ctx: { activePid: 0, awaitingPid: 0, activeToolCallId: null, fsmSessions: Object.create(null), state: null, toolExecutionMode: null, rawUserTexts: ['original request'] },
   initFsmSession: vi.fn(),
@@ -36,8 +36,10 @@ vi.mock('../chat/modules/context.js', () => ({
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const { loadCalendarBridge, fakeDate, fakeDateTime, fakeEvent, LOCAL_ZONE } = await import('./helpers/calendarBridgeHarness.js');
-const { run } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const run = inBridgeWords(editTool, ctx);
 
 // 2099 is the dated-test exception (never goes stale).
 const allDayEvent = () => fakeEvent({ id: 'evt', title: 'Holiday', startDate: fakeDate('2099-10-06', LOCAL_ZONE), endDate: fakeDate('2099-10-07', LOCAL_ZONE) });

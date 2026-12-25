@@ -10,7 +10,7 @@ import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
 import { cardAddress, cardGuest, cardText, cardValue, formatCardTime, streamText } from "../modules/helpers.js";
 import { shownEventTimesIso } from "../tools/calendar_event_read.js";
-import { restatedFields } from "../tools/calendar_event_edit.js";
+import { removesDatesOnly, restatedFields } from "../tools/calendar_event_edit.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 
 async function formatEventDetailsForDisplay(details, editArgs) {
@@ -175,8 +175,10 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
       // unless the edit gives a new start.
       const originally = d.recurrenceIdSlot ? `, originally ${occurrence(d.recurrenceIdSlot)}` : "";
       lines.push(`**Scope:** This occurrence and all future occurrences (starting ${occurrence(a.recurrence_id)}${originally})`);
+    } else if (scope === "all" && removesDatesOnly(a)) {
+      lines.push(`**Scope:** Only these dates are deleted. The rest of the series stays.`);
     } else if (scope === "all") {
-      lines.push(`**Scope:** Entire recurring series`);
+      lines.push(`**Scope:** Every occurrence, past ones too`);
     }
     if (check?.resetsChangedOccurrences) {
       lines.push(`**Note:** Occurrences you changed individually will be reset, and deleted ones will come back.`);

@@ -39,7 +39,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const flow = await import('./helpers/seriesEditFlow.js');
@@ -83,7 +83,7 @@ describe('an edit that only restates the event changes nothing', () => {
     expect(digits(loaded.calendar.items[0].startDate)).toBe('2099-01-10T10:00:00');
   });
 
-  it('every time and field restated on the series, one occurrence, a single event and from an occurrence on: no card, no write, no split', async () => {
+  it('every time and field restated on the series, one occurrence and a single event: no card, no write', async () => {
     const series = () => seriesOf({
       tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10',
       changed: [{ rid: la('2099-01-12', 10), start: la('2099-01-12', 14), end: la('2099-01-12', 14, 30), title: 'Moved', location: 'Room 9' }],
@@ -96,10 +96,6 @@ describe('an edit that only restates the event changes nothing', () => {
 
     loaded = onCalendar([fakeEvent({ id: 'one', title: 'Review', startDate: la('2099-01-10', 15), endDate: la('2099-01-10', 16), properties: { LOCATION: 'Room 1' } })], LA);
     nothingChanged(loaded, await edit({ event_id: 'one', start_iso: iso('2099-01-10', 15), end_iso: iso('2099-01-10', 16), title: 'Review', location: 'Room 1' }));
-
-    loaded = onCalendar([series()], LA);
-    nothingChanged(loaded, await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), start_iso: iso('2099-01-14', 10), end_iso: iso('2099-01-14', 11), title: 'Night shift' }));
-    expect(loaded.calendar.items).toHaveLength(1);
   });
 
   it('a restated time with a new title shows and writes only the title', async () => {
@@ -115,7 +111,7 @@ describe('an edit that only restates the event changes nothing', () => {
 
   // "Start at 9:30 instead, still ending at 11:00": the assistant sends both
   // times. The end it restates is the end asked, so the length is not kept.
-  it('a new start with the stored end restated keeps that end: single event, one occurrence, the series and from an occurrence on', async () => {
+  it('a new start with the stored end restated keeps that end: single event, one occurrence and the series', async () => {
     const series = () => seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10' });
     const cases = [
       { items: () => [fakeEvent({ id: 'one', title: 'Review', startDate: la('2099-01-10', 10), endDate: la('2099-01-10', 11) })],
@@ -127,9 +123,6 @@ describe('an edit that only restates the event changes nothing', () => {
       { items: () => [series()],
         args: { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-10', 10), start_iso: iso('2099-01-10', 9, 30), end_iso: iso('2099-01-10', 11) },
         written: (items) => items[0] },
-      { items: () => [series()],
-        args: { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), start_iso: iso('2099-01-14', 9, 30), end_iso: iso('2099-01-14', 11) },
-        written: (items) => items.find((it) => it.id !== 'ser') },
     ];
     for (const { items, args, written } of cases) {
       const loaded = onCalendar(items(), LA);

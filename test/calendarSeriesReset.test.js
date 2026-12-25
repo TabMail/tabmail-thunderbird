@@ -8,7 +8,7 @@
 // every deleted occurrence comes back (the dates the same edit excludes stay
 // excluded); an end alone is a new length, which every occurrence changed on
 // its own takes from its own start, keeping its start and fields, and deleted
-// occurrences stay deleted. A split does the same to its following part only.
+// occurrences stay deleted.
 // The card says when the edit resets anything. Through the real edit tool,
 // card and bridge on Thunderbird's own dates.
 
@@ -40,7 +40,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const flow = await import('./helpers/seriesEditFlow.js');
@@ -151,29 +151,6 @@ describe('a series time change resets like Google Calendar', () => {
     expect(exdatesOf(stored)).toEqual(['2099-01-14T10:00:00']);
   });
 
-  it('the same on a split: the part\'s own start with a new end, named at its first occurrence moved on its own, keeps that occurrence', async () => {
-    const series = seriesOf({
-      tzid: LA, day: '2099-01-10', hour: 17, rule: 'FREQ=DAILY;COUNT=10',
-      changed: [
-        { rid: la('2099-01-14', 17), start: la('2099-01-14', 19), end: la('2099-01-14', 20) },
-        { rid: la('2099-01-16', 17), start: la('2099-01-16', 15), end: la('2099-01-16', 15, 30), title: 'Late' },
-      ],
-      exdates: [la('2099-01-17', 17)],
-    });
-    const loaded = onCalendar([series], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 19), start_iso: iso('2099-01-14', 17), end_iso: iso('2099-01-14', 18, 30) });
-    expect(run.failReason).toBeUndefined();
-    expect(run.changes).not.toContain(NOTE);
-    expect(flow.timeChange(run.changes, 'Start')).toBeNull();
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect([digits(part.startDate), digits(part.endDate)]).toEqual(['2099-01-14T17:00:00', '2099-01-14T18:30:00']);
-    const named = part.recurrenceInfo.getExceptionFor(la('2099-01-14', 17));
-    expect([digits(named.startDate), digits(named.endDate)]).toEqual(['2099-01-14T19:00:00', '2099-01-14T20:30:00']);
-    const late = part.recurrenceInfo.getExceptionFor(la('2099-01-16', 17));
-    expect([digits(late.startDate), digits(late.endDate), late.title]).toEqual(['2099-01-16T15:00:00', '2099-01-16T16:30:00', 'Late']);
-    expect(exdatesOf(part)).toEqual(['2099-01-17T17:00:00']);
-  });
-
   it('an occurrence made all-day or timed on its own keeps its times on an end alone', async () => {
     const series = seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, changed: [{ rid: la('2099-01-12', 10), start: dateOn('2099-01-12'), end: dateOn('2099-01-13') }] });
     const loaded = onCalendar([series], LA);
@@ -188,46 +165,6 @@ describe('a series time change resets like Google Calendar', () => {
     const check = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'all', recurrence: {}, start_iso: iso('2099-01-10', 9), check_only: true });
     expect(check.ok).toBe(true);
     expect(check.resetsChangedOccurrences === true).toBe(false);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence: {}, start_iso: iso('2099-01-10', 9) });
-    expect(run.changes || '').not.toContain(NOTE);
-  });
-
-  function splitSeries() {
-    return seriesOf({
-      tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10',
-      changed: [
-        { rid: la('2099-01-11', 10), start: la('2099-01-11', 14), end: la('2099-01-11', 14, 30), title: 'Early' },
-        { rid: la('2099-01-16', 10), start: la('2099-01-16', 15), end: la('2099-01-16', 15, 30), title: 'Late' },
-      ],
-      exdates: [la('2099-01-12', 10), la('2099-01-17', 10)],
-    });
-  }
-
-  it('a split keeps the earlier part\'s changed occurrences; the following part\'s take the new length', async () => {
-    const loaded = onCalendar([splitSeries()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), end_iso: iso('2099-01-14', 12) });
-    expect(run.failReason).toBeUndefined();
-    const earlier = loaded.calendar.items.find((it) => it.id === 'ser');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    const early = earlier.recurrenceInfo.getExceptionFor(la('2099-01-11', 10));
-    expect([digits(early.startDate), digits(early.endDate)]).toEqual(['2099-01-11T14:00:00', '2099-01-11T14:30:00']);
-    const late = part.recurrenceInfo.getExceptionFor(la('2099-01-16', 10));
-    expect([digits(late.startDate), digits(late.endDate), late.title]).toEqual(['2099-01-16T15:00:00', '2099-01-16T17:00:00', 'Late']);
-    expect(exdatesOf(part)).toEqual(['2099-01-17T10:00:00']);
-  });
-
-  it('a split with a new start resets the following part only', async () => {
-    const loaded = onCalendar([splitSeries()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), start_iso: iso('2099-01-14', 9) });
-    expect(run.failReason).toBeUndefined();
-    expect(run.changes).toContain(NOTE);
-    const earlier = loaded.calendar.items.find((it) => it.id === 'ser');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(exceptionsOf(earlier).map((ex) => ex.title)).toEqual(['Early']);
-    expect(exdatesOf(earlier)).toEqual(['2099-01-12T10:00:00']);
-    expect(exceptionsOf(part)).toEqual([]);
-    expect(exdatesOf(part)).toEqual([]);
-    expect(starts(part, '2099-01-01', '2099-02-01')).toEqual(['14', '15', '16', '17', '18', '19'].map((d) => iso(`2099-01-${d}`, 9)));
   });
 
   it('the card carries the reset note only when the check reports something reset', async () => {
@@ -332,38 +269,19 @@ describe('a series time change resets like Google Calendar', () => {
 
   // One day, stored as a DATE in the user's zone, on the spring change: the
   // day is 23 hours by instant.
-  it('a one-day all-day series whose first day is the spring change keeps one day on a split and on a start move (#330)', async () => {
+  it('a one-day all-day series whose first day is the spring change keeps one day on a start move (#330)', async () => {
     const oneDay = () => {
       const ev = fakeEvent({ id: 'ser', title: 'Holiday', startDate: dateOn('2099-03-08', LA), endDate: dateOn('2099-03-09', LA) });
       ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=WEEKLY;COUNT=4')]);
       ev.recurrenceInfo.item = ev;
       return ev;
     };
-    let loaded = onCalendar([oneDay()], LA);
-    let run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: '2099-03-15', title: 'Holiday (moved)' });
-    expect(run.failReason).toBeUndefined();
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect([digits(part.startDate), digits(part.endDate)]).toEqual(['2099-03-15T00:00:00', '2099-03-16T00:00:00']);
-
-    loaded = onCalendar([oneDay()], LA);
-    run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: '2099-03-08', start_iso: '2099-03-09', all_day: true });
+    const loaded = onCalendar([oneDay()], LA);
+    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: '2099-03-08', start_iso: '2099-03-09', all_day: true });
     expect(run.failReason).toBeUndefined();
     const [moved] = loaded.calendar.items;
     expect([digits(moved.startDate), digits(moved.endDate)]).toEqual(['2099-03-09T00:00:00', '2099-03-10T00:00:00']);
     for (const o of occurrencesOf(moved, '2099-03-01', '2099-04-10')) expect(flow.clockDiff(o.end, o.start), o.start).toBe(86400);
   });
 
-  it('a split of a multi-day all-day series across a change keeps its days (#368)', async () => {
-    // Three days, stored as DATEs in the user's zone (as older versions wrote
-    // them): across the spring change they are three days less an hour apart.
-    const ev = fakeEvent({ id: 'ser', title: 'Retreat', startDate: dateOn('2099-03-07', LA), endDate: dateOn('2099-03-10', LA) });
-    ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=WEEKLY;COUNT=4')]);
-    ev.recurrenceInfo.item = ev;
-    const loaded = onCalendar([ev], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: '2099-03-14', title: 'Retreat (new venue)' });
-    expect(run.failReason).toBeUndefined();
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect([digits(part.startDate), digits(part.endDate)]).toEqual(['2099-03-14T00:00:00', '2099-03-17T00:00:00']);
-    for (const o of occurrencesOf(part, '2099-03-01', '2099-04-10')) expect(flow.clockDiff(o.end, o.start), o.start).toBe(3 * 86400);
-  });
 });

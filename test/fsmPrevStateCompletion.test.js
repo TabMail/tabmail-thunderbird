@@ -146,7 +146,7 @@ beforeEach(() => {
   ctx.state = null;
   h.results = {
     createResult: { event_id: 'ev-1', event_title: 'Standup', calendar_id: 'cal-1', invitations: 'sent', id: 'tpl-1', name: 'Tpl' },
-    editResult: { event_id: 'ev-2', event_title: 'Review', calendar_id: 'cal-2', edit_scope: 'this_only', recurrence_id: '2099-01-05T10:00:00', invitations: 'none', id: 'tpl-2', name: 'Tpl2' },
+    editResult: { event_id: 'ev-2', event_title: 'Review', calendar_id: 'cal-2', edit_scope: 'this_only', recurrence_id: '2099-01-05T10:00:00', named_recurrence_id: '2099-01-05T10:00:00', invitations: 'none', id: 'tpl-2', name: 'Tpl2' },
     deleteResult: { event_id: 'ev-3', id: 'tpl-3', name: 'Tpl3' },
     shareResult: { id: 'tpl-4', name: 'Tpl4' },
     downloadResult: { id: 'tpl-5', name: 'Tpl5' },
@@ -156,15 +156,15 @@ beforeEach(() => {
 });
 
 describe('FSM completion receives the pre-terminal state (#381)', () => {
-  it('calendar_event_edit returns the resolved scope and ids', async () => {
+  it('calendar_event_edit says which occurrences changed, with the ids', async () => {
     const r = await runToCompletion('calendar_event_edit', 'calendar_event_edit_list', 'calendar_event_edit_exec');
     expect(r.ok).toBe(true);
-    expect(r.output.edit_scope).toBe('this_only');
+    expect(r.output).not.toHaveProperty('edit_scope');
     expect(r.output.recurrence_id).toBe('2099-01-05T10:00:00');
     expect(r.output.event_id).toBe('ev-2');
     expect(r.output.calendar_id).toBe('cal-2');
     expect(r.output.invitations).toBe('none');
-    expect(r.output.result).toContain('this_only');
+    expect(r.output.result).toContain('only the occurrence on 2099-01-05T10:00:00');
   });
 
   it('calendar_event_create returns the new event id and invitations', async () => {

@@ -8,13 +8,12 @@
 // user and every event in `userTzid`. The test file mocks the chat modules and
 // sets process.env.TZ to `userTzid` first, then imports this module.
 //
-// The rule, on every scope (a one-off event, and a series edited as a whole,
-// one occurrence, and from an occurrence on): a change of kind comes with both
+// The rule, on every scope (a one-off event, and a series edited as a whole
+// or at one occurrence): a change of kind comes with both
 // start_iso and end_iso, or it is refused before the confirmation card with
 // nothing written, and the assistant is told to give both (an all-day end is
 // the day after the last day). Before, all_day alone showed the change on the
-// card, wrote nothing and reported success (from an occurrence on, it split the
-// series into two identical parts), and a change to timed with a start only
+// card, wrote nothing and reported success, and a change to timed with a start only
 // kept the all-day length as a 24-hour timed event.
 //
 // Two guards hold whatever the outcome: an edit that reports success has
@@ -212,12 +211,6 @@ export function defineAllDayAloneSuite(userTzid) {
     it('all-day series, one occurrence made timed, edit_scope this_only', async () => {
       await kindChangeRefused(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'this_only', recurrence_id: allDayRid }, { toAllDay: false });
     });
-    it('timed series made all-day from an occurrence on, edit_scope this_and_following: no split', async () => {
-      await kindChangeRefused(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: timedRid }, { toAllDay: true });
-    });
-    it('all-day series made timed from an occurrence on, edit_scope this_and_following: no split', async () => {
-      await kindChangeRefused(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: allDayRid }, { toAllDay: false });
-    });
   });
 
   describe(`${userTzid}: a change of kind with one time only is refused before the card, never a 24-hour timed event`, () => {
@@ -231,15 +224,9 @@ export function defineAllDayAloneSuite(userTzid) {
     it('all-day series, one occurrence made timed, start only, edit_scope this_only', async () => {
       await kindChangeRefused(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'this_only', recurrence_id: allDayRid, ...at9(NAMED_DAY) }, { toAllDay: false });
     });
-    it('all-day series made timed from an occurrence on, start only, edit_scope this_and_following', async () => {
-      await kindChangeRefused(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: allDayRid, ...at9(NAMED_DAY) }, { toAllDay: false });
-    });
     it('timed one-off made all-day, start only and end only', async () => {
       await kindChangeRefused(userTzid, [f.timedOne()], { event_id: 'one', start_iso: FIRST_DAY }, { toAllDay: true });
       await kindChangeRefused(userTzid, [f.timedOne()], { event_id: 'one', end_iso: '2099-01-11' }, { toAllDay: true });
-    });
-    it('timed series made all-day from an occurrence on, end only, edit_scope this_and_following', async () => {
-      await kindChangeRefused(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: timedRid, end_iso: '2099-01-14' }, { toAllDay: true });
     });
   });
 
@@ -262,12 +249,6 @@ export function defineAllDayAloneSuite(userTzid) {
     const from = (day) => day >= NAMED_DAY;
     const allDayAt = { start_iso: NAMED_DAY, end_iso: dayAfter(NAMED_DAY) };
     const timedAt = { start_iso: iso(NAMED_DAY, 10), end_iso: iso(NAMED_DAY, 11) };
-    it('timed series made all-day from an occurrence made all-day on its own, edit_scope this_and_following', async () => {
-      await kindChangeMade(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: NAMED_DAY, ...allDayAt }, { toAllDay: true, covers: from });
-    });
-    it('all-day series made timed from an occurrence made timed on its own, edit_scope this_and_following', async () => {
-      await kindChangeMade(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso(NAMED_DAY, 10), ...timedAt }, { toAllDay: false, covers: from });
-    });
     it('timed series, edit_scope all named there: routed to from that occurrence on', async () => {
       await kindChangeMade(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: NAMED_DAY, ...allDayAt }, { toAllDay: true, covers: from });
     });
@@ -281,21 +262,8 @@ export function defineAllDayAloneSuite(userTzid) {
       await kindChangeMade(userTzid, [f.allDaySeriesWithTimedOn(FIRST_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(FIRST_DAY, 10), start_iso: iso(FIRST_DAY, 10), end_iso: iso(FIRST_DAY, 11) }, { toAllDay: false, covers: all });
     });
     it('all_day alone there is refused before the card, both kinds', async () => {
-      await kindChangeRefused(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: NAMED_DAY }, { toAllDay: true });
-      await kindChangeRefused(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso(NAMED_DAY, 10) }, { toAllDay: false });
-    });
-  });
-
-  describe(`${userTzid}: all_day alone, equal to the series' kind but not to the occurrence named (changed on its own), is refused before the card`, () => {
-    // The user asks for that occurrence, and those after it, to take the
-    // other kind: it needs both times, as every other change of kind does.
-    const timedSeriesFrom = (day, scope) => kindChangeRefused(userTzid, [f.timedSeriesWithAllDayOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: day }, { toAllDay: false, onlyNamedDiffers: true });
-    const allDaySeriesFrom = (day, scope) => kindChangeRefused(userTzid, [f.allDaySeriesWithTimedOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: iso(day, 10) }, { toAllDay: true, onlyNamedDiffers: true });
-    it('timed series, all_day:false from an occurrence made all-day on its own, edit_scope this_and_following', async () => {
-      await timedSeriesFrom(NAMED_DAY, 'this_and_following');
-    });
-    it('all-day series, all_day:true from an occurrence made timed on its own, edit_scope this_and_following', async () => {
-      await allDaySeriesFrom(NAMED_DAY, 'this_and_following');
+      await kindChangeRefused(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: NAMED_DAY }, { toAllDay: true });
+      await kindChangeRefused(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(NAMED_DAY, 10) }, { toAllDay: false });
     });
   });
 
@@ -307,8 +275,8 @@ export function defineAllDayAloneSuite(userTzid) {
     // the named one on.
     const from = { covers: all, timesOn: (day) => day >= NAMED_DAY };
     const HOUR = 3600, DAY = 86400;
-    const timedFrom = (extra, day = NAMED_DAY, scope = 'this_and_following') => [[f.timedSeriesWithAllDayOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: day, ...extra }];
-    const allDayFrom = (extra, day = NAMED_DAY, scope = 'this_and_following') => [[f.allDaySeriesWithTimedOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: iso(day, 10), ...extra }];
+    const timedFrom = (extra, day = NAMED_DAY, scope = 'all') => [[f.timedSeriesWithAllDayOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: day, ...extra }];
+    const allDayFrom = (extra, day = NAMED_DAY, scope = 'all') => [[f.allDaySeriesWithTimedOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: iso(day, 10), ...extra }];
     it('(a) the series\' own times: timed from that occurrence on, at 10:00 for an hour', async () => {
       await kindChangeMade(userTzid, ...timedFrom({ start_iso: iso(NAMED_DAY, 10), end_iso: iso(NAMED_DAY, 11) }), { toAllDay: false, ...from, clock: '10:00:00', length: HOUR });
     });
@@ -346,7 +314,7 @@ export function defineAllDayAloneSuite(userTzid) {
   describe(`${userTzid}: a change of kind at an occurrence changed on its own and of the series' kind shows that occurrence's old times on the card`, () => {
     const MOVED_DAY = '2099-01-12';
     it('timed series, the occurrence moved to 14:00-14:30, made all-day from it on: the card\'s old start and end are 14:00 and 14:30', async () => {
-      const run = await kindChangeMade(userTzid, [f.timedSeriesMovedOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso(MOVED_DAY, 14), start_iso: MOVED_DAY, end_iso: dayAfter(MOVED_DAY) }, { toAllDay: true, covers: (day) => day >= MOVED_DAY });
+      const run = await kindChangeMade(userTzid, [f.timedSeriesMovedOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(MOVED_DAY, 14), start_iso: MOVED_DAY, end_iso: dayAfter(MOVED_DAY) }, { toAllDay: true, covers: (day) => day >= MOVED_DAY });
       expect(timeChange(run.changes, 'Start')?.from).toContain('14:00');
       expect(timeChange(run.changes, 'End')?.from).toContain('14:30');
     });
@@ -356,17 +324,14 @@ export function defineAllDayAloneSuite(userTzid) {
       expect(timeChange(run.changes, 'End')?.from).toContain('14:30');
     });
     it('mirror: all-day series, the occurrence made two days long, made timed from it on: the card\'s old end is its own last day', async () => {
-      const run = await kindChangeMade(userTzid, [f.allDaySeriesLongerOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: MOVED_DAY, start_iso: iso(MOVED_DAY, 9), end_iso: iso(MOVED_DAY, 10) }, { toAllDay: false, covers: (day) => day >= MOVED_DAY });
+      const run = await kindChangeMade(userTzid, [f.allDaySeriesLongerOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: MOVED_DAY, start_iso: iso(MOVED_DAY, 9), end_iso: iso(MOVED_DAY, 10) }, { toAllDay: false, covers: (day) => day >= MOVED_DAY });
       expect(timeChange(run.changes, 'End')?.from).toContain('2099/01/13');
     });
   });
 
-  describe(`${userTzid}: a change of kind with both times is made where only the kind differs, and on a split (controls)`, () => {
+  describe(`${userTzid}: a change of kind with both times is made where only the kind differs (control)`, () => {
     it('a timed event from midnight to the next midnight made all-day on its own day', async () => {
       await kindChangeMade(userTzid, [f.midnightOne()], { event_id: 'one', start_iso: FIRST_DAY, end_iso: dayAfter(FIRST_DAY) }, { toAllDay: true, covers: all });
-    });
-    it('timed series made all-day from an occurrence on, edit_scope this_and_following', async () => {
-      await kindChangeMade(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: timedRid, start_iso: NAMED_DAY, end_iso: dayAfter(NAMED_DAY) }, { toAllDay: true, covers: (day) => day >= NAMED_DAY });
     });
   });
 
@@ -375,15 +340,13 @@ export function defineAllDayAloneSuite(userTzid) {
       await nothingChanged(userTzid, [f.timedOne()], { event_id: 'one', all_day: false });
       await nothingChanged(userTzid, [f.allDayOne()], { event_id: 'one', all_day: true });
     });
-    it('timed series: all, this_only and this_and_following (no split)', async () => {
+    it('timed series: all and this_only', async () => {
       await nothingChanged(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'all', all_day: false });
       await nothingChanged(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'this_only', recurrence_id: timedRid, all_day: false });
-      await nothingChanged(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: timedRid, all_day: false });
     });
-    it('all-day series: all, this_only and this_and_following (no split)', async () => {
+    it('all-day series: all and this_only', async () => {
       await nothingChanged(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'all', all_day: true });
       await nothingChanged(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'this_only', recurrence_id: allDayRid, all_day: true });
-      await nothingChanged(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: allDayRid, all_day: true });
     });
   });
 }

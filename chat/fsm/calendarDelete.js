@@ -18,7 +18,7 @@ import { deleteCallArgs } from "../tools/calendar_event_delete.js";
 // "all" removes the whole item, every occurrence; "this_only" the occurrence
 // recurrence_id names; "this_and_following" that occurrence and every later
 // one. The card says which, and the write does exactly that.
-const SERIES_DELETE_NOTE = "Repeating event: every occurrence will be deleted";
+const SERIES_DELETE_NOTE = "Repeating event: every occurrence will be deleted, past ones too";
 const OCCURRENCE_DELETE_NOTE = "One occurrence of a repeating event; the rest of the series stays.";
 
 // An occurrence time as the card's Start line states it: a date alone for a

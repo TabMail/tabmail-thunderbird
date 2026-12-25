@@ -9,12 +9,12 @@
 export const fsm = true;
 
 import { log } from "../../agent/modules/utils.js";
-import { createNewAgentBubble } from "../chat.js";
+import { appendSystemBubble, createNewAgentBubble } from "../chat.js";
+import { REPEAT_RULE_REFUSED, cardShownFor, occurrencesMeant } from "../modules/calendarSeries.js";
 import { ctx, initFsmSession } from "../modules/context.js";
 import { toNaiveIso } from "../modules/helpers.js";
 import { canonicalShownIso } from "../modules/repeatedHour.js";
 import { shownEventTimesIso } from "./calendar_event_read.js";
-import { isClearRecurrence, otherPartsRefusal, recurrenceArgError } from "../modules/recurrence.js";
 
 function normalizeArgs(args = {}) {
   const a = args || {};
@@ -28,20 +28,16 @@ function normalizeArgs(args = {}) {
   if (typeof a.calendar_id === "string" && a.calendar_id) out.calendar_id = a.calendar_id;
   
   // recurrence_id — the start datetime of a specific occurrence (RECURRENCE-ID).
-  // Required when edit_scope is "this_only" or "this_and_following". A time in
+  // Required when which_ones is "one". A time in
   // the hour the clocks repeat keeps the UTC offset it is printed with
   // ("2026-11-01T01:30:00 (UTC-4)"), the one moment it names.
   if (typeof a.recurrence_id === "string" && a.recurrence_id) out.recurrence_id = canonicalShownIso(a.recurrence_id) ?? toNaiveIso(a.recurrence_id);
 
-  // edit_scope (v1.5.21+) — "all" | "this_only" | "this_and_following".
-  // Normalize to the supported set; default is inferred at exec time (see calendarEdit.js).
-  if (typeof a.edit_scope === "string") {
-    const s = a.edit_scope.toLowerCase().trim();
-    if (s === "all" || s === "this_only" || s === "this_and_following") {
-      out.edit_scope = s;
-    }
-  }
-  
+  // which_ones — which occurrences of a repeating event the user means
+  // (calendarSeries.js makes it the bridge's edit_scope). A scope the
+  // assistant gives itself is not an argument.
+  if (typeof a.which_ones === "string") out.which_ones = a.which_ones.toLowerCase().trim();
+
   // Keep only the fields the edit gives a usable value for (a location or notes
   // given as a string count, "" included; see below)
   if (typeof a.title === "string" && a.title) out.title = a.title;
@@ -98,8 +94,7 @@ function normalizeArgs(args = {}) {
     out.organizer_email = a.organizer_email;
   }
   
-  // Recurrence (pass-through; checked by recurrenceArgError before the card).
-  // `null` is the same as omitting it: keep the rule.
+  // A repeat rule, which is refused. `null` is the same as omitting it.
   if (a && a.recurrence !== undefined && a.recurrence !== null) {
     out.recurrence = a.recurrence;
   }
@@ -184,11 +179,13 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
     }
   } catch (_) {}
 
-  const failOut = async (reason) => {
+  // `line` is what the add-on itself writes into the chat above the assistant's answer.
+  const failOut = async (reason, line = null) => {
     log(`[TMDBG Tools] calendar_event_edit: failed (len=${String(reason).length})`, "error");
     try {
       if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].failReason = reason;
     } catch (_) {}
+    if (line) appendSystemBubble().querySelector(".bubble-content").textContent = line;
     ctx.state = "exec_fail";
     const core = await import("../fsm/core.js");
     await core.executeAgentAction();
@@ -215,37 +212,30 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
     return;
   }
 
-  // A rule written onto one occurrence is never expanded by Thunderbird, so the
-  // edit would report success while the series keeps its rule. Refused before
-  // the confirmation card, with the scope resolved as the bridge resolves it.
-  const editsOneOccurrence = (norm.edit_scope || (norm.recurrence_id ? "this_only" : "all")) === "this_only";
-  if (editsOneOccurrence && "recurrence" in norm) {
-    await failOut("recurrence cannot be set on one occurrence (edit_scope 'this_only', or a recurrence_id without edit_scope). To change the repeat rule, use edit_scope 'all' for the whole series, or 'this_and_following' with the recurrence_id to change it from that occurrence on.");
+  // A repeat rule can't be set on any event: refused before anything is read.
+  if ("recurrence" in norm) {
+    await failOut(REPEAT_RULE_REFUSED.error, REPEAT_RULE_REFUSED.line);
     return;
   }
 
-  // A rule the tool cannot write is refused before the confirmation card, so
-  // the model can correct it instead of a part being silently dropped.
-  if ("recurrence" in norm) {
-    const recurrenceError = recurrenceArgError(norm.recurrence, { canClear: true });
-    if (recurrenceError) {
-      await failOut(recurrenceError);
+  // Which occurrences the user means. An event that cannot be read is refused
+  // below, after the calendar's own check, whose reason (an event that does
+  // not exist) comes first.
+  const whichOnes = norm.which_ones;
+  delete norm.which_ones;
+  const read = await safeFetchEventDetails(norm.event_id, norm.calendar_id, norm.recurrence_id);
+  let unreadable = read?.ok ? null : `could not read this event (${read?.error || "unknown error"}); try again`;
+  if (read?.ok) {
+    // Dates taken out of a series name themselves: nothing to ask.
+    const meant = read.isRecurring && removesDatesOnly(norm)
+      ? { scope: "all" }
+      : occurrencesMeant({ whichOnes, recurrenceId: norm.recurrence_id, details: read });
+    if (meant.error) {
+      await failOut(meant.error, meant.line);
       return;
     }
-  }
-
-  // Restating the rule of a series whose stored rule has parts the tool cannot
-  // express would drop those parts, so that edit is refused too, as is a
-  // restatement when the stored rule cannot be read.
-  if ("recurrence" in norm && !isClearRecurrence(norm.recurrence)) {
-    const stored = await safeFetchEventDetails(norm.event_id, norm.calendar_id);
-    const refusal = stored?.ok
-      ? otherPartsRefusal(norm.recurrence, stored.recurrence)
-      : `could not read this event's current repeat rule (${stored?.error || "unknown error"}); try again`;
-    if (refusal) {
-      await failOut(refusal);
-      return;
-    }
+    if (meant.scope) norm.edit_scope = meant.scope;
+    else delete norm.recurrence_id;
   }
 
   // A whole-series time change works as calendar apps do (#287): named from
@@ -268,7 +258,6 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   const scope = norm.edit_scope || (norm.recurrence_id ? "this_only" : "all");
   const cardDetailsArgs = [norm.event_id, norm.calendar_id, scope !== "all" ? norm.recurrence_id : null];
   let cardDetails = null;
-  let unreadable = null;
   if (RESTATABLE_FIELDS.some((field) => field in norm)) {
     cardDetails = await safeFetchEventDetails(...cardDetailsArgs);
     if (cardDetails?.ok) {
@@ -346,6 +335,9 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
     }
   }
 
+  // The card uses up the user's answer about this series.
+  cardShownFor(read);
+
   // Enter FSM state and stash edit args
   ctx.state = "calendar_event_edit_list";
   try {
@@ -395,19 +387,17 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   await core.executeAgentAction();
 }
 
-const ASK_WHICH_OCCURRENCES = "ask the user whether they mean just that date, or that date and every later one; then pass recurrence_id (the occurrence's start_iso as calendar_event_read shows it) with edit_scope 'this_only' or 'this_and_following'";
+const ASK_WHICH_OCCURRENCES = "ask the user which date they mean; then pass which_ones 'one' with recurrence_id (the occurrence's start_iso as calendar_event_read shows it)";
 
 // Routes a time change of a repeating series whose scope resolves to "all":
 // rewrites norm.edit_scope to "this_and_following" when recurrence_id names a
 // later occurrence, and returns the question for the user when it cannot tell
 // which occurrences are meant (or that the event could not be read), or null.
-// What the bridge refuses (a recurrence_id that names no occurrence, a new
-// rule with a move to another day) is left to its check, which reads the
-// series in its own zone.
+// What the bridge refuses (a recurrence_id that names no occurrence) is left
+// to its check, which reads the series in its own zone.
 async function routeSeriesTimeChange(norm) {
   const scope = norm.edit_scope || (norm.recurrence_id ? "this_only" : "all");
   if (scope !== "all" || !(norm.start_iso || norm.end_iso)) return null;
-  if ("recurrence" in norm && isClearRecurrence(norm.recurrence)) return null;
   const details = await safeFetchEventDetails(norm.event_id, norm.calendar_id, norm.recurrence_id);
   if (!details?.ok) return `could not read this event (${details?.error || "unknown error"}); try again`;
   if (!details.isRecurring) return null;
@@ -441,6 +431,12 @@ async function safeFetchEventDetails(eventId, calendarId = null, recurrenceId = 
   return { ok: false, error: "details not available" };
 }
 
+// Whether the edit only takes occurrences out of the series (exdates_add).
+export function removesDatesOnly(norm) {
+  const names = ["event_id", "calendar_id", "recurrence_id", "edit_scope", "timezone", "send_invitations", "organizer_email"];
+  return norm.exdates_add?.length > 0 && Object.keys(norm).every((key) => key === "exdates_add" || names.includes(key));
+}
+
 export function resetPaginationSessions() {}
 
 // FSM tool completion handler – returns structured result with event details
@@ -462,26 +458,20 @@ export async function completeExecution(currentState, prevState) {
   
   if (prevState === "calendar_event_edit_exec" && sess?.editResult) {
     log(`[TMDBG Tools] calendar_event_edit.completeExecution: edited event successfully scope=${sess.editResult.edit_scope}`);
-    // Echo the RESOLVED edit_scope (+ recurrence_id) back to the LLM so it can
-    // accurately tell the user what slice of the series changed — especially
-    // the inferred case (recurrence_id without edit_scope → "this_only").
+    // Which occurrences changed, so the assistant tells the user the right ones.
     const scope = sess.editResult.edit_scope || "all";
     const rid = sess.editResult.named_recurrence_id;
-    let result;
-    if (scope === "this_only") {
-      result = `Calendar event modified successfully — edit_scope: this_only (only the occurrence on ${rid}; other occurrences untouched).`;
-    } else if (scope === "this_and_following") {
-      result = `Calendar event modified successfully — edit_scope: this_and_following (this and all later occurrences from ${rid}; earlier ones untouched).`;
-    } else {
-      result = "Calendar event modified successfully — edit_scope: all (the entire event/series).";
-    }
+    let what = "the entire event/series";
+    if (scope === "this_only") what = `only the occurrence on ${rid}; other occurrences untouched`;
+    else if (removesDatesOnly(sess.editEventArgs || {})) what = "only the dates in exdates_add were removed; the rest of the series stays";
+    else if (scope === "this_and_following") what = `this and all later occurrences from ${rid}; earlier ones untouched`;
+    const result = `Calendar event modified successfully (${what}).`;
     return {
       ok: true,
       result,
       event_id: sess.editResult.event_id,
       event_title: sess.editResult.event_title,
       calendar_id: sess.editResult.calendar_id,
-      edit_scope: scope,
       recurrence_id: sess.editResult.recurrence_id,
       invitations: sess.editResult.invitations,
       ...(sess.editResult.guest_notice ? { guest_notice: sess.editResult.guest_notice } : {}),
