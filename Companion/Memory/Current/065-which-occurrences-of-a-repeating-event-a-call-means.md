@@ -72,8 +72,9 @@ gets them, and an edit that replaces the notes can keep what is there.
 ## A new series
 
 The create card says the repeat in words (`recurrenceInWords`), as the delete card does, and shows every guest. A last day
-before the start is refused before the card with both dates (`endBeforeStartError`): Thunderbird would save a series without
-an occurrence, and the last day of the old series is easily taken over with the rest of its rule.
+before the start is refused before the card with both dates (`endBeforeStartError`): it would not repeat (Thunderbird always
+counts the start as an occurrence, and only that one would be left), and the last day of the old series is easily taken over
+with the rest of its rule. A rule with both a count and a last day stops at the earlier one, so the card names both.
 
 The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); no tool reaches it.
 

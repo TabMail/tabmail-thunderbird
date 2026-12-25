@@ -115,6 +115,7 @@ describe('the create card', () => {
   it.each([
     [{ freq: 'WEEKLY', interval: 2, byDay: ['MO'], count: 10 }, 'Repeats every 2 weeks on Monday (10 times)'],
     [{ freq: 'MONTHLY', byDay: ['-1FR'], until: '2099-12-25' }, 'Repeats monthly on the last Friday (until 2099/12/25)'],
+    [{ freq: 'DAILY', count: 10, until: '2099-12-25' }, 'Repeats daily (10 times, until 2099/12/25)'],
     [{ freq: 'DAILY' }, 'Repeats daily'],
   ])('says the repeat %j in words', async (recurrence, words) => {
     const { body, rows } = await createCard({ recurrence });

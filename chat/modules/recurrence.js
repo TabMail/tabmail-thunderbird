@@ -94,8 +94,11 @@ export function recurrenceInWords(recurrence) {
   }
   if (Array.isArray(r.byDay) && r.byDay.length) parts.push(`on ${r.byDay.map(byDayWords).join(", ")}`);
   if (r.wkst) parts.push(`week starts ${DAY_NAMES[r.wkst] || r.wkst}`);
-  if (Number.isInteger(r.count)) parts.push(`(${r.count} ${r.count === 1 ? "time" : "times"})`);
-  else if (r.until) parts.push(`(until ${r.until.replaceAll("-", "/")})`);
+  // A rule with both ends stops at the earlier one, so both are said.
+  const ends = [];
+  if (Number.isInteger(r.count)) ends.push(`${r.count} ${r.count === 1 ? "time" : "times"}`);
+  if (r.until) ends.push(`until ${r.until.replaceAll("-", "/")}`);
+  if (ends.length) parts.push(`(${ends.join(", ")})`);
   return parts.join(" ");
 }
 
@@ -179,12 +182,12 @@ export function recurrenceArgError(recurrence, { canClear }) {
 
 /**
  * The tool error for a new series whose last day (`until`) is before its first,
- * or null: it would be saved without a single occurrence. The end date of an
- * older series is easily taken over with the rest of its rule.
+ * or null: it would not repeat (Thunderbird keeps only its start). The end date
+ * of an older series is easily taken over with the rest of its rule.
  */
 export function endBeforeStartError(until, startDay) {
-  if (!until || !startDay || until >= startDay) return null;
-  return `recurrence.until "${until}", the last day of the series, is before its start on ${startDay}, so it would have no occurrence. If that date comes from an older series, it is that one's last day: leave until out for a series that goes on, or ask the user for its last day, then retry`;
+  if (!until || until >= startDay) return null;
+  return `recurrence.until "${until}", the last day of the series, is before its start on ${startDay}, so it would not repeat. If that date comes from an older series, it is that one's last day: leave until out for a series that goes on. Otherwise ask the user for its last day, then retry`;
 }
 
 /**

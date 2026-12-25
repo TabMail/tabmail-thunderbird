@@ -99,13 +99,16 @@ describe('calendar_event_create against the real bridge, before the confirmation
 describe('a new series whose last day is before its start', () => {
   const weekly = (until, over = {}) => ({ start_iso: '2099-10-20T18:00:00', end_iso: '2099-10-20T19:00:00', recurrence: { freq: 'WEEKLY', until }, ...over });
 
+  // Still the day before in the user's zone and in UTC.
+  const inTokyo = { start_iso: '2099-10-20T08:00:00', end_iso: '2099-10-20T09:00:00', timezone: 'Asia/Tokyo' };
+
   it.each([
     ['given its start', weekly('2099-10-19')],
     ['all-day', weekly('2099-10-19', { all_day: true, start_iso: '2099-10-20', end_iso: '2099-10-21' })],
-    ['on the clock of the zone it names', weekly('2099-10-19', { timezone: 'Asia/Tokyo' })],
+    ['on the clock of the zone it names', weekly('2099-10-19', inTokyo)],
   ])('%s, is refused before the card with both dates, and nothing is written', async (_what, args) => {
     const { sess, loaded } = await runCreate(args);
-    expect(sess.failReason).toBe('recurrence.until "2099-10-19", the last day of the series, is before its start on 2099-10-20, so it would have no occurrence. If that date comes from an older series, it is that one\'s last day: leave until out for a series that goes on, or ask the user for its last day, then retry');
+    expect(sess.failReason).toBe('recurrence.until "2099-10-19", the last day of the series, is before its start on 2099-10-20, so it would not repeat. If that date comes from an older series, it is that one\'s last day: leave until out for a series that goes on. Otherwise ask the user for its last day, then retry');
     expect(ctx.state).toBe('exec_fail');
     expect(sess.createEventArgs).toBeUndefined();
     expect(loaded.calendar.items).toHaveLength(0);
@@ -123,7 +126,13 @@ describe('a new series whose last day is before its start', () => {
     }
   });
 
-  it('on its start is taken: one occurrence', async () => {
+  it('on its start, on the clock of the zone it names, reaches the card', async () => {
+    const { sess } = await runCreate(weekly('2099-10-20', inTokyo));
+    expect(sess.failReason).toBeUndefined();
+    expect(sess.createEventArgs).toMatchObject({ timezone: 'Asia/Tokyo', recurrence: { until: '2099-10-20' } });
+  });
+
+  it('on its start is taken', async () => {
     const { sess } = await runCreate(weekly('2099-10-20'));
     expect(sess.failReason).toBeUndefined();
     const { api, calendar } = loadCalendarBridge(bridgeUrl, { items: [] });
