@@ -63,10 +63,14 @@ describe.each(['America/Vancouver', 'UTC', 'Pacific/Auckland'])('in %s', (zone) 
       expect(await rows(tool, [timed('t', -5, 10, 2, 17)])).toEqual([[0, `${day(-5)} 10:00 (10 a.m.) - ${day(2)} 17:00 (5 p.m.): Trip t`]]);
     });
 
+    it('names the day it ends, also when that is at midnight', async () => {
+      expect(await rows(tool, [timed('x', -2, 10, 1, 0)])).toEqual([[0, `${day(-2)} 10:00 (10 a.m.) - ${day(1)} 00:00 (12 a.m.): Trip x`]]);
+    });
+
     it('and one that ends on that day', async () => {
-      expect(await rows(tool, [allDay('a', -1, 0), timed('t', -1, 22, 0, 1)])).toEqual([
+      expect(await rows(tool, [allDay('a', -1, 0), timed('t', -1, 22, 0, 4)])).toEqual([
         [0, `All day, ${day(-1)} to ${day(0)}: Trip a`],
-        [0, `${day(-1)} 22:00 (10 p.m.) - ${day(0)} 01:00 (1 a.m.): Trip t`],
+        [0, `${day(-1)} 22:00 (10 p.m.) - ${day(0)} 04:00 (4 a.m.): Trip t`],
       ]);
     });
 
@@ -95,15 +99,58 @@ describe.each(['America/Vancouver', 'UTC', 'Pacific/Auckland'])('in %s', (zone) 
     });
 
     it('all-day events lead the day, then those under way, then by the clock', async () => {
-      expect((await rows(tool, [timed('late', 0, 18, 0, 19), timed('t', -2, 23, 1, 9), timed('early', 0, 8, 0, 9), allDay('a', -2, 0)])).map(([, row]) => row.split('Trip ')[1]))
-        .toEqual(['a', 't', 'early', 'late']);
+      expect((await rows(tool, [timed('late', 0, 18, 0, 19), timed('t', -2, 23, 1, 9), timed('early', 0, 8, 0, 9), allDay('one-day', 0, 0), allDay('a', -2, 0)])).map(([, row]) => row.split('Trip ')[1]))
+        .toEqual(['a', 'one-day', 't', 'early', 'late']);
     });
 
     it('a range that starts at a time of day reaches to its end', async () => {
       expect(await rows(tool, [timed('t', 1, 9, 1, 10), timed('gone', 0, 9, 0, 10)], { from_date: `${day(0)}T14:00:00`, to_date: `${day(1)}T12:00:00` }))
         .toEqual([[1, '09:00 (9 a.m.) - 10:00 (10 a.m.): Trip t']]);
     });
+
+    it('a range that ends at midnight does not take in the next day', async () => {
+      expect(await rows(tool, [allDay('c', 0, 0), allDay('n', 1, 1)], { from_date: day(0), to_date: `${day(1)}T00:00:00` })).toEqual([[0, 'All day: Trip c']]);
+    });
   });
+});
+
+it.each(['America/Vancouver', 'UTC', 'Pacific/Auckland'])('asked for no dates, today does not take in tomorrow, in %s', async (zone) => {
+  process.env.TZ = zone;
+  calendarSearch.resetPaginationSessions();
+  expect((await rows('calendar_read', [allDay('c', -7, -7), allDay('n', -6, -6)], {})).map(([, row]) => row)).toEqual(['All day: Trip c']);
+});
+
+// The computer is on UTC; the zones named have no clock changes. The events and the range, one day there, are given in UTC.
+describe.each([
+  ['Asia/Tokyo', { early: [-1, 16, -1, 17], late: [0, 13, 0, 14], over: [-1, 13, -1, 14], next: [0, 16, 0, 17], underWay: [-3, 10, 0, 2] }, '19:00 (7 p.m.)', { from_date: `${day(-1)}T15:00:00Z`, to_date: `${day(0)}T15:00:00Z` }],
+  ['America/Phoenix', { early: [0, 8, 0, 9], late: [1, 5, 1, 6], over: [0, 5, 0, 6], next: [1, 8, 1, 9], underWay: [-3, 10, 0, 18] }, '03:00 (3 a.m.)', { from_date: `${day(0)}T07:00:00Z`, to_date: `${day(1)}T07:00:00Z` }],
+])('one day asked for in %s', (timezone, at, began, range) => {
+  it.each(Object.keys(TOOLS))('%s takes the day in that zone, from its first hour to its last', async (tool) => {
+    process.env.TZ = 'UTC';
+    calendarSearch.resetPaginationSessions();
+    const items = Object.entries(at).map(([id, times]) => timed(id, ...times));
+    expect(await rows(tool, items, { ...range, timezone })).toEqual([
+      [0, `${day(-3)} ${began} - ${day(0)} 11:00 (11 a.m.): Trip underWay`],
+      [0, '01:00 (1 a.m.) - 02:00 (2 a.m.): Trip early'],
+      [0, '22:00 (10 p.m.) - 23:00 (11 p.m.): Trip late'],
+    ]);
+  });
+});
+
+it('a range that ends in the morning of a named zone takes in that morning', async () => {
+  process.env.TZ = 'UTC';
+  calendarSearch.resetPaginationSessions();
+  // 01:00 to 02:00 in Tokyo, of a range that ends at 08:00 there: still the day before in UTC.
+  expect(await rows('calendar_read', [timed('early', -1, 16, -1, 17)], { from_date: `${day(-1)}T15:00:00Z`, to_date: `${day(-1)}T23:00:00Z`, timezone: 'Asia/Tokyo' }))
+    .toEqual([[0, '01:00 (1 a.m.) - 02:00 (2 a.m.): Trip early']]);
+});
+
+it('a search by name counts only the days that hold a match', async () => {
+  process.env.TZ = 'UTC';
+  calendarSearch.resetPaginationSessions();
+  browser.tmCalendar = loadCalendarBridge(bridgeUrl, { items: [timed('t', 0, 9, 0, 10), allDay('a', 20, 22)] }).api;
+  const answer = await calendarSearch.run({ query: 'trip' });
+  expect([answer.totalItems, answer.totalPages]).toEqual([2, 1]);
 });
 
 it('a day whose midnight the clocks skip does not take in the event that ended the day before', async () => {
