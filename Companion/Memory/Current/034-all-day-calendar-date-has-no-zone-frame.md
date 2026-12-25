@@ -156,6 +156,12 @@ UNTIL's day, the rewritten one keeps it)
 - Consumers key an all-day row by `startDay`, never by the epoch: `calendar_search` uses
   `localMidnightOfDay(startDay)` for the day key and ordering; `calendar_event_read` renders
   `start_iso`/`end_iso` as `${day}T00:00:00` and matches a `start_iso` lookup on the day.
+- `calendar_search` lists every event that covers a requested day (#632): on the day it begins, or on the
+  first requested day when it began earlier. The last day covered is the day of the moment before the end
+  (for an all-day event the day before `endDay`), so an event that ends at midnight does not reach into the
+  next day. The row of an event over several days names its dates: `All day, 2099-12-20 to 2099-12-27: …`
+  and `2099-12-20 10:00 (10 a.m.) - 2099-12-27 17:00 (5 p.m.): …`; a one-day row is as before
+  (`test/calendarEventUnderWay.test.js`).
 - The confirmation cards (#312, #358) are consumers too. The edit and delete cards read the stored
   times through `shownEventTimesIso(details)` (keyed by `startDay`/`endDay`), never
   `new Date(details.start)`, and the edit, delete and create cards print every start and end through
