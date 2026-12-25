@@ -368,6 +368,7 @@ function formatFromDetails(details) {
   } else if (typeof details.attendees === "number" && details.attendees > 0) {
     lines.push(`attendees: ${details.attendees}`);
   }
+  if (details.description?.trim()) lines.push(`description: ${details.description}`);
   
   return lines.join("\n");
 }
