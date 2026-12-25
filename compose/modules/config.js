@@ -43,23 +43,6 @@ TabMail.config = {
   BEFORE_SEND_CLEANUP_SUPPRESS_MS: 1500,
 
   /**
-   * Quote boundary separator (spacing inserted between user text and preserved
-   * quote/signature region). This separator is skipped during text extraction.
-   *
-   * NOTE: Thunderbird sometimes inserts a leading <br> inside `.moz-signature`
-   * when the signature appears above the quoted reply. If we always add two <br>
-   * in our separator, that can create three consecutive newlines in the compose
-   * view. We reduce the separator count in that specific case.
-   */
-  quoteSeparator: {
-    BR_COUNT_DEFAULT: 2,
-    // When the boundary node is a signature (.moz-signature) AND a quote/cite
-    // block appears after it (signature-above-quote layout), we reduce the
-    // separator to avoid creating an extra visible blank line in compose.
-    BR_COUNT_WHEN_SIGNATURE_BOUNDARY_WITH_QUOTE_AFTER: 1,
-  },
-
-  /**
    * Autocomplete idle detection with back-off strategy.
    * 
    * Philosophy:
@@ -268,7 +251,7 @@ TabMail.config = {
   },
 
   /**
-   * Color configuration for diffs.
+   * Color configuration for the hint that a change is further down.
    * 
    * ⚠️ IMPORTANT: Colors are read from CSS variables injected by palette system
    * The palette is injected into the document by compose-autocomplete.js on startup.
@@ -278,40 +261,6 @@ TabMail.config = {
    * @see /theme/palette/README.md for color definitions
    */
   colors: {
-    insert: {
-      background: {
-        get light() { return cssVar('--tm-insert-bg-light'); },
-        get dark()  { return cssVar('--tm-insert-bg-dark'); },
-      },
-      text: {
-        get light() { return cssVar('--tm-insert-text-light'); },
-        get dark()  { return cssVar('--tm-insert-text-dark'); },
-      },
-      highlight: {
-        background: {
-          get light() { return cssVar('--tm-insert-selbg-light'); },
-          get dark()  { return cssVar('--tm-insert-selbg-dark'); },
-        },
-        text: {
-          get light() { return cssVar('--tm-insert-seltext-light'); },
-          get dark()  { return cssVar('--tm-insert-seltext-dark'); },
-        },
-      },
-    },
-    delete: {
-      background: {
-        get light() { return cssVar('--tm-delete-bg-light'); },
-        get dark()  { return cssVar('--tm-delete-bg-dark'); },
-      },
-      text: "inherit",
-      highlight: {
-        background: {
-          get light() { return cssVar('--tm-delete-selbg-light'); },
-          get dark()  { return cssVar('--tm-delete-selbg-dark'); },
-        },
-        text: "inherit",
-      },
-    },
     cursorJump: {
       get caret() { return cssVar('--tm-cursor-indicator'); },
       get arrow() { return cssVar('--tm-cursor-indicator'); },
@@ -367,23 +316,6 @@ TabMail.config = {
     useDiffReplayAnimation: false,
     diffReplayDelayMs: 5,       // Delay between each character operation
     diffReplayPauseMs: 50,      // Pause between diff chunks (delete→insert transitions)
-  },
-
-  /**
-   * Helper function to get color values that respond to dark/light mode
-   * @param {Object} colorConfig - Color config object that may have light/dark variants
-   * @returns {string} The appropriate color for the current theme
-   */
-  getColor: function(colorConfig) {
-    if (typeof colorConfig === 'string') {
-      return colorConfig;
-    }
-    // Detect if we're in dark mode
-    const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    if (colorConfig && typeof colorConfig === 'object') {
-      return isDark ? (colorConfig.dark || colorConfig.light) : (colorConfig.light || colorConfig.dark);
-    }
-    return colorConfig;
   },
 
   /**

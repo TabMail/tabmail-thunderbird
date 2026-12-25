@@ -98,7 +98,7 @@ let asked;
 let startedAt;
 let llm;
 let queue;
-let deviceSync;
+let deviceSync, prompts, idTranslator;
 let limits;
 let SETTINGS;
 const TIER_OF = { system_prompt_summary: "background", system_prompt_action: "background", system_prompt_compose: "interactive" };
@@ -149,10 +149,11 @@ beforeAll(async () => {
   deviceSync = await import("../agent/modules/deviceSync.js");
   vi.mocked(deviceSync.isConnected).mockImplementation(() => h.connected);
   for (const probe of [deviceSync.probeAICache, deviceSync.probeAIEntry]) vi.mocked(probe).mockImplementation(async (id, field) => h.peer?.[field] ?? null);
-  const prompts = await import("../agent/modules/promptGenerator.js");
+  prompts = await import("../agent/modules/promptGenerator.js");
+  idTranslator = await import("../chat/modules/idTranslator.js");
   for (const prompt of [prompts.getUserActionPrompt, prompts.getUserCompositionPrompt]) vi.mocked(prompt).mockResolvedValue("");
   vi.mocked(prompts.getUserKBPrompt).mockResolvedValue({ text: "", values: [] });
-  vi.mocked((await import("../chat/modules/idTranslator.js")).createIsolatedContext).mockImplementation(() => ({}));
+  vi.mocked(idTranslator.createIsolatedContext).mockImplementation(() => ({}));
   for (const load of [
     () => import("../agent/modules/supabaseAuth.js"), () => import("../agent/modules/proactiveCheckin.js"),
     () => import("../agent/modules/replyGenerator.js"), () => import("../chat/modules/helpers.js"), () => import("../chat/chat.js"),
@@ -171,8 +172,7 @@ beforeEach(() => {
   for (const store of [local, session, h.idb]) for (const k of Object.keys(store)) delete store[k];
   signIn();
   Object.assign(h, { connected: false, peer: null, cleaned: [], bodiesRead: 0 });
-  vi.mocked(deviceSync.isConnected).mockClear();
-  vi.mocked(deviceSync.probeAICache).mockClear();
+  for (const standIn of [deviceSync.probeAICache, prompts.getUserKBPrompt, idTranslator.createIsolatedContext]) vi.mocked(standIn).mockClear();
   streamed = false;
   headers.clear();
   asked = [];
@@ -216,6 +216,8 @@ describe("the harness", () => {
     expect([1, 2, 3].map(finished)).toEqual(Array(3).fill([true, true, true]));
     const asking = vi.mocked(deviceSync.probeAICache).mock.calls.map(([id, field]) => `${field} ${id}`);
     expect(asking.sort()).toEqual(["action", "summary"].flatMap((field) => [1, 2, 3].map((id) => `${field} m${id}@example.com`)));
+    expect(prompts.getUserKBPrompt).toHaveBeenCalledTimes(6); // a summary and a reply for each
+    expect(idTranslator.createIsolatedContext).toHaveBeenCalledTimes(3); // the replies
   });
 });
 

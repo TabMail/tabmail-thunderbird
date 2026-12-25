@@ -64,8 +64,6 @@ describe('TabMail.config', () => {
 
   it('has color configuration', () => {
     expect(config.colors).toBeDefined();
-    expect(config.colors.insert).toBeDefined();
-    expect(config.colors.delete).toBeDefined();
     expect(config.colors.cursorJump).toBeDefined();
   });
 
@@ -95,12 +93,6 @@ describe('TabMail.config', () => {
     expect(config.logCategories).toBeDefined();
   });
 
-  it('has quote separator config', () => {
-    expect(config.quoteSeparator).toBeDefined();
-    expect(config.quoteSeparator.BR_COUNT_DEFAULT).toBe(2);
-    expect(config.quoteSeparator.BR_COUNT_WHEN_SIGNATURE_BOUNDARY_WITH_QUOTE_AFTER).toBe(1);
-  });
-
   it('has timing constants', () => {
     expect(typeof config.TRIGGER_THROTTLE_MS).toBe('number');
     expect(typeof config.DIFF_RESTORE_DELAY_MS).toBe('number');
@@ -113,22 +105,5 @@ describe('TabMail.config', () => {
   it('has token configuration', () => {
     expect(config.tokens).toBeDefined();
     expect(typeof config.tokens.normalizeWhitespaceForEquality).toBe('boolean');
-  });
-});
-
-describe('getColor', () => {
-  it('returns string value directly', () => {
-    expect(config.getColor('red')).toBe('red');
-  });
-
-  it('returns light variant for object with light/dark in light mode', () => {
-    // Our mock has matchMedia returning false (light mode)
-    const result = config.getColor({ light: 'lightval', dark: 'darkval' });
-    expect(result).toBe('lightval');
-  });
-
-  it('returns input for non-object, non-string values', () => {
-    expect(config.getColor(undefined)).toBe(undefined);
-    expect(config.getColor(null)).toBe(null);
   });
 });

@@ -25,7 +25,6 @@ function createState() {
     showDiff: true,
     isDiffActive: false,
     diffRestoreTimer: null,
-    currentlyHighlightedSpans: [],
   };
 }
 

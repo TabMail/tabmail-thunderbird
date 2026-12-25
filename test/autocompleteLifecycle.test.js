@@ -117,12 +117,6 @@ describe('passive autocomplete preview lifecycle', () => {
     expect(tm.handleCursorMovementKey(e)).toBe(false);
     expect(e.preventDefault).not.toHaveBeenCalled();
   });
-  it('native undo shortcut is not intercepted', () => {
-    const { tm } = setup('Hello.');
-    const e = { key: 'z', metaKey: true, preventDefault: vi.fn() };
-    expect(tm.handleUndoRedoKey(e)).toBe(false);
-    expect(e.preventDefault).not.toHaveBeenCalled();
-  });
 });
 
 describe('shared HTML text/range projection', () => {
@@ -236,6 +230,39 @@ describe('preview content and atomic keyboard integration', () => {
     const caret = tm.composeCursorOffset(tm.indexComposeText(body, tm.getQuoteBoundaryNode(body)));
     expect(body.textContent.slice(0, caret)).toBe('Hello. This is goo');
     expect(body.querySelector('.moz-signature').textContent).toBe('Signature');
+  });
+  // Thunderbird drops what is typed at a caret right before an uneditable element.
+  it.each([
+    ['a signature', '<div class="moz-signature">Signature</div>'],
+    ['the line above a quoted email', '<div class="moz-cite-prefix">On Monday, Sam wrote:</div><blockquote type="cite">Quoted</blockquote>'],
+    ['a quoted email', '<blockquote type="cite">Quoted</blockquote>'],
+    ['a forwarded email', '<div class="moz-forward-container">Forwarded</div>'],
+  ])('a suggestion shown and accepted at the end of the message puts nothing uneditable before %s, and typing goes on there', (_name, after) => {
+    const { w, tm, body } = setup(`I can send it${after}`);
+    const caretAt = offset => { const r = w.document.createRange(); r.setStart(body.firstChild, offset); r.collapse(true); w.getSelection().removeAllRanges(); w.getSelection().addRange(r); };
+    const boundary = tm.getQuoteBoundaryNode(body);
+    const written = () => tm.indexComposeText(body, tm.getQuoteBoundaryNode(body)).text;
+    caretAt('I can send it'.length);
+    tm.attachAutocomplete(body);
+    tm.state.correctedText = 'I can send it on Thursday.';
+    tm.renderText(true);
+    expect(tm.state.previewModel).toBeTruthy();
+    expect(body.innerHTML).toBe(`I can send it${after}`);
+
+    body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    expect(written()).toBe('I can send it on Thursday.');
+    expect(body.querySelector('[contenteditable="false"]')).toBeNull();
+    expect([...body.querySelectorAll('*')].filter(el => el.contentEditable === 'false')).toEqual([]);
+    const caret = w.getSelection().getRangeAt(0);
+    expect(caret.collapsed).toBe(true);
+    expect(caret.startContainer.nodeType).toBe(w.Node.TEXT_NODE);
+    expect(caret.startContainer.parentNode).toBe(body);
+    expect(tm.composeCursorOffset(tm.indexComposeText(body, boundary))).toBe('I can send it on Thursday.'.length);
+    expect(tm.getQuoteBoundaryNode(body)).toBe(boundary);
+
+    w.document.execCommand('insertText', false, ' Thanks');
+    expect(written()).toBe('I can send it on Thursday. Thanks');
+    expect(body.innerHTML.endsWith(after)).toBe(true);
   });
   it('restores selection and releases suppression after a failed native command', async () => {
     const { w, tm, body } = setup('Hello');

@@ -6,32 +6,6 @@ var TabMail = TabMail || {};
 
 Object.assign(TabMail, {
   /**
-   * Returns true if there is a quote/cite region AFTER the given node.
-   * This is used to detect the "signature above quote" layout where Thunderbird
-   * places `.moz-signature` before `.moz-cite-prefix`/`blockquote`.
-   *
-   * @param {HTMLElement|null} editor
-   * @param {Node|null} node
-   * @returns {boolean}
-   */
-  _hasQuoteAfterNode: function (editor, node) {
-    try {
-      if (!editor || !node) return false;
-      const candidates = editor.querySelectorAll(
-        "blockquote, .moz-cite-prefix, .moz-forward-container"
-      );
-      for (const el of Array.from(candidates)) {
-        try {
-          const rel = node.compareDocumentPosition(el);
-          if (rel & Node.DOCUMENT_POSITION_FOLLOWING) return true;
-        } catch (_) {}
-      }
-      return false;
-    } catch (_) {
-      return false;
-    }
-  },
-  /**
    * Determines if a keyboard event represents an input action (typing, deletion, etc.).
    * This function properly handles modifier keys and different event types.
    * @param {KeyboardEvent|InputEvent} e The keyboard or input event.
@@ -938,45 +912,6 @@ Object.assign(TabMail, {
   },
 
   /**
-   * Efficiently find spans to highlight using only the rendered diffs snapshot
-   * and the cursor position in the diff view, avoiding whole-editor DOM-to-text conversion.
-   * @param {Array} diffsArr - The diffs actually rendered (diffsToRender)
-   * @param {number} viewCursorOffset - Cursor offset in the diff-rendered view
-   * @returns {HTMLElement[]} Spans whose corrected-sentence index matches the cursor's sentence
-   */
-  findSpansByDiffsAndCursor: function (diffsArr, viewCursorOffset) {
-    try {
-      const editor = TabMail.state && TabMail.state.editorRef;
-      if (!editor || !Array.isArray(diffsArr) || typeof viewCursorOffset !== "number") {
-        return [];
-      }
-
-      // Build the visualized corrected text (skip deletes only)
-      let viewText = "";
-      for (const d of diffsArr) {
-        const op = d && d[0];
-        const txt = (d && d[1]) || "";
-        if (op !== -1) viewText += txt;
-      }
-
-      // Determine corrected sentence index at the cursor position in view text
-      const sentences = TabMail.splitIntoSentences(viewText);
-      const sIdx = TabMail.findSentenceContainingCursor(sentences, viewCursorOffset);
-      if (sIdx === -1) return [];
-
-      // Select spans belonging to that corrected sentence (dataset.tabmailSentenceNew)
-      const allSpans = Array.from(editor.querySelectorAll("[data-tabmail-diff]"));
-      const targetStr = String(sIdx);
-      const targets = allSpans.filter((span) => span.dataset && span.dataset.tabmailSentenceNew === targetStr);
-      // Deduplicate while preserving order
-      return [...new Set(targets)];
-    } catch (e) {
-      console.warn("[TabMail DOM] findSpansByDiffsAndCursor failed", e);
-      return [];
-    }
-  },
-
-  /**
    * Internal method for cursor-based span finding logic.
    * @param {Node} container - The container node at cursor position.
    * @param {number} offset - The offset within the container.
@@ -1265,117 +1200,6 @@ Object.assign(TabMail, {
   },
 
   /**
-   * Updates the visual highlighting of diff spans.
-   * It first removes highlights from any previously highlighted spans,
-   * then applies new highlights to the provided target spans.
-   * @param {Array<HTMLElement>} targets - An array of span elements to highlight.
-   */
-  updateSpanHighlighting: function (targets = []) {
-    TabMail._beginProgrammaticSelection();
-    try {
-      // Expand targets to include immediate neighbor spans that participate in a
-      // "replace" operation (insert followed by delete or vice-versa).
-      const expandedTargets = [...targets];
-      for (const span of targets) {
-        if (!span) continue;
-        const diffType = span.dataset.tabmailDiff;
-        let neighbor = null;
-
-        if (diffType === "insert") {
-          // Look backwards for an immediately preceding delete span, ignoring
-          // whitespace-only text nodes.
-          neighbor = span.previousSibling;
-          while (
-            neighbor &&
-            neighbor.nodeType === Node.TEXT_NODE &&
-            neighbor.textContent.trim() === ""
-          ) {
-            neighbor = neighbor.previousSibling;
-          }
-          if (
-            neighbor &&
-            neighbor.nodeType === Node.ELEMENT_NODE &&
-            neighbor.dataset.tabmailDiff === "delete"
-          ) {
-            expandedTargets.push(neighbor);
-          }
-        } else if (diffType === "delete") {
-          // Look forwards for an immediately following insert span, ignoring
-          // whitespace-only text nodes.
-          neighbor = span.nextSibling;
-          while (
-            neighbor &&
-            neighbor.nodeType === Node.TEXT_NODE &&
-            neighbor.textContent.trim() === ""
-          ) {
-            neighbor = neighbor.nextSibling;
-          }
-          if (
-            neighbor &&
-            neighbor.nodeType === Node.ELEMENT_NODE &&
-            neighbor.dataset.tabmailDiff === "insert"
-          ) {
-            expandedTargets.push(neighbor);
-          }
-        }
-      }
-
-      // Remove duplicates while preserving order.
-      const uniqueTargets = [...new Set(expandedTargets)];
-
-      // Un-highlight any previously highlighted spans
-      for (const span of TabMail.state.currentlyHighlightedSpans) {
-        if (document.body.contains(span)) {
-          // Check if span is still in DOM
-          const diffType = span.dataset.tabmailDiff;
-          if (diffType === "insert") {
-            span.style.backgroundColor =
-              TabMail.config.getColor(TabMail.config.colors.insert.background);
-            const textColor = TabMail.config.getColor(TabMail.config.colors.insert.text);
-            if (textColor !== "inherit") {
-              span.style.color = textColor;
-            }
-          } else if (diffType === "delete") {
-            span.style.backgroundColor =
-              TabMail.config.getColor(TabMail.config.colors.delete.background);
-            const textColor = TabMail.config.getColor(TabMail.config.colors.delete.text);
-            if (textColor !== "inherit") {
-              span.style.color = textColor;
-            }
-          }
-        }
-      }
-      TabMail.state.currentlyHighlightedSpans = [];
-
-      // Highlight new targets (now including neighbors)
-      if (uniqueTargets.length > 0) {
-        for (const span of uniqueTargets) {
-          if (!span) continue;
-          const diffType = span.dataset.tabmailDiff;
-          if (diffType === "insert") {
-            span.style.backgroundColor =
-              TabMail.config.getColor(TabMail.config.colors.insert.highlight.background);
-            const textColor = TabMail.config.getColor(TabMail.config.colors.insert.highlight.text);
-            if (textColor !== "inherit") {
-              span.style.color = textColor;
-            }
-          } else if (diffType === "delete") {
-            span.style.backgroundColor =
-              TabMail.config.getColor(TabMail.config.colors.delete.highlight.background);
-            const textColor = TabMail.config.getColor(TabMail.config.colors.delete.highlight.text);
-            if (textColor !== "inherit") {
-              span.style.color = textColor;
-            }
-          }
-          TabMail.state.currentlyHighlightedSpans.push(span);
-        }
-      }
-    } finally {
-      TabMail._endProgrammaticSelection();
-    }
-  },
-
-  /**
    * Inserts plain text at the current cursor position inside the active editor.
    * @param {string} text The text to insert.
    */
@@ -1613,86 +1437,8 @@ Object.assign(TabMail, {
   },
 
   /**
-   * Maps a cursor offset from the original, plain text to its corresponding
-   * offset within a diff-rendered HTML view. This is essential for placing
-   * the cursor correctly after diffs are displayed, as the diff view contains
-   * additional nodes (`<span>` for inserts/deletes) and text that don't
-   * exist in the original string.
-   *
-   * @param {Array<Array<number, string>>} diffsArr - The diff array from `diff_match_patch`.
-   * @param {number} origIdx - The character offset in the original text.
-   * @returns {number} The corresponding character offset in the diff view.
-   */
-  mapCursorOffsetFromOriginalToDiffView: function (diffsArr, origIdx) {
-    // console.log('[TMDBG SET CURSOR] in mapOriginalToDiffView', origIdx);
-    let origPos = 0; // Tracks position in the original string
-    let viewPos = 0; // Tracks position in the diff-rendered view
-
-    // console.groupCollapsed(`[TMDBG MAP] Mapping origIdx: ${origIdx}`);
-
-    for (let i = 0; i < diffsArr.length; i++) {
-      const diffEntry = diffsArr[i];
-      const op = diffEntry[0]; // -1: delete, 0: equal, 1: insert
-      const txt = diffEntry[1];
-      const len = txt.length;
-
-      // console.log('[TMDBG MAP] Step:', { op, txt: `"${txt.replace(/\n/g, '⏎')}"`, len, origPos, viewPos });
-
-      if (op === 0) {
-        // EQUAL
-        // If the target is within this "equal" segment
-        if (origIdx >= origPos && origIdx <= origPos + len) {
-          const finalViewPos = viewPos + (origIdx - origPos);
-
-          // The original logic here would advance the cursor past any
-          // immediately following insert operations. This created an
-          // unintuitive behavior where a cursor at the end of a word
-          // would jump to the end of a suggested insertion.
-          // By removing that logic, the cursor now correctly stays
-          // positioned *before* the insertion, as intended.
-
-          // console.log(`[TMDBG MAP] Found in EQUAL. Returning: ${finalViewPos}`);
-          // console.groupEnd();
-          return finalViewPos;
-        }
-        origPos += len;
-        viewPos += len;
-      } else if (op === 1) {
-        // INSERT
-        // If the desired cursor position is exactly where this insertion occurs
-        // in the original text, keep the caret *before* the inserted span so
-        // it doesn\'t jump after the newly-added text.
-        if (origIdx === origPos) {
-          return viewPos;
-        }
-        // Insertions only exist in the view, they don\'t advance origPos
-        viewPos += len;
-      } else {
-        // DELETE
-        // If the target is within this "delete" segment
-        if (origIdx >= origPos && origIdx <= origPos + len) {
-          const finalViewPos = viewPos + (origIdx - origPos);
-          // console.log(`[TMDBG MAP] Found in DELETE. Returning: ${finalViewPos}`);
-          // console.groupEnd();
-          return finalViewPos;
-        }
-        origPos += len;
-        // Deletions exist in the view (as struck-through text)
-        viewPos += len;
-      }
-    }
-
-    // console.log(`[TMDBG MAP] Reached end. Returning: ${viewPos}`);
-    // console.groupEnd();
-    // Caret was at the very end of the original text.
-    return viewPos;
-  },
-
-  /**
    * Maps a cursor offset from a diff-rendered HTML view back to its
-   * corresponding offset in the original, plain text. This is the inverse
-   * of `mapCursorOffsetFromOriginalToDiffView` and is crucial for restoring
-   * the cursor position when diffs are hidden or accepted.
+   * corresponding offset in the original, plain text.
    *
    * @param {Array<Array<number, string>>} diffsArr - The diff array from `diff_match_patch`.
    * @param {number} viewIdx - The character offset in the diff-rendered view.
