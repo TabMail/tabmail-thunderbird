@@ -384,7 +384,7 @@ same design (tabmail-ios #421).
   - **The first occurrence is the one Thunderbird expands first (#386, #404, 2026-11-11).** ONE primitive,
     `firstOccurrenceOf` (earliest start Thunderbird expands: an excluded date is none, a changed occurrence
     at its own time), used in three places: `getCalendarEventDetails` with no `recurrence_id` shows the series
-    at it (so `calendar_event_read`, both cards and the no-`recurrence_id` routing in `routeSeriesTimeChange`
+    at it (so `calendar_event_read` and both cards
     read it; a series with no occurrence left shows its stored start); `isFirstOccurrence` is "rid is its
     RECURRENCE-ID" (`recurrenceIdIsFirst`, so the edit's `all` routing and the delete's "this and following from the first = all" routing; the `all` refusal in `modifyCalendarEvent`; the split refusal; the delete's `this_and_following` refusal);
     and an `all` time change with no `recurrence_id` is read against it (`namedRid` in `modifyCalendarEvent`).

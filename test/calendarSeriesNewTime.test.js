@@ -183,6 +183,56 @@ describe('a new time for every occurrence, named at one that was moved on its ow
   });
 });
 
+describe('a new time for every occurrence with none named, the first one moved on its own', () => {
+  const firstMoved = () => weekly({ changed: [{ rid: at(LA, MONDAY, 9), start: at(LA, MONDAY, 14), end: at(LA, MONDAY, 15) }] });
+
+  it.each([
+    ['its own time now', { start_iso: iso(MONDAY, 14) }, 14, '15:00:00'],
+    ['its own time now, with a new end', { start_iso: iso(MONDAY, 14), end_iso: iso(MONDAY, 15, 30) }, 14, '15:30:00'],
+    ['another time', { start_iso: iso(MONDAY, 11) }, 11, '12:00:00'],
+  ])('%s is given to every one, and the card shows the series\' own time', async (_what, times, hour, end) => {
+    const loaded = onCalendar([firstMoved()], LA);
+    const run = await edit(every(times));
+    expect(run.failReason).toBeUndefined();
+    expect(timeChange(run.changes, 'Start')).toEqual({ from: await asCard(iso(MONDAY, 9)), to: await asCard(iso(MONDAY, hour)) });
+    const all = occurrencesOf(loaded.calendar.items[0], '2099-10-01', '2100-12-01');
+    expect(all.map((o) => o.start)).toEqual(Array.from({ length: 10 }, (_, i) => iso(dayPlus(MONDAY, 7 * i), hour)));
+    expect(all.every((o) => o.end.endsWith(`T${end}`))).toBe(true);
+  });
+});
+
+describe('an occurrence the series has at another time of day', () => {
+  const ADDED = '2099-10-21';
+  const withAdded = (date, over = {}) => {
+    const series = weekly(over);
+    series.recurrenceInfo.appendRecurrenceItem(recurrenceDate('RDATE', date));
+    return series;
+  };
+  const OWN_TIME = /^the occurrence named is at another time of day than the series, so .* name one that is at the series' usual time/;
+
+  it.each([['later', 16], ['much earlier', 5]])('an added date with its own time is refused, the new time %s', async (_what, hour) => {
+    const run = await refused([withAdded(at(LA, ADDED, 15))], every({ recurrence_id: iso(ADDED, 15), start_iso: iso(ADDED, hour) }));
+    expect(run.failReason).toMatch(OWN_TIME);
+  });
+
+  it('also when it comes first and none is named', async () => {
+    const run = await refused([withAdded(at(LA, '2099-10-07', 15), { exdates: [at(LA, MONDAY, 9)] })], every({ start_iso: iso('2099-10-07', 16) }));
+    expect(run.failReason).toMatch(OWN_TIME);
+  });
+
+  it('an added date at the series\' time stands for every one, also across a clock change', async () => {
+    const loaded = onCalendar([withAdded(at(LA, '2099-12-02', 9))], LA);
+    expect((await edit(every({ recurrence_id: iso('2099-12-02', 9), start_iso: iso('2099-12-02', 10) }))).failReason).toBeUndefined();
+    const days = [...Array.from({ length: 10 }, (_, i) => dayPlus(MONDAY, 7 * i)), '2099-12-02'].sort();
+    expect(starts(loaded).sort()).toEqual(days.map((day) => iso(day, 10)));
+  });
+
+  it('a new length alone is taken there', async () => {
+    onCalendar([withAdded(at(LA, ADDED, 15))], LA);
+    expect((await edit(every({ recurrence_id: iso(ADDED, 15), end_iso: iso(ADDED, 15, 30) }))).failReason).toBeUndefined();
+  });
+});
+
 describe('a time zone given with a new start is stored', () => {
   it('for every occurrence: the series goes on by that zone\'s clock, and the card names both zones', async () => {
     const loaded = onCalendar([weekly()], LA);
@@ -214,6 +264,19 @@ describe('a time zone given with a new start is stored', () => {
     expect(cardChange(run.changes, 'Time zone')).toEqual({ from: LA, to: NEW_YORK });
     expect(timeChange(run.changes, 'Start')).toBeNull();
     expect([storedStart(loaded).timezone.tzid, digits(storedStart(loaded))]).toEqual([NEW_YORK, iso(MONDAY, 12)]);
+  });
+
+  it('not for a series that repeats at set hours, also at the same moment', async () => {
+    const run = await refused([weekly({ rule: 'FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;COUNT=10' })], every({ start_iso: iso(MONDAY, 12), timezone: NEW_YORK }));
+    expect(run.failReason).toContain('repeats at set hours');
+  });
+
+  it('an all-day event given a time in a zone: the card names the user\'s and that one', async () => {
+    const loaded = onCalendar([fakeEvent({ id: 'one', title: 'Trip', startDate: dateOn('2099-10-19'), endDate: dateOn('2099-10-20') })], LA);
+    const times = { event_id: 'one', all_day: false, start_iso: iso('2099-10-19', 12), end_iso: iso('2099-10-19', 13) };
+    expect((await edit(times, { confirm: false })).changes).not.toContain('Time zone');
+    expect(cardChange((await edit({ ...times, timezone: NEW_YORK })).changes, 'Time zone')).toEqual({ from: LA, to: NEW_YORK });
+    expect(storedStart(loaded, 'one').timezone.tzid).toBe(NEW_YORK);
   });
 
   it('without a zone, or with the event\'s own, the event stays in its zone and the card names none', async () => {
@@ -304,6 +367,22 @@ describe('a series put in another zone keeps its last, excluded and added dates 
     const expected = [...Array.from({ length: 12 }, (_, i) => dayPlus(MONDAY, 7 * i)).filter((_, i) => i !== 6), '2099-12-02'].sort();
     expect(starts(loaded).sort()).toEqual(expected.map((day) => iso(day, newHour)));
     expect(storedStart(loaded).timezone.tzid).toBe(to);
+  });
+});
+
+describe('a series with no zone put in one', () => {
+  it('keeps its last and added dates by the clock, and its end is stored in UTC', async () => {
+    const lastDay = dayPlus(MONDAY, 77);
+    const series = weekly({ tzid: 'floating', rule: `FREQ=WEEKLY;BYDAY=MO;UNTIL=${lastDay.replace(/-/g, '')}T090000` });
+    series.recurrenceInfo.appendRecurrenceItem(recurrenceDate('RDATE', at('floating', '2099-12-02', 9)));
+    const loaded = onCalendar([series], LA);
+    const run = await edit(every({ start_iso: iso(MONDAY, 12), timezone: NEW_YORK }));
+    expect(run.failReason).toBeUndefined();
+    const expected = [...Array.from({ length: 12 }, (_, i) => dayPlus(MONDAY, 7 * i)), '2099-12-02'].sort();
+    expect(starts(loaded).sort()).toEqual(expected.map((day) => iso(day, 12)));
+    expect(storedStart(loaded).timezone.tzid).toBe(NEW_YORK);
+    const rule = loaded.calendar.items[0].recurrenceInfo.getRecurrenceItems().find((r) => /FREQ/.test(r.icalProperty?.value));
+    expect(rule.icalProperty.value).toMatch(/UNTIL=\d{8}T170000Z/);
   });
 });
 

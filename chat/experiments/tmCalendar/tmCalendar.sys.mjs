@@ -870,10 +870,8 @@ function shiftSeriesWithStart(item, oldStart, patch) {
   const info = item.recurrenceInfo;
   const stopsRepeating = !!patch.recurrence && typeof patch.recurrence === "object" && !patch.recurrence.freq;
   if (stopsRepeating || !info || !oldStart || !newStart) return {};
-  // Before the same-start return: compare() takes only the date of a DATE.
   const kindError = kindChangeError(item, oldStart, patch);
   if (kindError) return { error: kindError };
-  if (newStart.compare(oldStart) === 0) return {};
   const was = oldStart, now = newStart;
   const days = Math.round((Date.UTC(now.year, now.month, now.day) - Date.UTC(was.year, was.month, was.day)) / 86400000);
   const timeChanged = !newStart.isDate && (was.hour !== now.hour || was.minute !== now.minute || was.second !== now.second);
@@ -1978,8 +1976,10 @@ function namesNewZone(stored, patch, tz) {
 
 // The zones the card names when an edit puts the event in another one.
 function shownZoneChange(from, to) {
-  if (!from || !to || from.isDate || to.isDate) return undefined;
-  const [was, now] = [asShown(from).timezone.tzid, asShown(to).timezone.tzid];
+  if (!from || !to || to.isDate) return undefined;
+  // An all-day event has no zone: given a time, it is in the user's unless one is named.
+  const was = from.isDate ? getTimezoneService().defaultTimezone?.tzid : asShown(from).timezone.tzid;
+  const now = asShown(to).timezone.tzid;
   return was === now ? undefined : { from: was, to: now };
 }
 
@@ -2015,7 +2015,10 @@ function askWhichOccurrencesError(first) {
   return `the new time of this repeating event is on another date than its first occurrence (${first}); ask the user whether they mean just that one, or a new time for all of them, past ones too; then pass recurrence_id (that occurrence's start_iso as calendar_event_read shows it) with which_ones 'one', or with 'every_one' and start_iso on that occurrence's own date. A whole series can't be moved to another day`;
 }
 function movedOccurrenceError(place) {
-  return `the occurrence named was moved on its own before (the series has it at ${place}), so a new time for every occurrence can't be named from it; name one that is at the series' usual time: its event_id, its start_iso as recurrence_id, and start_iso and end_iso on its own date. If none you can list is, don't try the others: tell the user that every meeting you can see was moved on its own, so the time of the series can't be changed here. For a new length only, leave out start_iso`;
+  return notAtSeriesTimeError(`was moved on its own before (the series has it at ${place})`);
+}
+function notAtSeriesTimeError(why) {
+  return `the occurrence named ${why}, so a new time for every occurrence can't be named from it; name one that is at the series' usual time: its event_id, its start_iso as recurrence_id, and start_iso and end_iso on its own date. If none you can list is, don't try the others: tell the user that every meeting you can see was moved on its own, so the time of the series can't be changed here. For a new length only, leave out start_iso`;
 }
 function otherDateInZoneError(named, own) {
   return `put in the time zone ${named}, this repeating event would be on other dates; to give it this time in its own time zone, leave out timezone and pass start_iso and end_iso in the user's own time zone, and tell the user that the series stays in ${own} time, so its time in ${named} shifts whenever the clocks change in only one of the two`;
@@ -2160,22 +2163,16 @@ function resolveEditTimes(item, patch, tz, namedRid) {
   const slot = item.createProxy(slotStart);
   let ref = namedRid ? info.getOccurrenceFor(namedRid) : slot;
   let refIsChanged = !!(namedRid && info.getExceptionFor(namedRid));
-  // An edit named at an occurrence changed on its own is read against the
-  // series' plain occurrence there (`slot`) when it changes the series' kind,
-  // or gives the series' own start, and does not change that occurrence's
-  // kind: then it changes the series, not that occurrence. The series' own
-  // start is the time the series already has: no change, as in Google
-  // Calendar (the moved occurrence keeps its own time), and an end is
-  // measured from that start. A change of kind (all_day other than the
-  // series') at an occurrence already of that kind, given that occurrence's
-  // own dates, changes every other occurrence: read against the occurrence,
-  // its times would restate and be dropped, and the edit would be answered
-  // "Nothing changed". An edit that changes the named occurrence's kind is
-  // read against it (its old times are the card's).
+  // An occurrence changed on its own is read as the series' plain one there
+  // (`slot`) when the edit gives a new start and the occurrence is not at the
+  // series' time: the start is for the series' place of it, whatever time the
+  // moved one has now. So is a change of the series' kind at an occurrence
+  // already of that kind: read against it, its dates would restate and be
+  // dropped. An edit that changes the named occurrence's kind alone, and an end
+  // alone, are read against the occurrence (its times are the card's).
   const changesSeriesKind = typeof patch.all_day === "boolean" && patch.all_day !== !!item.startDate.isDate;
   const changesNamedKind = typeof patch.all_day === "boolean" && patch.all_day !== !!ref.startDate.isDate;
-  if (refIsChanged && !changesNamedKind && (changesSeriesKind || (patch.start_iso && restates(patch.start_iso, tz, slot.startDate, patch.all_day)
-    && !restates(patch.start_iso, tz, ref.startDate, patch.all_day)))) {
+  if (refIsChanged && ((changesSeriesKind && !changesNamedKind) || (patch.start_iso && shownIso(ref.startDate) !== shownIso(slot.startDate)))) {
     ref = slot;
     refIsChanged = false;
   }
@@ -2208,6 +2205,8 @@ function resolveEditTimes(item, patch, tz, namedRid) {
 //   - An occurrence moved on its own is not at the series' time, so the series'
 //     new time cannot be read from it. An end alone can: it is a length. With
 //     none named, the time is for the series' own place of its first one.
+//   - Nor can it from one the series has at another time of day (an added date,
+//     a rule with several hours, a night the clocks skip that time).
 //   - Another date moves the series to another day (`anotherDay`: the tool has
 //     the words for the user). With no occurrence named, the user is asked.
 //   - A zone where the occurrence is on another date: the rule's days would be
@@ -2218,6 +2217,9 @@ function seriesTimeRefusal(series, patch, tz, namedRid, isNamed) {
   const now = (namedRid && series.recurrenceInfo.getOccurrenceFor(namedRid)) || slot;
   if (isNamed && patch.start_iso && (!!now.startDate.isDate !== !!slot.startDate.isDate || shownIso(now.startDate) !== shownIso(slot.startDate))) {
     return { error: movedOccurrenceError(shownIso(slot.startDate)) };
+  }
+  if (patch.start_iso && (!!slotStart.isDate !== !!series.startDate.isDate || clockSeconds(slotStart, series.startDate) % 86400 !== 0)) {
+    return { error: notAtSeriesTimeError("is at another time of day than the series") };
   }
   const [given, held] = patch.start_iso ? [patch.start_iso, slot.startDate] : [patch.end_iso, now.endDate];
   const inOwnZone = toCalIDateTimeInFrameOf(series, { all_day: patch.all_day })(given, tz);
@@ -3093,9 +3095,9 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 check_only: details.check_only,
               });
             }
-            // Only a "this_only" edit targets one occurrence. "all" edits the
-            // series and ignores recurrence_id, so the lookup below reads it
-            // only for "this_only".
+            // Only a "this_only" edit targets one occurrence, so the lookup
+            // below reads recurrence_id only for it. "all" edits the series; a
+            // new time reads it as the occurrence the time is given for.
             const occurrenceIdStr = editScope === "this_only" ? recurIdStr : "";
 
             const patch = details.patch || details; // Allow patch to be in details directly

@@ -272,6 +272,7 @@ const EXPECTED_ACCESSOR_CALL_SITES = [
   "queryCalendarItemsInternal :: getCalendarManager",
   "restates :: getTimezoneService",
   "sendCalendarInvitations :: getIcsService",
+  "shownZoneChange :: getTimezoneService",
   "toCalIDateTime :: getTimezoneService",
   "toEpochMsUTC :: getTimezoneService",
   "untilDayFromIcs :: getTimezoneService",

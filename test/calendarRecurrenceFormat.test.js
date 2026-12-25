@@ -1245,11 +1245,10 @@ describe('split: the two parts make the series\' occurrences', () => {
 
   // A this-and-following change at an occurrence changed on its own is made in
   // one write: the occurrence the edit names takes every field the edit names
-  // and keeps its own changes the edit does not name. Its own start restated
-  // is no new time; a new end alone gives it the new length from its own
-  // start (and the part the same length from the part's start).
+  // and keeps its own changes the edit does not name. A new end alone gives
+  // it the new length from its own start (and the part the same length from
+  // the part's start).
   for (const [name, change, check, times] of [
-    ['its own start restated', { start_iso: '2099-10-15T19:00:00' }, (x) => expect(x.title).toBe('Moved'), ['20991015T190000', '20991015T200000']],
     ['a new end', { end_iso: '2099-10-15T21:00:00' }, (x) => expect(x.title).toBe('Moved'), ['20991015T190000', '20991015T210000']],
     ['a new title', { title: 'Renamed' }, (x) => expect(x.title).toBe('Renamed'), ['20991015T190000', '20991015T200000']],
     ['a new location', { location: 'Room 9' }, (x) => { expect(x.title).toBe('Moved'); expect(x.getProperty('LOCATION')).toBe('Room 9'); }, ['20991015T190000', '20991015T200000']],

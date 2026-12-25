@@ -52,7 +52,10 @@ gets them, and an edit that replaces the notes can keep what is there.
 - **Another day is refused,** with the words for a repeat rule: a series is moved to another day in Thunderbird. With none
   named, the assistant is told to ask whether just that one is meant.
 - **An occurrence moved on its own can't be named** for a new start: it is not at the series' time, so the card would show a
-  change that is not the series'. A new end alone can: it is a length.
+  change that is not the series'. A new end alone can: it is a length. With none named, the start is for the first one's
+  place in the series, whatever time that one was moved to.
+- **Nor can one the series has at another time of day:** a date added with its own time, or a rule with several hours (other
+  programs write both). The change is a difference there, not the time on the card.
 - **A time zone given with a new start is stored,** for a series, one occurrence and a single event, as on the iPhone, and
   the card names both zones. Without one, the event keeps its own. A zone without a new start changes nothing; an
   `end_iso` alone is only read in it.
