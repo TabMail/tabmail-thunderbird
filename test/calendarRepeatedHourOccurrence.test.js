@@ -62,7 +62,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const { onCalendar, seriesOf, edit, remove, occurrencesOf, readOccurrence, readSeries, timeChange } = await import('./helpers/seriesEditFlow.js');
@@ -156,30 +156,6 @@ describe('a first-pass occurrence names the cut of a split, a following delete a
   const firstPassSeries = () => seriesOf({ tzid: 'UTC', day: '2099-10-30', hour: 8, minute: 30, rule: 'FREQ=DAILY;COUNT=4' });
   const FIRST_PASS_SLOT = `${NIGHT}T08:30:00`;
 
-  it('this_and_following with a new title: the parts together are the series, the first-pass slot and later in the new part', async () => {
-    const loaded = onCalendar([firstPassSeries()], LA);
-    const before = printed(stored(loaded));
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: PRINTED, title: 'Retro' });
-    expect(run.failReason).toBeUndefined();
-    const parts = loaded.calendar.items.map((item) => ({ title: item.title, shown: printed(item).map(([, shown]) => shown) }));
-    expect(parts).toHaveLength(2);
-    const byTitle = Object.fromEntries(parts.map((p) => [p.title, p.shown]));
-    const at = before.findIndex(([slot]) => slot === FIRST_PASS_SLOT);
-    expect(at).toBeGreaterThan(0);
-    expect(byTitle['Night shift']).toEqual(before.slice(0, at).map(([, shown]) => shown));
-    expect(byTitle.Retro).toEqual(before.slice(at).map(([, shown]) => shown));
-  });
-
-  it('a this_and_following delete removes exactly the first-pass slot and every later one', async () => {
-    const loaded = onCalendar([firstPassSeries()], LA);
-    const before = printed(stored(loaded));
-    const run = await remove({ event_id: 'ser', delete_scope: 'this_and_following', recurrence_id: PRINTED });
-    expect(run.failReason).toBeUndefined();
-    const at = before.findIndex(([slot]) => slot === FIRST_PASS_SLOT);
-    expect(at).toBeGreaterThan(0);
-    expect(printed(stored(loaded))).toEqual(before.slice(0, at));
-  });
-
   it('a whole-series time change named at a first occurrence in the first pass moves every occurrence', async () => {
     const loaded = onCalendar([seriesOf({ tzid: 'UTC', day: NIGHT, hour: 8, minute: 30, rule: 'FREQ=DAILY;COUNT=3' })], LA);
     expect(printed(stored(loaded))[0]).toEqual([FIRST_PASS_SLOT, PRINTED]);
@@ -206,12 +182,10 @@ describe('a bare time two occurrences share is a question for the user (I3)', ()
   // pass. `series` is the stored series, `args` the call.
   const cases = [
     ['an edit of one occurrence', hourlySeries, edit, { edit_scope: 'this_only', recurrence_id: PRINTED, title: 'Retro' }, 'recurrence_id'],
-    ['a split', hourlySeries, edit, { edit_scope: 'this_and_following', recurrence_id: PRINTED, title: 'Retro' }, 'recurrence_id'],
     ['a time change of the whole series named at its first occurrence', firstPassHourly, edit,
       { edit_scope: 'all', recurrence_id: PRINTED, start_iso: `${NIGHT}T03:00:00`, end_iso: `${NIGHT}T04:00:00` }, 'recurrence_id'],
     ['an excluded date', hourlySeries, edit, { edit_scope: 'all', title: 'Retro', exdates_add: [PRINTED] }, 'exdates_add'],
     ['a delete of one occurrence', hourlySeries, remove, { delete_scope: 'this_only', recurrence_id: PRINTED }, 'recurrence_id'],
-    ['a delete of it and the following ones', hourlySeries, remove, { delete_scope: 'this_and_following', recurrence_id: PRINTED }, 'recurrence_id'],
   ];
   for (const [name, series, tool, args, field] of cases) {
     it(`${name}: the assistant is told both printed values and to ask, word for word; no card, nothing written`, async () => {
@@ -317,22 +291,6 @@ describe('every value the read prints, given back, names exactly that occurrence
 
   for (const [i, [slot, shown]] of HOURLY.entries()) {
     if (i === 0) continue; // the first occurrence: a split or a following delete there is the whole series
-    it(`a split at ${shown} starts the new part at the occurrence at ${slot}`, async () => {
-      const loaded = onCalendar([hourlySeries()], LA);
-      const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: shown, title: 'Retro' });
-      expect(run.failReason).toBeUndefined();
-      const byTitle = Object.fromEntries(loaded.calendar.items.map((item) => [item.title, slotsOf(item)]));
-      expect(byTitle['Night shift']).toEqual(HOURLY_SLOTS.slice(0, i));
-      expect(byTitle.Retro).toEqual(HOURLY_SLOTS.slice(i));
-      expect(run.result.recurrence_id).toBe(shown);
-    });
-
-    it(`a delete of ${shown} and the following ones removes the occurrence at ${slot} and every later one`, async () => {
-      const loaded = onCalendar([hourlySeries()], LA);
-      const run = await remove({ event_id: 'ser', delete_scope: 'this_and_following', recurrence_id: shown });
-      expect(run.failReason).toBeUndefined();
-      expect(slotsOf(stored(loaded))).toEqual(HOURLY_SLOTS.slice(0, i));
-    });
   }
 
   it('a time change of the whole series named at its first occurrence by its printed value moves every occurrence', async () => {
@@ -474,11 +432,4 @@ describe('the confirmation card shows a time in the repeated hour with its offse
     expect(run.header).toContain('End: Sunday 2099/11/01 01:30:00 PT (UTC-8)\n');
   });
 
-  it('an occurrence moved off a slot in the first pass: the card names the slot with its offset', async () => {
-    const moved = { rid: at('UTC', NIGHT, 8, 30), start: at('UTC', NIGHT, 11, 0), end: at('UTC', NIGHT, 12, 0) };
-    onCalendar([seriesOf({ tzid: 'UTC', day: NIGHT, hour: 7, minute: 30, rule: 'FREQ=HOURLY;COUNT=4', changed: [moved] })], LA);
-    const run = await remove({ event_id: 'ser', delete_scope: 'this_and_following', recurrence_id: `${NIGHT}T03:00:00` }, { confirm: false });
-    expect(run.failReason).toBeUndefined();
-    expect(run.card).toContain('This and every later occurrence will be deleted (from Sunday 2099/11/01 03:00:00 PT, originally Sunday 2099/11/01 01:30:00 PT (UTC-7)); earlier ones stay.');
-  });
 });

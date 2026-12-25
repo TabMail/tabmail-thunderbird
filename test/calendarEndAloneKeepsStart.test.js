@@ -49,16 +49,18 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const {
   loadCalendarBridge, fakeDate, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem, recurrenceDate, seriesOccurrences, fixedZone, LOCAL_ZONE,
 } = await import('./helpers/calendarBridgeHarness.js');
-const { run } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
 const { streamText } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const run = inBridgeWords(editTool, ctx);
 // What the flow sends must be what the experiment declares.
 const { checked } = await import('./helpers/calendarSchemaCheck.js');
 
@@ -219,7 +221,7 @@ describe('a whole series given an end alone keeps every start', () => {
   });
 });
 
-describe('a split given an end alone starts at the slot', () => {
+describe('a whole-series edit named from a later occurrence, given an end alone, starts at the slot', () => {
   const withMoved = () => series({ exceptions: [changed(5, 'Moved', fakeDateTime(day(5), 19), fakeDateTime(day(5), 20))] });
 
   it('at an occurrence moved on its own to 19:00 (its slot 17:00): the part starts at 17:00 and takes the length read from 19:00; that occurrence keeps 19:00 and takes the end', async () => {
@@ -232,16 +234,13 @@ describe('a split given an end alone starts at the slot', () => {
   });
 
   it('there, an end before 19:00 is refused with nothing written', async () => {
-    await expectRefused(withMoved, { edit_scope: 'this_and_following', recurrence_id: at(5, 19), end_iso: at(5, 18, 30) }, /^the event would end before it starts\. An end_iso alone changes only the end/);
+    const { sess, loaded } = await runTool(withMoved(), { edit_scope: 'all', recurrence_id: at(5, 19), end_iso: at(5, 18, 30) });
+    expect(sess.failReason).toMatch(/^the event would end before it starts\. An end_iso alone changes only the end/);
+    expect(sess.editEventArgs).toBeUndefined();
+    expect(loaded.modifications).toHaveLength(0);
   });
 
   it('the card names that occurrence by the time the user sees and states its original time', async () => {
-    const { sess, pid } = await runTool(withMoved(), { edit_scope: 'this_and_following', recurrence_id: at(5, 19), end_iso: at(5, 21) });
-    expect(sess.failReason).toBeUndefined();
-    expect(await card(pid)).toContain(`(starting ${at(5, 19)}, originally ${at(5, 17)})`);
-  });
-
-  it('a whole-series edit named from that later occurrence becomes a split, and its card states the original time too', async () => {
     const { sess, pid } = await runTool(withMoved(), { edit_scope: 'all', recurrence_id: at(5, 19), end_iso: at(5, 21) });
     expect(sess.failReason).toBeUndefined();
     expect(await card(pid)).toContain(`(starting ${at(5, 19)}, originally ${at(5, 17)})`);
@@ -260,7 +259,7 @@ describe('a split given an end alone starts at the slot', () => {
     // The user's day differs from the series' (west of UTC), so the zone shows.
     expect(shown(slot).slice(0, 10)).not.toBe(day(5));
     const end = fakeDateTime(day(5), 14, 0, EAST);
-    const { sess, pid } = await runTool(eastSeries(), { edit_scope: 'this_and_following', recurrence_id: shown(movedTo), end_iso: shown(end) });
+    const { sess, pid } = await runTool(eastSeries(), { edit_scope: 'all', recurrence_id: shown(movedTo), end_iso: shown(end) });
     expect(sess.failReason).toBeUndefined();
     expect(await card(pid)).toContain(`(starting ${shown(movedTo)}, originally ${shown(slot)})`);
   });
@@ -276,7 +275,7 @@ describe('a split given an end alone starts at the slot', () => {
   });
 
   it('the card states no original time for an occurrence at its slot', async () => {
-    const { sess, pid } = await runTool(withMoved(), { edit_scope: 'this_and_following', recurrence_id: at(3, 17), end_iso: at(3, 19) });
+    const { sess, pid } = await runTool(withMoved(), { edit_scope: 'all', recurrence_id: at(3, 17), end_iso: at(3, 19) });
     expect(sess.failReason).toBeUndefined();
     expect(await card(pid)).toContain(`(starting ${at(3, 17)})`);
   });

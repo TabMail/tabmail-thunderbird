@@ -8,8 +8,7 @@
 //
 // The property: for one guest change, started from the same guests, every item
 // the edit covers ends with the same guest list (the event, one occurrence,
-// the series and each occurrence of it changed on its own, the following part
-// of a split and the changed occurrences it carries), and the items the edit
+// the series and each occurrence of it changed on its own), and the items the edit
 // does not cover keep theirs. An occurrence that began with guests of its own
 // keeps its own differences apart from what the change names.
 //
@@ -50,16 +49,18 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const {
   loadCalendarBridge, fakeAttendee, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem,
 } = await import('./helpers/calendarBridgeHarness.js');
-const { run } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { runStateEditCalendarEventExec, runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
 const { streamText } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const run = inBridgeWords(editTool, ctx);
 
 // What the flow sends must be what the experiment declares (see
 // helpers/calendarSchemaCheck.js); each bridge call is checked first.
@@ -94,7 +95,6 @@ const exceptionsOf = (item) => {
   return info ? info.getExceptionIds().map((rid) => info.getExceptionFor(rid)) : [];
 };
 const original = (calendar) => calendar.items.find((it) => it.id === 'ser');
-const following = (calendar) => calendar.items.find((it) => it.id !== 'ser');
 
 // Each scope of edit: the event it starts from (`guests` on the series or
 // event, `own` on the occurrence changed before), the arguments naming the
@@ -124,18 +124,6 @@ const SCOPES = {
     build: (guests, own) => series(guests, [changed(CHANGED_DAY, own)]),
     args: { edit_scope: 'all' },
     items: (calendar) => ({ main: [original(calendar)], own: exceptionsOf(original(calendar)), untouched: [] }),
-    count: { own: 1 },
-  },
-  'this and following, from before a changed occurrence': {
-    build: (guests, own) => series(guests, [changed(CHANGED_DAY, own)]),
-    args: { edit_scope: 'this_and_following', recurrence_id: isoAt(CHANGED_DAY - 1) },
-    items: (calendar) => ({ main: [following(calendar)], own: exceptionsOf(following(calendar)), untouched: [original(calendar)] }),
-    count: { own: 1 },
-  },
-  'this and following, from a changed occurrence': {
-    build: (guests, own) => series(guests, [changed(CHANGED_DAY, own)]),
-    args: { edit_scope: 'this_and_following', recurrence_id: isoAt(CHANGED_DAY) },
-    items: (calendar) => ({ main: [following(calendar)], own: exceptionsOf(following(calendar)), untouched: [original(calendar)] }),
     count: { own: 1 },
   },
 };

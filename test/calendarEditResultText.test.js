@@ -40,7 +40,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const flow = await import('./helpers/seriesEditFlow.js');
@@ -48,9 +48,9 @@ const { onCalendar, seriesOf, edit, iso, dayPlus } = flow;
 
 const LA = 'America/Los_Angeles';
 const series = () => seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10' });
-const ONLY = (rid) => `Calendar event modified successfully — edit_scope: this_only (only the occurrence on ${rid}; other occurrences untouched).`;
-const FOLLOWING = (rid) => `Calendar event modified successfully — edit_scope: this_and_following (this and all later occurrences from ${rid}; earlier ones untouched).`;
-const ALL = 'Calendar event modified successfully — edit_scope: all (the entire event/series).';
+const ONLY = (rid) => `Calendar event modified successfully (only the occurrence on ${rid}; other occurrences untouched).`;
+const FOLLOWING = (rid) => `Calendar event modified successfully (this and all later occurrences from ${rid}; earlier ones untouched).`;
+const ALL = 'Calendar event modified successfully (the entire event/series).';
 const NOTHING_CHANGED = 'Nothing changed: the event already has every time and value this edit gives, so nothing was written and no confirmation was shown.';
 
 describe('what the assistant is told after the edit', () => {
@@ -58,22 +58,14 @@ describe('what the assistant is told after the edit', () => {
     onCalendar([series()], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'this_only', recurrence_id: iso('2099-01-12', 10), title: 'Day shift' });
     expect(run.state).toBe('exec_success');
-    expect(run.result).toMatchObject({ ok: true, result: ONLY(iso('2099-01-12', 10)), edit_scope: 'this_only', event_id: 'ser' });
-  });
-
-  it('from an occurrence on: that occurrence and the later ones, on the new following part', async () => {
-    const loaded = onCalendar([series()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), title: 'Day shift' });
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result).toMatchObject({ ok: true, result: FOLLOWING(iso('2099-01-14', 10)), edit_scope: 'this_and_following', event_id: part.id });
+    expect(run.result).toMatchObject({ ok: true, result: ONLY(iso('2099-01-12', 10)), event_id: 'ser' });
   });
 
   it('the whole series: every occurrence, on the series', async () => {
     onCalendar([series()], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'all', title: 'Day shift' });
     expect(run.state).toBe('exec_success');
-    expect(run.result).toMatchObject({ ok: true, result: ALL, edit_scope: 'all', event_id: 'ser' });
+    expect(run.result).toMatchObject({ ok: true, result: ALL, event_id: 'ser' });
   });
 
   it('a whole-series time change named at a later occurrence: written from that occurrence on, and told so', async () => {
@@ -82,13 +74,12 @@ describe('what the assistant is told after the edit', () => {
     expect(run.state).toBe('exec_success');
     expect(loaded.calendar.items).toHaveLength(2);
     const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result).toMatchObject({ ok: true, result: FOLLOWING(iso('2099-01-14', 10)), edit_scope: 'this_and_following', event_id: part.id });
+    expect(run.result).toMatchObject({ ok: true, result: FOLLOWING(iso('2099-01-14', 10)), event_id: part.id });
   });
 
   it('an edit that changes nothing: Nothing changed, on every scope', async () => {
     for (const args of [
       { edit_scope: 'this_only', recurrence_id: iso('2099-01-12', 10), title: 'Night shift' },
-      { edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), title: 'Night shift' },
       { edit_scope: 'all', title: 'Night shift' },
     ]) {
       const loaded = onCalendar([series()], LA);
@@ -105,22 +96,7 @@ describe('what the assistant is told after the edit', () => {
     onCalendar([seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10', changed: [{ rid, start: rid, end, title: 'Cover shift' }] })], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'this_only', recurrence_id: iso('2099-01-12', 10), location: 'Ward B', title: 'Late cover' });
     expect(run.state).toBe('exec_success');
-    expect(run.result).toMatchObject({ ok: true, edit_scope: 'this_only', event_id: 'ser', recurrence_id: iso('2099-01-12', 10), event_title: 'Late cover' });
-  });
-
-  it('a split moved to an earlier day: the event id is paired with the occurrence it names', async () => {
-    const loaded = onCalendar([series()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), start_iso: iso('2099-01-13', 9), end_iso: iso('2099-01-13', 10) });
-    expect(run.failReason, 'refused').toBeUndefined();
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    // The slice the user named is still told by the occurrence they named.
-    expect(run.result.result).toBe(FOLLOWING(iso('2099-01-14', 10)));
-    // The pair (event_id, recurrence_id) names the new part's first occurrence.
-    expect(run.result.event_id).toBe(part.id);
-    expect(run.result.recurrence_id).toBe(iso('2099-01-13', 9));
-    const read = await flow.readOccurrence(run.result.recurrence_id);
-    expect(read.start_iso).toBe(iso('2099-01-13', 9));
+    expect(run.result).toMatchObject({ ok: true, event_id: 'ser', recurrence_id: iso('2099-01-12', 10), event_title: 'Late cover' });
   });
 
   // Round trip: the recurrence_id an edit returns is the read tools'
@@ -141,62 +117,6 @@ describe('what the assistant is told after the edit', () => {
     expect(run.result.event_id).toBe('ser');
     expect(run.result.recurrence_id).toBe(iso('2099-01-12', 15));
     await roundTrip('ser', run.result.recurrence_id, iso('2099-01-12', 15));
-  });
-
-  it('round trip: a split moved a day earlier, then edited by the pair it returned', async () => {
-    const loaded = onCalendar([series()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), start_iso: iso('2099-01-13', 9), end_iso: iso('2099-01-13', 10) });
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result.event_id).toBe(part.id);
-    await roundTrip(run.result.event_id, run.result.recurrence_id, iso('2099-01-13', 9));
-  });
-
-  it('round trip: a split at an occurrence moved later on its own, with no new start', async () => {
-    const { at } = await import('./helpers/nativeCalendarDates.js');
-    const rid = at(LA, '2099-01-14', 10);
-    const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10', changed: [{ rid, start: at(LA, '2099-01-14', 15), end: at(LA, '2099-01-14', 16) }] })], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 15), title: 'Day shift' });
-    expect(run.failReason, 'refused').toBeUndefined();
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result.event_id).toBe(part.id);
-    expect(run.result.recurrence_id).toBe(iso('2099-01-14', 15));
-    await roundTrip(part.id, run.result.recurrence_id, iso('2099-01-14', 15));
-  });
-
-  it('round trip: a split that excludes the occurrence it splits at names the next one', async () => {
-    const loaded = onCalendar([series()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-14', 10), title: 'Day shift', exdates_add: [iso('2099-01-14', 10)] });
-    expect(run.failReason, 'refused').toBeUndefined();
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result.event_id).toBe(part.id);
-    expect(run.result.recurrence_id).toBe(iso('2099-01-15', 10));
-    await roundTrip(part.id, run.result.recurrence_id, iso('2099-01-15', 10));
-  });
-
-  it('round trip: a split at an occurrence moved more than 2 days earlier on its own', async () => {
-    const { at } = await import('./helpers/nativeCalendarDates.js');
-    const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10', changed: [{ rid: at(LA, '2099-01-14', 10), start: at(LA, '2099-01-11', 15), end: at(LA, '2099-01-11', 16) }] })], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-11', 15), title: 'Day shift' });
-    expect(run.failReason, 'refused').toBeUndefined();
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result.event_id).toBe(part.id);
-    expect(run.result.recurrence_id).toBe(iso('2099-01-11', 15));
-    await roundTrip(part.id, run.result.recurrence_id, iso('2099-01-11', 15));
-  });
-
-  it('round trip: a weekly split that excludes its own occurrence names the one a week later', async () => {
-    const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=WEEKLY;COUNT=6' })], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-01-24', 10), title: 'Day shift', exdates_add: [iso('2099-01-24', 10)] });
-    expect(run.failReason, 'refused').toBeUndefined();
-    expect(run.state).toBe('exec_success');
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result.event_id).toBe(part.id);
-    expect(run.result.recurrence_id).toBe(iso('2099-01-31', 10));
-    await roundTrip(part.id, run.result.recurrence_id, iso('2099-01-31', 10));
   });
 
   describe('all-day', () => {
@@ -242,14 +162,5 @@ describe('what the assistant is told after the edit', () => {
       await roundTrip('ser', run.result.recurrence_id, '2099-01-20T00:00:00');
     });
 
-    it('round trip: an all-day split', async () => {
-      const loaded = onCalendar([await allDaySeries()], LA);
-      const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: '2099-01-26T00:00:00', title: 'Break' });
-      expect(run.failReason, 'refused').toBeUndefined();
-      const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-      expect(run.result.event_id).toBe(part.id);
-      expect(run.result.recurrence_id).toBe('2099-01-26T00:00:00');
-      await roundTrip(part.id, run.result.recurrence_id, '2099-01-26T00:00:00');
-    });
   });
 });

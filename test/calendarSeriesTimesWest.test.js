@@ -41,7 +41,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const flow = await import('./helpers/seriesEditFlow.js');
@@ -49,6 +49,7 @@ const { onCalendar, seriesOf, edit, seriesRow, readSeries, readOccurrence, occur
 const { at, dateOn, digits } = await import('./helpers/nativeCalendarDates.js');
 const { fakeEvent, fakeRecurrenceInfo, recurrenceItem } = await import('./helpers/calendarBridgeHarness.js');
 const { clockAt, inFirstPass, HOUR, MINUTE } = await import('./helpers/zoneOffsetTable.js');
+const { readWeekdayCases } = await import('./helpers/readWeekdayCases.js');
 const { shownEventTimesIso } = await import('../chat/tools/calendar_event_read.js');
 
 const LA = 'America/Los_Angeles';
@@ -135,19 +136,6 @@ describe('a whole-series time change, west of UTC: every night ends at the end g
     await seriesRow(loaded, { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-03-07', 22), end_iso: iso('2099-03-08', 7) },
       { W: 9 * H, namedStart: iso('2099-03-07', 22), namedEnd: iso('2099-03-08', 7), fromDay: '2099-03-07', toDay: '2099-03-17' });
   });
-
-  for (const [name, day] of [['autumn', '2099-10-31'], ['spring', '2099-03-07']]) {
-    it(`a title-only split on the eve of the ${name} change: the part ends at the series' end time`, async () => {
-      const loaded = onCalendar([seriesOf({ tzid: LA, day: flow.dayPlus(day, -5), hour: 17 })], LA);
-      const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso(day, 17), title: 'Late shift' });
-      expect(run.failReason).toBeUndefined();
-      const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-      expect(digits(part.startDate)).toBe(`${day}T17:00:00`);
-      expect(digits(part.endDate)).toBe(`${day}T18:00:00`);
-      expect(part.endDate.subtractDate(part.startDate).inSeconds).toBe(H);
-      for (const o of occurrencesOf(part, day, flow.dayPlus(day, 5))) expect(clockDiff(o.end, o.start), o.start).toBe(H);
-    });
-  }
 
   it('end 19:00 on a series starting 10-31 17:00', async () => {
     const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-10-31', hour: 17 })], LA);
@@ -370,3 +358,5 @@ describe('I6: a floating series keeps the digits it is given', () => {
     expect(misses).toEqual([]);
   });
 });
+
+readWeekdayCases(LA);

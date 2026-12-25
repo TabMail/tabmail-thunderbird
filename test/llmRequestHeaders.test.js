@@ -157,4 +157,17 @@ describe("completions request headers", () => {
     expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
     expect(takesStructuredJson()).toBe(true);
   });
+
+  // The calendar edit and delete tools say which occurrences the user means (which_ones) from protocol 2.0.2. Below it
+  // they give a scope of the old kind, which the add-on no longer takes: every change would be asked about again.
+  it("asks for the calendar tools that sort which occurrences the user means (protocol 2.0.2 or later)", () => {
+    const parts = (version) => version.split(".").map(Number);
+    const [major, minor, patch] = parts(SETTINGS.protocolVersion);
+    const [minMajor, minMinor, minPatch] = parts("2.0.2");
+    const atLeast =
+      major !== minMajor ? major > minMajor
+        : minor !== minMinor ? minor > minMinor
+          : patch >= minPatch;
+    expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
+  });
 });

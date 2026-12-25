@@ -61,15 +61,17 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const {
   loadCalendarBridge, fakeAttendee, fakeCalDateTime, fakeDate, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem,
   recurrenceDate, seriesOccurrences, fixedZone, FLOATING_ZONE, UTC_ZONE, LOCAL_ZONE,
 } = await import('./helpers/calendarBridgeHarness.js');
-const { run: editRun } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const editRun = inBridgeWords(editTool, ctx);
 
 // A far-future series start, a Thursday: 2099 is the dated-test exception.
 const START_DAY = '2099-10-01';
@@ -374,7 +376,6 @@ describe('a move the series cannot follow is refused and writes nothing', () => 
   // changed occurrences and excluded dates already, so the added dates and the
   // end date are what is refused.
   const KIND_CHANGE = 'changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app';
-  const KIND_CHANGE_UNTIL = 'changing these occurrences between all-day and timed would leave their end date (UNTIL) in the other form; give the repeat rule again, its end included, in the same edit (a move to another day goes first, in its own edit)';
   const dayOf = (dt, days) => startIsoOf(after(dt, days)).slice(0, 10);
   const asAllDay = (dt, days) => ({ start_iso: `${dayOf(dt, days)}T00:00:00`, end_iso: `${dayOf(dt, days + 1)}T00:00:00`, all_day: true });
   const asTimed = (dt, days) => ({ start_iso: `${dayOf(dt, days)}T09:00:00`, end_iso: `${dayOf(dt, days)}T10:00:00`, all_day: false });
@@ -399,7 +400,7 @@ describe('a move the series cannot follow is refused and writes nothing', () => 
     ['a timed series with an excluded and an added date only, made all-day on the next day', () => timedWithDatesOnly(makeUserStart()), (s) => asAllDay(s, 1), KIND_CHANGE],
     ['a timed series with an added date only, made all-day on its own day', () => timedWithDatesOnly(makeUserStart(), ['RDATE']), (s) => asAllDay(s, 0), KIND_CHANGE],
     ['an all-day series with an added date, made timed on the next day', allDayWithAddedDate, (s) => asTimed(s, 1), KIND_CHANGE],
-    ['a timed series with an end date (UNTIL), made all-day on its own day', () => seriesFrom(makeUserStart(), [RULES(makeUserStart())[0]]), (s) => asAllDay(s, 0), KIND_CHANGE_UNTIL],
+    ['a timed series with an end date (UNTIL), made all-day on its own day', () => seriesFrom(makeUserStart(), [RULES(makeUserStart())[0]]), (s) => asAllDay(s, 0), KIND_CHANGE],
   ]) {
     it(`${name}: refused, and nothing is written`, async () => {
       const series = make();
@@ -725,7 +726,7 @@ describe('a move the series cannot follow is refused and writes nothing', () => 
 });
 
 describe('the edit tool routes a whole-series time change before the card', () => {
-  const ASK = "ask the user whether they mean just that date, or that date and every later one; then pass recurrence_id (the occurrence's start_iso as calendar_event_read shows it) with edit_scope 'this_only' or 'this_and_following'";
+  const ASK = "ask the user which date they mean; then pass which_ones 'one' with recurrence_id (the occurrence's start_iso as calendar_event_read shows it)";
   const settle = () => new Promise((r) => setTimeout(r, 20));
   let n = 0;
   // The tool reads the event and checks the edit (check_only) against the
@@ -761,7 +762,7 @@ describe('the edit tool routes a whole-series time change before the card', () =
       const ownEdit = start.isDate ? { ...movedTo(start, 0, 1), end_iso: startIsoOf(after(start, 2)) } : movedTo(start, 0, 1);
       const own = await runEdit(fullSeries(start, RULES(start)[0]).series, ownEdit);
       expect(own.sess.failReason).toBeUndefined();
-      expect(own.sess.editEventArgs).not.toHaveProperty('edit_scope');
+      expect(own.sess.editEventArgs).toMatchObject({ edit_scope: 'all' });
     });
 
     it(`a series ${kind}: a whole-series move named from a later occurrence becomes this and following, and the earlier occurrences stay`, async () => {
@@ -815,27 +816,12 @@ describe('the edit tool routes a whole-series time change before the card', () =
     expect(modifications).toEqual([]);
   });
 
-  it('a new repeat rule with a move to another day is refused before the card by the bridge\'s check, named from the first occurrence or a later one', async () => {
-    const start = makeUserStart();
-    for (const at of [start, fullSeries(start, RULES(start)[0]).dates[3]]) {
-      const { sess, modifications, calendar } = await runEdit(fullSeries(start, RULES(start)[0]).series, {
-        edit_scope: 'all', recurrence_id: startIsoOf(at), ...movedTo(at, 1, 0), recurrence: { freq: 'DAILY', count: 3 },
-      });
-      expect(sess.failReason).toBe('a new repeat rule cannot be given with a move of the series to another day; make the move first, then change the repeat in a second edit (calendar_event_read then shows the moved end)');
-      expect(sess.editEventArgs).toBeUndefined();
-      expect(modifications).toEqual([]);
-      expect(calendar.items).toHaveLength(1);
-    }
-  });
-
-  it('other edits are not routed: one occurrence, stopping the repeat, no new time, and an event that does not repeat', async () => {
+  it('other edits are not routed: one occurrence, no new time, and an event that does not repeat', async () => {
     const start = makeUserStart();
     const { dates } = fullSeries(start, RULES(start)[0]);
     const oneOccurrence = await runEdit(fullSeries(start, RULES(start)[0]).series, { recurrence_id: startIsoOf(dates[3]), ...movedTo(dates[3], 1, 1) });
     expect(oneOccurrence.sess.failReason).toBeUndefined();
-    expect(oneOccurrence.sess.editEventArgs).not.toHaveProperty('edit_scope');
-    const stops = await runEdit(fullSeries(start, RULES(start)[0]).series, { ...movedTo(dates[3], 0, 1), recurrence: {} });
-    expect(stops.sess.failReason).toBeUndefined();
+    expect(oneOccurrence.sess.editEventArgs).toMatchObject({ edit_scope: 'this_only' });
     const titleOnly = await runEdit(fullSeries(start, RULES(start)[0]).series, { edit_scope: 'all', recurrence_id: startIsoOf(dates[3]), title: 'Renamed' });
     expect(titleOnly.sess.failReason).toBeUndefined();
     expect(titleOnly.sess.editEventArgs).toMatchObject({ edit_scope: 'all' });

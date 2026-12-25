@@ -42,18 +42,19 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const { loadCalendarBridge, fakeDate, fakeEvent, fakeRecurrenceInfo, recurrenceItem } = await import('./helpers/calendarBridgeHarness.js');
-const { run: runEdit } = await import('../chat/tools/calendar_event_edit.js');
-const { run: runDelete } = await import('../chat/tools/calendar_event_delete.js');
 const { run: runCreate } = await import('../chat/tools/calendar_event_create.js');
 const { runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
 const { runStateDeleteCalendarEventList } = await import('../chat/fsm/calendarDelete.js');
 const { runStateCreateCalendarEventList } = await import('../chat/fsm/calendarCreate.js');
 const { streamText, formatTimestampForAgent, formatCardTime } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const runEdit = inBridgeWords(await import('../chat/tools/calendar_event_edit.js'), ctx);
+const runDelete = inBridgeWords(await import('../chat/tools/calendar_event_delete.js'), ctx);
 const { checked } = await import('./helpers/calendarSchemaCheck.js');
 const { intlOffsetAt } = await import('./helpers/zoneOffsetTable.js');
 // The instant a "YYYY-MM-DDTHH:MM:SS" names in the zone `tzid` (away from a
@@ -350,16 +351,6 @@ for (const { name, tz, zone } of ZONES) {
       expect(seen.monthEnds).toBeGreaterThanOrEqual(48);
       expect(seen.yearEnds).toBeGreaterThanOrEqual(4);
       expect(seen.leapDays).toBeGreaterThanOrEqual(1);
-    });
-
-    // On the harness's dates: an occurrence on day 7 moved on its own to day 8.
-    it('a this-and-following edit of an all-day series names the occurrence and its original slot by their dates', async () => {
-      const moved = fakeEvent({ id: 'evt', title: 'Moved', startDate: fakeDate(day(8)), endDate: fakeDate(day(9)), recurrenceId: fakeDate(day(7)) });
-      const ev = fakeEvent({ id: 'evt', title: 'Leave', startDate: fakeDate(day(0)), endDate: fakeDate(day(1)) });
-      ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=WEEKLY;COUNT=4')], { exceptions: [moved] });
-      ev.recurrenceInfo.item = ev;
-      const { changes } = await editCard([ev], null, { edit_scope: 'this_and_following', recurrence_id: midnight(8), title: 'Away' });
-      expect(changes).toContain(`**Scope:** This occurrence and all future occurrences (starting ${cardDate(8)}, originally ${cardDate(7)})`);
     });
 
     it('a timed event changed to all-day shows the old time and the new date', async () => {

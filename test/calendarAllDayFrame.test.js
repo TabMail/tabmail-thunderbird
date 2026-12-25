@@ -64,7 +64,7 @@ vi.mock('../chat/modules/helpers.js', async () => {
 });
 vi.mock('../chat/modules/context.js', () => ({ ctx: { activePid: 0, awaitingPid: 0, activeToolCallId: null } }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 
 const { run: calendarReadRun, resetPaginationSessions } = await import('../chat/tools/calendar_read.js');
 const { run: calendarEventReadRun, _testExports: readExports } = await import('../chat/tools/calendar_event_read.js');

@@ -56,14 +56,17 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const { loadCalendarBridge, fakeAttendee, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem } = await import('./helpers/calendarBridgeHarness.js');
-const { run: editRun, completeExecution } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
+const { completeExecution } = editTool;
 const { runStateEditCalendarEventExec, runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
 const { streamText } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const editRun = inBridgeWords(editTool, ctx);
 
 const bridgeUrl = fileURLToPath(new URL('../chat/experiments/tmCalendar/tmCalendar.sys.mjs', import.meta.url));
 
@@ -228,50 +231,6 @@ const changedAt = (item, n) => {
 };
 const answers = (item) => item.getAttendees().map((a) => [a.id, a.participationStatus]);
 const accepted = (name) => fakeAttendee({ id: `mailto:${name}@example.com`, participationStatus: 'ACCEPTED', rsvp: 'FALSE' });
-
-describe('"this_and_following": every changed occurrence carried into the following part takes the fields the split names', () => {
-  // Splits at slot 3 a series changed on its own at slot 1 (the earlier part)
-  // and slot 5 (carried into the following part, with an attendee who
-  // accepted), and checks every occurrence shown.
-  async function split(edit, named) {
-    const master = series({
-      changed: [
-        { n: 1, title: 'Standup (demo)', properties: { LOCATION: 'Room B' } },
-        { n: 5, title: 'Standup (review)', properties: { LOCATION: 'Room C', DESCRIPTION: 'Review notes' }, attendees: [accepted('ana')] },
-      ],
-    });
-    const { api, calendar } = loadCalendarBridge(bridgeUrl, { items: [master] });
-    const before = await shown(api);
-    const res = await api.modifyCalendarEvent({ event_id: 'standup', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), ...edit });
-    expect(res, res.error).toMatchObject({ ok: true });
-    const after = await shown(api);
-    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-    for (const [rid, was] of before) {
-      // The earlier part, its changed occurrence included, is untouched; every
-      // occurrence of the following part, plain or changed, takes each field
-      // named and keeps the rest.
-      if (rid >= ridValue(3)) expect(after.get(rid), rid).toEqual({ ...was, ...named });
-      else expect(after.get(rid), rid).toEqual(was);
-    }
-    // Not vacuous: the carried occurrence had its own title and place.
-    expect(before.get(ridValue(5))).toMatchObject({ title: 'Standup (review)', location: 'Room C' });
-    const following = calendar.items.find((it) => it.id !== 'standup');
-    const carried = changedAt(following, 5);
-    expect(carried).toBeTruthy();
-    return { carried };
-  }
-
-  it('a new title: the carried occurrence takes it, keeps its own place and notes, and its attendees keep their answers', async () => {
-    const { carried } = await split({ title: 'Team sync' }, { title: 'Team sync' });
-    expect(answers(carried)).toEqual([['mailto:ana@example.com', 'ACCEPTED']]);
-  });
-
-  it('a new title and place: the carried occurrence takes both, keeps its own notes, and the new place asks its attendees again', async () => {
-    const { carried } = await split({ title: 'Team sync', location: 'Room D' }, { title: 'Team sync', location: 'Room D' });
-    expect(carried.getProperty('DESCRIPTION')).toBe('Review notes');
-    expect(answers(carried)).toEqual([['mailto:ana@example.com', 'NEEDS-ACTION']]);
-  });
-});
 
 describe('the HTML copies of an occurrence\'s notes', () => {
   const HTML = { 'X-ALT-DESC': '<p>Old notes</p>', 'X-MOZ-HTML': '<p>Old notes</p>', 'X-MOZ-ALT-DESC': '<p>Old notes</p>' };
@@ -457,52 +416,6 @@ describe('a field the edit only restates is no change', () => {
     expect(await shown(loaded.api)).toEqual(before);
   });
 
-  it('"this_and_following" restating the series\' place with a new title: the carried changed occurrence takes the title and keeps its own place', async () => {
-    const master = series({ changed: [{ n: 5, title: 'Standup (review)', properties: { LOCATION: 'Room C' } }] });
-    const { card, before, after } = await confirmEdit(master, { edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), title: 'Team sync', location: 'Room A' });
-    expect(card).toContain('**Title:**');
-    expect(card).not.toContain('**Location:**');
-    for (const [rid, was] of before) {
-      expect(after.get(rid), rid).toEqual(rid >= ridValue(3) ? { ...was, title: 'Team sync' } : was);
-    }
-    expect(after.get(ridValue(5)).location).toBe('Room C');
-  });
-
-  // The split names an occurrence: the comparison reads that occurrence's own
-  // fields, so "from this one on, back in Room A" at an occurrence moved to
-  // Room B on its own is a change.
-  it('"this_and_following" at an occurrence with its own place, back to the series\' place: it and every carried occurrence take it, and their attendees are asked again', async () => {
-    // Daily "Standup" in Room A; slots 3, 4 and 5 were each moved to Room B on
-    // their own; the split is at slot 3.
-    const roomB = (n) => ({ n, properties: { LOCATION: 'Room B' }, attendees: [accepted('ana')] });
-    const master = series({ changed: [roomB(3), roomB(4), roomB(5)] });
-    master.addAttendee(accepted('bo'));
-    const { card, before, after, calendar } = await confirmEdit(master, { edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), location: 'Room A' });
-    expect(card).toContain('Room B → **Room A**');
-    for (const n of [3, 4, 5]) expect(before.get(ridValue(n)).location, `slot ${n}`).toBe('Room B');
-    for (const [rid, was] of before) {
-      expect(after.get(rid), rid).toEqual(rid >= ridValue(3) ? { ...was, location: 'Room A' } : was);
-    }
-    // The plain occurrences of the following part keep their place, so their
-    // attendees keep their answers; each moved back to Room A is asked again.
-    const following = calendar.items.find((it) => it.id !== 'standup');
-    expect(answers(following)).toEqual([['mailto:bo@example.com', 'ACCEPTED']]);
-    for (const n of [3, 4, 5]) {
-      const carried = changedAt(following, n);
-      expect(carried, `slot ${n}`).toBeTruthy();
-      expect(answers(carried), `slot ${n}`).toEqual([['mailto:ana@example.com', 'NEEDS-ACTION']]);
-    }
-  });
-
-  it('"this_and_following" at an occurrence with its own notes: the card shows its notes as the old ones', async () => {
-    const master = series({ changed: [{ n: 3, title: 'Standup (planning)', properties: { DESCRIPTION: 'Planning notes' } }] });
-    const { current, card, before, after } = await confirmEdit(master, { edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), description: 'New agenda' });
-    expectNotes({ current, card }, 'Planning notes', 'New agenda');
-    for (const [rid, was] of before) {
-      expect(after.get(rid), rid).toEqual(rid >= ridValue(3) ? { ...was, description: 'New agenda' } : was);
-    }
-  });
-
   // An "All events" edit compares with the series even when the call names an
   // occurrence: reading that occurrence's own values instead would keep a
   // restated series value and write it over every changed occurrence.
@@ -529,36 +442,4 @@ describe('a field the edit only restates is no change', () => {
     return master;
   };
 
-  it('"this_and_following" at an occurrence restating its own title, place and busy/free with new notes: only the notes change', async () => {
-    const { current, card, before, after, calendar } = await confirmEdit(ownAtSplit(), {
-      edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17),
-      title: 'Standup (planning)', location: 'Room B', transparency: 'free', description: 'New agenda',
-    });
-    expect(card).not.toContain('**Title:**');
-    expect(card).not.toContain('**Location:**');
-    expect(card).not.toContain('**Transparency:**');
-    expectNotes({ current, card }, 'Daily notes', 'New agenda');
-    // Not vacuous: the occurrence the split starts at had its own values, the
-    // plain ones the series'.
-    expect(before.get(ridValue(3))).toMatchObject({ title: 'Standup (planning)', location: 'Room B', transparency: 'free' });
-    expect(before.get(ridValue(4))).toMatchObject({ title: 'Standup', location: 'Room A', transparency: 'busy' });
-    for (const [rid, was] of before) {
-      expect(after.get(rid), rid).toEqual(rid >= ridValue(3) ? { ...was, description: 'New agenda' } : was);
-    }
-    const following = calendar.items.find((it) => it.id !== 'standup');
-    expect(answers(following)).toEqual([['mailto:bo@example.com', 'ACCEPTED']]);
-    for (const n of [3, 5]) expect(answers(changedAt(following, n)), `slot ${n}`).toEqual([['mailto:ana@example.com', 'ACCEPTED']]);
-  });
-
-  it('"this_and_following" at an occurrence with its own title and busy/free, given the series\' title and busy: it and every carried occurrence take them', async () => {
-    const { card, before, after } = await confirmEdit(ownAtSplit(), {
-      edit_scope: 'this_and_following', recurrence_id: naiveAt(3, 17), title: 'Standup', transparency: 'busy',
-    });
-    expect(card).toContain('Standup (planning) → **Standup**');
-    expect(card).toContain('**Transparency:**');
-    for (const [rid, was] of before) {
-      expect(after.get(rid), rid).toEqual(rid >= ridValue(3) ? { ...was, title: 'Standup', transparency: 'busy' } : was);
-    }
-    for (const n of [3, 5]) expect(after.get(ridValue(n)), `slot ${n}`).toMatchObject({ title: 'Standup', transparency: 'busy' });
-  });
 });

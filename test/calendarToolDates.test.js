@@ -31,16 +31,18 @@ vi.mock('../chat/modules/helpers.js', async () => {
   const actual = await vi.importActual('../chat/modules/helpers.js');
   return { toNaiveIso: actual.toNaiveIso, toIsoNoMs: actual.toIsoNoMs, streamText: vi.fn() };
 });
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/modules/context.js', () => ({
   ctx: { activePid: 0, awaitingPid: 0, activeToolCallId: null, fsmSessions: Object.create(null), state: null, toolExecutionMode: null, rawUserTexts: ['original request'] },
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
-const { run: editRun } = await import('../chat/tools/calendar_event_edit.js');
+const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { run: createRun } = await import('../chat/tools/calendar_event_create.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { inBridgeWords } = await import('./helpers/bridgeWords.js');
+const editRun = inBridgeWords(editTool, ctx);
 const { CHAT_SETTINGS } = await import('../chat/modules/chatConfig.js');
 
 let nextPid = 0;
@@ -56,6 +58,7 @@ async function runTool(run, args) {
 // 2099 is the dated-test exception (never goes stale).
 describe('the calendar tools read a bare date as that calendar date', () => {
   it('an edit naming bare dates reaches the card with those dates at midnight', async () => {
+    globalThis.browser.tmCalendar.getCalendarEventDetails.mockResolvedValueOnce({ ok: true, id: 'evt', isRecurring: true });
     const sess = await runTool(editRun, { event_id: 'evt', start_iso: '2099-10-20', end_iso: '2099-10-21', recurrence_id: '2099-10-06' });
     expect(sess.failReason).toBeUndefined();
     expect(sess.editEventArgs).toMatchObject({ start_iso: '2099-10-20T00:00:00', end_iso: '2099-10-21T00:00:00', recurrence_id: '2099-10-06T00:00:00' });

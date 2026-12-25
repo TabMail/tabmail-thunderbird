@@ -322,6 +322,9 @@ const RECURRENCE_FREQS = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 // occurrence starting there (occurrenceNamedBy): more than any zone's offset from
 // the user's, so a DATE or a time in another zone is always inside.
 const OCCURRENCE_LOOKUP_REACH_MS = 2 * 86400 * 1000;
+// How long after its start a series is expanded for the date after its end
+// (nextAfterEndOf): a daily one takes about 0.15 s for it.
+const SERIES_REACH_YEARS = 100;
 // How many doubling windows firstOccurrenceOf searches (from 2 days: about
 // 2^16 days, beyond any series' first gap).
 const FIRST_OCCURRENCE_WINDOWS = 16;
@@ -421,6 +424,13 @@ function occurrenceInstantOn(dayMs, item) {
   return at.nativeTime;
 }
 
+// Whether every occurrence of a rule is at the start's time of day: no BYHOUR,
+// BYMINUTE or BYSECOND, and no frequency finer than a day.
+function repeatsAtStartTimeOnly(rrule) {
+  const keyed = new Map(rrule.split(";").map((part) => part.split("=").map((s) => s.trim().toUpperCase())));
+  return RECURRENCE_FREQS.includes(keyed.get("FREQ")) && !["BYHOUR", "BYMINUTE", "BYSECOND"].some((k) => keyed.has(k));
+}
+
 // An event's rule in the tools' fields, or null when it does not repeat.
 function recurrenceFieldsOfItem(item) {
   const [rrule, ...furtherRules] = ruleValuesOfItem(item);
@@ -428,12 +438,9 @@ function recurrenceFieldsOfItem(item) {
   const f = {};
   const other = [];
   // `until` is read as the day of the last occurrence at the start's time of
-  // day. A rule that also repeats at other times of day (BYHOUR, BYMINUTE,
-  // BYSECOND, or a frequency finer than a day) can end on another day, so its
-  // UNTIL goes to `other`.
-  const keyed = new Map(rrule.split(";").map((part) => part.split("=").map((s) => s.trim().toUpperCase())));
-  const startTimeOnly = RECURRENCE_FREQS.includes(keyed.get("FREQ"))
-    && !["BYHOUR", "BYMINUTE", "BYSECOND"].some((k) => keyed.has(k));
+  // day. A rule that also repeats at other times of day can end on another day,
+  // so its UNTIL goes to `other`.
+  const startTimeOnly = repeatsAtStartTimeOnly(rrule);
   for (const part of rrule.split(";")) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
@@ -536,6 +543,35 @@ function setRuleOnItem(item, value) {
     item.recurrenceInfo = rinfo;
   }
   rinfo.appendRecurrenceItem(rule);
+}
+
+// The date, on the user's clock, on which a series would have repeated next had
+// its rule no end: the same rule without its end, expanded by Thunderbird. Null
+// for a series with no end, with two (UNTIL and COUNT; Thunderbird stops at the
+// earlier) or with more than one rule, when nothing follows, and
+// for one Thunderbird would expand for long: a rule finer than a day, or an end
+// more than SERIES_REACH_YEARS after its start (UNTIL=99991231 for "never").
+function nextAfterEndOf(item) {
+  try {
+    const rules = ruleValuesOfItem(item);
+    const ends = rules.length === 1 ? [...rules[0].matchAll(/(?:^|;)\s*(UNTIL|COUNT)=([^;]+)/gi)] : [];
+    if (ends.length !== 1 || !repeatsAtStartTimeOnly(rules[0])) return null;
+    const [, key, value] = ends[0];
+    const horizon = item.startDate.clone();
+    horizon.year += SERIES_REACH_YEARS;
+    const byCount = key.toUpperCase() === "COUNT";
+    // By count, the one after the last; by date, the first one after that moment.
+    const nth = byCount ? Number(value) + 1 : 1;
+    const from = byCount ? item.startDate : boundFromIcs(toIcsUntil(new Date(boundFromIcs(value).nativeTime / 1000 + 1000).toISOString()));
+    if (from.nativeTime >= horizon.nativeTime) return null;
+    const endless = Cc["@mozilla.org/calendar/recurrence-rule;1"].createInstance(Ci.calIRecurrenceRule);
+    writeRuleItem(endless, rules[0].split(";").filter((part) => !/^\s*(UNTIL|COUNT)=/i.test(part)).join(";"));
+    const found = endless.getOccurrences(item.startDate, from, horizon, nth);
+    return found.length === nth ? shownNaiveIso(found[nth - 1]).slice(0, 10) : null;
+  } catch (e) {
+    console.error("[tmCalendar] no date after the end of a series:", e);
+    return null;
+  }
 }
 
 // The occurrence of `item`'s series that a recurrence_id names, for every edit
@@ -793,7 +829,7 @@ const DELETE_SCOPES = ["this_only", "this_and_following", "all"];
 // than retrying it.
 // An edit of one occurrence that also removes other occurrences (#298): the two
 // are never made in one save. The assistant makes the edit, then the delete.
-const ONE_OCCURRENCE_EXDATES_ERROR = "an edit of one occurrence (edit_scope 'this_only') cannot also remove other occurrences: retry this edit without exdates_add, then remove each other occurrence with calendar_event_delete (delete_scope 'this_only' and that occurrence's recurrence_id), so the user confirms the edit and the deletion on their own cards";
+const ONE_OCCURRENCE_EXDATES_ERROR = "an edit of one occurrence cannot also remove other occurrences: retry this edit without exdates_add, then remove the others in an edit of their own that gives only exdates_add, so the user confirms the edit and the deletion on their own cards";
 const EDIT_EVENT_NOT_FOUND_ERROR = "event not found: the event_id may not refer to a calendar event on the user's calendars (it could be stale, deleted, or a different kind of id). Use calendar_search or calendar_read to look up a valid event_id, then retry — do not retry with the same event_id.";
 
 // A series' start that changes between all-day and timed. RFC 5545 needs its
@@ -806,19 +842,16 @@ const EDIT_EVENT_NOT_FOUND_ERROR = "event not found: the event_id may not refer 
 // anything else moves. A change between all-day and timed is made with a new
 // start, which has reset the changed occurrences and the excluded dates
 // already (resetChangedOccurrences), so only the dates the same edit excludes
-// and the added dates are left to refuse here. A new rule
-// is written in the start's value type and replaces each UNTIL, so a series
-// whose only such date is its end takes the change with its rule given again
-// (on its own day: a new rule is refused with a move to another day).
+// and the added dates are left to refuse here, and an end date, unless the edit
+// gives a new rule, which is written in the start's value type (the edit tool
+// refuses every rule, so from there an end date is always refused).
 const KIND_CHANGE_ERROR = "changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app";
-const KIND_CHANGE_UNTIL_ERROR = "changing these occurrences between all-day and timed would leave their end date (UNTIL) in the other form; give the repeat rule again, its end included, in the same edit (a move to another day goes first, in its own edit)";
 function kindChangeError(item, oldStart, patch) {
   const info = item.recurrenceInfo;
   if (!info || !oldStart || !item.startDate || !!item.startDate.isDate === !!oldStart.isDate) return null;
   const items = [...(info.getRecurrenceItems({}) || [])];
-  if (items.some((r) => !isRuleItem(r))) return KIND_CHANGE_ERROR;
-  const untilKept = !patch.recurrence?.freq && items.some((r) => isRuleItem(r) && /\bUNTIL=/i.test(String(r.icalProperty?.value || "")));
-  return untilKept ? KIND_CHANGE_UNTIL_ERROR : null;
+  const untilKept = (r) => !patch.recurrence?.freq && /\bUNTIL=/i.test(String(r.icalProperty?.value || ""));
+  return items.some((r) => !isRuleItem(r) || untilKept(r)) ? KIND_CHANGE_ERROR : null;
 }
 
 // A whole-series time change as a plain shift, as calendar apps make it (#287):
@@ -2585,6 +2618,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               // The rule in the create/edit tools' own fields (see
               // recurrenceFieldsOfItem); null when the event does not repeat.
               recurrence: recurrenceFieldsOfItem(targetEvent.parentItem || targetEvent),
+              ...((next) => (next ? { nextAfterEnd: next } : {}))(nextAfterEndOf(series)),
             };
             // Whether a given recurrence_id names the series' first occurrence: a
             // whole-series time change names that one, and one named from a

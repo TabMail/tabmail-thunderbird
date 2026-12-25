@@ -43,7 +43,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const flow = await import('./helpers/seriesEditFlow.js');
@@ -94,7 +94,7 @@ describe('a series whose first date is excluded starts at its first remaining oc
     expect(run.failReason).toBeUndefined();
     expect(flow.timeChange(run.changes, 'Start')).toEqual({ from: await flow.asCard(iso(d(1), 10)), to: await flow.asCard(iso(d(1), 11)) });
     expect(flow.timeChange(run.changes, 'End')).toEqual({ from: await flow.asCard(iso(d(1), 11)), to: await flow.asCard(iso(d(1), 12)) });
-    expect(run.changes).toContain('**Scope:** Entire recurring series');
+    expect(run.changes).toContain('**Scope:** Every occurrence, past ones too');
   });
 
   it('a move to another day, named at the first visible occurrence of an all-day series, moves every date by that day', async () => {
@@ -107,25 +107,6 @@ describe('a series whose first date is excluded starts at its first remaining oc
     expect(loaded.calendar.items).toHaveLength(1);
     const [stored] = loaded.calendar.items;
     expect(all(stored).map((o) => [o.isDate, o.start])).toEqual([1, 2, 3, 4, 5].map((n) => [true, `${d(n)}T00:00:00`]));
-  });
-
-  it('a split at the first remaining occurrence is refused, nothing written', async () => {
-    const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso(d(1), 10), start_iso: iso(d(1), 11) });
-    expect(run.failReason).toMatch(/first occurrence/);
-    expect(run.card).toBeNull();
-    expect(loaded.calendar.items).toHaveLength(1);
-    expect(all(loaded.calendar.items[0]).map((o) => o.start)).toEqual([1, 2, 3, 4].map((n) => iso(d(n), 10)));
-  });
-
-  it('a split at a later occurrence is still made (control)', async () => {
-    const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso(d(2), 10), start_iso: iso(d(2), 11) });
-    expect(run.failReason).toBeUndefined();
-    expect(loaded.calendar.items).toHaveLength(2);
-    const [earlier, following] = [loaded.calendar.items.find((it) => it.id === 'ser'), loaded.calendar.items.find((it) => it.id !== 'ser')];
-    expect(all(earlier).map((o) => o.start)).toEqual([iso(d(1), 10)]);
-    expect(all(following).map((o) => o.start)).toEqual([2, 3, 4].map((n) => iso(d(n), 11)));
   });
 
   it('an "all" time change named at a later occurrence still becomes a split from it (control)', async () => {
@@ -168,7 +149,7 @@ describe('a series whose first date is excluded starts at its first remaining oc
     const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'all', start_iso: iso(d(2), 11) });
     expect(run.card).toBeNull();
-    expect(String(run.failReason)).toMatch(/just that date, or that date and every later one/);
+    expect(String(run.failReason)).toMatch(/which date they mean/);
     expect(loaded.modifications).toHaveLength(0);
   });
 
@@ -249,19 +230,6 @@ describe('a series whose first date is excluded starts at its first remaining oc
     const [stored] = loaded.calendar.items;
     expect(exdatesOf(stored)).toEqual([]);
     expect(around(stored).map((o) => [o.start, o.end])).toEqual([-1, 0, 1, 2, 3].map((n) => [iso(t(n), 11), iso(t(n), 12)]));
-  });
-
-  // The delete scope (#373) asks the same question: "this and every later
-  // occurrence" from the first visible one is the whole series, never an
-  // earlier part with no occurrence left.
-  it('a "this and following" delete from the first visible occurrence deletes the whole series', async () => {
-    const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
-    const run = await remove({ event_id: 'ser', delete_scope: 'this_and_following', recurrence_id: iso(d(1), 10) });
-    expect(run.failReason).toBeUndefined();
-    expect(run.state).toBe('exec_success');
-    expect(loaded.deletions.map((it) => it.id)).toEqual(['ser']);
-    expect(loaded.modifications).toEqual([]);
-    expect(loaded.calendar.items).toEqual([]);
   });
 
   // The bridge itself, called with that scope at the first visible occurrence

@@ -39,7 +39,7 @@ vi.mock('../chat/modules/context.js', () => ({
   initFsmSession: vi.fn(),
 }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
 const flow = await import('./helpers/seriesEditFlow.js');
@@ -116,11 +116,6 @@ describe('series time edits refused before the card', () => {
       const loaded = calendarOf([seriesOf({ tzid: SYDNEY, day: '2099-04-04' })], SYDNEY);
       await refused(loaded, { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-04-04', 22), end_iso: iso('2099-04-05', 2, 30) }, FIRST_NIGHT_REPEATED_HOUR);
     });
-  });
-
-  it('a title-only split on that night of a series ending in the repeated hour is refused', async () => {
-    const loaded = calendarOf([seriesOf({ tzid: LA, day: '2099-10-25', end: la('2099-10-26', 1, 30) })]);
-    await refused(loaded, { event_id: 'ser', edit_scope: 'this_and_following', recurrence_id: iso('2099-10-31', 22), title: 'Late shift' }, FIRST_NIGHT_REPEATED_HOUR);
   });
 
   it('a time with timezone Australia/Sydney that is the first 01:30 in Los Angeles is refused', async () => {

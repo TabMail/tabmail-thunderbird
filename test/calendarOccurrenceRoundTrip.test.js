@@ -6,8 +6,7 @@
 // occurrence is the recurrence_id the edit tools take to name it. A series is
 // read through the bridge's query and the read tool's own formatter, and the
 // printed recurrence_id goes back through the edit tool's normalizer into the
-// bridge. An edit of that occurrence alone, and a split there ("this and
-// following"), each land on that occurrence, and a changed occurrence's printed
+// bridge. An edit of that occurrence alone lands on it, and a changed occurrence's printed
 // start, given as an excluded date, removes it, for a series in the user's zone,
 // in a zone east of UTC, in UTC, and floating (RFC 5545 local time, shown at
 // its own digits on the user's clock).
@@ -52,7 +51,7 @@ vi.mock('../chat/modules/helpers.js', async () => {
 });
 vi.mock('../chat/modules/context.js', () => ({ ctx: { activePid: 0, awaitingPid: 0, activeToolCallId: null } }));
 vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.fn(), renderMarkdown: vi.fn() }));
-vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })) }));
+vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 
 const {
   loadCalendarBridge, fakeCalDateTime, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem, seriesOccurrences,
@@ -138,24 +137,6 @@ describe('the recurrence_id the read tools print names that occurrence for an ed
       expect(saved.recurrenceInfo.getExceptionFor(rid).title).toBe('Renamed');
     });
 
-    it(`a series ${kind}: a split at the occurrence it names starts the following part there`, async () => {
-      const start = makeStart();
-      const master = dailySeries(start);
-      const before = occurrenceKeys(master);
-      const { api, calendar } = loadCalendarBridge(bridgeUrl, { items: [master] });
-      const text = await readOccurrence(api, start);
-      const args = editExports.normalizeArgs({
-        event_id: field(text, 'event_id'), recurrence_id: field(text, 'recurrence_id'), edit_scope: 'this_and_following', title: 'Renamed',
-      });
-      const res = await api.modifyCalendarEvent(args);
-      expect(res, res.error).toMatchObject({ ok: true });
-      const capped = calendar.items.find((it) => it.id === 'ser');
-      const fresh = calendar.items.find((it) => it.id !== 'ser');
-      expect(fresh.title).toBe('Renamed');
-      expect(fresh.startDate.toString()).toBe(ridOf(start));
-      expect(fresh.startDate.timezone).toBe(start.timezone);
-      expect([...occurrenceKeys(capped), ...occurrenceKeys(fresh)].sort()).toEqual(before);
-    });
   }
 });
 
