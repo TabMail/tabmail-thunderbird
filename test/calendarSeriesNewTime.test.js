@@ -266,6 +266,25 @@ describe('a time zone given with a new start is stored', () => {
     expect([storedStart(loaded).timezone.tzid, digits(storedStart(loaded))]).toEqual([NEW_YORK, iso(MONDAY, 12)]);
   });
 
+  it('also for one event, when the start is the same moment there', async () => {
+    const loaded = onCalendar([lunch()], LA);
+    const held = loaded.calendar.items[0].startDate.nativeTime;
+    const run = await edit({ event_id: 'one', start_iso: iso('2099-10-19', loaded.calendar.items[0].startDate.hour + 3), timezone: NEW_YORK });
+    expect(cardChange(run.changes, 'Time zone')).toEqual({ from: LA, to: NEW_YORK });
+    const { startDate } = loaded.calendar.items[0];
+    expect([startDate.timezone.tzid, startDate.nativeTime]).toEqual([NEW_YORK, held]);
+  });
+
+  it('for every one, with a new end on that zone\'s clock', async () => {
+    const loaded = onCalendar([weekly()], LA);
+    const run = await edit(every({ recurrence_id: iso('2099-10-19', 9), start_iso: iso('2099-10-19', 14), end_iso: iso('2099-10-19', 16), timezone: NEW_YORK }));
+    expect(run.failReason).toBeUndefined();
+    expect(timeChange(run.changes, 'End')).toEqual({ from: await asCard(iso('2099-10-19', 10)), to: await asCard(iso('2099-10-19', 13)) });
+    const all = occurrencesOf(loaded.calendar.items[0], '2099-10-01', '2100-01-01');
+    expect(all.length).toBeGreaterThan(5);
+    expect(all.every((o) => o.tzid === NEW_YORK && o.start.endsWith('T14:00:00') && o.end.endsWith('T16:00:00'))).toBe(true);
+  });
+
   // One occurrence put in New York on its own is still at the series' moment.
   const inNewYork = (over = {}) => ({ rid: at(LA, '2099-10-19', 9), start: at(NEW_YORK, '2099-10-19', 12), end: at(NEW_YORK, '2099-10-19', 13), ...over });
 
@@ -273,6 +292,7 @@ describe('a time zone given with a new start is stored', () => {
     const loaded = onCalendar([weekly()], LA);
     const times = { event_id: 'ser', recurrence_id: iso('2099-10-19', 9), start_iso: iso('2099-10-19', 12), timezone: NEW_YORK };
     expect((await edit({ ...times, edit_scope: 'this_only' })).failReason).toBeUndefined();
+    expect(occurrencesOf(loaded.calendar.items[0], '2099-10-19', '2099-10-20').map((o) => [o.tzid, o.start])).toEqual([[NEW_YORK, iso('2099-10-19', 12)]]);
     expect(storedStart(loaded).timezone.tzid).toBe(LA);
     const run = await edit({ ...times, edit_scope: 'all' });
     expect(run.failReason).toBeUndefined();

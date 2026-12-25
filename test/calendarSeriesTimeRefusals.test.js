@@ -108,13 +108,15 @@ describe('series time edits refused before the card', () => {
 
   it('an end inside the repeated autumn hour on the first occurrence is refused (west)', async () => {
     const loaded = calendarOf([seriesOf({ tzid: LA, day: '2099-10-31' })]);
-    await refused(loaded, { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-10-31', 22), end_iso: iso('2099-11-01', 1, 30) }, FIRST_NIGHT_REPEATED_HOUR);
+    const run = await refused(loaded, { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-10-31', 22), end_iso: iso('2099-11-01', 1, 30) }, FIRST_NIGHT_REPEATED_HOUR);
+    expect(run.failReason).toBe(FIRST_NIGHT_REPEATED_HOUR);
   });
 
   it('an end inside the repeated autumn hour on the first occurrence is refused (east)', async () => {
     await asUserIn(SYDNEY, async () => {
       const loaded = calendarOf([seriesOf({ tzid: SYDNEY, day: '2099-04-04' })], SYDNEY);
-      await refused(loaded, { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-04-04', 22), end_iso: iso('2099-04-05', 2, 30) }, FIRST_NIGHT_REPEATED_HOUR);
+      const run = await refused(loaded, { event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-04-04', 22), end_iso: iso('2099-04-05', 2, 30) }, FIRST_NIGHT_REPEATED_HOUR);
+      expect(run.failReason).toBe(FIRST_NIGHT_REPEATED_HOUR);
     });
   });
 
