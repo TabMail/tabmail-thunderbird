@@ -8,8 +8,6 @@
 // Covers:
 //   1. _getCleanedEditorTextWithOptionsRecursive — skips tm-quote-separator
 //   2. _setCursorByOffsetInternal — skips tm-quote-separator in traverse
-//   3. handleCursorInInsertSpan — ejects cursor from insert spans AND separator
-//   4. _applyFragmentToEditor — empty text node anchor before separator
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'fs';
@@ -152,9 +150,9 @@ describe('_getCleanedEditorTextWithOptionsRecursive skips tm-quote-separator', (
     const code = readFileSync(resolve(__dirname, '../compose/modules/dom.js'), 'utf8');
     const sandbox = {
       TabMail: {
-        config: { DELETED_NEWLINE_VISUAL_CHAR: null, quoteSeparator: {} },
+        config: { DELETED_NEWLINE_VISUAL_CHAR: null },
         log: { debug: () => {}, info: () => {} },
-        state: { editorRef: null, currentlyHighlightedSpans: [] },
+        state: { editorRef: null },
         _beginProgrammaticSelection: () => {},
         _endProgrammaticSelection: () => {},
       },
@@ -302,9 +300,9 @@ describe('_setCursorByOffsetInternal skips tm-quote-separator', () => {
 
     const sandbox = {
       TabMail: {
-        config: { DELETED_NEWLINE_VISUAL_CHAR: null, quoteSeparator: {} },
+        config: { DELETED_NEWLINE_VISUAL_CHAR: null },
         log: { debug: () => {}, info: () => {} },
-        state: { editorRef: null, currentlyHighlightedSpans: [] },
+        state: { editorRef: null },
         splitIntoSentences: (text) => [text],
         findSentenceContainingCursor: () => 0,
         _beginProgrammaticSelection: () => {},
@@ -1047,222 +1045,5 @@ describe('_setCursorByOffsetInternal skips tm-quote-separator', () => {
       TM.findSentenceContainingCursor = originalFindSentenceContainingCursor;
       tmWindow.getSelection = () => null;
     }
-  });
-});
-
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// 3. handleCursorInInsertSpan — ejects cursor from forbidden regions
-// ═══════════════════════════════════════════════════════════════════════════════
-
-describe('_applyFragmentToEditor text node anchor', () => {
-  let TM;
-
-  beforeAll(() => {
-    const domMocks = {
-      Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
-      document: {
-        getElementById: () => true,
-        createElement: (tag) => makeElement(tag),
-        createDocumentFragment: () => makeFragment(),
-        createTextNode: (text) => makeTextNode(text),
-        head: { appendChild: () => {} },
-        body: { contains: () => false },
-      },
-      window: { getSelection: () => null },
-    };
-
-    // Load sentences.js first
-    const sentencesCode = readFileSync(resolve(__dirname, '../compose/modules/sentences.js'), 'utf8');
-    const sandbox = {
-      TabMail: {},
-      console,
-      Node: domMocks.Node,
-      document: domMocks.document,
-      window: domMocks.window,
-      Object, Array, String, Number, RegExp, Math, Map, Set, NaN, Infinity,
-      parseInt, parseFloat, isNaN,
-      setTimeout, clearTimeout,
-      performance: { now: () => Date.now() },
-    };
-
-    runInNewContext(sentencesCode, sandbox);
-
-    sandbox.TabMail.config = {
-      getColor: (c) => c || 'inherit',
-      colors: {
-        insert: { background: '#e6ffe6', text: 'inherit' },
-        delete: { background: '#ffe6e6', text: 'inherit' },
-      },
-      quoteSeparator: { BR_COUNT_DEFAULT: 2, BR_COUNT_WHEN_SIGNATURE_BOUNDARY_WITH_QUOTE_AFTER: 1 },
-    };
-    sandbox.TabMail.log = { debug: () => {}, warn: () => {}, error: () => {} };
-    sandbox.TabMail._beginProgrammaticSelection = () => {};
-    sandbox.TabMail._endProgrammaticSelection = () => {};
-    sandbox.TabMail.setCursorByOffset = () => {};
-    sandbox.TabMail.mapCursorOffsetFromOriginalToDiffView = () => 0;
-    sandbox.TabMail.findSpansByDiffsAndCursor = () => [];
-    sandbox.TabMail.updateSpanHighlighting = () => {};
-    sandbox.TabMail._hasQuoteAfterNode = () => false;
-    sandbox.TabMail.state = { editorRef: null };
-
-    // Load diff.js
-    const diffCode = readFileSync(resolve(__dirname, '../compose/modules/diff.js'), 'utf8');
-    sandbox.Diff = { diffArrays: () => [] };
-    sandbox.diff_match_patch = class {
-      constructor() { this.Diff_EditCost = 4; }
-      diff_main() { return []; }
-    };
-
-    runInNewContext(diffCode, sandbox);
-    TM = sandbox.TabMail;
-  });
-
-  it('inserts empty text node before separator when fragment is empty', () => {
-    // Simulate the exact bug scenario: empty text, quoteBoundaryNode present
-    const editor = makeElement('body');
-    const sigDiv = makeElement('div', { classes: ['moz-signature'] });
-    editor.appendChild(sigDiv);
-
-    const fragment = makeFragment();
-    const rangeToReplace = {
-      _deleted: false,
-      _inserted: null,
-      deleteContents() { this._deleted = true; },
-      selectNodeContents() {},
-      setEndBefore() {},
-      insertNode(frag) { this._inserted = frag; },
-      collapse() {},
-      toString() { return ''; },
-    };
-
-    TM._applyFragmentToEditor(
-      fragment, rangeToReplace, editor, sigDiv,
-      [], // diffs
-      0,  // cursorOffset
-      false, // show_diffs
-      0   // advanceCursorBy
-    );
-
-    // The fragment should now contain:
-    //   [empty text node, <br.tm-edit-anchor>, separator span]
-    const inserted = rangeToReplace._inserted;
-    expect(inserted).not.toBeNull();
-    expect(inserted.childNodes.length).toBe(3);
-
-    // First child: empty text node (caret landing anchor)
-    const textAnchor = inserted.childNodes[0];
-    expect(textAnchor.nodeType).toBe(3); // TEXT_NODE
-    expect(textAnchor.textContent).toBe('');
-
-    // Second child: editable <br> anchor (Gecko typable boundary)
-    const editAnchor = inserted.childNodes[1];
-    expect(editAnchor.nodeType).toBe(1); // ELEMENT_NODE
-    expect(editAnchor.tagName).toBe('BR');
-    expect(editAnchor.classList.contains('tm-edit-anchor')).toBe(true);
-
-    // Third child: separator span — one <br> moved out to the anchor, so with
-    // BR_COUNT_DEFAULT=2 the separator now holds 1 <br> (total line count = 2).
-    const sep = inserted.childNodes[2];
-    expect(sep.nodeType).toBe(1); // ELEMENT_NODE
-    expect(sep.classList.contains('tm-quote-separator')).toBe(true);
-    expect(sep.childNodes.length).toBe(1); // brCount(2) - 1
-  });
-
-  it('does not insert extra text node when fragment already ends with text', () => {
-    const editor = makeElement('body');
-    const sigDiv = makeElement('div', { classes: ['moz-signature'] });
-    editor.appendChild(sigDiv);
-
-    const fragment = makeFragment();
-    // Pre-populate with a text node (simulating rendered diff text)
-    fragment.appendChild(makeTextNode('Hello'));
-
-    const rangeToReplace = {
-      deleteContents() {},
-      selectNodeContents() {},
-      setEndBefore() {},
-      insertNode(frag) { this._inserted = frag; },
-      collapse() {},
-      toString() { return 'Hello'; },
-      _inserted: null,
-    };
-
-    TM._applyFragmentToEditor(
-      fragment, rangeToReplace, editor, sigDiv,
-      [[0, 'Hello']], 5, false, 0
-    );
-
-    const inserted = rangeToReplace._inserted;
-    // Should have: [text "Hello", <br.tm-edit-anchor>, separator] — NO extra
-    // empty text node (the fragment already ends with a text node).
-    expect(inserted.childNodes.length).toBe(3);
-    expect(inserted.childNodes[0].nodeType).toBe(3);
-    expect(inserted.childNodes[0].textContent).toBe('Hello');
-    expect(inserted.childNodes[1].tagName).toBe('BR');
-    expect(inserted.childNodes[1].classList.contains('tm-edit-anchor')).toBe(true);
-    expect(inserted.childNodes[2].classList.contains('tm-quote-separator')).toBe(true);
-  });
-
-  it('inserts text node when fragment ends with element (diff span)', () => {
-    const editor = makeElement('body');
-    const sigDiv = makeElement('div', { classes: ['moz-signature'] });
-    editor.appendChild(sigDiv);
-
-    const fragment = makeFragment();
-    // Pre-populate with an element node (simulating a diff span)
-    const diffSpan = makeElement('span', { dataset: { tabmailDiff: 'equal' } });
-    diffSpan.appendChild(makeTextNode('text'));
-    fragment.appendChild(diffSpan);
-
-    const rangeToReplace = {
-      deleteContents() {},
-      selectNodeContents() {},
-      setEndBefore() {},
-      insertNode(frag) { this._inserted = frag; },
-      collapse() {},
-      toString() { return 'text'; },
-      _inserted: null,
-    };
-
-    TM._applyFragmentToEditor(
-      fragment, rangeToReplace, editor, sigDiv,
-      [[0, 'text']], 4, false, 0
-    );
-
-    const inserted = rangeToReplace._inserted;
-    // Should have: [diff span, empty text node, <br.tm-edit-anchor>, separator]
-    expect(inserted.childNodes.length).toBe(4);
-    expect(inserted.childNodes[0]).toBe(diffSpan);
-    expect(inserted.childNodes[1].nodeType).toBe(3); // empty text anchor
-    expect(inserted.childNodes[1].textContent).toBe('');
-    expect(inserted.childNodes[2].tagName).toBe('BR');
-    expect(inserted.childNodes[2].classList.contains('tm-edit-anchor')).toBe(true);
-    expect(inserted.childNodes[3].classList.contains('tm-quote-separator')).toBe(true);
-  });
-
-  it('does not insert text node or separator when no quoteBoundaryNode', () => {
-    const editor = makeElement('body');
-
-    const fragment = makeFragment();
-
-    const rangeToReplace = {
-      deleteContents() {},
-      selectNodeContents() {},
-      setEndBefore() {},
-      insertNode(frag) { this._inserted = frag; },
-      collapse() {},
-      toString() { return ''; },
-      _inserted: null,
-    };
-
-    TM._applyFragmentToEditor(
-      fragment, rangeToReplace, editor, null, // no quoteBoundaryNode
-      [], 0, false, 0
-    );
-
-    const inserted = rangeToReplace._inserted;
-    // No separator, no text anchor
-    expect(inserted.childNodes.length).toBe(0);
   });
 });

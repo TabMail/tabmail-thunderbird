@@ -36,4 +36,5 @@ not ok and the queue keeps the job. A new generator the queue runs must pass `jo
 
 `test/aiRequestLimits.test.js` runs the real queue, processor, generators and request code and counts what the server is
 asked; `test/aiRequestRounds.test.js` the rounds and the settings. Two requests loading the same mocked module at once
-can get the real one (Vitest), which is why the first uses the real sign-in module with a stored session.
+can get the real one (Vitest), which is why the first uses the real sign-in module with a stored session, and
+stand-ins without a factory for the three modules that emails worked on at once load.

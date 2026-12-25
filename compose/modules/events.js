@@ -715,11 +715,6 @@ Object.assign(TabMail, {
     browser.runtime.sendMessage({ type: "initialTriggerCheck" });
   },
 
-  handleUndoRedoKey: function () {
-    // Native HTML editor owns history, including typing and accepted previews.
-    return false;
-  },
-
   handleEscapeKeys: function (e) {
     // --- Shift+Esc: TOGGLE autocomplete on/off (persisted) ---
     if (TabMail._isKeyMatch(e, TabMail.config.keys.disableAutocomplete)) {

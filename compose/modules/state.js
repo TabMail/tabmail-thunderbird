@@ -81,9 +81,6 @@ TabMail.state = {
     fromLocalRequestId: null,
   },
   
-  // --- Preserved Content ---
-  // Spans that are currently highlighted by cursor hover.
-  currentlyHighlightedSpans: [],
   // --- Internal Flags ---
   // Depth counter for nested programmatic selection blocks. When > 0, the
   // `selectionchange` handler should be ignored.
@@ -139,7 +136,6 @@ TabMail.state = {
     diffs: null,
     show_diffs: null,
     show_newlines: null,
-    originalCursorOffset: null,
   },
 };
 
