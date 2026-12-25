@@ -6,10 +6,10 @@
 
 import { SETTINGS } from "../../agent/modules/config.js";
 import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
-import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { withEntry } from "../modules/kbEntry.js";
 import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
@@ -171,7 +171,7 @@ export async function run(args = {}, options = {}) {
     const shownEntry = formatTaskEntry(text, { scheduleDays, scheduleDate, scheduleTime });
     log(`[TMDBG Tools] task_add: formatted entry len=${entry.length}`);
 
-    const edit = (current, values) => {
+    const edit = async (current, values) => {
       // Load current KB and check max tasks
 
       const taskCount = current.split("\n").filter(line => {
@@ -184,18 +184,17 @@ export async function run(args = {}, options = {}) {
         return { error: `Maximum number of scheduled tasks reached (${MAX_TASKS}). Please delete some before adding new ones.` };
       }
 
-      const patchText = `ADD\n${entry}`;
-      const updated = applyKBPatch(current, patchText);
-      if (updated == null) {
-        log(`[TMDBG Tools] task_add: applyKBPatch returned null`, "error");
+      const added = await withEntry({ text: entry, values: entryValues }, current, values);
+      if (added === null) {
+        log(`[TMDBG Tools] task_add: the entry can't be added`, "error");
         return { error: "failed to update knowledge base" };
       }
 
-      if (updated === current) {
+      if (added.edit === null) {
         log(`[TMDBG Tools] task_add: no-op (duplicate)`);
         return `No change (duplicate task entry).`;
       }
-      return { save: updated, values: [...values, ...entryValues] };
+      return added.edit;
     };
 
     const stopped = await tryEditText("kb", "task_add", edit);

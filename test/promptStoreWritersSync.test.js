@@ -34,6 +34,7 @@ const WRITER_FILES = [
   'agent/modules/kbTaskParser.js',
   'chat/modules/context.js',
   'chat/modules/saveConfirm.js',
+  'chat/modules/kbEntry.js',
   'agent/modules/patchApplier.js',
   'agent/modules/knowledgebase.js',
   'agent/modules/gregorianDate.js',

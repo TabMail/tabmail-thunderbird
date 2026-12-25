@@ -90,6 +90,7 @@ Complex user actions (email compose, calendar create, etc.) use a Finite State M
 - `fsm/core.js` — Engine: state transitions, user confirmation, validation
 - `fsm/fsmExec.js` — Coordinator: dispatches FSM based on tool call
 - Each FSM file defines states: list → preview → confirm → execute
+- `modules/kbEntry.js` — `withEntry`: an entry a tool adds to the knowledge base, told from one already there (`kb_add`, `reminder_add`, `task_add`)
 - `modules/saveConfirm.js` + `fsm/saveConfirm.js` — One card for every tool that only saves something (`askBeforeSaving`, ADR-038): the tool gives the card's lines and what to save; a new tool of that kind needs no state of its own
 - `modules/ownWords.js` — What the user typed since the last draft; `fsm/emailCompose.js` hands it to the draft it opens, which names the recipients those words don't ask for (ADR-039)
 
