@@ -141,6 +141,10 @@ describe('shared HTML text/range projection', () => {
     const { tm, body } = setup('<ul><li>First</li><li>Second</li></ul>');
     expect(tm.indexComposeText(body).text).toBe('First\nSecond');
   });
+  it.each(['tm-quote-separator', 'tm-edit-anchor', 'tm-nl'])('leaves out a %s an earlier version saved in a draft', old => {
+    const { tm, body } = setup(`Draft<span class="${old}">\u200b\n</span> text`);
+    expect(tm.indexComposeText(body).text).toBe('Draft text');
+  });
 });
 
 describe('native acceptance payload (Gecko transaction semantics require live smoke tests)', () => {

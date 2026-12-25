@@ -260,6 +260,14 @@ describe('the callers read JSON at protocol 2.0.0', () => {
     expect(result.chatHistory[0].assistantResponse).toBe(answer);
   });
 
+  it('a compose edit with a body and a recipient that is not one address is asked for once more', async () => {
+    h.send.mockResolvedValueOnce(textAnswer(editAnswer({ add_cc: [{ name: 'Ann', email: 'Ann from work' }] }))).mockResolvedValueOnce(textAnswer(editAnswer()));
+    const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Copy Ann' });
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(result.body).toBe('Edited draft.');
+    expect(result.error).toBeUndefined();
+  });
+
   it('a compose edit whose JSON is unreadable retries once, then fails with no body', async () => {
     h.send.mockResolvedValue(textAnswer(editAnswer({ remove_to: ['*', 'a@example.com'] })));
     const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Edit' });
@@ -282,6 +290,13 @@ describe('the callers read labelled text below 2.0.0', () => {
     h.send.mockResolvedValueOnce(textAnswer('Subject: Re: Plan\nBody: Thanks.'));
     await cacheReply('synthetic:key', { id: 1, headerMessageId: 'old@example.com' }, {});
     expect(h.store['reply:synthetic:key'].reply).toBe('Thanks.');
+  });
+
+  it.each([['no Body: line', 'Subject: Re: Plan\n\nThanks.'], ['no label at all', 'Thanks.'], ['nothing after Body:', 'Subject: Re: Plan\nBody:  ']])('a precache reply with %s stores nothing, never the raw text', async (_name, text) => {
+    h.send.mockResolvedValueOnce(textAnswer(text));
+    await cacheReply('synthetic:key', { id: 1, headerMessageId: 'old@example.com' }, {});
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(Object.keys(h.store)).toEqual([]);
   });
 
   it('a labelled compose edit is applied', async () => {

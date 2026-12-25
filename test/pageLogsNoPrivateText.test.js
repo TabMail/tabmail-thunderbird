@@ -41,7 +41,7 @@ const read = (file) => fs.readFileSync(path.resolve(import.meta.dirname, '..', f
 /** What every console method was given, as the console would show it. */
 function recordConsole() {
   const lines = [];
-  for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
+  for (const method of ['log', 'info', 'warn', 'error', 'debug', 'table', 'groupCollapsed']) {
     vi.spyOn(console, method).mockImplementation((...args) => {
       lines.push(args.map((arg) => arg?.outerHTML ?? (typeof arg === 'object' && !(arg instanceof Error) ? JSON.stringify(arg) : String(arg))).join(' '));
     });
@@ -209,6 +209,25 @@ describe('log lines, by running the code', () => {
     const logged = lines.join('\n');
     for (const line of ['Received resize request: 400 600', 'Link clicked, external=false', 'Link clicked, external=true', 'Button clicked: BUTTON', 'window.open intercepted']) expect(logged).toContain(line);
     expect(holding(lines, ['7391', 'https://'])).toEqual([]);
+    dom.window.close();
+  });
+
+  it('the compose window prints its diagnostic lines, which hold the draft, only at the debug level', () => {
+    const lines = recordConsole();
+    const dom = new JSDOM('<body contenteditable="true"></body>', { runScripts: 'outside-only' });
+    dom.window.console = console;
+    for (const file of ['libs/jsdiff.min.js', 'libs/diff-match-patch.js', 'modules/config.js', 'modules/logger.js', 'modules/sentences.js', 'modules/tokens.js', 'modules/dom.js', 'modules/diff.js', 'modules/caret.js']) dom.window.eval(read(`compose/${file}`));
+    const { TabMail } = dom.window;
+    TabMail.config.diffLogGrouping = true;
+    const suggest = () => { TabMail.computeDiff('Quarterly plan is redy.', 'Quarterly plan is ready.'); TabMail.createArrow(3, 'down'); };
+
+    suggest();
+    expect(lines).toEqual([]);
+
+    TabMail.config.LOG_LEVEL = TabMail.log.LEVELS.DEBUG;
+    suggest();
+    for (const line of ['origTokens sample:', 'newTokens sample:', 'Token diff blocks:', 'Token-level diffs:', 'Creating arrow', 'Arrow styles applied']) expect(lines.join('\n')).toContain(line);
+    expect(holding(lines, ['redy']).length).toBeGreaterThan(0);
     dom.window.close();
   });
 });

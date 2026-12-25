@@ -245,18 +245,11 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     // text, parsed with the same parser as edit_reply. The stored form (`assistant_encoded`) is read: its ids in place,
     // with the entries of those ids, which the record keeps.
     const answer = response.assistant_encoded;
-    let replyBody;
-    if (takesStructuredJson()) {
-        replyBody = processReplyJson(answer.text);
-        if (!replyBody) {
-            // Not the reply object: store nothing, never the raw answer.
-            log(`${PFX}LLM reply for key ${uniqueMessageKey} is not a readable reply`, "error");
-            return;
-        }
-    } else {
-        // Extract the body from the parsed response (edit flow returns subject + body)
-        const parsed = processEditResponse(answer.text);
-        replyBody = parsed.body || parsed.message || answer.text;
+    const replyBody = takesStructuredJson() ? processReplyJson(answer.text) : processEditResponse(answer.text).body;
+    if (!replyBody) {
+        // Not a reply with a body: store nothing, never the raw answer.
+        log(`${PFX}LLM reply for key ${uniqueMessageKey} is not a readable reply`, "error");
+        return;
     }
 
     // Persist final reply only.

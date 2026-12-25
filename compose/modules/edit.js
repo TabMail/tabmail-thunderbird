@@ -257,6 +257,8 @@ export async function runComposeEdit({
     let parsed = readEditAnswer(assistantResp);
     const hasBody = value => typeof value === "string" && value.trim().length > 0;
     if (!hasBody(parsed.body || parsed.message)) {
+      // The server already asks again for an answer without a body. This also covers one whose recipient changes
+      // `processEditJson` refuses (an address it can't read), which the server lets through.
       // Retry the original task once, without replaying malformed output as
       // conversation history or repeating tool side effects.
       // Worded for either answer format: the prompt itself says how to label or structure the body.
