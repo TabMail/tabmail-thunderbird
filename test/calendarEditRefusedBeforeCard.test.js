@@ -132,6 +132,9 @@ const REFUSALS = [
   ['one occurrence named by a time two occurrences start at', () => series({ exceptions: [changed(4, { startOn: [5, 17] })] }),
     { edit_scope: 'this_only', recurrence_id: isoAt(5), title: 'Renamed' }, null,
     `recurrence_id ${isoAt(5)} is the start of more than one occurrence of this series; change it in the calendar app`],
+  // Named by the time it had before it was moved: nothing starts there now.
+  ['one occurrence named by the time it was moved away from', () => series({ exceptions: [changed(4, { startOn: [4, 19] })] }),
+    { edit_scope: 'this_only', recurrence_id: isoAt(4), title: 'Renamed' }, null, NO_OCCURRENCE('recurrence_id', isoAt(4))],
   // An edit of one occurrence never removes others (#298): the edit, then a
   // delete, each on its own card.
   ['an edit of one occurrence that also excludes another', series, { edit_scope: 'this_only', recurrence_id: isoAt(3), title: 'Renamed', exdates_add: [isoAt(5)] }, null, ONE_OCCURRENCE_EXDATES],

@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // One recurrence format for the calendar tools. The read tools show a rule in
-// the same fields the create and edit tools take, so the model can pass back
-// exactly what it read:
+// the same fields the create tool takes, so the model reads a rule as it would
+// give one:
 //
 //   recurrence: {"freq":"WEEKLY","byDay":["MO","WE"],"until":"2099-12-31"}
 //

@@ -26,9 +26,8 @@ same design (tabmail-ios #421).
   always positive (`isNegative: false`, "We don't support EXRULE anymore") and its `icalProperty` always names
   itself RRULE. That holds before comm-central bug 2082832 (2026-10-28: "Keep EXRULE properties as EXRULE, and
   don't expand them"; "Only expand the first recurrence rule"); from that change on an EXRULE reads back as a
-  negative EXRULE, `isRuleItem` skips it, a restatement keeps it, and it never reaches `other`. So a series another app wrote with two RRULEs (RFC 5545: SHOULD NOT) or an RFC 2445 EXRULE repeats
-  by both. Each further rule is shown in `other` as `RRULE:<value>`, so restating the fields (which writes one rule)
-  is refused.
+  negative EXRULE, `isRuleItem` skips it, and it never reaches `other`. So a series another app wrote with two RRULEs (RFC 5545: SHOULD NOT) or an RFC 2445 EXRULE repeats
+  by both. Each further rule is shown in `other` as `RRULE:<value>`.
   Correction: this note used to say an
   EXRULE is never expanded and is kept by a write; Thunderbird's own source says otherwise. RRULE is a
   promoted property of `calItemBase`: Thunderbird neither imports it into the item's properties when parsing nor
@@ -45,10 +44,10 @@ same design (tabmail-ios #421).
   (`CalDateTime.getInTimezone`, ical.js `convertToZone`) can move the instant near the autumn change, and a bound
   in the skipped spring interval reads that much late with the instant kept (such an end on the change day, for a start
   in the hour before it, read as the change day). So for a timed series the day is shown only when Thunderbird's
-  own comparison, by instant, agrees: the stored bound and the bound the edit tool would write for that day
+  own comparison, by instant, agrees: the stored bound and the bound a new rule would get for that day
   (`untilForRRule`) each keep that day's occurrence at the start's time of day and not the next day's
   (`occurrenceInstantOn`, `resetTo` in the start's frame, as ical.js's iterator compares `last` with UNTIL).
-  Otherwise the bound stays in `other`, and restating the rule is refused. (An earlier version checked only that
+  Otherwise the bound stays in `other`. (An earlier version checked only that
   the converted value kept its `nativeTime`; that guarded the conversion, not the day, and missed the spring gap.)
   The day is read at the start's time of day, so a rule that also repeats at other times of day (BYHOUR,
   BYMINUTE, BYSECOND, or a FREQ finer than DAILY, all of which the fields cannot write) keeps its UNTIL in
@@ -259,8 +258,6 @@ same design (tabmail-ios #421).
     EXDATE removes a timed occurrence by its day (bug 734245), as the harness's `seriesOccurrences` does.
   - **Every occurrence gets the new time,** whichever is named, and another day is refused
     ([a new time for every occurrence](065-which-occurrences-of-a-repeating-event-a-call-means.md)).
-    series' start to the given date and kept the rule's days and the changed occurrences' times, so a move named
-    from a later occurrence dropped the earlier ones and shifted UNTIL, EXDATEs and exceptions for attendees.
   - Daylight saving (open): when the shift itself crosses a change, the UTC amount leaves the moved
     EXDATEs/RDATEs/RECURRENCE-IDs an hour off the wall-clock occurrences (Thunderbird's own behaviour).
 - **Since protocol 2.0.2 (#465)** the assistant names no scope: it gives `which_ones`, and what follows here about

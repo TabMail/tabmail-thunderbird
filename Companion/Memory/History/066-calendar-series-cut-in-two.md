@@ -361,3 +361,206 @@ review and each calendar app taught about cutting a series.
   Superseded: "not handled here, a separate fix in the cap", whose premise (Thunderbird keeps it west of UTC) was
   wrong.
 <!-- END PRESERVED BLOCK -->
+
+## Lines the live notes had about it
+
+Each line below stood in the note named, and was reworded or taken out there when the code went. As they were, so
+some begin or end mid-sentence.
+
+### Note 050
+
+<!-- BEGIN PRESERVED BLOCK -->
+- **The rule is read from `recurrenceInfo` only** (`ruleValuesOfItem` / `rruleOfItem`, used by both read tools and
+  by the split): the fields describe its first rule item. **Thunderbird 140-160 expands EVERY rule item** (no
+
+  is refused and `{}` clears them all. A split of such a series divides every rule at the split (#265, below).
+
+  occurrence time, e.g. every split cap (split minus one second) read one day late.
+
+  in the skipped spring interval reads that much late with the instant kept (a split cap on the change day, for a start
+
+- **Validation at the tool boundary only:** `recurrenceArgError` runs in `calendar_event_create` and `calendar_event_edit` before the confirmation card. It refuses an invalid field with `recurrence.<field> has an invalid value "<value>": <allowed>`. The checks:
+  - `freq` is in the enum and is required unless the object is `{}` on an edit; on create `{}` is refused too
+    (there is no rule to clear, so it would make a one-off event out of a request to repeat), and create's messages
+    suggest neither `{}` nor leaving recurrence out to keep a rule (create's `other` refusal says to create the
+    series in the calendar app; edit's says to omit recurrence to keep the stored rule);
+
+  A non-object `recurrence` (e.g. the RRULE string the read tools printed before) is refused by create and edit
+  alike; create used to drop it silently and make a single event.
+
+  refused before anything is written, for every scope. On the whole series and on a split the EXDATEs are added
+
+- **Since protocol 2.0.2 (#465) the edit tool refuses every repeat rule** on an existing event ([which occurrences a call
+  means](065-which-occurrences-of-a-repeating-event-a-call-means.md)), so the edit half of the next point and of `recurrenceArgError` above is
+  no longer reached from the tool.
+
+  an edit of a repeating event with `start_iso`/`end_iso` whose scope resolves to `all`, unless it stops the
+  repeat (`recurrence: {}`).
+
+    `exdates_add` are added after it; stopping the repeat resets nothing), then `writeSeriesTimes` writes the start
+
+    hour, refused), then `shiftSeriesWithStart` moves the rule's days on a move to another day. An end alone
+
+    RECURRENCE-ID" (`recurrenceIdIsFirst`, so the edit's `all` routing and the delete's "this and following from the first = all" routing; the `all` refusal in `modifyCalendarEvent`; the split refusal; the delete's `this_and_following` refusal);
+
+    an edit naming the first visible occurrence was routed to a split that left an earlier part with no
+    occurrence (later `all` edits never reached it), and an edit with no `recurrence_id` on the first
+
+    occurrence at its slot as written (`resolved.named`). A split names its part's own start, so its gap is
+    0. A DTSTART that is not on the rule's own days (a rule naming other weekdays) is still an occurrence:
+
+    written; before, the length was measured from DTSTART's slot). Known corner: a first occurrence moved ahead of an earlier slot
+    is "first" by start, so a split at it is refused though an earlier part would keep one occurrence (a
+    refusal, nothing written). Pinned by `test/calendarSeriesFirstExcluded.test.js` and two rows of
+    `test/calendarRecurrenceFormat.test.js` (a split at the first occurrence after a start that is none).
+
+  result said the whole series. A `recurrence` (a rule, or `{}`) on a `this_only` edit is refused before the card
+  in `_runEditCalendarEvent`, as Thunderbird never expands a rule written onto an occurrence; the edit used to report
+  success while the series kept its rule.
+
+  take the fields from the series itself. A split (`this_and_following`) does the same over its following
+  part, in `splitRecurringEvent` after the occurrence it starts at takes the edit and before the attendee
+  answers are decided: every changed occurrence carried into the part takes each field the split names, so a
+  new place asks that occurrence's attendees again (the split's rule, above); the earlier part's keep their own.
+
+    series' fields, or, when the read names an occurrence (`recurrence_id`, which the tool passes on a split),
+
+    on `all` and `this_and_following` the tool drops them from the edit before the check, with the same details
+
+    keeps its own value of a restated field. A split at an occurrence changed on its own compares with that
+    occurrence: "from Wednesday on, back in Room A" when Wednesday to Friday were each moved to Room B is a
+    change, written to Wednesday and every carried occurrence (their attendees asked again; the plain ones
+    keep their answers, as the place equals the series'). When the details cannot be read, such an edit is
+
+  time change took the edit's fields); a split's carried changed occurrences kept theirs too, except the one it
+  starts at; (first #351 version) a restated field was written over every changed occurrence while the card
+  showed no line for it; and (second #351 version) the comparison read the series' values on a split too, so
+  "back in Room A" at an occurrence moved to Room B changed nothing, and the details carried no notes, so
+
+  the split's carried occurrences and their answers; the HTML copies; restated title, place, notes and
+  busy/free from the tool's `run` through the card; a split at an occurrence with its own place and its own
+  notes; the refusal when the event cannot be read; `this_only` setting an occurrence back to the series'
+
+- **No rule comparison.** Neither client compares a restated rule with the stored one above the provider boundary. TB writes the rule through to Thunderbird's calendar. (The split's attendee rule, above, compares in the bridge only to decide whether answers are asked again; it never refuses or skips a write.)
+
+from one date on ([which occurrences a call means](065-which-occurrences-of-a-repeating-event-a-call-means.md)). The scopes, the cut and the routing
+below are the bridge's, or how the tool was before.
+
+- `test/calendarRecurrenceFormat.test.js` runs under TZ=America/Vancouver, with the real bridge in `node:vm` via `test/helpers/calendarBridgeHarness.js`. The harness's `fakeRecurrenceInfo` and `recurrenceItem` model RRULE/RDATE/EXDATE items by `icalProperty.propertyName` (RDATE/EXDATE with their `date`), changed occurrences (`exceptions`), and a LIVE `getRecurrenceItems` list; `fixedZone` and `FLOATING_ZONE` model a zone other than the user's and floating time; the calendar has `addItem` and creatable events, so the real create and split run.
+
+- Split tests assert OCCURRENCES: for each start kind and for an unbounded, a COUNT and an UNTIL rule with EXDATEs,
+  RDATEs and changed occurrences on both sides of the split, the two parts' occurrences together equal the series'.
+  The same loop pins the earlier part's UNTIL in its start's value type for every kind, floating included (no Z).
+
+- `test/calendarSplitKeepsProperties.test.js` pins the following part as a copy of the series (#291): every property
+  and parameter, reminder, category, attachment, the organizer and each attendee entry; the edit's fields change only
+  what they name; the series' organizer stays whatever `organizer_email` the edit tool fills in (through `modifyCalendarEvent`, also at a changed occurrence with only excluded dates); a changed attendee list; and (superseded 2026-11-12 by 054, #423: `organizer_email` is never used; a series with guests and no organizer gets the calendar's own address, pinned in `test/calendarOwnOrganizer.test.js`)
+  the attendee-answer rule, kept for each non-rescheduling field and a restated value (all-day and floating series
+  included, and a start restated in the user's zone, which is written in the series' own zone or kept floating, so no
+  later occurrence moves, checked with `seriesOccurrences`), asked again of all but the organizer for each
+  rescheduling one, a start given the same digits in the user's zone (another instant) included. The harness models CalItemBase for it: `fakeAttendee` (CalAttendee with `clone`), attendees,
+
+  tool's start, the scope line, the relay, the result), every refusal before the card, routing (first = all for
+  this and following, while this only at the first occurrence removes just it; an event that does not repeat), a
+
+  date), all-day in plain and zoned dates, the last occurrence, COUNT series, a split and a delete after a COUNT
+  series' end (refused, unchanged; #272), a floating timed series' cut (no Z on the UNTIL, the named occurrence
+  gone; #392), the next clock change. Stored series are made read-only (`readOnlySeries` in the harness: the recurrence
+  info's mutators throw, a clone is mutable), so a write to the stored item instead of a copy fails. The split's
+  earlier part is pinned value by value in `test/calendarRecurrenceFormat.test.js` ("split: the earlier part, value
+  by value, and the refusals").
+
+  edit, after its routing, and fails the call with the bridge's refusal. The bridge returns from the check at its
+  first write, in both paths: in `modifyCalendarEvent` just before the save (until #298, just before the excluded
+  dates of one occurrence went to its series, a write that path no longer makes), in `splitRecurringEvent` just before the earlier part is written. So
+  every refusal is made by the check, the split's new-rule write failure and its refusal to stop repeating at an
+  occurrence changed on its own included (before #339 these two came after the check, so the card was shown for an
+
+  tool's wording, which names how to find it), and the tool's "new repeat rule with a move to another day", which
+  compared the date text in the user's zone and so refused a move that is the same day in the series' own zone
+  (the bridge counts days in the series' zone, `NEW_RULE_MOVE`). `getCalendarEventDetails` no longer returns
+  `recurrenceIdError`. An event_id that names no event gets `EDIT_EVENT_NOT_FOUND_ERROR` from both paths, which
+
+  a terse "event not found". The census of the two functions' refusals is
+
+  before each change: a bound a split writes (an occurrence minus one second) and a last day the tools write each
+
+  (2026-11-11: `toCalIDateTimeInFrameOf`, `shownNaiveIso`, `shiftSeriesWithStart` and the split no longer call it).
+<!-- END PRESERVED BLOCK -->
+
+### Note 034
+
+<!-- BEGIN PRESERVED BLOCK -->
+(`dayDigitsFrom`, `dayDateFrom`), and comparisons use `compare`, never the epoch, whatever zone
+
+  series, one occurrence, the following part of a split) gets a floating DATE. An all-day edit is one
+
+  applied, in `modifyCalendarEvent` and in the split's following part), and the message tells the
+
+  write and returns without writing (the split too), so the rule is not copied into the tool.
+
+- `applyRecurrenceToItem`, which relabels an all-day item's start and end before it writes a rule,
+  so a rule-only edit or a split's new rule on a series stored with a zoned start keeps the day its
+  bare-date UNTIL names. Relabelling a DATE moves none of the series' dates: Thunderbird's
+
+start lost its last day, and a split of it was refused. A floating DATE's instant is its digits at
+
+title-only edit), `applyRecurrenceToItem` (any rule written), and both parts of a split (the earlier
+part before its cap is written, the following part once its recurrence is attached, before the time
+change). `addExdateToItem` writes an all-day RECURRENCE-ID as a plain date. A one-occurrence edit
+
+date-time UNTIL keeps its last day, above), and the split tests
+compare the parts with the same series written with plain dates. The split's refusal of an earlier
+part that would lose a day before the split (a look-back comparison of RECURRENCE-IDs) is deleted:
+a zoned all-day start was its only trigger, and none reaches it now. Superseded (#303 to #329): values copied from a stored series kept its zone (the split's
+following part when the edit restated no dates, `splitDt`, and EXDATEs, `addExdateToItem` cloning
+the RECURRENCE-ID); stored zoned series were left as they were, only an edit that restated their dates
+or wrote a rule rewrote the start and end floating, and the split's refusal guarded the rest. The harness moves dates as Thunderbird does for this: its
+
+days only (ical.js `Time.adjust`). Pinned by `test/calendarAllDayHasNoZone.test.js`,
+`test/calendarRecurrenceFormat.test.js` (split invariant over zoned east/west and plain all-day kinds)
+
+  `isValidPlainDate` and the bridge's `dayDigitsFrom` use; a local getter names the previous day
+
+  Scope line names an all-day occurrence (`recurrence_id`, `recurrenceIdSlot`) by its date, taking
+<!-- END PRESERVED BLOCK -->
+
+### Note 051
+
+<!-- BEGIN PRESERVED BLOCK -->
+  - `all`: the series and every occurrence changed on its own (`applyGuestChangeToSeries`);
+  - `this_and_following`: the new series and every changed occurrence carried into it. The earlier part
+    keeps its guests. A split at a changed occurrence is made, guests and every other field the edit names
+    included (#287): that occurrence takes the edit and keeps its own changes the edit does not name.
+
+- The experiment's `schema.json` declares `add_attendees` / `remove_attendees` on `modifyCalendarEvent` and
+  on the split's patch; a flat `attendees` list is declared only for `createCalendarEvent`. A guest item's
+
+The split's following part kept entries since #291; #297 moved that step into the shared helper.
+
+edit of an occurrence with its own guests overwrote them with the series' list (#332), and a whole-series or
+this-and-following change never reached the changed occurrences (#333). Both functions are gone.
+
+- The split's own rule for asking attendees again when it reschedules the following part:
+  [050-calendar-recurrence-one-format.md](050-calendar-recurrence-one-format.md).
+- Tests: `test/calendarAttendeeChangeKeepsEntries.test.js` checks the rule for all three edit kinds and for
+<!-- END PRESERVED BLOCK -->
+
+### Note 054
+
+<!-- BEGIN PRESERVED BLOCK -->
+  the notice on create, every edit scope (a split counts both parts) and delete this_only / this_and_following.
+
+- split: on the new series AND the earlier part, before the ask-again step, so the organizer (same address as
+  an attendee entry) is not reset to NEEDS-ACTION.
+- delete `this_only` / `this_and_following`: on the series written in place (`replacement`), after `check_only`.
+
+`guest_notice` is declared in the experiment's `schema.json` returns of createCalendarEvent, modifyCalendarEvent
+and splitRecurringEvent (the schema check the guest-change tests run caught it undeclared, 2026-11-12). A
+<!-- END PRESERVED BLOCK -->
+
+### Note 065
+
+<!-- BEGIN PRESERVED BLOCK -->
+The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); no tool reaches it.
+<!-- END PRESERVED BLOCK -->

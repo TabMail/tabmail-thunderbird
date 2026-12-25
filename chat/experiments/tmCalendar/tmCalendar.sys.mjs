@@ -308,9 +308,8 @@ function addExdateToItem(item, rid) {
 }
 
 // -------- Recurrence: one format for reading and writing --------
-// The tools read a rule in the same fields they write it with (freq, interval,
-// count, until, byDay, byMonthDay, byMonth, wkst), so a rule read from an event
-// can be passed back unchanged. `until` is a plain date: the last day of the
+// The tools read a rule in the same fields a new event's is given in (freq,
+// interval, count, until, byDay, byMonthDay, byMonth, wkst). `until` is a plain date: the last day of the
 // series in the event's own zone. Parts those fields cannot express are shown
 // as `other` and are never written.
 
@@ -395,7 +394,7 @@ function untilDayFromIcs(value, item) {
   // time in the skipped interval reads that much late). The day is shown only when Thunderbird's
   // own comparison, by instant, agrees: the stored bound and the bound the edit
   // tool writes for that day each keep that day's occurrence and not the next
-  // day's. Otherwise the bound stays in `other`, and restating it is refused.
+  // day's. Otherwise the bound stays in `other`.
   const written = boundFromIcs(untilForRRule(shown, item));
   const lastOnly = (b) => !!b && occurrenceInstantOn(day, item) <= b.nativeTime
     && occurrenceInstantOn(day + 86400 * 1000, item) > b.nativeTime;
@@ -461,8 +460,7 @@ function recurrenceFieldsOfItem(item) {
     else other.push(part.trim());
   }
   // A further rule adds its own occurrences, which the fields above cannot
-  // express: shown in `other`, so restating the fields (which would leave one
-  // rule) is refused and the series keeps every rule.
+  // express: shown in `other`.
   for (const further of furtherRules) other.push(`RRULE:${further}`);
   const out = {};
   for (const k of ["freq", "interval", "count", "until", "byDay", "byMonthDay", "byMonth", "wkst"]) if (k in f) out[k] = f[k];
@@ -2383,13 +2381,13 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               calendarId: String(targetCalendar?.id || ""),
               calendarName: String(targetCalendar?.name || targetCalendar?.id || ""),
               isRecurring: !!targetEvent.recurrenceInfo,
-              // The rule in the create/edit tools' own fields (see
+              // The rule in the create tool's own fields (see
               // recurrenceFieldsOfItem); null when the event does not repeat.
               recurrence: recurrenceFieldsOfItem(targetEvent.parentItem || targetEvent),
               ...((next) => (next ? { nextAfterEnd: next } : {}))(nextAfterEndOf(series)),
             };
             // Whether a given recurrence_id names the series' first occurrence:
-            // "from this one on" is every one there. One that names no
+            // from there on is every one. One that names no
             // occurrence is left to the edit, which refuses it. The fields an edit can name
             // (title, place, notes, busy/free) are then that occurrence's own,
             // as the calendar shows it, so an occurrence changed on its own is

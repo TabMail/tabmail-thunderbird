@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // calendarRecurrenceFormat.test.js: the calendar tools read a recurring event's
-// rule in the same fields the create and edit tools write, so the model can
+// rule in the same fields the create tool writes, so the model can
 // pass back exactly what it read. Pinned here, through the real bridge:
 //   - the read side shows those fields, with `until` as the last day the stored
 //     bound admits, computed the way Thunderbird expands it (never the UTC date
@@ -137,7 +137,7 @@ function ruleValues(item) {
     .map((r) => r.icalProperty.value);
 }
 
-describe('read: the rule in the edit tool\'s own fields', () => {
+describe('read: the rule in the create tool\'s own fields', () => {
   it('a UTC UNTIL instant is read as the last day in the event\'s zone, not its UTC date', async () => {
     // 23:00 local on the last day is already the next day in UTC.
     const until = utcUntil(LAST_DAY, 23);
@@ -225,7 +225,7 @@ describe('read: the rule in the edit tool\'s own fields', () => {
     expect(rows[0].isRecurring).toBe(true);
   });
 
-  it('the tools print the object the edit tool takes, and flag parts it cannot write', () => {
+  it('the tools print the object the create tool takes, and flag parts it cannot write', () => {
     expect(formatRecurrenceLine({ freq: 'WEEKLY', byDay: ['MO'] })).toBe('recurrence: {"freq":"WEEKLY","byDay":["MO"]}');
     expect(formatRecurrenceLine({ freq: 'YEARLY', other: 'BYWEEKNO=20' })).toBe(`recurrence: {"freq":"YEARLY","other":"BYWEEKNO=20"} (${OTHER_PARTS_NOTE})`);
     expect(formatRecurrenceLine(null)).toBe('');
@@ -647,22 +647,20 @@ describe('excluded dates name occurrences by their start, as the read tools show
     expect(starts(saved)).toContain('20991021T180000');
   });
 
-  {
-    it('an excluded date no occurrence starts at is refused and writes nothing', async () => {
-      const master = series('FREQ=DAILY');
-      const rules = ruleValues(master);
-      const { api, calendar, modifications } = loadCalendarBridge(bridgeUrl, { items: [master] });
-      const res = await api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', title: 'Renamed', exdates_add: ['2099-10-20T17:00:00', '2099-10-20T18:00:00'] });
-      expect(res).toMatchObject({ ok: false });
-      expect(res.error).toMatch(/exdates_add 2099-10-20T18:00:00 is not the start of an occurrence of this series/);
-      expect(modifications).toEqual([]);
-      expect(calendar.items).toEqual([master]);
-      expect(master.title).toBe('Sync');
-      expect(ruleValues(master)).toEqual(rules);
-      expect(exdates(master)).toEqual([]);
-      expect(master.recurrenceInfo.getExceptionIds()).toEqual([]);
-    });
-  }
+  it('an excluded date no occurrence starts at is refused and writes nothing', async () => {
+    const master = series('FREQ=DAILY');
+    const rules = ruleValues(master);
+    const { api, calendar, modifications } = loadCalendarBridge(bridgeUrl, { items: [master] });
+    const res = await api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', title: 'Renamed', exdates_add: ['2099-10-20T17:00:00', '2099-10-20T18:00:00'] });
+    expect(res).toMatchObject({ ok: false });
+    expect(res.error).toMatch(/exdates_add 2099-10-20T18:00:00 is not the start of an occurrence of this series/);
+    expect(modifications).toEqual([]);
+    expect(calendar.items).toEqual([master]);
+    expect(master.title).toBe('Sync');
+    expect(ruleValues(master)).toEqual(rules);
+    expect(exdates(master)).toEqual([]);
+    expect(master.recurrenceInfo.getExceptionIds()).toEqual([]);
+  });
   // An edit of one occurrence never removes other occurrences (#298): the
   // confirmed write refuses it as the check does, and never reports success
   // for dates it did not remove. The stored series is immutable, as Thunderbird
