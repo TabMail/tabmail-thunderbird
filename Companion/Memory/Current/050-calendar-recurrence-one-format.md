@@ -16,7 +16,7 @@ same design (tabmail-ios #421).
   (`calendarDelete.js`, #355) adds `Repeating event: every occurrence will be deleted` for a repeating event deleted
   whole, `delete_scope` 'all' (keyed on `isRecurring`, so a series by added dates alone gets it too) and
   `Repeats <words>` from `recurrenceInWords`, the iOS card's wording (`every 2 weeks on Monday, Wednesday (10 times)`,
-  count over until, `(1 time)`). A rule with `other` parts or no `freq` gets no Repeats line: a part left out would
+  `(1 time)`; both ends when a rule has a count and an until, where the iOS card names the count). A rule with `other` parts or no `freq` gets no Repeats line: a part left out would
   name a different rule (iOS words the known parts instead). Superseded (#373): one occurrence was removed only with
   the edit tool's `exdates_add`, and the delete always removed the whole item; see "Deleting by scope".
 - **Only the stated fields are shown.** Thunderbird never stores `INTERVAL=1` or `WKST=MO` (ical.js `Recur.toString`
@@ -400,8 +400,8 @@ same design (tabmail-ios #421).
     Writing the named occurrence's new start straight into DTSTART moved UNTIL/RDATE by the whole gap and
     kept COUNT counting the excluded date: one extra occurrence at the end. The card's `to` is the named
     occurrence at its slot as written (`resolved.named`). A split names its part's own start, so its gap is
-    0. The same holds when DTSTART is no occurrence at all (a rule naming other weekdays: Thunderbird does not
-    expand a non-matching DTSTART), so the read no longer prints a time nothing starts at. A first occurrence moved on its own is now shown at its own times; an end alone with no
+    0. A DTSTART that is not on the rule's own days (a rule naming other weekdays) is still an occurrence:
+    `CalRecurrenceInfo.calculateDates` always adds it. The test calendar (`seriesOccurrences`) leaves it out. A first occurrence moved on its own is now shown at its own times; an end alone with no
     `recurrence_id` is still a new length for the whole series (`writeSeriesTimes` + `applyNewLength`),
     measured from the start the read shows. Accepted limit: a first occurrence made all-day (or timed) on its own
     in a series of the other kind refuses an end alone with no `recurrence_id` (`NAMED_OTHER_KIND_ERROR`, nothing

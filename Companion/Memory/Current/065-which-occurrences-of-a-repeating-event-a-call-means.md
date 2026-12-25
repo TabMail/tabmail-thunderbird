@@ -75,6 +75,7 @@ The create card says the repeat in words (`recurrenceInWords`), as the delete ca
 before the start is refused before the card with both dates (`endBeforeStartError`): it would not repeat (Thunderbird always
 counts the start as an occurrence, and only that one would be left), and the last day of the old series is easily taken over
 with the rest of its rule. A rule with both a count and a last day stops at the earlier one, so the card names both.
+Accepted limit: a last day after the start but before the rule's first own day also leaves only the start, and reaches the card.
 
 The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); no tool reaches it.
 
