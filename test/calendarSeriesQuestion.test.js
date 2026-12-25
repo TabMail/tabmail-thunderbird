@@ -266,8 +266,7 @@ for (const [name, tool, change] of TOOLS) {
       const loaded = onCalendar([series()], LA);
       refused(await call(tool, change, all), loaded, ASK, WAITS);
       say(assistant('Which event?'), user('The night shift'));
-      ctx.persistedTurns.splice(1, 1);
-      refused(await call(tool, change, all), loaded, ASK, WAITS);
+      refused(await call(tool, change, { which_ones: 'not_said' }), loaded, ASK, WAITS);
       refused(await call(tool, change, all), loaded, ASK, WAITS);
       say(assistant(QUESTION), user('All of them'));
       shown(await call(tool, change, all));
@@ -289,6 +288,17 @@ for (const [name, tool, change] of TOOLS) {
     });
   });
 }
+
+it('the card of a delete of every occurrence shows the series, also when a later one is named', async () => {
+  const loaded = onCalendar([series()], LA);
+  refused(await remove({ event_id: 'ser', ...one(), ...all }), loaded, ASK, WAITS);
+  say(assistant(QUESTION), user('All of them'));
+  const run = await remove({ event_id: 'ser', ...one(), ...all });
+  shown(run);
+  expect(run.card).toContain(`Start: ${await asCard(iso(day(0), 10))}`);
+  expect(run.card).not.toContain(await asCard(iso(day(2), 10)));
+  expect(loaded.calendar.items).toEqual([]);
+});
 
 describe('the same id in another calendar is another series (Q3)', () => {
   it('its answer does not count', () => {
