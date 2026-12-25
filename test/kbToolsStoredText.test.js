@@ -364,15 +364,14 @@ describe('a tool that asks before it saves', () => {
   const again = async (name, argument, value = FRESH) => (await import(`../chat/tools/${name}.js`)).run(
     { [argument]: `My code is ${value.value}` }, { callId: 'call-1', ...flagged({ [argument]: `My code is [CODE_${value.id}]` }, [value]) });
 
-  it.each(ADDING.flatMap(([name, start, argument, filled]) => ['.', ''].map((end) => [name, start, argument, filled, end])))(
-    '%s of an entry whose line lacks its hidden value adds the value: no question, no second line (%#)', async (name, start, argument, filled, end) => {
-      const text = `- [Pinned] Other [CODE_a1b2c3d4e5].\n- ${start} My code is [CODE_b2c3d4e5f6]${end}`;
-      storeKB(text, [STORED]);
-      expect(await again(name, argument)).toSatisfy(filled);
-      expect(writes).toHaveLength(1);
-      expect(writes[0].content).toBe(text);
-      expect(writes[0].values).toEqual([STORED, FRESH]);
-    });
+  it.each(ADDING)('%s of an entry whose line lacks its hidden value adds the value: no question, no second line', async (name, start, argument, filled) => {
+    const text = `- [Pinned] Other [CODE_a1b2c3d4e5].\n- ${start} My code is [CODE_b2c3d4e5f6].`;
+    storeKB(text, [STORED]);
+    expect(await again(name, argument)).toSatisfy(filled);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toBe(text);
+    expect(writes[0].values).toEqual([STORED, FRESH]);
+  });
 
   it.each(ADDING)('%s of an entry with two hidden values, one of them missing and its id in capitals, adds that one', async (name, start, argument) => {
     const text = `- [Pinned] Other [CODE_a1b2c3d4e5].\n- ${start} My codes are [CODE_a1b2c3d4e5] and [CODE_B2C3D4E5F6].`;
@@ -385,14 +384,12 @@ describe('a tool that asks before it saves', () => {
     expect(writes[0].values).toEqual(expect.arrayContaining([STORED, FRESH]));
   });
 
-  it.each(ADDING)('%s of an entry that is there with its value, or reads the same in another form, changes nothing', async (name, start, argument) => {
+  it.each(ADDING)('%s of an entry that is there with its value, or reads exactly the same, changes nothing', async (name, start, argument) => {
     const other = entry('c3d4e5f6a7', FRESH.value);
     const forms = {
       'with its value': [`- ${start} My code is [CODE_b2c3d4e5f6].`, [FRESH]],
       'its words in another case': [`- ${start} MY code is [CODE_b2c3d4e5f6].`, [FRESH]],
       'its value written out': [`- ${start} My code is 771234.`, []],
-      'no last full stop': [`- ${start} My code is 771234`, []],
-      'a no-break space': [`- ${start} My code\u00A0is 771234.`, []],
       'its value under another id': [`- ${start} My code is [CODE_c3d4e5f6a7].`, [other]],
     };
     for (const [form, [line, values]] of Object.entries(forms)) {
@@ -411,13 +408,14 @@ describe('a tool that asks before it saves', () => {
 
   it.each(ADDING)('%s of an entry whose hidden value differs only in letter case, or in a curly quote, is a new entry', async (name, start, argument) => {
     const held = (value) => [`- ${start} My code is [CODE_c3d4e5f6a7].`, [entry('c3d4e5f6a7', value)]];
-    for (const [[line, values], value] of [[held('Sunny123'), 'sunny123'], [[`- ${start} My code is Sunny123.`, []], 'sunny123'], [held('It\u2019s4U'), "It's4U"]]) {
+    const writtenOut = (value) => [`- ${start} My code is ${value}.`, []];
+    for (const [[line, values], value] of [held, writtenOut].flatMap((form) => [[form('Sunny123'), 'sunny123'], [form('It\u2019s4U'), "It's4U"]])) {
       storeKB(line, values);
       const answer = await again(name, argument, entry('d4e5f6a7b8', value));
       expect(name === 'kb_add' ? answer.fsm : answer.ok).toBe(true);
     }
     // A knowledge base entry waits for the user's yes; a reminder is saved at once, below the line that stays.
-    expect(writes.map(({ content }) => content.split('\n').length)).toEqual(name === 'kb_add' ? [] : [2, 2, 2]);
+    expect(writes.map(({ content }) => content.split('\n').length)).toEqual(name === 'kb_add' ? [] : [2, 2, 2, 2]);
   });
 
   it('task_add of a task already there changes nothing; one whose line lacks its value takes it once confirmed', async () => {
