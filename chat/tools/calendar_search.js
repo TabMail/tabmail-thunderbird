@@ -265,12 +265,17 @@ async function buildCalendarSummary(args) {
       const dayKey = item.isAllDay && item.startDay
         ? item.startDay
         : makeDayKeyFromNormalized(normalizedStart);
+      // The last day it covers: its end is the moment after it, so one that ends at midnight, or an all-day one, covers
+      // the day before that. An event without a length covers its start.
+      const beforeEnd = new Date(normalizedEnd.getTime() - 1);
+      const lastDayKey = beforeEnd > normalizedStart ? makeDayKeyFromNormalized(beforeEnd) : dayKey;
       
       const normalized = {
         ...item,
         normalizedStart,
         normalizedEnd,
         dayKey,
+        lastDayKey,
         originalStartMs: item.startMs,
         originalEndMs: item.endMs
       };
@@ -356,34 +361,32 @@ async function buildCalendarSummary(args) {
     log(`[TMDBG CalendarSummary] post-filter error: ${e}`, "warn");
   }
 
-  // Step 5: Group by day, then by calendar (using pre-normalized data)
+  // Step 5: Group by day, then by calendar (using pre-normalized data). An event that covers any requested day is listed:
+  // on the day it begins, or, when that is before the range, on the first requested day (#632).
+  const firstDayKey = makeDayKeyFromNormalized(normalizedFromDate);
+  const endDayKey = makeDayKeyFromNormalized(new Date(normalizedToDate.getTime() - 1));
+  const listedItems = filteredItems
+    .filter((it) => it.dayKey && it.lastDayKey >= firstDayKey && it.dayKey <= endDayKey)
+    .map((it) => ({ ...it, listedDayKey: it.dayKey < firstDayKey ? firstDayKey : it.dayKey }));
   const days = {};
   const order = [];
 
   // Determine if we should pre-create all days in range or only days with events
   const hasQueryFilter = args?.query && typeof args.query === "string" && args.query.trim().length > 0;
   
-  // The days of the requested range, built once: a calendar can hold thousands of events.
-  const requestedDayKeys = new Set();
-  for (let d = new Date(normalizedFromDate); d < normalizedToDate; d.setDate(d.getDate() + 1)) {
-    const dayKey = makeDayKeyFromNormalized(new Date(d));
-    if (dayKey) {
-      requestedDayKeys.add(dayKey);
-    }
-  }
-  
   // If there's a query filter, only include days that have matching events
   // If there's no query, show all days in the range (even if empty)
-  const allDayKeys = new Set(hasQueryFilter ? [] : requestedDayKeys);
-  
-  // Add days from all filtered items (these are the days with actual matching events)
-  for (const it of filteredItems) {
-    if (it.dayKey) {
-      allDayKeys.add(it.dayKey);
+  const allDayKeys = new Set(listedItems.map((it) => it.listedDayKey));
+  if (!hasQueryFilter) {
+    for (let d = new Date(normalizedFromDate); d < normalizedToDate; d.setDate(d.getDate() + 1)) {
+      const dayKey = makeDayKeyFromNormalized(new Date(d));
+      if (dayKey) {
+        allDayKeys.add(dayKey);
+      }
     }
   }
   
-  log(`[TMDBG CalendarSummary] hasQueryFilter=${hasQueryFilter} filteredItems=${filteredItems.length} uniqueDays=${allDayKeys.size}`);
+  log(`[TMDBG CalendarSummary] hasQueryFilter=${hasQueryFilter} listedItems=${listedItems.length}/${filteredItems.length} uniqueDays=${allDayKeys.size}`);
   
   // Create day headers for all unique day keys
   const sortedDayKeys = Array.from(allDayKeys).sort();
@@ -399,22 +402,11 @@ async function buildCalendarSummary(args) {
   log(`[TMDBG CalendarSummary] PRE-INIT ORDER: ${JSON.stringify(order)}`);
 
   // Process items using pre-computed normalized data
-  for (const it of filteredItems) {
+  for (const it of listedItems) {
     try {
       const calId = String(it.calendarId || "");
       const title = it.title || "(No title)";
-      const dayKey = it.dayKey; // Already computed during normalization
-      
-      if (!dayKey) {
-        log(`[TMDBG CalendarSummary] SKIPPING ITEM: no dayKey`, "warn");
-        continue;
-      }
-      
-      // Only process items that fall within our requested date range
-      if (!requestedDayKeys.has(dayKey)) {
-        log(`[TMDBG CalendarSummary] SKIPPING ITEM: dayKey '${dayKey}' not in requested range`, "warn");
-        continue;
-      }
+      const dayKey = it.listedDayKey;
       
       log(`[TMDBG CalendarSummary] PROCESSING ITEM: dayKey='${dayKey}' normalizedStart=${it.normalizedStart.toISOString()}`);
       
@@ -432,10 +424,15 @@ async function buildCalendarSummary(args) {
       // All-day entries render as "All day" (iOS parity) — a clock range with
       // AM/PM cues would be a fabricated time for an item that has none. A
       // time in the hour the clocks repeat carries its UTC offset, as
-      // calendar_event_read prints it.
+      // calendar_event_read prints it. An event over several days names the
+      // days it begins and ends, or it would read as one of the day it is
+      // listed on.
+      const severalDays = it.lastDayKey > it.dayKey;
+      const startDate = severalDays ? `${it.dayKey} ` : "";
+      const endDate = severalDays ? `${makeDayKeyFromNormalized(it.normalizedEnd)} ` : "";
       const timeRange = it.isAllDay
-        ? "All day"
-        : `${formatHour(it.normalizedStart, repeatedHourOffset(new Date(it.startMs).getTime(), userTz))} - ${formatHour(it.normalizedEnd, repeatedHourOffset(new Date(it.endMs).getTime(), userTz))}`;
+        ? `All day${severalDays ? `, ${it.dayKey} to ${it.lastDayKey}` : ""}`
+        : `${startDate}${formatHour(it.normalizedStart, repeatedHourOffset(new Date(it.startMs).getTime(), userTz))} - ${endDate}${formatHour(it.normalizedEnd, repeatedHourOffset(new Date(it.endMs).getTime(), userTz))}`;
       const line = `${timeRange}: ${title}${recurMark}\tevent_id: ${eventId}`;
       const result = insertLine(days[dayKey], calId, line, it.isAllDay ? 0 : new Date(it.startMs).getTime());
       days[dayKey] = result;
@@ -475,7 +472,7 @@ async function buildCalendarSummary(args) {
       // date). The printed clock is not the order the night the clocks go
       // back: "02:30 (UTC+1)" comes after "02:30 (UTC+2)", and "01:30 (UTC-8)"
       // after "01:30 (UTC-7)".
-      const allDayFirst = (s) => (s.startsWith("All day:") ? 0 : 1);
+      const allDayFirst = (s) => (s.startsWith("All day") ? 0 : 1);
       entries.sort((a, b) => (allDayFirst(a.line) - allDayFirst(b.line)) || (a.sortMs - b.sortMs) || a.line.localeCompare(b.line));
       for (const entry of entries) {
         lines.push(entry.line);
