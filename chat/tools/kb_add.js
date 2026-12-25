@@ -5,15 +5,20 @@
 // kb_add.js – append a single knowledge statement to user_kb.md (TB 141+, MV3)
 
 import { SETTINGS } from "../../agent/modules/config.js";
-import { applyKBPatch } from "../../agent/modules/patchApplier.js";
-import { editText, tryEditText } from "../../agent/modules/promptStore.js";
+import { editText } from "../../agent/modules/promptStore.js";
 import { decodedText, entryLine, oneLine, storedArgument } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { withEntry } from "../modules/kbEntry.js";
 import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
 export const fsm = true;
 export const completeExecution = savedOrDeclined;
+
+/** What the edit returns when the entry is not there yet: it is added only once the user has confirmed. */
+const NEW_ENTRY = Symbol("new entry");
+const NO_CHANGE = "No change (duplicate or unchanged).";
+const ADDED = "Added to knowledge base.";
 
 function pinnedEntry(statement) {
   // Prefix with [Pinned] since kb_add is used when user explicitly asks to remember something
@@ -34,34 +39,34 @@ export async function run(args = {}, options = {}) {
     const stored = storedArgument(options, "statement", statement);
     const entry = await entryLine(pinnedEntry(oneLine(normalizeUnicode(stored.text))), stored.values);
 
-    const edit = (current, values) => {
+    const edit = (confirmed) => async (current, values) => {
       if (!current) {
         log(`[TMDBG Tools] kb_add: current KB is empty or missing`, "warn");
       }
 
-      // A KB patch, in applyKBPatch's format: ADD\n<content>
-      const patchText = `ADD\n${entry.text}`;
-      const updated = applyKBPatch(current, patchText);
-      if (updated == null) {
-        log(`[TMDBG Tools] kb_add: applyKBPatch returned null`, "error");
+      const added = await withEntry(entry, current, values);
+      if (added === null) {
+        log(`[TMDBG Tools] kb_add: the entry can't be added`, "error");
         return { error: "failed to update knowledge base" };
       }
 
-      if (updated === current) {
+      if (added.isNew && !confirmed) return NEW_ENTRY;
+      if (added.edit === null) {
         log(`[TMDBG Tools] kb_add: no-op (duplicate or unchanged)`);
-        return `No change (duplicate or unchanged).`;
+        return NO_CHANGE;
       }
-      return { save: updated, values: [...values, ...entry.values] };
+      return added.edit;
     };
 
-    const stopped = await tryEditText("kb", "kb_add", edit);
-    if (stopped) return stopped;
+    // An entry already there is not asked about: at most its line takes the hidden values it lacks.
+    const present = await save(edit(false));
+    if (present !== NEW_ENTRY) return present === ADDED ? NO_CHANGE : present;
     return askBeforeSaving("kb_add", options, {
       title: "I'm ready to add this to your knowledge base:",
       lines: [{ text: await decodedText(entry.text, entry.values) }],
       question: "Should I go ahead and save it?",
       done: "Added to your knowledge base.",
-    }, () => save(edit));
+    }, () => save(edit(true)));
   } catch (e) {
     log(`[TMDBG Tools] kb_add failed: ${e}`, "error");
     return { error: String(e || "unknown error in kb_add") };
@@ -96,7 +101,7 @@ async function save(edit) {
     }
 
     log(`[TMDBG Tools] kb_add: success`);
-    return `Added to knowledge base.`;
+    return ADDED;
   } catch (e) {
     log(`[TMDBG Tools] kb_add failed: ${e}`, "error");
     return { error: String(e || "unknown error in kb_add") };

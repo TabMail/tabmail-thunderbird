@@ -100,12 +100,9 @@ globalThis.browser = {
 // ---------------------------------------------------------------------------
 
 // Mock utils.js (log, normalizeUnicode)
-vi.mock('../agent/modules/utils.js', () => ({
+vi.mock('../agent/modules/utils.js', async (importOriginal) => ({
   log: vi.fn(),
-  normalizeUnicode: vi.fn((text) => {
-    if (!text || typeof text !== 'string') return text;
-    return text.normalize('NFKC');
-  }),
+  normalizeUnicode: (await importOriginal()).normalizeUnicode,
 }));
 
 // Mock config.js
@@ -1131,6 +1128,22 @@ describe('TB-067: reminder_del handler logic', () => {
     expect(result.ok).toBe(true);
     expect(result.snoozed).toContain('Reply to Bob');
     expect(result.source).toBe('email');
+  });
+
+  it.each([
+    ["Reply to Kim\u2019s mail", "Reply to Kim's mail"], ["Send the \u201Cblue\u201D form", 'Send the "blue" form'], ["Pay bill\u00A07", "Pay bill 7"],
+  ])('finds an email reminder written %j by the same words and by plain ones', async (typed, plain) => {
+    storageData['user_prompts:user_kb.md'] = '- [Pinned] My name is Alice';
+    const { buildReminderList } = await import('../agent/modules/reminderBuilder.js');
+    for (const words of [typed, plain]) {
+      buildReminderList.mockResolvedValueOnce({
+        reminders: [
+          { source: 'message', content: 'Reply to Bob', hash: 'hash_other' },
+          { source: 'message', content: `${typed} today`, hash: 'hash_typed' },
+        ],
+      });
+      expect(await reminderDel.run({ text: words })).toMatchObject({ ok: true, snoozed: `${typed} today`, source: 'email' });
+    }
   });
 
   it("matches an email reminder on its decoded text and gives it back stored, through the round's recorder", async () => {

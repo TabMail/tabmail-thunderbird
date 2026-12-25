@@ -358,6 +358,89 @@ describe('a tool that asks before it saves', () => {
     expect((await del.run({ statement: '[Pinned] I like coffee' }, { callId: 'call-1' })).error).toMatch(/not found/);
   });
 
+  // An entry saved again: the tool, what its line starts with, its argument, and its answer when only a missing value was filled in.
+  const FILLED = 'No change (duplicate or unchanged).';
+  const ADDING = [['kb_add', '[Pinned]', 'statement', (answer) => answer === FILLED], ['reminder_add', '[Reminder]', 'text', (answer) => answer.ok === true]];
+  const again = async (name, argument, value = FRESH) => (await import(`../chat/tools/${name}.js`)).run(
+    { [argument]: `My code is ${value.value}` }, { callId: 'call-1', ...flagged({ [argument]: `My code is [CODE_${value.id}]` }, [value]) });
+
+  it.each(ADDING.flatMap(([name, start, argument, filled]) => ['.', ''].map((end) => [name, start, argument, filled, end])))(
+    '%s of an entry whose line lacks its hidden value adds the value: no question, no second line (%#)', async (name, start, argument, filled, end) => {
+      const text = `- [Pinned] Other [CODE_a1b2c3d4e5].\n- ${start} My code is [CODE_b2c3d4e5f6]${end}`;
+      storeKB(text, [STORED]);
+      expect(await again(name, argument)).toSatisfy(filled);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].content).toBe(text);
+      expect(writes[0].values).toEqual([STORED, FRESH]);
+    });
+
+  it.each(ADDING)('%s of an entry that is there with its value, or reads the same in another form, changes nothing', async (name, start, argument) => {
+    const other = entry('c3d4e5f6a7', FRESH.value);
+    const forms = {
+      'with its value': [`- ${start} My code is [CODE_b2c3d4e5f6].`, [FRESH]],
+      'its words in another case': [`- ${start} MY code is [CODE_b2c3d4e5f6].`, [FRESH]],
+      'its value written out': [`- ${start} My code is 771234.`, []],
+      'no last full stop': [`- ${start} My code is 771234`, []],
+      'a no-break space': [`- ${start} My code\u00A0is 771234.`, []],
+      'its value under another id': [`- ${start} My code is [CODE_c3d4e5f6a7].`, [other]],
+    };
+    for (const [form, [line, values]] of Object.entries(forms)) {
+      storeKB(line, values);
+      expect(await again(name, argument), form).toMatch(/^No change/);
+    }
+    expect(writes).toEqual([]);
+  });
+
+  it.each(ADDING)('%s of an entry whose stored value spans lines finds it as the one line it reads as', async (name, start, argument) => {
+    const spans = entry('c3d4e5f6a7', '77\n1234');
+    storeKB(`- ${start} My code is [CODE_c3d4e5f6a7].`, [spans]);
+    expect(await again(name, argument, spans)).toMatch(/^No change/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each(ADDING)('%s of an entry whose hidden value differs only in letter case is a new entry', async (name, start, argument) => {
+    const [old, corrected] = [entry('c3d4e5f6a7', 'Sunny123'), entry('d4e5f6a7b8', 'sunny123')];
+    for (const [line, values] of [[`- ${start} My code is [CODE_c3d4e5f6a7].`, [old]], [`- ${start} My code is Sunny123.`, []]]) {
+      storeKB(line, values);
+      const answer = await again(name, argument, corrected);
+      expect(name === 'kb_add' ? answer.fsm : answer.ok).toBe(true);
+    }
+    // A knowledge base entry waits for the user's yes; a reminder is saved at once, below the line that stays.
+    expect(writes.map(({ content }) => content.split('\n').length)).toEqual(name === 'kb_add' ? [] : [2, 2]);
+  });
+
+  it('task_add of a task already there changes nothing; one whose line lacks its value takes it once confirmed', async () => {
+    const args = { text: 'Send 771234', schedule_days: 'daily', schedule_time: '09:00' };
+    const options = () => flagged({ text: 'Send [CODE_b2c3d4e5f6]' });
+    storeKB('');
+    await (await ask('task_add', args, options())).yes();
+    const [{ content }] = writes.splice(0);
+    const tool = await import('../chat/tools/task_add.js');
+    for (const [text, values] of [[content, [FRESH]], [content.replace('[CODE_b2c3d4e5f6]', '771234'), []]]) {
+      storeKB(text, values);
+      expect(await tool.run(args, { callId: 'call-1', ...options() })).toMatch(/^No change/);
+    }
+    // What a task does when it runs changes with its value, so the user sees it first.
+    storeKB(content.trim(), []);
+    const { yes } = await ask('task_add', args, options());
+    expect(writes).toEqual([]);
+    await yes();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toBe(content.trim());
+    expect(writes[0].values).toEqual([FRESH]);
+  });
+
+  it('kb_add does not add an entry unasked when its line is removed while the value is filled in', async () => {
+    let reads = 0;
+    storeKB('- [Pinned] My code is [CODE_b2c3d4e5f6].');
+    const text = host.text;
+    host.text = async (field) => (++reads === 1 ? text(field) : '');
+    const tool = await import('../chat/tools/kb_add.js');
+    await tool.run({ statement: 'My code is 771234' }, { callId: 'call-1', ...flagged({ statement: 'My code is [CODE_b2c3d4e5f6]' }) });
+    expect(reads).toBe(1);
+    expect(writes).toHaveLength(1);
+  });
+
   it('a task deleted from the Tasks tab, where the user pressed Delete, is not asked about again', async () => {
     storeKB(KB, [STORED]);
     const tool = await import('../chat/tools/task_del.js');

@@ -5,10 +5,10 @@
 // reminder_add.js – create a reminder in user_kb.md with automatic formatting (TB 145, MV3)
 
 import { SETTINGS } from "../../agent/modules/config.js";
-import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText } from "../../agent/modules/promptStore.js";
 import { entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { withEntry } from "../modules/kbEntry.js";
 
 /**
  * Build a formatted KB reminder entry from structured params.
@@ -73,20 +73,18 @@ export async function run(args = {}, options = {}) {
     log(`[TMDBG Tools] reminder_add: formatted entry len=${entry.length}`);
 
     // The KB read, changed and saved in one hold of the prompt store.
-    const refused = await editText("kb", "reminder_add", (current, values) => {
-
-      const patchText = `ADD\n${entry}`;
-      const updated = applyKBPatch(current, patchText);
-      if (updated == null) {
-        log(`[TMDBG Tools] reminder_add: applyKBPatch returned null`, "error");
+    const refused = await editText("kb", "reminder_add", async (current, values) => {
+      const added = await withEntry({ text: entry, values: entryValues }, current, values);
+      if (added === null) {
+        log(`[TMDBG Tools] reminder_add: the entry can't be added`, "error");
         return { error: "failed to update knowledge base" };
       }
 
-      if (updated === current) {
+      if (added.edit === null) {
         log(`[TMDBG Tools] reminder_add: no-op (duplicate)`);
         return `No change (duplicate reminder).`;
       }
-      return { save: updated, values: [...values, ...entryValues] };
+      return added.edit;
     });
     if (refused) return refused;
 

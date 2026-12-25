@@ -12,6 +12,7 @@ the knowledge base, scheduled tasks and settings were saved as soon as the assis
   `email_move_to_inbox` from the second email of a user turn on.
 - Without a card: the first email a turn moves to the inbox, a template turned on or off, reminders, every other setting,
   and turning any setting off.
+- `kb_add` of an entry that is already there asks nothing: at most, its line takes the hidden values it lacks.
 - The card shows what will be saved, whole: the entry as it will be stored, with its hidden values readable; the stored line
   that a removal takes, not the assistant's words for it; each contact field before and after.
 - What the card showed is what is saved. A line or contact that changed while the card was open is left alone. A contact

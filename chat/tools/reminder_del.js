@@ -15,7 +15,7 @@ import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 const NO_KB_MATCH = Symbol("no KB match");
 
 /** Snoozes the one email reminder matching `text`, or says why none was. A reminder's text is matched decoded (as the
- * user and the model read it) and given back stored, through the round's recorder (`recorder`) with its own entries. */
+ * user and the model read it), both in plain characters like the knowledge base's, and given back stored, through the round's recorder (`recorder`) with its own entries. */
 async function deleteEmailReminder(text, recorder) {
   const textLower = text.toLowerCase();
   // No KB match — search email-reminders (message-based) and snooze if found
@@ -27,7 +27,7 @@ async function deleteEmailReminder(text, recorder) {
     const shown = await decodedReminders(reminders);
 
     const messageMatches = reminders.filter(
-      (r, i) => r.source === "message" && (shown[i].content || "").toLowerCase().includes(textLower)
+      (r, i) => r.source === "message" && normalizeUnicode(shown[i].content || "").toLowerCase().includes(textLower)
     );
     const given = (r) => storedPiece(recorder, r.content, reminderValues(r));
 
