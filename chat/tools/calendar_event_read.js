@@ -5,6 +5,7 @@
 // calendar_event_read.js – returns detailed entry/entries matching by calendar and start time
 
 import { log } from "../../agent/modules/utils.js";
+import { readEachCalendar, withUnreadNote } from "../modules/calendarUnread.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { formatRecurrenceLine } from "../modules/recurrence.js";
 import { instantsOnClock, parseShownIso, toShownIso } from "../modules/repeatedHour.js";
@@ -42,7 +43,9 @@ export async function run(args = {}, options = {}) {
           const formattedResult = formatFromDetails(details);
           return { ok: true, results: formattedResult };
         } else {
-          const errMsg = details?.error || "event not found";
+          const errMsg = details?.unread?.length
+            ? withUnreadNote("Event not found in the calendars that could be read.", details.unread)
+            : details?.error || "event not found";
           log(`[TMDBG Tools] calendar_event_read: direct lookup failed (len=${String(errMsg).length})`, "warn");
           return { ok: false, error: errMsg };
         }
@@ -84,19 +87,7 @@ export async function run(args = {}, options = {}) {
     const windowEnd = new Date(Math.max(...named) + tol);
 
     // Query all target calendars
-    let allItems = [];
-    for (const cal of targetCalendars) {
-      try {
-        const items = await browser.tmCalendar.queryCalendarItems(windowStart.toISOString(), windowEnd.toISOString(), [cal.id]);
-        if (Array.isArray(items)) {
-          allItems.push(...items);
-          log(`[TMDBG CalendarEntry] queried calId=${cal.id} returned=${items.length} items`);
-        }
-      } catch (e) {
-        log(`[TMDBG Tools] calendar_event_read: queryCalendarItems failed for ${cal.id}: ${e}`, "warn");
-        // Continue with other calendars instead of failing completely
-      }
-    }
+    const { items: allItems, unread } = await readEachCalendar(targetCalendars, windowStart.toISOString(), windowEnd.toISOString());
 
     log(`[TMDBG CalendarEntry] total items from ${targetCalendars.length} calendars: ${allItems.length}`);
     try {
@@ -136,9 +127,9 @@ export async function run(args = {}, options = {}) {
         const calIds = targetCalendars.map(c => c.id).join(",");
         log(`[TMDBG CalendarEntry] no-match calIds=[${calIds}] tolMs=${tol} window=[${windowStart.toISOString()}..${windowEnd.toISOString()}] titleFilterLen=${(titleFilter || "").length} itemsQueried=${allItems.length}`);
       } catch (_) {}
-      return { ok: true, results: "No entries matched." };
+      return { ok: true, results: unread.length ? withUnreadNote("No entries matched in the calendars that could be read.", unread) : "No entries matched." };
     }
-    return { ok: true, results: matches.join("\n-----\n") };
+    return { ok: true, results: withUnreadNote(matches.join("\n-----\n"), unread) };
   } catch (e) {
     log(`[TMDBG Tools] calendar_event_read failed: ${e}`, "error");
     return { ok: false, error: String(e || "unknown error in calendar_event_read") };

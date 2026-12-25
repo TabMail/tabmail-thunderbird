@@ -672,14 +672,20 @@ function inRange(item, rangeStart, rangeEnd) {
 
 const ITEM_FILTER_TYPE_EVENT = 1;
 const ITEM_FILTER_INCLUDE_OCCURRENCES = 2;
+// calIErrors: what a calendar's `currentStatus` holds after a failure (0 is NS_OK).
+export const CAL_ERRORS = { READ_FAILED: 0x804a0009, MODIFICATION_FAILED: 0x804a000a, ICS_MALFORMEDDATA: 0x804a0104, CAL_UTF8_DECODING_FAILED: 0x804a0003 };
 
 /**
  * Load the bridge with one in-memory calendar holding `items` (masters; a
  * recurring master carries its occurrences). Returns the experiment API, the
  * recorded provider calls (deletions included), and the provider itself for state assertions.
+ * `otherCalendars` are listed after it, as given. With `timers`, an array, every nsITimer the bridge makes is pushed
+ * there and fires only when the test calls its `fire()`; without it there are no timers. `turns` counts how often the
+ * bridge gave the main thread back.
  */
-export function loadCalendarBridge(bridgePath, { items = [], calendarId = 'cal1', calendarProperties = {}, calendarType = 'memory', console = { log() {}, warn() {}, error() {} } } = {}) {
+export function loadCalendarBridge(bridgePath, { items = [], calendarId = 'cal1', calendarProperties = {}, calendarType = 'memory', otherCalendars = [], timers = null, console = { log() {}, warn() {}, error() {} } } = {}) {
   const getItemsCalls = [];
+  const turns = { count: 0 };
   const modifications = [];
   const deletions = [];
   const calendar = {
@@ -762,19 +768,29 @@ export function loadCalendarBridge(bridgePath, { items = [], calendarId = 'cal1'
     for (const rid of info?.getExceptionIds?.() || []) info.getExceptionFor(rid).calendar = calendar;
   }
   const cal = {
-    manager: { getCalendars: () => [calendar] },
+    manager: { getCalendars: () => [calendar, ...otherCalendars] },
     timezoneService: { UTC: UTC_ZONE, floating: FLOATING_ZONE, defaultTimezone: LOCAL_ZONE, getTimezone: () => null },
     icsService: { createIcalProperty: (propertyName) => ({ propertyName, value: '' }) },
   };
   const ctx = vm.createContext({
     Date, ReadableStream, Intl,
+    Services: { tm: { dispatchToMainThread(callback) { turns.count += 1; setImmediate(callback); } } },
     console,
-    Ci: { calICalendar: { ITEM_FILTER_TYPE_EVENT, ITEM_FILTER_INCLUDE_OCCURRENCES }, calIDateTime: {}, calIDuration: {}, calIRecurrenceRule: {}, calIRecurrenceInfo: {}, nsITimer: {} },
+    Ci: { calIErrors: CAL_ERRORS, calICalendar: { ITEM_FILTER_TYPE_EVENT, ITEM_FILTER_INCLUDE_OCCURRENCES }, calIDateTime: {}, calIDuration: {}, calIRecurrenceRule: {}, calIRecurrenceInfo: {}, nsITimer: {} },
     // The datetime and duration contracts and the recurrence and event ones
     // are the XPCOM lookups the query/details/modify paths need; timers are
     // optional (the bridge resolves without them).
     Cc: new Proxy({}, {
       get(_t, key) {
+        if (key === '@mozilla.org/timer;1' && timers) {
+          return {
+            createInstance: () => {
+              const timer = { cancelled: false, init(callback, ms, type) { Object.assign(timer, { fire: callback, ms, type }); }, cancel() { timer.cancelled = true; } };
+              timers.push(timer);
+              return timer;
+            },
+          };
+        }
         if (key === '@mozilla.org/calendar/datetime;1') return { createInstance: () => fakeCalDateTime() };
         if (key === '@mozilla.org/calendar/duration;1') return { createInstance: () => fakeDuration() };
         if (key === '@mozilla.org/calendar/recurrence-rule;1') return { createInstance: () => fakeRecurrenceRule() };
@@ -798,5 +814,5 @@ export function loadCalendarBridge(bridgePath, { items = [], calendarId = 'cal1'
   });
   vm.runInContext(readFileSync(bridgePath, 'utf8'), ctx, { filename: 'tmCalendar.sys.mjs' });
   const api = new ctx.tmCalendar().getAPI({}).tmCalendar;
-  return { api, getItemsCalls, modifications, deletions, calendar, ctx };
+  return { api, turns, getItemsCalls, modifications, deletions, calendar, ctx };
 }

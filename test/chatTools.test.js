@@ -1856,7 +1856,6 @@ describe('TB-070: calendar_search handler logic', () => {
 
   it('bypasses query requirement with __bypassQueryRequirement option', async () => {
     browser.tmCalendar.listCalendars.mockResolvedValueOnce([]);
-    browser.tmCalendar.queryCalendarItems.mockResolvedValueOnce([]);
     const result = await calendarSearch.run(
       { from_date: '2026-03-20', to_date: '2026-03-20' },
       { __bypassQueryRequirement: true }
@@ -1875,8 +1874,8 @@ describe('TB-070: calendar_search handler logic', () => {
       from_date: '2026-03-20',
       to_date: '2026-03-20',
     });
-    // Should return empty results, not throw
-    expect(result).toHaveProperty('results');
+    // Named as not read, not thrown and not taken for a calendar without events (#466).
+    expect(result.results).toContain('These calendars could not be read, so their events are not listed: "Work".');
     expect(result.totalItems).toBe(0);
   });
 });

@@ -558,7 +558,7 @@ describe("tmCalendar calendar-service acquisition — executed behaviour", () =>
     expect(after - before).toBe(3);
   });
 
-  it("listCalendarsInternal uses the manager it acquired, and fails closed without one", () => {
+  it("listCalendarsInternal uses the manager it acquired, and refuses without one", () => {
     // A pinned call site proves the accessor is CALLED, not that its result is
     // USED: `getCalendarManager(); const mgr = null;` satisfies every static
     // assertion in this file while listCalendars returns empty forever. Only
@@ -590,9 +590,9 @@ describe("tmCalendar calendar-service acquisition — executed behaviour", () =>
       { id: "cal-2", name: "cal-2", type: "storage", uri: "", readOnly: true },
     ]);
 
-    // No manager: fails closed with an empty list rather than inventing data.
+    // No manager: refused. An empty list would read as "no calendars, no events".
     const { ctx: degraded } = runScript({ cal: {} });
-    expect(degraded.listCalendarsInternal()).toEqual([]);
+    expect(() => degraded.listCalendarsInternal()).toThrow("calendar manager unavailable");
   });
 
   it("the getCalendars API uses the manager it acquired, and refuses without one", () => {
