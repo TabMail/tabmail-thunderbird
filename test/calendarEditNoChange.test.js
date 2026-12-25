@@ -185,22 +185,16 @@ describe('the check\'s answer is what the experiment declares', () => {
   const { SCHEMA_FUNCTIONS, checkNames } = schemaCheck;
   const returnsOf = (name) => SCHEMA_FUNCTIONS.find((f) => f.name === name).returns;
 
-  it('a check of a new series start answers changes, times and resetsChangedOccurrences, every name declared, on the series and from an occurrence on', async () => {
-    const series = () => seriesOf({
+  it('a check of a new series start answers changes, times and resetsChangedOccurrences, every name declared', async () => {
+    const loaded = onCalendar([seriesOf({
       tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10',
       changed: [{ rid: la('2099-01-14', 10), start: la('2099-01-14', 14), end: la('2099-01-14', 15) }],
-    });
-    for (const [name, args] of [
-      ['modifyCalendarEvent', { event_id: 'ser', calendar_id: 'cal1', edit_scope: 'all', start_iso: iso('2099-01-10', 9) }],
-      ['splitRecurringEvent', { event_id: 'ser', calendar_id: 'cal1', recurrence_id: iso('2099-01-12', 10), patch: { start_iso: iso('2099-01-12', 9) }, check_only: true }],
-    ]) {
-      const loaded = onCalendar([series()], LA);
-      const res = await loaded.api[name](name === 'modifyCalendarEvent' ? { ...args, check_only: true } : args);
-      expect(res, res.error).toMatchObject({ ok: true, changes: true, resetsChangedOccurrences: true });
-      expect(Object.keys(res.times)).toEqual(['from', 'to']);
-      expect(() => checkNames(returnsOf(name), res, name)).not.toThrow();
-      expect(loaded.modifications).toHaveLength(0);
-    }
+    })], LA);
+    const res = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'all', start_iso: iso('2099-01-10', 9), check_only: true });
+    expect(res, res.error).toMatchObject({ ok: true, changes: true, resetsChangedOccurrences: true });
+    expect(Object.keys(res.times)).toEqual(['from', 'to']);
+    expect(() => checkNames(returnsOf('modifyCalendarEvent'), res, 'modifyCalendarEvent')).not.toThrow();
+    expect(loaded.modifications).toHaveLength(0);
   });
 
   it('a name the experiment does not declare is refused', () => {

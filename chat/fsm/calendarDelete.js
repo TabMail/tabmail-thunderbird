@@ -16,27 +16,9 @@ import { deleteCallArgs } from "../tools/calendar_event_delete.js";
 
 // A repeating event is deleted by scope (delete_scope, routed by the tool):
 // "all" removes the whole item, every occurrence; "this_only" the occurrence
-// recurrence_id names; "this_and_following" that occurrence and every later
-// one. The card says which, and the write does exactly that.
+// recurrence_id names. The card says which, and the write does exactly that.
 const SERIES_DELETE_NOTE = "Repeating event: every occurrence will be deleted, past ones too";
 const OCCURRENCE_DELETE_NOTE = "One occurrence of a repeating event; the rest of the series stays.";
-
-// An occurrence time as the card's Start line states it: a date alone for a
-// date (an all-day occurrence, or the slot of one).
-function cardTime(naiveIso) {
-  return formatCardTime(naiveIso, { allDay: /^\d{4}-\d{2}-\d{2}$/.test(String(naiveIso)) });
-}
-
-// "This and every later occurrence" from the named one; an occurrence moved
-// off its usual time also shows that original time (its slot), where the
-// series is cut.
-function followingDeleteNote(details) {
-  const d = details || {};
-  if (!d.recurrenceIdSlot) return "This and every later occurrence will be deleted; earlier ones stay.";
-  const shown = shownEventTimesIso(d);
-  const start = formatCardTime(shown.start_iso, { allDay: d.isAllDay === true });
-  return `This and every later occurrence will be deleted (from ${start}, originally ${cardTime(d.recurrenceIdSlot)}); earlier ones stay.`;
-}
 
 function formatEventDetailsForDisplay(details, scope = null) {
   try {
@@ -63,7 +45,7 @@ function formatEventDetailsForDisplay(details, scope = null) {
       if (scope === "this_only") {
         lines.push(OCCURRENCE_DELETE_NOTE);
       } else {
-        lines.push(scope === "this_and_following" ? followingDeleteNote(d) : SERIES_DELETE_NOTE);
+        lines.push(SERIES_DELETE_NOTE);
         const words = recurrenceInWords(d.recurrence);
         if (words) lines.push(`Repeats ${words}`);
       }
@@ -92,12 +74,9 @@ async function fetchEventDetails(eventId) {
   return { ok: false, error: "details API not available" };
 }
 
-// What went, by the scope the bridge deleted, for the user. "This and every
-// later" names no date: the cut is at the occurrence's slot, which for one
-// moved on its own is not where it is now (the card states both).
+// What went, by the scope the bridge deleted, for the user.
 function deletedText(scope) {
   if (scope === "this_only") return "Occurrence deleted";
-  if (scope === "this_and_following") return "This and every later occurrence deleted; earlier ones stay";
   if (scope === "all") return "Repeating event deleted: every occurrence";
   return "Calendar event deleted";
 }

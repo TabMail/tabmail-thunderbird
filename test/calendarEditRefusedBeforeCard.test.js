@@ -5,15 +5,14 @@
 // calendarEditRefusedBeforeCard.test.js: the confirmation card is never shown
 // for an edit the write then refuses (#339).
 //
-// The property: for every refusal the bridge's two write paths can make
-// (modifyCalendarEvent, and splitRecurringEvent for "this and following"), the
-// edit tool's `run`, against the real bridge, refuses before the card: it
+// The property: for every refusal the bridge's write path (modifyCalendarEvent)
+// can make, the edit tool's `run`, against the real bridge, refuses before the card: it
 // fails with the bridge's own message, no card is prepared, and nothing is
 // written (no item modified or added, the stored series unchanged). The tool
 // checks every edit (check_only), and the bridge's check returns only at its
 // first write, so every refusal is made by it.
 //
-// The table follows the census of the refusals in the two functions, in
+// The table follows the census of the refusals in that function, in
 // source order. A refusal no edit from the tool can reach is listed at the end
 // with the reason. A few rows show the check refusing nothing the write would
 // make.
@@ -176,24 +175,11 @@ const REFUSALS = [
   ['the check before the card failing', oneOff, { title: 'Renamed' }, checkThrows, 'the calendar could not check this edit (Error: calendar busy); try again'],
 ];
 
-// The refusals of the two functions no edit from the tool reaches, and why:
-//   - modifyCalendarEvent "event_id is required", splitRecurringEvent "event_id
-//     is required" and "recurrence_id is required for splitRecurringEvent": the
-//     tool refuses a missing event_id first (row above), and it makes no split:
-//     a change from one date on is refused (calendarSeriesQuestion), and with it
-//     every refusal of the split and of a move of the rule's days;
-//   - the refusals of a new repeat rule: the tool refuses every one before it
-//     reads the event (calendarSeriesQuestion);
-//   - splitRecurringEvent "calendar manager unavailable": modifyCalendarEvent
-//     makes that refusal first (row above);
+// The refusals of that function no edit from the tool reaches, and why:
+//   - "event_id is required": the tool refuses a missing event_id first (row above);
 //   - "invalid recurrence_id format" (occurrenceNamedBy): the tool refuses a
 //     value it cannot read as a date before the check (calendarToolDates);
-//   - "failed to compute UNTIL value" and "failed to compute new start/end":
-//     computed from an occurrence the series has, with its own end;
-//   - "this series' count cannot be read": the same branch as an end that cannot
-//     be read (row above);
-//   - "failed to cap master series" and "failed to create new series", and an
-//     exception from a write: the write itself failing, after every check.
+//   - an exception from a write: the write itself failing, after every check.
 
 let nextPid = 0;
 const settle = () => new Promise((r) => setTimeout(r, 20));
@@ -279,8 +265,6 @@ describe('an edit the write makes reaches the card and is written', () => {
       ctx.activePid = was;
     }
   }
-  const ruleValues = (item) => (item.recurrenceInfo?.getRecurrenceItems() || [])
-    .filter((r) => r.icalProperty.propertyName === 'RRULE').map((r) => r.icalProperty.value);
   // The tool's run up to the card: the check passes and, on its own, changes
   // nothing (no item modified, the stored event as a second copy built the same
   // way), before the edit is confirmed.

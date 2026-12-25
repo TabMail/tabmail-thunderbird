@@ -113,7 +113,7 @@ function normalizeArgs(args = {}) {
 // The fields an edit names (title, location, description, busy/free) whose
 // given value is the one `details` already holds: the event as
 // getCalendarEventDetails reads it, for a whole series the series, or, on an
-// edit of one occurrence or a split, the occurrence it names (its own values
+// edit of one occurrence, the occurrence it names (its own values
 // when it was changed on its own, #369). The one comparison of a field with
 // the stored value: the confirmation card shows no line for these fields, and
 // the tool drops them before the check on every scope, so the write changes
@@ -218,12 +218,13 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   // Which occurrences the user means. An event that cannot be read is refused
   // below, after the calendar's own check, whose reason (an event that does
   // not exist) comes first.
-  const whichOnes = norm.which_ones;
+  const { which_ones: whichOnes, recurrence } = norm;
   delete norm.which_ones;
+  delete norm.recurrence;
   const read = await safeFetchEventDetails(norm.event_id, norm.calendar_id, norm.recurrence_id);
   let unreadable = read?.ok ? null : `could not read this event (${read?.error || "unknown error"}); try again`;
   if (read?.ok) {
-    if ("recurrence" in norm) {
+    if (recurrence !== undefined) {
       const { error, line } = read.isRecurring ? REPEAT_RULE_REFUSED : MAKE_REPEAT_REFUSED;
       await failOut(error, line);
       return;
@@ -261,8 +262,8 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
 
   // Every edit the bridge would refuse (a scope with no occurrence named, an
   // occurrence or excluded date that names none, invitations with no guests,
-  // an all-day event given a time of day without all_day, a move the series'
-  // rule cannot follow, an event it cannot find, ...) is refused here, before
+  // an all-day event given a time of day without all_day, a time the series'
+  // rule cannot take, an event it cannot find, ...) is refused here, before
   // the confirmation card, so the assistant can react: ask the user, or
   // correct the call. The bridge runs the same edit, on the scope routed above,
   // up to its first write and writes nothing (check_only), so each rule lives
@@ -357,9 +358,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   ctx.rawUserTexts.push(fakeUserText);
   log(`[TMDBG Tools] calendar_event_edit: Established FSM marker in chat history`);
 
-  // Optionally validate existence of event here by fetching details. A split
-  // names its occurrence, so the card can state that occurrence's original
-  // time when it was moved off it.
+  // Optionally validate existence of event here by fetching details.
   try {
     let details = cardDetails || await safeFetchEventDetails(...cardDetailsArgs);
     // A change of every occurrence is shown at the one the user named: the
@@ -444,7 +443,6 @@ export async function completeExecution(currentState, prevState) {
     let what = "the entire event/series";
     if (scope === "this_only") what = `only the occurrence on ${rid}; other occurrences untouched`;
     else if (removesDatesOnly(sess.editEventArgs || {})) what = "only the dates in exdates_add were removed; the rest of the series stays";
-    else if (scope === "this_and_following") what = `this and all later occurrences from ${rid}; earlier ones untouched`;
     const result = `Calendar event modified successfully (${what}).`;
     return {
       ok: true,

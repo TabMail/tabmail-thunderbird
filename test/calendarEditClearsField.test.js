@@ -121,8 +121,7 @@ function series({ changed = [], properties: own = {} } = {}) {
 }
 
 // Every item the calendar shows over the first DAYS days, as the bridge's read
-// path prints it, keyed by its slot (RECURRENCE-ID; a split's following part
-// is a new series whose occurrences keep their slots), or by its id for a
+// path prints it, keyed by its slot (RECURRENCE-ID), or by its id for a
 // one-off event.
 async function shown(api) {
   const rows = await api.queryCalendarItems(`${dayFromNow(-1)}T00:00:00`, `${dayFromNow(DAYS)}T00:00:00`, ['cal1']);

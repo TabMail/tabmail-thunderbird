@@ -12,8 +12,7 @@ lookup.
 UTC DATE. `nativeTime` is `toUnixTime()`, which subtracts the DATE's own zone offset
 (`Time.utcOffset`: 0 only for floating and UTC), so a DATE that carries a zone (an all-day event
 made in a zone, as TabMail's create does: `toCalIDateTime` in the user's zone, then `isDate = true`)
-reports midnight **in that zone**. Day arithmetic on a DATE therefore uses its digits
-(`dayDigitsFrom`, `dayDateFrom`), and comparisons use `compare`, never the epoch, whatever zone
+reports midnight **in that zone**. Day arithmetic on a DATE therefore uses its digits, and comparisons use `compare`, never the epoch, whatever zone
 it carries. The harness's DATE follows its zone too.
 
 **Written with no zone (#303, 2026-11-10):** every all-day value the bridge builds from a create or
@@ -23,7 +22,7 @@ an edit is now a DATE with no zone, as Thunderbird's own event dialog writes one
 the digits stay as read, a relabel converts nothing). Its callers:
 - `createCalendarEvent` (start and end);
 - `toCalIDateTimeInFrameOf`, which returns it first for an all-day edit, so every edit (whole
-  series, one occurrence, the following part of a split) gets a floating DATE. An all-day edit is one
+  series, one occurrence) gets a floating DATE. An all-day edit is one
   with `all_day: true`, or one that leaves `all_day` out on an all-day item: the edit keeps the
   item's kind, as the edit tool's schema says ("Leave empty to keep existing"). Before #309 a missing
   `all_day` read as false, so new dates for an all-day event made it a timed one at midnight. This
@@ -32,7 +31,7 @@ the digits stay as read, a relabel converts nothing). Its callers:
   all-day item are refused before anything is written (`editTimesError`, `allDayEditError` until
   #350, which also refuses a start and an end of different kinds and a timed end before the start;
   an end alone keeps the item's own start, so its all-day end is compared with that start, after the times are
-  applied, in `modifyCalendarEvent` and in the split's following part), and the message tells the
+  applied, in `modifyCalendarEvent`), and the message tells the
   assistant to ask the user: a `start_iso` or `end_iso` with a time of day and no `all_day` (the
   user may want a timed event or that date all day; a date at midnight, `T00:00:00` as the read
   tools show one, is a date), and an all-day end on or before the start (an all-day end is the day
@@ -41,21 +40,19 @@ the digits stay as read, a relabel converts nothing). Its callers:
   gets these refusals before its confirmation card, so the assistant can ask the user first:
   `_runEditCalendarEvent` calls `modifyCalendarEvent` with `check_only: true` for every edit (#339;
   until then only for an edit that gives times), and the bridge runs the same edit up to its first
-  write and returns without writing (the split too), so the rule is not copied into the tool.
+  write and returns without writing, so the rule is not copied into the tool.
   A create has the same end rule (#316):
   `createCalendarEvent` refuses an all-day event whose end is on or before its start, before
   anything is written, with a message that says what to send (the next day as `end_iso`), and the
   create tool gets it before its card the same way (`check_only` on `createCalendarEvent`, sent
   with the times (and `timezone` when given), the calendar and `all_day` only). A create's kind
   is stated, so it has no time-of-day refusal (`test/calendarCreateAllDayEnd.test.js`);
-- `applyRecurrenceToItem`, which relabels an all-day item's start and end before it writes a rule,
-  so a rule-only edit or a split's new rule on a series stored with a zoned start keeps the day its
-  bare-date UNTIL names. Relabelling a DATE moves none of the series' dates: Thunderbird's
-  `onStartDateChange` diffs the two starts in UTC, where a DATE keeps its digits.
+- `asAllDayItem` (below), for a stored series. Relabelling a DATE moves none of the series' dates:
+  Thunderbird's `onStartDateChange` diffs the two starts in UTC, where a DATE keeps its digits.
 
 Why it matters beyond display: ical.js compares a rule's UNTIL with each occurrence by instant
 (`toUnixTime`), and a bare-date UNTIL is at offset 0, so west of UTC an all-day series with a zoned
-start lost its last day, and a split of it was refused. A floating DATE's instant is its digits at
+start lost its last day. A floating DATE's instant is its digits at
 offset 0, so the last day is admitted.
 
 **Every write of an all-day series writes plain dates (#329, 2026-11-10; Google Calendar's rule: an
@@ -80,26 +77,18 @@ converts each RECURRENCE-ID into the new start's or a matching RDATE's zone, whi
 relabel), and `getRidKey` of a zoned DATE is its digits (converted to UTC, a relabel), so a changed
 occurrence and an excluded date stay keyed to their occurrence. Its callers: an edit of the whole
 series (`modifyCalendarEvent`, scope series, before its excluded dates and time change, also a
-title-only edit), `applyRecurrenceToItem` (any rule written), and both parts of a split (the earlier
-part before its cap is written, the following part once its recurrence is attached, before the time
-change). `addExdateToItem` writes an all-day RECURRENCE-ID as a plain date. A one-occurrence edit
+title-only edit), and a delete of one occurrence. `addExdateToItem` writes an all-day RECURRENCE-ID as a plain date. A one-occurrence edit
 (this_only) writes no series dates: the series keeps whatever zone it has, the exception's
 RECURRENCE-ID is the series' slot as stored, and its new dates are plain (`toCalIDateTimeInFrameOf`);
 since #298 it refuses `exdates_add` (050; superseded: its `exdates_add` were written plain on the zoned
 parent, keyed by date, a write the immutable stored series never took). A rewritten series
 west of UTC with a date UNTIL regains the day its UNTIL names, which Thunderbird dropped from the
 zoned copy (the date the user and Google read it as); that is the only occurrence change (a
-date-time UNTIL keeps its last day, above), and the split tests
-compare the parts with the same series written with plain dates. The split's refusal of an earlier
-part that would lose a day before the split (a look-back comparison of RECURRENCE-IDs) is deleted:
-a zoned all-day start was its only trigger, and none reaches it now. Superseded (#303 to #329): values copied from a stored series kept its zone (the split's
-following part when the edit restated no dates, `splitDt`, and EXDATEs, `addExdateToItem` cloning
-the RECURRENCE-ID); stored zoned series were left as they were, only an edit that restated their dates
-or wrote a rule rewrote the start and end floating, and the split's refusal guarded the rest. The harness moves dates as Thunderbird does for this: its
+date-time UNTIL keeps its last day, above). Superseded (#303 to #329): stored zoned series were left as they were, only an edit that restated their dates
+or wrote a rule rewrote the start and end floating. The harness moves dates as Thunderbird does for this: its
 `onStartDateChange` diffs two DATEs by their days (in UTC, relabelled; read field by field, so a
 Thunderbird date from `test/fixtures/mozilla` takes part too), and a DATE's `addDuration` adds whole
-days only (ical.js `Time.adjust`). Pinned by `test/calendarAllDayHasNoZone.test.js`,
-`test/calendarRecurrenceFormat.test.js` (split invariant over zoned east/west and plain all-day kinds)
+days only (ical.js `Time.adjust`). Pinned by `test/calendarAllDayHasNoZone.test.js`
 and `test/calendarRecurrenceNative.test.js` (Thunderbird's own ical.js: the zoned start loses the
 UNTIL's day, the rewritten one keeps it)
 (TZ=America/Vancouver; harness `timezoneService.floating` is `FLOATING_ZONE`).
@@ -169,7 +158,7 @@ UNTIL's day, the rewritten one keeps it)
   An all-day value prints as `<Weekday> YYYY/MM/DD` from its date digits only, never through the
   DATE's epoch or a zone: the weekday and the day before come from `new Date(Date.UTC(y, m - 1,
   d + shift))` read back through the getUTC* getters only (the zone-free day arithmetic
-  `isValidPlainDate` and the bridge's `dayDigitsFrom` use; a local getter names the previous day
+  `isValidPlainDate` uses; a local getter names the previous day
   west of UTC, a local constructor the previous day east of it); an all-day end prints the last
   day, the day before the exclusive DTEND, never before the start shown beside it (`endAfter`), so a
   DTEND equal to DTSTART shows one day, as Google Calendar does. A timed value prints through
@@ -178,7 +167,7 @@ UNTIL's day, the rewritten one keeps it)
   when given, else the event's own. The edit card decides "changed" by the naive values and their
   kinds (all-day by day; timed by digits, and always shown when `timezone` is given), not by
   comparing formatted strings, which outside UTC showed an unchanged all-day start as a change. The
-  Scope line names an all-day occurrence (`recurrence_id`, `recurrenceIdSlot`) by its date, taking
+  Scope line names an all-day occurrence (`recurrence_id`) by its date, taking
   the kind from the event read. Pinned by `test/calendarCardAllDayDates.test.js` (Thunderbird's own
   dates, west and east of UTC, plus a four-year sweep from today over every month end, year end and
   leap day against a local-noon oracle).

@@ -4,11 +4,9 @@
 
 // calendarSeriesFirstExcluded.test.js (#386): a series whose first date is
 // excluded starts, as the user sees it, at its first remaining occurrence. A
-// time change of every occurrence named there is a whole-series edit, not a
-// split: it leaves ONE series, moved by the named occurrence's change from its
+// time change of every occurrence named there leaves ONE series, moved by the named occurrence's change from its
 // slot, and, as every new start does (ADR-031), brings every excluded date
-// back, the first one included. The card shows the named occurrence moving,
-// and a split there is refused (it would leave no occurrence before it). The
+// back, the first one included. The card shows the named occurrence moving. The
 // read tools show the series at that occurrence, so the documented path (read
 // the event, name the start_iso it shows) reaches it, and an edit with no
 // recurrence_id is read against it too (#404).
@@ -49,7 +47,6 @@ vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}
 const flow = await import('./helpers/seriesEditFlow.js');
 const { onCalendar, seriesOf, edit, remove, iso, occurrencesOf, dayPlus, readSeries } = flow;
 const { at, dateOn, digits } = await import('./helpers/nativeCalendarDates.js');
-const { fakeEvent, fakeRecurrenceInfo, recurrenceItem, recurrenceDate } = await import('./helpers/calendarBridgeHarness.js');
 
 const LA = 'America/Los_Angeles';
 const la = (day, hour, minute = 0) => at(LA, day, hour, minute);
@@ -219,18 +216,5 @@ describe('a series whose first date is excluded starts at its first remaining oc
     const [stored] = loaded.calendar.items;
     expect(exdatesOf(stored)).toEqual([]);
     expect(around(stored).map((o) => [o.start, o.end])).toEqual([-1, 0, 1, 2, 3].map((n) => [iso(t(n), 11), iso(t(n), 12)]));
-  });
-
-  // The bridge itself, called with that scope at the first visible occurrence
-  // (the tool sends the whole series instead), refuses it: an earlier part
-  // there would keep no occurrence.
-  it('the bridge refuses a "this and following" delete at the first visible occurrence, nothing written', async () => {
-    const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
-    const res = await loaded.api.deleteCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', delete_scope: 'this_and_following', recurrence_id: iso(d(1), 10) });
-    expect(res.ok).toBe(false);
-    expect(String(res.error)).toMatch(/first occurrence: to delete every occurrence, use delete_scope 'all'/);
-    expect(loaded.deletions).toEqual([]);
-    expect(loaded.modifications).toEqual([]);
-    expect(all(loaded.calendar.items[0]).map((o) => o.start)).toEqual([1, 2, 3, 4].map((n) => iso(d(n), 10)));
   });
 });

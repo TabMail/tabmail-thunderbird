@@ -201,7 +201,7 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
   const recurrenceError = badDate
     ? `${badDate} "${args[badDate]}" is not a date and time the calendar can read. Use YYYY-MM-DDTHH:MM:SS, or YYYY-MM-DD for a date, then retry.`
     : ("recurrence" in norm
-      ? recurrenceArgError(norm.recurrence, { canClear: false }) || endBeforeStartError(norm.recurrence.until, (read.start_iso || toNaiveIso(new Date())).slice(0, 10))
+      ? recurrenceArgError(norm.recurrence) || endBeforeStartError(norm.recurrence.until, (read.start_iso || toNaiveIso(new Date())).slice(0, 10))
       : null);
   if (recurrenceError) {
     log(`[TMDBG Tools] calendar_event_create: refused the dates or the recurrence (len=${String(recurrenceError).length})`, "error");

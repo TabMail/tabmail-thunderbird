@@ -15,14 +15,10 @@
 // every occurrence keeps its start and end; and the set of occurrences is the
 // same (an excluded one stays excluded, none is added).
 //
-// "this_and_following" does the same over the following part: every changed
-// occurrence carried into it takes the fields the split names, and a new place
-// asks its attendees again; the earlier part is untouched. Control:
-// "this_only" changes one occurrence and no other.
+// Control: "this_only" changes one occurrence and no other.
 //
-// A field the edit only restates (its value is the series' own, or on a split
-// the own value of the occurrence it starts at, as the confirmation card
-// compares it) is no change: from the edit tool's `run`, through the card,
+// A field the edit only restates (its value is the series' own, as the
+// confirmation card compares it) is no change: from the edit tool's `run`, through the card,
 // into the bridge, the card shows no line for it and an occurrence changed on
 // its own keeps its own value.
 
@@ -59,7 +55,7 @@ vi.mock('../chat/modules/markdown.js', () => ({ attachSpecialLinkListeners: vi.f
 vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ textContent: '', classList: { add: vi.fn(), remove: vi.fn() } })), appendSystemBubble: vi.fn(() => ({ querySelector: () => ({}) })) }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
-const { loadCalendarBridge, fakeAttendee, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem } = await import('./helpers/calendarBridgeHarness.js');
+const { loadCalendarBridge, fakeDateTime, fakeEvent, fakeRecurrenceInfo, recurrenceItem } = await import('./helpers/calendarBridgeHarness.js');
 const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { completeExecution } = editTool;
 const { runStateEditCalendarEventExec, runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
@@ -229,8 +225,6 @@ const changedAt = (item, n) => {
   const rid = (info?.getExceptionIds() || []).find((r) => r.toString() === key);
   return rid ? info.getExceptionFor(rid) : null;
 };
-const answers = (item) => item.getAttendees().map((a) => [a.id, a.participationStatus]);
-const accepted = (name) => fakeAttendee({ id: `mailto:${name}@example.com`, participationStatus: 'ACCEPTED', rsvp: 'FALSE' });
 
 describe('the HTML copies of an occurrence\'s notes', () => {
   const HTML = { 'X-ALT-DESC': '<p>Old notes</p>', 'X-MOZ-HTML': '<p>Old notes</p>', 'X-MOZ-ALT-DESC': '<p>Old notes</p>' };
@@ -426,20 +420,4 @@ describe('a field the edit only restates is no change', () => {
     expect(before.get(ridValue(2)).location).toBe('Room B');
     for (const [rid, was] of before) expect(after.get(rid), rid).toEqual({ ...was, description: 'Bring updates' });
   });
-
-  // A split compares with the occurrence it starts at: restating that
-  // occurrence's own title, place and busy/free is no change, so the following
-  // plain occurrences keep the series' values and their answers, and the
-  // changed ones keep their own.
-  const ownAtSplit = () => {
-    const master = series({
-      changed: [
-        { n: 3, title: 'Standup (planning)', properties: { LOCATION: 'Room B', TRANSP: 'TRANSPARENT' }, attendees: [accepted('ana')] },
-        { n: 5, title: 'Standup (review)', properties: { LOCATION: 'Room C', TRANSP: 'TRANSPARENT' }, attendees: [accepted('ana')] },
-      ],
-    });
-    master.addAttendee(accepted('bo'));
-    return master;
-  };
-
 });

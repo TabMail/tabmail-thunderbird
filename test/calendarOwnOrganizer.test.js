@@ -183,22 +183,9 @@ const EDITS = {
       return all;
     },
   },
-  'a split (both parts)': {
-    build: (o) => series([guest('ana')], o),
-    run: (api) => api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: isoAt(4), location: 'Room 2' }),
-    written: ({ calendar }) => {
-      expect(calendar.items).toHaveLength(2);
-      return calendar.items;
-    },
-  },
   'a delete of one occurrence': {
     build: (o) => series([guest('ana')], o),
     run: (api) => api.deleteCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', delete_scope: 'this_only', recurrence_id: isoAt(4) }),
-    written: ({ modifications }) => [modifications.at(-1).newItem],
-  },
-  'a delete of this and following': {
-    build: (o) => series([guest('ana')], o),
-    run: (api) => api.deleteCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', delete_scope: 'this_and_following', recurrence_id: isoAt(4) }),
     written: ({ modifications }) => [modifications.at(-1).newItem],
   },
 };
@@ -230,19 +217,6 @@ describe.each(Object.entries(EDITS))('%s', (_name, c) => {
     expect(res.ok, res.error).toBe(true);
     for (const item of c.written(loaded)) expect(item.organizer).toBeFalsy();
     expect(res.guest_notice).toMatch(/no email address of its own/);
-  });
-});
-
-describe('a split', () => {
-  it('the new series\' organizer is not asked again when the split reschedules', async () => {
-    const own = fakeAttendee({ id: OWN, participationStatus: 'ACCEPTED', rsvp: 'FALSE' });
-    const loaded = bridge([series([guest('ana'), own])], WITH_ADDRESS);
-    const res = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: isoAt(4), location: 'Room 2' });
-    expect(res.ok, res.error).toBe(true);
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    const me = part.getAttendees().find((a) => a.id === OWN);
-    expect(me.participationStatus).toBe('ACCEPTED');
-    expect(part.getAttendees().find((a) => a.id !== OWN).participationStatus).toBe('NEEDS-ACTION');
   });
 });
 
@@ -286,17 +260,6 @@ describe('guests only on a changed occurrence', () => {
     for (const item of all) expect(organizerOf(item)).toEqual({ id: OWN, isOrganizer: true });
   });
 });
-
-describe('a split whose earlier part alone keeps guests', () => {
-  it('says the calendar has no address when only the earlier part has guests', async () => {
-    const loaded = bridge([series([guest('ana')])], {});
-    const res = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: isoAt(4), remove_attendees: [{ email: 'ana@example.com' }] });
-    expect(res.ok, res.error).toBe(true);
-    expect(following(loaded.calendar).getAttendees()).toHaveLength(0);
-    expect(res.guest_notice).toMatch(/no email address of its own/);
-  });
-});
-function following(calendar) { return calendar.items.find((it) => it.id !== 'ser'); }
 
 describe('the edit and delete replies', () => {
   it('an edit on a calendar with no address says so, to the user and the model', async () => {

@@ -3,14 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // calendarEditResultText.test.js: what the assistant is told after a
-// confirmed edit, for each scope: the slice of the series that changed, the
-// scope written (a whole-series time change named at a later occurrence is
-// written from that occurrence on, and says so), and the event the write
-// left (a split's following part is a new event). An edit that changes
-// nothing says so. Through the real edit tool, card and bridge on
+// confirmed edit, for each scope: what changed, and the scope written. An edit
+// that changes nothing says so. Through the real edit tool, card and bridge on
 // Thunderbird's own dates.
-
-// card and bridge on Thunderbird's own dates.
 
 process.env.TZ = 'America/Los_Angeles';
 
@@ -49,7 +44,6 @@ const { onCalendar, seriesOf, edit, iso, dayPlus } = flow;
 const LA = 'America/Los_Angeles';
 const series = () => seriesOf({ tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10' });
 const ONLY = (rid) => `Calendar event modified successfully (only the occurrence on ${rid}; other occurrences untouched).`;
-const FOLLOWING = (rid) => `Calendar event modified successfully (this and all later occurrences from ${rid}; earlier ones untouched).`;
 const ALL = 'Calendar event modified successfully (the entire event/series).';
 const NOTHING_CHANGED = 'Nothing changed: the event already has every time and value this edit gives, so nothing was written and no confirmation was shown.';
 

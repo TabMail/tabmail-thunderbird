@@ -47,7 +47,6 @@
             "calendarName": { "type": "string" },
             "isRecurring": { "type": "boolean" },
             "recurrenceIdIsFirst": { "type": "boolean", "optional": true, "description": "With recurrence_id: whether it names the series' first occurrence; absent when it names no single occurrence." },
-            "recurrenceIdSlot": { "type": "string", "optional": true, "description": "With recurrence_id naming an occurrence moved off its usual time: that usual (original) time, as the read tools show a start_iso; absent otherwise." },
             "recurrence": { "type": "object", "optional": true, "additionalProperties": { "type": "any" }, "description": "The rule in the create/edit tools' fields (freq, interval, count, until as the last day, byDay, byMonthDay, byMonth, wkst; other = parts those fields cannot express); null when the event does not repeat." },
             "nextAfterEnd": { "type": "string", "optional": true, "description": "For a series whose one rule has an end (until or count): the date, YYYY-MM-DD on the user's clock, on which it would have repeated next without that end; absent otherwise, and when that is not worked out (two ends, an end far away, a rule finer than a day)." },
             "transparency": { "type": "string", "description": "Event availability: 'busy' or 'free'" },
@@ -153,12 +152,12 @@
             "properties": {
               "event_id": { "type": "string" },
               "calendar_id": { "type": "string", "optional": true, "description": "Optional calendar ID for faster lookup. If provided, searches this calendar first." },
-              "recurrence_id": { "type": "string", "optional": true, "description": "For recurring events, the recurrence ID (start ISO of the target occurrence). Required when edit_scope is 'this_only' or 'this_and_following'. With 'all', the occurrence a new time is given for; the series' first when omitted." },
+              "recurrence_id": { "type": "string", "optional": true, "description": "For recurring events, the recurrence ID (start ISO of the target occurrence). Required when edit_scope is 'this_only'. With 'all', the occurrence a new time is given for; the series' first when omitted." },
               "edit_scope": {
                 "type": "string",
                 "optional": true,
-                "enum": ["all", "this_only", "this_and_following"],
-                "description": "For recurring events, which occurrences this edit applies to. 'all' (default if no recurrence_id) modifies the series. 'this_only' overrides a single occurrence (requires recurrence_id). 'this_and_following' splits the series at recurrence_id, capping the master and creating a new series with the patch applied (requires recurrence_id). When omitted, behaves as 'this_only' if recurrence_id is set, otherwise 'all'."
+                "enum": ["all", "this_only"],
+                "description": "For recurring events, which occurrences this edit applies to. 'all' (default if no recurrence_id) modifies the series. 'this_only' overrides a single occurrence (requires recurrence_id). When omitted, behaves as 'this_only' if recurrence_id is set, otherwise 'all'."
               },
               "title": { "type": "string", "optional": true },
               "start_iso": { "type": "string", "optional": true },
@@ -200,23 +199,8 @@
               "conference_provider": { "type": "string", "optional": true },
               "send_invitations": { "type": "boolean", "optional": true },
               "organizer_email": { "type": "string", "optional": true },
-              "recurrence": {
-                "type": "object",
-                "optional": true,
-                "description": "Recurrence rule to set or update on the event.",
-                "properties": {
-                  "freq": { "type": "string", "optional": true },
-                  "interval": { "type": "integer", "optional": true },
-                  "count": { "type": "integer", "optional": true },
-                  "until": { "type": "string", "optional": true },
-                  "byDay": { "type": "array", "optional": true, "items": { "type": "string" } },
-                  "byMonthDay": { "type": "array", "optional": true, "items": { "type": "integer" } },
-                  "byMonth": { "type": "array", "optional": true, "items": { "type": "integer" } },
-                  "wkst": { "type": "string", "optional": true }
-                }
-              },
               "exdates_add": { "type": "array", "optional": true, "items": { "type": "string" }, "description": "EXDATEs to add (ISO start datetimes of occurrences)." },
-              "check_only": { "type": "boolean", "optional": true, "description": "Run the edit, every refusal included, up to its first write and write nothing (a split through splitRecurringEvent's check). ok: false carries the refusal; ok: true carries changes, times and resetsChangedOccurrences." }
+              "check_only": { "type": "boolean", "optional": true, "description": "Run the edit, every refusal included, up to its first write and write nothing. ok: false carries the refusal; ok: true carries changes, times and resetsChangedOccurrences." }
             },
             "required": ["event_id"]
           }
@@ -227,12 +211,10 @@
             "ok": { "type": "boolean" },
             "calendar_id": { "type": "string", "optional": true },
             "event_id": { "type": "string", "optional": true },
-            "old_event_id": { "type": "string", "optional": true, "description": "On edit_scope 'this_and_following': the series' id (now ending before the split); event_id is the new series'." },
-            "recurrence_id": { "type": "string", "optional": true, "description": "The occurrence event_id names, as the value the read tools print in its recurrence_id (its start, as written) and the edit tools take back to name it: on edit_scope 'this_only', the edited occurrence; on 'this_and_following', the new series' first occurrence as Thunderbird expands it." },
+            "recurrence_id": { "type": "string", "optional": true, "description": "The occurrence event_id names, as the value the read tools print in its recurrence_id (its start, as written) and the edit tools take back to name it: on edit_scope 'this_only', the edited occurrence." },
             "title": { "type": "string", "optional": true },
             "invitations": { "type": "object", "optional": true },
             "guest_notice": { "type": "string", "optional": true, "description": "Set when the event has guests and either the calendar is kept only on this computer or it has no email address of its own: the plain sentence the reply carries." },
-            "split_at": { "type": "string", "optional": true, "description": "On edit_scope 'this_and_following': where the new series starts." },
             "changes": { "type": "boolean", "optional": true, "description": "With check_only: whether the edit changes anything (a time or value it only restates is no change)." },
             "times": {
               "type": "object", "optional": true,
@@ -248,101 +230,7 @@
               "properties": { "from": { "type": "string" }, "to": { "type": "string" } }
             },
             "anotherDay": { "type": "boolean", "optional": true, "description": "With ok false: the edit would move a whole series to another day." },
-            "resetsChangedOccurrences": { "type": "boolean", "optional": true, "description": "With check_only: whether a new start of the series (or of the part from the split on) resets the occurrences changed on their own and brings back the excluded ones." },
-            "error": { "type": "string", "optional": true }
-          }
-        },
-        "async": true
-      },
-      {
-        "name": "splitRecurringEvent",
-        "type": "function",
-        "description": "Split a recurring series at recurrence_id: cap the master so it ends before the occurrence recurrence_id names (its start as the read tools print it), then create a new series from that occurrence with `patch` applied. Attendee notifications fire only on the new series.",
-        "parameters": [
-          {
-            "name": "details",
-            "type": "object",
-            "properties": {
-              "event_id": { "type": "string", "description": "Master series event id." },
-              "calendar_id": { "type": "string", "optional": true, "description": "Optional calendar ID. If omitted, the bridge scans all calendars to locate the event." },
-              "recurrence_id": { "type": "string", "description": "ISO8601 start datetime of the first occurrence that should belong to the NEW series." },
-              "timezone": { "type": "string", "optional": true, "description": "Optional IANA timezone identifier for interpreting naive ISO timestamps." },
-              "check_only": { "type": "boolean", "optional": true, "description": "Build both parts, every refusal included, up to the first write and write nothing. ok: false carries the refusal; ok: true carries changes, times and resetsChangedOccurrences." },
-              "patch": {
-                "type": "object",
-                "optional": true,
-                "description": "Fields to apply to the new series. Inherits the master's values for any field not present in patch.",
-                "properties": {
-                  "title": { "type": "string", "optional": true },
-                  "location": { "type": "string", "optional": true },
-                  "description": { "type": "string", "optional": true },
-                  "transparency": { "type": "string", "optional": true },
-                  "add_attendees": {
-                    "type": "array",
-                    "optional": true,
-                    "description": "Guests to add to every item the edit covers. One already listed is not added again.",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "email": { "type": "string" },
-                        "name": { "type": "string", "optional": true }
-                      }
-                    }
-                  },
-                  "remove_attendees": {
-                    "type": "array",
-                    "optional": true,
-                    "description": "Guests to remove from every item the edit covers; an email of * removes everyone.",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "email": { "type": "string" }
-                      }
-                    }
-                  },
-                  "send_invitations": { "type": "boolean", "optional": true },
-                  "recurrence": {
-                    "type": "object",
-                    "optional": true,
-                    "properties": {
-                      "freq": { "type": "string", "optional": true },
-                      "interval": { "type": "integer", "optional": true },
-                      "count": { "type": "integer", "optional": true },
-                      "until": { "type": "string", "optional": true },
-                      "byDay": { "type": "array", "optional": true, "items": { "type": "string" } },
-                      "byMonthDay": { "type": "array", "optional": true, "items": { "type": "integer" } },
-                      "byMonth": { "type": "array", "optional": true, "items": { "type": "integer" } },
-                      "wkst": { "type": "string", "optional": true }
-                    }
-                  }
-                }
-              }
-            },
-            "required": ["event_id", "recurrence_id"]
-          }
-        ],
-        "returns": {
-          "type": "object",
-          "properties": {
-            "ok": { "type": "boolean" },
-            "calendar_id": { "type": "string", "optional": true },
-            "event_id": { "type": "string", "optional": true, "description": "Event id of the NEW series." },
-            "old_event_id": { "type": "string", "optional": true, "description": "Event id of the master series (now capped)." },
-            "recurrence_id": { "type": "string", "optional": true, "description": "The occurrence event_id names: the NEW series' first occurrence as Thunderbird expands it, given as the value the read tools print in its recurrence_id (its start), which the edit tools take back to name it." },
-            "title": { "type": "string", "optional": true },
-            "invitations": { "type": "object", "optional": true },
-            "guest_notice": { "type": "string", "optional": true, "description": "Set when the event has guests and either the calendar is kept only on this computer or it has no email address of its own: the plain sentence the reply carries." },
-            "split_at": { "type": "string", "optional": true },
-            "changes": { "type": "boolean", "optional": true, "description": "With check_only: whether the edit changes anything (a time or value it only restates is no change)." },
-            "times": {
-              "type": "object", "optional": true,
-              "description": "With check_only: the times the edit changes, as the read tools print them, from the occurrence it names (or the first) to that occurrence as written; absent when it changes none.",
-              "properties": {
-                "from": { "type": "object", "properties": { "start_iso": { "type": "string" }, "end_iso": { "type": "string" }, "all_day": { "type": "boolean" } } },
-                "to": { "type": "object", "properties": { "start_iso": { "type": "string" }, "end_iso": { "type": "string" }, "all_day": { "type": "boolean" } } }
-              }
-            },
-            "resetsChangedOccurrences": { "type": "boolean", "optional": true, "description": "With check_only: whether a new start of the series (or of the part from the split on) resets the occurrences changed on their own and brings back the excluded ones." },
+            "resetsChangedOccurrences": { "type": "boolean", "optional": true, "description": "With check_only: whether a new start of the series resets the occurrences changed on their own and brings back the excluded ones." },
             "error": { "type": "string", "optional": true }
           }
         },
@@ -362,10 +250,10 @@
               "delete_scope": {
                 "type": "string",
                 "optional": true,
-                "enum": ["this_only", "this_and_following", "all"],
-                "description": "For a repeating event, which occurrences go: the one recurrence_id names, it and every later one, or the whole series. Required for a repeating event; ignored for one that does not repeat."
+                "enum": ["this_only", "all"],
+                "description": "For a repeating event, which occurrences go: the one recurrence_id names, or the whole series. Required for a repeating event; ignored for one that does not repeat."
               },
-              "recurrence_id": { "type": "string", "optional": true, "description": "The occurrence to delete, or to delete from: its start as the read tools show it. Required when delete_scope is 'this_only' or 'this_and_following'." },
+              "recurrence_id": { "type": "string", "optional": true, "description": "The occurrence to delete: its start as the read tools show it. Required when delete_scope is 'this_only'." },
               "check_only": { "type": "boolean", "optional": true, "description": "Run the delete, every refusal included, up to its first write and write nothing. ok: false carries the refusal." },
               "send_invitations": { "type": "boolean", "optional": true },
               "organizer_email": { "type": "string", "optional": true }

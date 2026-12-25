@@ -5,9 +5,9 @@
 // calendarEndAloneKeepsStart.test.js: an edit that gives only a new end changes
 // only the end, as Google Calendar does: the start stays and the event gets
 // longer or shorter. The start kept is the item's own: the event's, one
-// occurrence's current start (moved or not), a split's slot, and an occurrence
+// occurrence's current start (moved or not), and an occurrence
 // changed on its own that the edit names keeps its own start. On a whole
-// series (or a split's part) an end alone is a new length, measured from the
+// series an end alone is a new length, measured from the
 // start of the occurrence it names: the series' first occurrence and each
 // occurrence changed on its own take that length from their own starts; it
 // moves no start, so excluded dates stay excluded. Every item's new times
@@ -224,12 +224,12 @@ describe('a whole series given an end alone keeps every start', () => {
 describe('an end alone named at a later occurrence, moved on its own or not', () => {
   const withMoved = () => series({ exceptions: [changed(5, 'Moved', fakeDateTime(day(5), 19), fakeDateTime(day(5), 20))] });
 
-  it('at an occurrence moved on its own to 19:00 (its slot 17:00): the part starts at 17:00 and takes the length read from 19:00; that occurrence keeps 19:00 and takes the end', async () => {
-    const { res, saved } = await edit(withMoved(), { edit_scope: 'this_and_following', recurrence_id: at(5, 19), end_iso: at(5, 21) });
+  it('at an occurrence moved on its own to 19:00 (its slot 17:00): the series keeps its start and takes the length read from 19:00; that occurrence keeps 19:00 and takes the end', async () => {
+    const { res, saved } = await edit(withMoved(), { edit_scope: 'all', recurrence_id: at(5, 19), end_iso: at(5, 21) });
     expect(res, res.error).toMatchObject({ ok: true });
-    const part = saved.find((it) => it.id !== 'evt');
-    expect([part.startDate.toString(), part.endDate.toString()]).toEqual([digits(5, 17), digits(5, 19)]);
-    const x = changedOf(part, 5);
+    const [item] = saved;
+    expect([item.startDate.toString(), item.endDate.toString()]).toEqual([digits(0, 17), digits(0, 19)]);
+    const x = changedOf(item, 5);
     expect([x.startDate.toString(), x.endDate.toString(), x.title]).toEqual([digits(5, 19), digits(5, 21), 'Moved']);
   });
 
@@ -268,13 +268,13 @@ describe('an end alone named at a later occurrence, moved on its own or not', ()
     expect(await card(pid)).toMatch(new RegExp(`\\*\\*End time:\\*\\*\\n.* ${clock(fakeDateTime(day(5), 13, 0, EAST))} .*→ \\*\\*.* ${clock(end)} `));
   });
 
-  it('at an occurrence moved before its slot, an end before the slot is a length read from that occurrence: the part starts at the slot and lasts as long', async () => {
+  it('at an occurrence moved before its slot, an end before the slot is a length read from that occurrence: the series keeps its start and lasts as long', async () => {
     const early = series({ exceptions: [changed(5, 'Early', fakeDateTime(day(5), 15), fakeDateTime(day(5), 16))] });
-    const { res, saved } = await edit(early, { edit_scope: 'this_and_following', recurrence_id: at(5, 15), end_iso: at(5, 16, 30) });
+    const { res, saved } = await edit(early, { edit_scope: 'all', recurrence_id: at(5, 15), end_iso: at(5, 16, 30) });
     expect(res, res.error).toMatchObject({ ok: true });
-    const part = saved.find((it) => it.id !== 'evt');
-    expect([part.startDate.toString(), part.endDate.toString()]).toEqual([digits(5, 17), digits(5, 18, 30)]);
-    const x = changedOf(part, 5);
+    const [item] = saved;
+    expect([item.startDate.toString(), item.endDate.toString()]).toEqual([digits(0, 17), digits(0, 18, 30)]);
+    const x = changedOf(item, 5);
     expect([x.startDate.toString(), x.endDate.toString(), x.title]).toEqual([digits(5, 15), digits(5, 16, 30), 'Early']);
   });
 

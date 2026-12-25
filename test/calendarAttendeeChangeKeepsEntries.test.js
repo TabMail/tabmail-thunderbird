@@ -6,9 +6,8 @@
 // attendees keeps everyone still on the list as they were stored (their answer,
 // role and other details), as Thunderbird's own event dialog does, and adds the
 // others unanswered with a request to respond. Pinned through the real bridge
-// for every kind of edit that changes an attendee list: the whole series, one
-// occurrence, and "this and following" (whose following part, not moved here,
-// keeps the answers).
+// for both kinds of edit that change a series' attendee list: the whole series
+// and one occurrence.
 
 // West of UTC, so the user's zone is not UTC.
 process.env.TZ = 'America/Vancouver';
@@ -64,10 +63,6 @@ const EDITS = {
       expect(ids.length).toBe(1);
       return ids.length === 1 ? master.recurrenceInfo.getExceptionFor(ids[0]) : null;
     },
-  },
-  'this and following': {
-    args: { edit_scope: 'this_and_following', recurrence_id: OCCURRENCE },
-    saved: ({ calendar }) => calendar.items.find((it) => it.id !== 'ser'),
   },
 };
 

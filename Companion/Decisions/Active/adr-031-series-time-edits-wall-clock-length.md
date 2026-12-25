@@ -4,7 +4,8 @@
 occurrences), the series halves of #352 and #317. Detail: note 050 (*Whole-series time change*, *Split*).
 
 **Amended 2026-12-25 (#465):** a new time for every occurrence can be named at any one that is at the series' time, stays on
-its date, and stores a time zone given with it, which the card then names (note 065, *A new time for every occurrence*).
+its date, and stores a time zone given with it, which the card then names (note 065, *A new time for every occurrence*). A series is no longer cut in two: what this record says about
+a split or `this_and_following` is history (note 066); the rest stands for every occurrence, one occurrence and single events.
 
 ## Context
 

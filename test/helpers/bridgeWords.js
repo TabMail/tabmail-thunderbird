@@ -11,7 +11,7 @@
 
 import { occurrencesMeant } from '../../chat/modules/calendarSeries.js';
 
-const WHICH_ONES = { this_only: 'one', this_and_following: 'from_a_date_on', all: 'every_one' };
+const WHICH_ONES = { this_only: 'one', all: 'every_one' };
 
 /** The chat after the user answered the question about this series. */
 export function answered(ctx, details) {

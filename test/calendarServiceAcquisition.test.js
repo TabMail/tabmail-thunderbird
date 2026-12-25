@@ -243,17 +243,17 @@ const LIVE_CONSTRUCTION_CONTRACTS = [
 
 // EVERY accessor call site, pinned to the consumer that makes it. Exhaustive on
 // purpose: an earlier draft listed only the five standalone consumers, which
-// left the nine call sites inside the getAPI method body unguarded — and those
-// nine ARE the user-facing calendar surface (getCalendars, event create / edit /
-// delete, series split). A swapped or nulled accessor there is a one-token slip
+// left the call sites inside the getAPI method body unguarded — and those
+// ARE the user-facing calendar surface (getCalendars, event create / edit /
+// delete). A swapped or nulled accessor there is a one-token slip
 // that changes nothing else this file asserts, so a subset map reads as a guard
 // while protecting the least important third of the code. Reviewers reproduced
-// four such mutants, including all seven getAPI manager sites returning null —
+// four such mutants, including every getAPI manager site returning null —
 // every calendar feature dead, whole suite green.
 //
 // This table also subsumes the weaker "each accessor has >= 1 caller" check it
 // replaced: that was a global > 0 threshold already satisfied by the standalone
-// consumers, so it protected none of the nine.
+// consumers, so it protected none of those.
 const EXPECTED_ACCESSOR_CALL_SITES = [
   "asAllDayDate :: getTimezoneService",
   "asAllDayItem :: getTimezoneService",
@@ -265,7 +265,6 @@ const EXPECTED_ACCESSOR_CALL_SITES = [
   "getAPI > getCalendars :: getCalendarManager",
   "getAPI > modifyCalendarEvent :: getCalendarManager",
   "getAPI > setGoogleInvitePolicy :: getCalendarManager",
-  "getAPI > splitRecurringEvent :: getCalendarManager",
   "intoFrameOf :: getTimezoneService",
   "listCalendarsInternal :: getCalendarManager",
   "occurrenceInstantOn :: getTimezoneService",

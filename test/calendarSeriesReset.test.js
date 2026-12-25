@@ -49,13 +49,11 @@ const { at, dateOn, digits } = await import('./helpers/nativeCalendarDates.js');
 const { fakeEvent, fakeRecurrenceInfo, recurrenceItem, recurrenceDate } = await import('./helpers/calendarBridgeHarness.js');
 
 const LA = 'America/Los_Angeles';
-const H = 3600;
 const la = (day, hour, minute = 0) => at(LA, day, hour, minute);
 const NOTE = '**Note:** Occurrences you changed individually will be reset, and deleted ones will come back.';
 
 const exceptionsOf = (item) => (item.recurrenceInfo?.getExceptionIds() || []).map((rid) => item.recurrenceInfo.getExceptionFor(rid));
 const exdatesOf = (item) => (item.recurrenceInfo?.getRecurrenceItems() || []).filter((r) => r.date && r.isNegative).map((r) => digits(r.date));
-const ruleOf = (item) => item.recurrenceInfo.getRecurrenceItems().find((r) => r.icalProperty?.propertyName === 'RRULE').icalProperty.value;
 const starts = (item, from, to) => occurrencesOf(item, from, to).map((o) => o.start);
 
 // A morning series with a changed first occurrence (its title only), an
@@ -142,13 +140,6 @@ describe('a series time change resets like Google Calendar', () => {
     expect(run.failReason).toBeUndefined();
     const ex = loaded.calendar.items[0].recurrenceInfo.getExceptionFor(la('2099-01-12', 10));
     expect([ex.startDate.isDate, digits(ex.startDate), digits(ex.endDate)]).toEqual([true, '2099-01-12T00:00:00', '2099-01-13T00:00:00']);
-  });
-
-  it('stopping the repeat resets nothing', async () => {
-    const loaded = onCalendar([busySeries()], LA);
-    const check = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'all', recurrence: {}, start_iso: iso('2099-01-10', 9), check_only: true });
-    expect(check.ok).toBe(true);
-    expect(check.resetsChangedOccurrences === true).toBe(false);
   });
 
   it('the card carries the reset note only when the check reports something reset', async () => {
