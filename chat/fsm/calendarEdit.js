@@ -111,6 +111,10 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
         lines.push(`  ${shown(was)} → **${shown(now)}**`);
       }
     }
+    if (check?.zoneChange) {
+      lines.push("**Time zone:**");
+      lines.push(`  ${cardValue(check.zoneChange.from)} → **${cardValue(check.zoneChange.to)}**`);
+    }
     if (typeof a.all_day !== "undefined" && a.all_day !== d.isAllDay) {
       lines.push(`**All-day event:**`);
       lines.push(
@@ -266,7 +270,7 @@ export async function runStateEditCalendarEventList() {
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
       const sess = (pid && ctx.fsmSessions[pid]) || {};
-      check = { times: sess.editTimes, resetsChangedOccurrences: sess.editResetsChangedOccurrences };
+      check = { times: sess.editTimes, zoneChange: sess.editZoneChange, resetsChangedOccurrences: sess.editResetsChangedOccurrences };
     } catch (_) {}
     const formattedChanges = formatChangesForDisplay(editArgs, details, check);
     assistantText = `I found this calendar event:\n\n${formattedCurrent}\n\nProposed changes:\n${formattedChanges}`;

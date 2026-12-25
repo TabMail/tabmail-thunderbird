@@ -195,22 +195,12 @@ describe('a whole-series time change, west of UTC: every night ends at the end g
     const loaded = onCalendar([seriesOf({ tzid: SYDNEY, day: '2099-09-30', hour: 12 })], LA);
     const shown = await readSeries();
     expect(shown.start_iso).toBe(iso('2099-09-29', 19));
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: shown.start_iso, start_iso: iso('2099-10-03', 10) });
+    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: shown.start_iso, start_iso: iso('2099-09-29', 10) });
     expect(run.failReason).toBeUndefined();
     const [stored] = loaded.calendar.items;
     expect(stored.startDate.timezone.tzid).toBe(SYDNEY);
-    expect(digits(stored.startDate)).toBe('2099-10-04T04:00:00');
-    expect((await readSeries()).start_iso).toBe(iso('2099-10-03', 10));
-  });
-
-  it('a Los Angeles series given a time with timezone Australia/Sydney lands at the same instant', async () => {
-    const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-10-20', hour: 17 })], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-10-20', 17), start_iso: iso('2099-11-01', 12), timezone: SYDNEY });
-    expect(run.failReason).toBeUndefined();
-    const [stored] = loaded.calendar.items;
-    expect(stored.startDate.timezone.tzid).toBe(LA);
-    expect(digits(stored.startDate)).toBe('2099-10-31T18:00:00');
-    expect(digits(stored.endDate)).toBe('2099-10-31T19:00:00');
+    expect(digits(stored.startDate)).toBe('2099-09-30T03:00:00');
+    expect((await readSeries()).start_iso).toBe(iso('2099-09-29', 10));
   });
 
   it('a UTC series, end given on the user\'s clock: stored in UTC, W 1.5 h', async () => {
@@ -236,13 +226,13 @@ describe('a whole-series time change, west of UTC: every night ends at the end g
     for (const o of occurrencesOf(stored, '2099-03-01', '2099-04-10')) expect(clockDiff(o.end, o.start), o.start).toBe(3 * 86400);
   });
 
-  it('a start alone onto the autumn night keeps every night\'s length (#365)', async () => {
+  it('a new start alone keeps every night\'s length, the autumn night too (#365)', async () => {
     const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-10-20', hours: 9 })], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-10-20', 22), start_iso: iso('2099-10-31', 22) });
+    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-10-20', 22), start_iso: iso('2099-10-20', 21) });
     expect(run.failReason).toBeUndefined();
     const [stored] = loaded.calendar.items;
-    for (const o of occurrencesOf(stored, '2099-10-31', '2099-11-10')) expect(clockDiff(o.end, o.start), o.start).toBe(9 * H);
-    expect((await readOccurrence(iso('2099-10-31', 22))).end_iso).toBe(iso('2099-11-01', 7));
+    for (const o of occurrencesOf(stored, '2099-10-20', '2099-11-10')) expect(clockDiff(o.end, o.start), o.start).toBe(9 * H);
+    expect((await readOccurrence(iso('2099-10-31', 21))).end_iso).toBe(iso('2099-11-01', 6));
   });
 });
 

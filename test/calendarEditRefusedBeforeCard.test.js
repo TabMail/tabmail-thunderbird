@@ -61,6 +61,7 @@ const {
 const editTool = await import('../chat/tools/calendar_event_edit.js');
 const { runStateEditCalendarEventExec } = await import('../chat/fsm/calendarEdit.js');
 const { ctx } = await import('../chat/modules/context.js');
+const { REPEAT_RULE_REFUSED } = await import('../chat/modules/calendarSeries.js');
 const { inBridgeWords } = await import('./helpers/bridgeWords.js');
 const run = inBridgeWords(editTool, ctx);
 
@@ -93,7 +94,7 @@ function changed(n, { title = 'Planning', startOn = null } = {}) {
   const start = startOn ? fakeDateTime(DAY(startOn[0]), startOn[1]) : fakeDateTime(DAY(n), 17);
   return fakeEvent({ id: 'ser', title, startDate: start, endDate: hourAfter(start), recurrenceId: fakeDateTime(DAY(n), 17) });
 }
-const exrule = () => ({ isNegative: true, icalProperty: { propertyName: 'EXRULE', value: 'FREQ=WEEKLY;BYDAY=SA' } });
+
 const noCalendarManager = (loaded) => {
   const { cal } = loaded.ctx.ChromeUtils.importESModule('resource:///modules/calendar/calUtils.sys.mjs');
   cal.manager = null;
@@ -104,8 +105,7 @@ const ONE_OCCURRENCE_EXDATES = "an edit of one occurrence cannot also remove oth
 const NO_OCCURRENCE = (field, iso) => `${field} ${iso} is not the start of an occurrence of this series; pass the occurrence's start_iso as the read tools show it`;
 const KIND_CHANGE = 'changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app';
 const SET_HOURS = 'this series repeats at set hours or minutes, so its time cannot be moved here; tell the user to change it in their calendar app';
-const EXRULE_MOVE = 'this series cancels occurrences by a rule (EXRULE), which a move to another day cannot carry; tell the user to move it in their calendar app';
-const RULE_DAYS = 'this series repeats on days its rule names in a way a move cannot carry (for example the second Tuesday, or the last day of the month), so it cannot be moved to another day here; move only its time of day, or tell the user to change its days in their calendar app';
+
 const ALL_DAY_TIME = /^this is an all-day event, and the edit gives a time of day without all_day\. Ask the user/;
 const ALL_DAY_END = /^this is an all-day event, so its end_iso is the day after its last day and must be later than start_iso\. Ask the user/;
 const END_BEFORE = /^the event would end before it starts\. An end_iso alone changes only the end/;
@@ -155,11 +155,6 @@ const REFUSALS = [
   // either shape given a new start, and an event or one occurrence given a
   // new start when its stored length is zero or negative (no end follows the
   // start then).
-  ['a series stored with an all-day start and a timed end, given a new start', () => {
-    const ev = series({ start: fakeDate(DAY(1)) });
-    ev.endDate = fakeDateTime(DAY(1), 15);
-    return ev;
-  }, { edit_scope: 'all', recurrence_id: `${DAY(1)}T00:00:00`, start_iso: `${DAY(2)}T00:00:00` }, null, MIXED_KINDS],
   ['an event stored with an all-day start and a timed end before it, given a new start', () => fakeEvent({ id: 'ser', title: 'Holiday', startDate: fakeDate(DAY(6)), endDate: fakeDateTime(DAY(5), 15) }),
     { start_iso: `${DAY(8)}T00:00:00` }, null, MIXED_KINDS],
   ['a whole series named from its first occurrence, changed on its own, given an end before that occurrence starts', () => series({ exceptions: [changed(1, { startOn: [1, 19] })] }),
@@ -169,9 +164,10 @@ const REFUSALS = [
   ['a whole series made all-day keeping an UNTIL', () => series({ rules: ['FREQ=DAILY;UNTIL=20991011T065959Z'] }),
     { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: `${DAY(1)}T00:00:00`, end_iso: `${DAY(2)}T00:00:00`, all_day: true }, null, KIND_CHANGE],
   ['a time change of a rule with set hours', () => series({ rules: ['FREQ=DAILY;BYHOUR=17,20;COUNT=8'] }), { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: isoAt(1, 18) }, null, SET_HOURS],
-  ['a move to another day of a series with an EXRULE', () => series({ rules: ['FREQ=WEEKLY;BYDAY=TH,SA;COUNT=6'], items: [exrule()] }),
-    { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: isoAt(2) }, null, EXRULE_MOVE],
-  ['a move to another day the rule\'s days cannot follow', () => series({ rules: ['FREQ=MONTHLY;BYDAY=1TH;COUNT=6'] }), { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: isoAt(2) }, null, RULE_DAYS],
+  ['a move of a whole series to another day', series, { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: isoAt(2) }, null, REPEAT_RULE_REFUSED.error],
+  ['a new time for a whole series on another date, no occurrence named', series, { edit_scope: 'all', start_iso: isoAt(2) }, null, /^the new time of this repeating event is on another date than its first occurrence/],
+  ['a new time for a whole series, named at an occurrence moved on its own', () => series({ exceptions: [changed(3, { startOn: [3, 19] })] }),
+    { edit_scope: 'all', recurrence_id: isoAt(3, 19), start_iso: isoAt(3, 18) }, null, /^the occurrence named was moved on its own before \(the series has it at /],
   ['invitations for an event with no guests', oneOff, { title: 'Renamed', send_invitations: true }, null, 'send_invitations=true requires at least one attendee'],
   ['invitations for one occurrence with no guests', series, { edit_scope: 'this_only', recurrence_id: isoAt(3), title: 'Renamed', send_invitations: true }, null, 'send_invitations=true requires at least one attendee'],
   ['invitations for a whole series once everyone is removed', () => series({ attendees: [guest('ana')] }), { remove_attendees: [{ email: '*' }], send_invitations: true }, null, 'send_invitations=true requires at least one attendee'],
@@ -183,16 +179,15 @@ const REFUSALS = [
 // The refusals of the two functions no edit from the tool reaches, and why:
 //   - modifyCalendarEvent "event_id is required", splitRecurringEvent "event_id
 //     is required" and "recurrence_id is required for splitRecurringEvent": the
-//     tool refuses a missing event_id first (row above), and it makes a split
-//     only of a time change named at a later occurrence;
+//     tool refuses a missing event_id first (row above), and it makes no split:
+//     a change from one date on is refused (calendarSeriesQuestion), and with it
+//     every refusal of the split and of a move of the rule's days;
 //   - the refusals of a new repeat rule: the tool refuses every one before it
 //     reads the event (calendarSeriesQuestion);
 //   - splitRecurringEvent "calendar manager unavailable": modifyCalendarEvent
 //     makes that refusal first (row above);
 //   - "invalid recurrence_id format" (occurrenceNamedBy): the tool refuses a
 //     value it cannot read as a date before the check (calendarToolDates);
-//   - modifyCalendarEvent "is a later occurrence": the tool routes a time change
-//     named from a later occurrence to this_and_following first;
 //   - "failed to compute UNTIL value" and "failed to compute new start/end":
 //     computed from an occurrence the series has, with its own end;
 //   - "this series' count cannot be read": the same branch as an end that cannot

@@ -68,13 +68,12 @@ describe('what the assistant is told after the edit', () => {
     expect(run.result).toMatchObject({ ok: true, result: ALL, event_id: 'ser' });
   });
 
-  it('a whole-series time change named at a later occurrence: written from that occurrence on, and told so', async () => {
+  it('a whole-series time change named at a later occurrence: written for every one, and told so', async () => {
     const loaded = onCalendar([series()], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-14', 10), start_iso: iso('2099-01-14', 9) });
     expect(run.state).toBe('exec_success');
-    expect(loaded.calendar.items).toHaveLength(2);
-    const part = loaded.calendar.items.find((it) => it.id !== 'ser');
-    expect(run.result).toMatchObject({ ok: true, result: FOLLOWING(iso('2099-01-14', 10)), event_id: part.id });
+    expect(loaded.calendar.items).toHaveLength(1);
+    expect(run.result).toMatchObject({ ok: true, result: 'Calendar event modified successfully (the entire event/series).', event_id: 'ser' });
   });
 
   it('an edit that changes nothing: Nothing changed, on every scope', async () => {

@@ -926,7 +926,6 @@ describe('split: the two parts make the series\' occurrences', () => {
     for (const [change, newTime, field, newValue, moved, resets] of [
       ['a new start', (at) => ({ start_iso: startIsoOf(after(at, 0, 1)) }), 'startDate', (at) => after(at, 0, 1), anHourLater, true],
       ['a new end', (at) => ({ end_iso: startIsoOf(after(at, 0, 2)) }), 'endDate', (at) => after(at, 0, 2), (k) => k, false],
-      ['a new start given in another zone', (at) => ({ start_iso: inEastDigits(after(at, 0, 1)), timezone: EAST.tzid }), 'startDate', (at) => after(at, 0, 1), anHourLater, true],
     ]) {
       it(`a series ${kind}: ${change} an hour later for this and the following occurrences keeps the series' frame and dates`, async () => {
         const start = makeStart();
@@ -1246,11 +1245,10 @@ describe('split: the two parts make the series\' occurrences', () => {
 
   // A this-and-following change at an occurrence changed on its own is made in
   // one write: the occurrence the edit names takes every field the edit names
-  // and keeps its own changes the edit does not name. Its own start restated
-  // is no new time; a new end alone gives it the new length from its own
-  // start (and the part the same length from the part's start).
+  // and keeps its own changes the edit does not name. A new end alone gives
+  // it the new length from its own start (and the part the same length from
+  // the part's start).
   for (const [name, change, check, times] of [
-    ['its own start restated', { start_iso: '2099-10-15T19:00:00' }, (x) => expect(x.title).toBe('Moved'), ['20991015T190000', '20991015T200000']],
     ['a new end', { end_iso: '2099-10-15T21:00:00' }, (x) => expect(x.title).toBe('Moved'), ['20991015T190000', '20991015T210000']],
     ['a new title', { title: 'Renamed' }, (x) => expect(x.title).toBe('Renamed'), ['20991015T190000', '20991015T200000']],
     ['a new location', { location: 'Room 9' }, (x) => { expect(x.title).toBe('Moved'); expect(x.getProperty('LOCATION')).toBe('Room 9'); }, ['20991015T190000', '20991015T200000']],

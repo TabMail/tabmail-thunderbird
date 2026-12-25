@@ -21,7 +21,8 @@ const source = () => readFileSync(BRIDGE, 'utf8');
 const OWNED = [
   'clockSeconds', 'afterElapsed', 'atInstantInFrameOf', 'intoFrameOf', 'restates', 'timesLeft', 'seriesLength',
   'resolveEditTimes', 'writeSeriesTimes', 'applyNewLength', 'seriesEditTimes', 'shownNaiveIso', 'shownEditTimes',
-  'toCalIDateTimeInFrameOf', 'seriesStartFor',
+  'toCalIDateTimeInFrameOf', 'seriesStartFor', 'seriesTimeRefusal', 'digitsGiven', 'namesNewZone', 'shownZoneChange',
+  'moveDatesToNewZone',
 ];
 
 function walk(node, fn) {
@@ -73,11 +74,11 @@ describe('the times of an edit are read one way', () => {
     }
   });
 
-  it('nativeTime appears only in shownNaiveIso; subtractDate( and addDuration( only where a length is measured or added', () => {
+  it('nativeTime appears only in shownNaiveIso and where an end date is written in UTC; subtractDate( and addDuration( only where a length is measured or added', () => {
     const where = (test) => owned().filter(([, u]) => test(u)).map(([name]) => name).sort();
-    expect(where((u) => u.names.has('nativeTime'))).toEqual(['shownNaiveIso']);
-    expect(where((u) => u.methods.has('subtractDate'))).toEqual(['afterElapsed', 'atInstantInFrameOf', 'restates', 'seriesLength']);
-    expect(where((u) => u.methods.has('addDuration'))).toEqual(['afterElapsed', 'applyNewLength', 'atInstantInFrameOf', 'seriesStartFor']);
+    expect(where((u) => u.names.has('nativeTime'))).toEqual(['moveDatesToNewZone', 'shownNaiveIso']);
+    expect(where((u) => u.methods.has('subtractDate'))).toEqual(['afterElapsed', 'atInstantInFrameOf', 'moveDatesToNewZone', 'restates', 'seriesLength']);
+    expect(where((u) => u.methods.has('addDuration'))).toEqual(['afterElapsed', 'applyNewLength', 'atInstantInFrameOf', 'moveDatesToNewZone', 'seriesStartFor']);
   });
 
   it('the file has no sameInstantIn, plusLength, inFrameOf, SKIPPED_HOUR_SECONDS or applyEditToNamedOccurrence', () => {

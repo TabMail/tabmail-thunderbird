@@ -97,24 +97,13 @@ describe('a series whose first date is excluded starts at its first remaining oc
     expect(run.changes).toContain('**Scope:** Every occurrence, past ones too');
   });
 
-  it('a move to another day, named at the first visible occurrence of an all-day series, moves every date by that day', async () => {
-    const ev = fakeEvent({ id: 'ser', title: 'Retreat', startDate: dateOn(d(0)), endDate: dateOn(d(1)) });
-    ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=DAILY;COUNT=5'), recurrenceDate('EXDATE', dateOn(d(0)))]);
-    ev.recurrenceInfo.item = ev;
-    const loaded = onCalendar([ev], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: d(1), start_iso: d(2), end_iso: d(3), all_day: true });
-    expect(run.failReason).toBeUndefined();
-    expect(loaded.calendar.items).toHaveLength(1);
-    const [stored] = loaded.calendar.items;
-    expect(all(stored).map((o) => [o.isDate, o.start])).toEqual([1, 2, 3, 4, 5].map((n) => [true, `${d(n)}T00:00:00`]));
-  });
-
-  it('an "all" time change named at a later occurrence still becomes a split from it (control)', async () => {
+  it('a time change named at a later occurrence moves every date as well', async () => {
     const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso(d(2), 10), start_iso: iso(d(2), 11) });
     expect(run.failReason).toBeUndefined();
-    expect(run.changes).toContain('This occurrence and all future occurrences');
-    expect(loaded.calendar.items).toHaveLength(2);
+    expect(run.changes).toContain('**Scope:** Every occurrence, past ones too');
+    expect(loaded.calendar.items).toHaveLength(1);
+    expect(all(loaded.calendar.items[0]).every((o) => o.start.endsWith('T11:00:00'))).toBe(true);
   });
 
   it('getCalendarEventDetails names the first remaining occurrence first, and not a later one', async () => {
@@ -149,7 +138,7 @@ describe('a series whose first date is excluded starts at its first remaining oc
     const loaded = onCalendar([firstExcluded('FREQ=DAILY;COUNT=5')], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'all', start_iso: iso(d(2), 11) });
     expect(run.card).toBeNull();
-    expect(String(run.failReason)).toMatch(/which date they mean/);
+    expect(String(run.failReason)).toMatch(/ask the user whether they mean just that one/);
     expect(loaded.modifications).toHaveLength(0);
   });
 

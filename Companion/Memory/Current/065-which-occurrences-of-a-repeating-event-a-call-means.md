@@ -39,9 +39,37 @@ years after the start, or a rule finer than a day. It is also left out for a rul
 
 **Older add-ons:** the backend serves `which_ones` from protocol 2.0.2 only, so an installed add-on keeps its own rules.
 
-The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); of the tools only a
-time change of the whole series named at a later occurrence reaches it (`routeSeriesTimeChange`).
+**An event's notes** are printed by both reads, by `event_id` and by start: a new series that takes over from an ended one
+gets them, and an edit that replaces the notes can keep what is there.
+
+## A new time for every occurrence
+
+`seriesTimeRefusal` (bridge) decides before anything is changed; the iPhone's `CalendarSeriesScope` has the same rules.
+
+- **Any occurrence can be named,** and stands for all of them: the new time is given on its own date, and every occurrence,
+  past ones too, gets that time by the clock. With none named it is the series' first.
+- **The card shows the occurrence named,** with the times it has now, and the scope "Every occurrence, past ones too".
+- **Another day is refused,** with the words for a repeat rule: a series is moved to another day in Thunderbird. With none
+  named, the assistant is told to ask whether just that one is meant.
+- **An occurrence moved on its own can't be named** for a new start: it is not at the series' time, so the card would show a
+  change that is not the series'. A new end alone can: it is a length. With none named, the start is for the first one's
+  place in the series, whatever time that one was moved to. One in another zone at the series' moment can be named: its
+  times are the ones the edit and the card go by, but whether a zone given is new is asked of the series.
+- **Nor can one the series has at another time of day:** a date added with its own time, or a rule with several hours (other
+  programs write both). The change is a difference there, not the time on the card.
+- **A time zone given with a new start is stored,** for a series, one occurrence and a single event, as on the iPhone, and
+  the card names both zones. Without one, the event keeps its own. A zone without a new start changes nothing; an
+  `end_iso` alone is only read in it.
+- **A zone in which the occurrence falls on another date is refused for a series,** as its days would be other ones there.
+  The refusal says how to give it that time in its own zone, and that it then shifts in the other one when only one of
+  them changes its clocks.
+- **The last day, excluded and added dates follow by the clock** when a series changes its zone (`moveDatesToNewZone`):
+  Thunderbird moves them by the start's change in UTC, an hour off where the zones change their clocks on other days, which
+  would lose the last occurrence or bring an excluded one back.
+
+The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); no tool reaches it.
 
 Tests: `test/calendarSeriesQuestion.test.js` (the rules, through both tools, the cards and the bridge),
+`test/calendarSeriesNewTime.test.js` (a new time for every occurrence, and time zones),
 `test/helpers/readWeekdayCases.js` (weekdays and the date after the end, west and east of UTC). The older calendar tests name the bridge's scopes;
 `test/helpers/bridgeWords.js` turns those into the assistant's words with the user's answer already in the chat.

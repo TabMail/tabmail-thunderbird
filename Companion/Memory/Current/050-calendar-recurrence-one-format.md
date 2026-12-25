@@ -384,7 +384,7 @@ same design (tabmail-ios #421).
   - **The first occurrence is the one Thunderbird expands first (#386, #404, 2026-11-11).** ONE primitive,
     `firstOccurrenceOf` (earliest start Thunderbird expands: an excluded date is none, a changed occurrence
     at its own time), used in three places: `getCalendarEventDetails` with no `recurrence_id` shows the series
-    at it (so `calendar_event_read`, both cards and the no-`recurrence_id` routing in `routeSeriesTimeChange`
+    at it (so `calendar_event_read` and both cards
     read it; a series with no occurrence left shows its stored start); `isFirstOccurrence` is "rid is its
     RECURRENCE-ID" (`recurrenceIdIsFirst`, so the edit's `all` routing and the delete's "this and following from the first = all" routing; the `all` refusal in `modifyCalendarEvent`; the split refusal; the delete's `this_and_following` refusal);
     and an `all` time change with no `recurrence_id` is read against it (`namedRid` in `modifyCalendarEvent`).
@@ -448,14 +448,10 @@ same design (tabmail-ios #421).
     now does. Superseded: (first version) the changed occurrences kept their times on such a move while their
     RECURRENCE-IDs moved; (second) a same-day change was let through and a day move refused only with changed
     occurrences, advising "make the move first", which led into the same-day breakage.
-  - **Named from a later occurrence:** the edit tool rewrites `edit_scope` to `this_and_following` before the card
-    (`routeSeriesTimeChange`, using `getCalendarEventDetails`' optional `recurrence_id` → `recurrenceIdIsFirst`,
-    absent when it names no single occurrence), so the card, the bridge and the result agree; the following part
-    gets the same shift. A `recurrence_id` that names no occurrence is refused by the bridge's check before the card
-    (#339). Superseded: the read also gave `recurrenceIdError`, which the tool returned as its own refusal.
-    The bridge refuses an `all` time change named from a later occurrence, naming `this_and_following`.
-  - **Unclear:** no `recurrence_id` and another date → the tool refuses before the card, telling the model to ask
-    "just that date, or that date and every later one".
+  - **Since protocol 2.0.2 (#465)** the edit tool gives a new time to every occurrence, whichever is named, and refuses
+    another day ([a new time for every occurrence](065-which-occurrences-of-a-repeating-event-a-call-means.md)). Superseded:
+    a time change named from a later occurrence was rewritten to `this_and_following` (`routeSeriesTimeChange`), and one
+    from the first moved the rule's days with it; the bridge's split still does both.
   - A `recurrence_id` without `edit_scope` stays `this_only`. Superseded (before #287): an `all` move set the
     series' start to the given date and kept the rule's days and the changed occurrences' times, so a move named
     from a later occurrence dropped the earlier ones and shifted UNTIL, EXDATEs and exceptions for attendees.

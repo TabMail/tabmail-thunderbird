@@ -128,6 +128,22 @@ export function readWeekdayCases(tzid) {
     });
   });
 
+  describe(`calendar_event_read prints an event's notes, the user in ${tzid}`, () => {
+    const lunch = (notes) => fakeEvent({ id: 'ser', title: 'Lunch', startDate: at(tzid, day(0), 12), endDate: at(tzid, day(0), 13), properties: notes === undefined ? {} : { DESCRIPTION: notes } });
+    it('read by its event_id and by its start', async () => {
+      onCalendar([lunch('Bring the plans.\nJoin: https://example.com/room')], tzid);
+      const read = await readSeries();
+      for (const { text } of [read, await readOccurrence(read.start_iso)]) {
+        expect(text).toContain('description: Bring the plans.\nJoin: https://example.com/room');
+      }
+    });
+    it.each([['no notes', undefined], ['empty notes', ''], ['blank notes', ' \n']])('and no line for %s', async (_what, notes) => {
+      onCalendar([lunch(notes)], tzid);
+      const read = await readSeries();
+      for (const { text } of [read, await readOccurrence(read.start_iso)]) expect(text).not.toContain('description');
+    });
+  });
+
   describe(`calendar_event_read names the weekdays, the user in ${tzid}`, () => {
     // Early and late, so that the day in UTC is another one on either side of it.
     for (const hour of [1, 23]) {

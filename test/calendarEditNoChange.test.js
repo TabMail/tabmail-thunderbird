@@ -68,19 +68,13 @@ function nothingChanged(loaded, run) {
 }
 
 describe('an edit that only restates the event changes nothing', () => {
-  it('all, named at the moved first occurrence, the series\' own start: Nothing changed, no card, the occurrence keeps its time', async () => {
+  // Named, that occurrence is refused for a new time (calendarSeriesNewTime).
+  it('all, with none named and the first occurrence moved on its own, the series\' own start: Nothing changed, no card, that occurrence keeps its time', async () => {
     const loaded = onCalendar([movedFirst()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-10', 11), start_iso: iso('2099-01-10', 10) });
+    const run = await edit({ event_id: 'ser', edit_scope: 'all', start_iso: iso('2099-01-10', 10) });
     nothingChanged(loaded, run);
     const ex = loaded.calendar.items[0].recurrenceInfo.getExceptionFor(la('2099-01-10', 10));
     expect([digits(ex.startDate), digits(ex.endDate)]).toEqual(['2099-01-10T11:00:00', '2099-01-10T12:00:00']);
-  });
-
-  it('all, named at the moved first occurrence, its own start: no change', async () => {
-    const loaded = onCalendar([movedFirst()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-10', 11), start_iso: iso('2099-01-10', 11) });
-    nothingChanged(loaded, run);
-    expect(digits(loaded.calendar.items[0].startDate)).toBe('2099-01-10T10:00:00');
   });
 
   it('every time and field restated on the series, one occurrence and a single event: no card, no write', async () => {

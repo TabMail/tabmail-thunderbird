@@ -153,7 +153,7 @@
             "properties": {
               "event_id": { "type": "string" },
               "calendar_id": { "type": "string", "optional": true, "description": "Optional calendar ID for faster lookup. If provided, searches this calendar first." },
-              "recurrence_id": { "type": "string", "optional": true, "description": "For recurring events, the recurrence ID (start ISO of the target occurrence). Required when edit_scope is 'this_only' or 'this_and_following'." },
+              "recurrence_id": { "type": "string", "optional": true, "description": "For recurring events, the recurrence ID (start ISO of the target occurrence). Required when edit_scope is 'this_only' or 'this_and_following'. With 'all', the occurrence a new time is given for; the series' first when omitted." },
               "edit_scope": {
                 "type": "string",
                 "optional": true,
@@ -242,6 +242,12 @@
                 "to": { "type": "object", "properties": { "start_iso": { "type": "string" }, "end_iso": { "type": "string" }, "all_day": { "type": "boolean" } } }
               }
             },
+            "zoneChange": {
+              "type": "object", "optional": true,
+              "description": "With check_only: the time zone (IANA id) the event is in and the one the edit puts it in; absent when it stays in its own.",
+              "properties": { "from": { "type": "string" }, "to": { "type": "string" } }
+            },
+            "anotherDay": { "type": "boolean", "optional": true, "description": "With ok false: the edit would move a whole series to another day." },
             "resetsChangedOccurrences": { "type": "boolean", "optional": true, "description": "With check_only: whether a new start of the series (or of the part from the split on) resets the occurrences changed on their own and brings back the excluded ones." },
             "error": { "type": "string", "optional": true }
           }

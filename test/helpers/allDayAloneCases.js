@@ -172,6 +172,17 @@ async function kindChangeMade(userTzid, items, args, { toAllDay, covers, clock =
   return run;
 }
 
+/** A new time for every occurrence, named at one that was moved on its own: refused before the card, nothing written. */
+async function movedRefused(userTzid, items, args) {
+  const loaded = onCalendar(items, userTzid);
+  const before = table(loaded.calendar.items);
+  const run = await edit(args);
+  expect(run.failReason).toMatch(/^the occurrence named was moved on its own before \(the series has it at /);
+  expect(run.card).toBeNull();
+  expect(loaded.modifications).toHaveLength(0);
+  expect(table(loaded.calendar.items)).toEqual(before);
+}
+
 /** "Nothing changed": no card, no write, no split. */
 async function nothingChanged(userTzid, items, args) {
   const loaded = onCalendar(items, userTzid);
@@ -242,89 +253,46 @@ export function defineAllDayAloneSuite(userTzid) {
     });
   });
 
-  describe(`${userTzid}: a change of kind given at an occurrence already of that kind, with its own dates, changes the series`, () => {
-    // The occurrence the edit names was changed on its own to the kind asked;
-    // the edit gives that occurrence's own dates. Every other occurrence it
-    // covers takes the new kind (never "Nothing changed").
-    const from = (day) => day >= NAMED_DAY;
-    const allDayAt = { start_iso: NAMED_DAY, end_iso: dayAfter(NAMED_DAY) };
-    const timedAt = { start_iso: iso(NAMED_DAY, 10), end_iso: iso(NAMED_DAY, 11) };
-    it('timed series, edit_scope all named there: routed to from that occurrence on', async () => {
-      await kindChangeMade(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: NAMED_DAY, ...allDayAt }, { toAllDay: true, covers: from });
-    });
-    it('all-day series, edit_scope all named there: routed to from that occurrence on', async () => {
-      await kindChangeMade(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(NAMED_DAY, 10), ...timedAt }, { toAllDay: false, covers: from });
-    });
-    it('timed series made all-day, edit_scope all, named at its first occurrence made all-day on its own', async () => {
-      await kindChangeMade(userTzid, [f.timedSeriesWithAllDayOn(FIRST_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: FIRST_DAY, start_iso: FIRST_DAY, end_iso: dayAfter(FIRST_DAY) }, { toAllDay: true, covers: all });
-    });
-    it('all-day series made timed, edit_scope all, named at its first occurrence made timed on its own', async () => {
-      await kindChangeMade(userTzid, [f.allDaySeriesWithTimedOn(FIRST_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(FIRST_DAY, 10), start_iso: iso(FIRST_DAY, 10), end_iso: iso(FIRST_DAY, 11) }, { toAllDay: false, covers: all });
-    });
-    it('all_day alone there is refused before the card, both kinds', async () => {
-      await kindChangeRefused(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: NAMED_DAY }, { toAllDay: true });
-      await kindChangeRefused(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(NAMED_DAY, 10) }, { toAllDay: false });
+  describe(`${userTzid}: a change of kind with both times, for the whole series`, () => {
+    it('named at a later occurrence: every occurrence takes the new kind, past ones too', async () => {
+      await kindChangeMade(userTzid, [f.timedSeries()], { event_id: 'ser', edit_scope: 'all', recurrence_id: timedRid, start_iso: NAMED_DAY, end_iso: dayAfter(NAMED_DAY) }, { toAllDay: true, covers: all, clock: '00:00:00', length: 86400 });
+      await kindChangeMade(userTzid, [f.allDaySeries()], { event_id: 'ser', edit_scope: 'all', recurrence_id: allDayRid, start_iso: iso(NAMED_DAY, 10), end_iso: iso(NAMED_DAY, 11) }, { toAllDay: false, covers: all, clock: '10:00:00', length: 3600 });
     });
   });
 
-  describe(`${userTzid}: all_day of the series' kind, with times, at an occurrence made the other kind on its own, changes that occurrence's kind`, () => {
-    // The kind changed is the named occurrence's: with both times the change
-    // is made from it on (never "Nothing changed", and the card and the write
-    // agree); a start alone is refused for both times, whatever its time.
-    // Every occurrence ends of the series' kind; the times given hold from
-    // the named one on.
-    const from = { covers: all, timesOn: (day) => day >= NAMED_DAY };
-    const HOUR = 3600, DAY = 86400;
-    const timedFrom = (extra, day = NAMED_DAY, scope = 'all') => [[f.timedSeriesWithAllDayOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: day, ...extra }];
-    const allDayFrom = (extra, day = NAMED_DAY, scope = 'all') => [[f.allDaySeriesWithTimedOn(day)], { event_id: 'ser', edit_scope: scope, recurrence_id: iso(day, 10), ...extra }];
-    it('(a) the series\' own times: timed from that occurrence on, at 10:00 for an hour', async () => {
-      await kindChangeMade(userTzid, ...timedFrom({ start_iso: iso(NAMED_DAY, 10), end_iso: iso(NAMED_DAY, 11) }), { toAllDay: false, ...from, clock: '10:00:00', length: HOUR });
+  // An occurrence made the other kind on its own is not at the series' place,
+  // so no new time for every occurrence is named from it, of either kind.
+  describe(`${userTzid}: named at an occurrence made the other kind on its own, a new time for every occurrence is refused`, () => {
+    for (const [which, day] of [['the first', FIRST_DAY], ['a later one', NAMED_DAY]]) {
+      const allDayAt = { start_iso: day, end_iso: dayAfter(day) };
+      const timedAt = { start_iso: iso(day, 10), end_iso: iso(day, 11) };
+      it(`${which}, both kinds, given its own dates, the series' own times or a start alone`, async () => {
+        for (const [make, rid] of [[f.timedSeriesWithAllDayOn, day], [f.allDaySeriesWithTimedOn, iso(day, 10)]]) {
+          for (const args of [{ all_day: true, ...allDayAt }, { all_day: false, ...timedAt }, { all_day: true, start_iso: day }, { all_day: false, start_iso: iso(day, 14) }]) {
+            await movedRefused(userTzid, [make(day)], { event_id: 'ser', edit_scope: 'all', recurrence_id: rid, ...args });
+          }
+        }
+      });
+    }
+    it('all_day alone there is refused for both times', async () => {
+      await kindChangeRefused(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: NAMED_DAY }, { toAllDay: true });
+      await kindChangeRefused(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(NAMED_DAY, 10) }, { toAllDay: false });
     });
-    it('(a) mirror: the series\' own dates: all-day from that occurrence on, one day each', async () => {
-      await kindChangeMade(userTzid, ...allDayFrom({ start_iso: NAMED_DAY, end_iso: dayAfter(NAMED_DAY) }), { toAllDay: true, ...from, clock: '00:00:00', length: DAY });
-    });
-    it('(a) edit_scope all named at a first occurrence made the other kind on its own, both kinds', async () => {
-      await kindChangeMade(userTzid, ...timedFrom({ start_iso: iso(FIRST_DAY, 10), end_iso: iso(FIRST_DAY, 11) }, FIRST_DAY, 'all'), { toAllDay: false, covers: all, clock: '10:00:00', length: HOUR });
-      await kindChangeMade(userTzid, ...allDayFrom({ start_iso: FIRST_DAY, end_iso: dayAfter(FIRST_DAY) }, FIRST_DAY, 'all'), { toAllDay: true, covers: all, clock: '00:00:00', length: DAY });
-    });
-    it('(b) a start alone at the series\' own time is refused, nothing written, both kinds', async () => {
-      await kindChangeRefused(userTzid, ...timedFrom({ start_iso: iso(NAMED_DAY, 10) }), { toAllDay: false, onlyNamedDiffers: true });
-      await kindChangeRefused(userTzid, ...allDayFrom({ start_iso: NAMED_DAY }), { toAllDay: true, onlyNamedDiffers: true });
-    });
-    it('(d) a start alone at another time is refused, nothing written, both kinds', async () => {
-      await kindChangeRefused(userTzid, ...timedFrom({ start_iso: iso(NAMED_DAY, 14) }), { toAllDay: false, onlyNamedDiffers: true });
-      await kindChangeRefused(userTzid, ...allDayFrom({ start_iso: dayAfter(NAMED_DAY) }), { toAllDay: true, onlyNamedDiffers: true });
-    });
-    it('(e) an end alone is refused for both times, nothing written', async () => {
-      await kindChangeRefused(userTzid, ...timedFrom({ end_iso: iso(NAMED_DAY, 12) }), { toAllDay: false, onlyNamedDiffers: true });
-    });
-    it('(e) mirror: an end alone is refused for both times, nothing written', async () => {
-      await kindChangeRefused(userTzid, ...allDayFrom({ end_iso: dayAfter(dayAfter(NAMED_DAY)) }), { toAllDay: true, onlyNamedDiffers: true });
-    });
-    it('(c) the series\' own start with another end: the card and the write agree, timed for 2 hours', async () => {
-      const run = await kindChangeMade(userTzid, ...timedFrom({ start_iso: iso(NAMED_DAY, 10), end_iso: iso(NAMED_DAY, 12) }), { toAllDay: false, ...from, clock: '10:00:00', length: 2 * HOUR });
-      expect(run.changes).toContain('**All-day event:**');
-    });
-    it('(c) mirror: the series\' own start day with a later end: all-day for 2 days', async () => {
-      const run = await kindChangeMade(userTzid, ...allDayFrom({ start_iso: NAMED_DAY, end_iso: dayAfter(dayAfter(NAMED_DAY)) }), { toAllDay: true, ...from, clock: '00:00:00', length: 2 * DAY });
-      expect(run.changes).toContain('**All-day event:**');
+    it('an end alone there is refused for both times', async () => {
+      await kindChangeRefused(userTzid, [f.timedSeriesWithAllDayOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: NAMED_DAY, end_iso: iso(NAMED_DAY, 12) }, { toAllDay: false, onlyNamedDiffers: true });
+      await kindChangeRefused(userTzid, [f.allDaySeriesWithTimedOn(NAMED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(NAMED_DAY, 10), end_iso: dayAfter(dayAfter(NAMED_DAY)) }, { toAllDay: true, onlyNamedDiffers: true });
     });
   });
 
   describe(`${userTzid}: a change of kind at an occurrence changed on its own and of the series' kind shows that occurrence's old times on the card`, () => {
     const MOVED_DAY = '2099-01-12';
-    it('timed series, the occurrence moved to 14:00-14:30, made all-day from it on: the card\'s old start and end are 14:00 and 14:30', async () => {
-      const run = await kindChangeMade(userTzid, [f.timedSeriesMovedOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(MOVED_DAY, 14), start_iso: MOVED_DAY, end_iso: dayAfter(MOVED_DAY) }, { toAllDay: true, covers: (day) => day >= MOVED_DAY });
-      expect(timeChange(run.changes, 'Start')?.from).toContain('14:00');
-      expect(timeChange(run.changes, 'End')?.from).toContain('14:30');
+    it('timed series, the occurrence moved to 14:00-14:30: refused, as it is not at the series\' time', async () => {
+      for (const day of [FIRST_DAY, MOVED_DAY]) {
+        await movedRefused(userTzid, [f.timedSeriesMovedOn(day)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(day, 14), all_day: true, start_iso: day, end_iso: dayAfter(day) });
+      }
     });
-    it('timed series, edit_scope all named at a first occurrence moved to 14:00-14:30: the card\'s old start and end are 14:00 and 14:30', async () => {
-      const run = await kindChangeMade(userTzid, [f.timedSeriesMovedOn(FIRST_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: iso(FIRST_DAY, 14), start_iso: FIRST_DAY, end_iso: dayAfter(FIRST_DAY) }, { toAllDay: true, covers: all });
-      expect(timeChange(run.changes, 'Start')?.from).toContain('14:00');
-      expect(timeChange(run.changes, 'End')?.from).toContain('14:30');
-    });
-    it('mirror: all-day series, the occurrence made two days long, made timed from it on: the card\'s old end is its own last day', async () => {
-      const run = await kindChangeMade(userTzid, [f.allDaySeriesLongerOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: MOVED_DAY, start_iso: iso(MOVED_DAY, 9), end_iso: iso(MOVED_DAY, 10) }, { toAllDay: false, covers: (day) => day >= MOVED_DAY });
+    it('all-day series, the occurrence made two days long, all made timed: the card\'s old end is its own last day', async () => {
+      const run = await kindChangeMade(userTzid, [f.allDaySeriesLongerOn(MOVED_DAY)], { event_id: 'ser', edit_scope: 'all', recurrence_id: MOVED_DAY, start_iso: iso(MOVED_DAY, 9), end_iso: iso(MOVED_DAY, 10) }, { toAllDay: false, covers: all });
       expect(timeChange(run.changes, 'End')?.from).toContain('2099/01/13');
     });
   });
