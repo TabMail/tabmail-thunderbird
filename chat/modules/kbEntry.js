@@ -11,7 +11,9 @@ import { decoderFor, oneLine } from "../../agent/modules/storedText.js";
 /** The knowledge base (`text` with its `values`) with a tool's finished `entry` in it: { isNew, edit }, `edit` as `editText`
  * takes it. An entry already there, stored the same or reading exactly the same, makes no new line: its line stays as
  * it is and takes the hidden values it lacks (one that reached this computer without them), and `edit` is null when it
- * lacks none. Anything looser would take a corrected password for the old one. Null when the entry can't be added. */
+ * lacks none. Anything looser would take a corrected password for the old one. (The patch
+ * code's own duplicate check does set letter case and quotes aside, but in the stored text, where a hidden value is its
+ * id.) Null when the entry can't be added. */
 export async function withEntry(entry, text, values) {
   const updated = applyKBPatch(text, `ADD\n${entry.text}`);
   if (updated === null) return null;
