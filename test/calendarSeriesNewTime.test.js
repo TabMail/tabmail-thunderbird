@@ -199,6 +199,15 @@ describe('a new time for every occurrence with none named, the first one moved o
     expect(all.map((o) => o.start)).toEqual(Array.from({ length: 10 }, (_, i) => iso(dayPlus(MONDAY, 7 * i), hour)));
     expect(all.every((o) => o.end.endsWith(`T${end}`))).toBe(true);
   });
+
+  it('a series at midnight whose first one was made all-day: all of them become all-day', async () => {
+    const changed = [{ rid: at(LA, MONDAY, 0), start: dateOn(MONDAY), end: dateOn(dayPlus(MONDAY, 1)) }];
+    const loaded = onCalendar([weekly({ hour: 0, changed })], LA);
+    const run = await edit(every({ all_day: true, start_iso: MONDAY, end_iso: dayPlus(MONDAY, 1) }));
+    expect(run.failReason).toBeUndefined();
+    expect(run.card).toBeTruthy();
+    expect(occurrencesOf(loaded.calendar.items[0], '2099-10-01', '2100-01-01').every((o) => o.isDate)).toBe(true);
+  });
 });
 
 describe('an occurrence the series has at another time of day', () => {
@@ -407,6 +416,24 @@ describe('a time zone given with a new start is stored', () => {
     expect(run.failReason).toBeUndefined();
     expect(run.changes).not.toContain('Time zone');
     expect(occurrencesOf(loaded.calendar.items[0], '2099-10-20', '2099-10-21')[0].isDate).toBe(true);
+  });
+
+  it('an all-day series given its own dates, a zone and a new title gets the title, and its excluded date stays', async () => {
+    const series = allDay();
+    series.recurrenceInfo.appendRecurrenceItem(recurrenceDate('EXDATE', dateOn('2099-10-26')));
+    const loaded = onCalendar([series], LA);
+    const run = await edit(every({ recurrence_id: '2099-10-19', start_iso: '2099-10-19', end_iso: '2099-10-20', timezone: NEW_YORK, title: 'Retreat' }));
+    expect(run.failReason).toBeUndefined();
+    expect(run.changes).not.toContain('will be reset');
+    expect(loaded.calendar.items[0].title).toBe('Retreat');
+    expect(occurrencesOf(loaded.calendar.items[0], '2099-10-26', '2099-10-27')).toEqual([]);
+  });
+
+  it('its own zone with its own start is no change, and no zone is asked for', async () => {
+    onCalendar([weekly()], LA);
+    const run = await edit(every({ recurrence_id: iso('2099-10-19', 9), start_iso: iso('2099-10-19', 9), timezone: LA }));
+    expect(run.card).toBeNull();
+    expect(run.result.result).toMatch(/^Nothing changed: the event already has every time/);
   });
 
   it('a zone alone changes nothing, and the assistant is told what is missing', async () => {
