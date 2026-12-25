@@ -266,6 +266,88 @@ describe('a time zone given with a new start is stored', () => {
     expect([storedStart(loaded).timezone.tzid, digits(storedStart(loaded))]).toEqual([NEW_YORK, iso(MONDAY, 12)]);
   });
 
+  // One occurrence put in New York on its own is still at the series' moment.
+  const inNewYork = (over = {}) => ({ rid: at(LA, '2099-10-19', 9), start: at(NEW_YORK, '2099-10-19', 12), end: at(NEW_YORK, '2099-10-19', 13), ...over });
+
+  it('for one occurrence, and then for every one named at it with the same times', async () => {
+    const loaded = onCalendar([weekly()], LA);
+    const times = { event_id: 'ser', recurrence_id: iso('2099-10-19', 9), start_iso: iso('2099-10-19', 12), timezone: NEW_YORK };
+    expect((await edit({ ...times, edit_scope: 'this_only' })).failReason).toBeUndefined();
+    expect(storedStart(loaded).timezone.tzid).toBe(LA);
+    const run = await edit({ ...times, edit_scope: 'all' });
+    expect(run.failReason).toBeUndefined();
+    expect(cardChange(run.changes, 'Time zone')).toEqual({ from: LA, to: NEW_YORK });
+    expect([storedStart(loaded).timezone.tzid, digits(storedStart(loaded))]).toEqual([NEW_YORK, iso(MONDAY, 12)]);
+  });
+
+  it('not when the series\' own start and zone are repeated at an occurrence in another zone: it stays as it was changed', async () => {
+    const loaded = onCalendar([weekly({ changed: [inNewYork()] })], LA);
+    const run = await edit(every({ recurrence_id: iso('2099-10-19', 9), start_iso: iso('2099-10-19', 9), timezone: LA, title: 'Check-in' }));
+    expect(run.failReason).toBeUndefined();
+    expect(loaded.calendar.items[0].title).toBe('Check-in');
+    expect(occurrencesOf(loaded.calendar.items[0], '2099-10-19', '2099-10-20').map((o) => o.tzid)).toEqual([NEW_YORK]);
+    expect(storedStart(loaded).timezone.tzid).toBe(LA);
+  });
+
+  describe('named at an occurrence in another zone that has its own length', () => {
+    const longer = () => weekly({ changed: [inNewYork({ end: at(NEW_YORK, '2099-10-19', 14) })] });
+    const named = (args) => every({ recurrence_id: iso('2099-10-19', 9), ...args });
+    const all = (loaded) => occurrencesOf(loaded.calendar.items[0], '2099-10-01', '2100-01-01');
+
+    it.each([['no zone', {}], ['the series\' zone', { timezone: LA }]])('its times repeated with a new title and %s: every length stays', async (_what, zone) => {
+      const loaded = onCalendar([longer()], LA);
+      const run = await edit(named({ title: 'Check-in', start_iso: iso('2099-10-19', 9), end_iso: iso('2099-10-19', 11), ...zone }));
+      expect(run.failReason).toBeUndefined();
+      expect(run.changes).not.toMatch(/Start time|End time|Time zone/);
+      expect(loaded.calendar.items[0].title).toBe('Check-in');
+      expect(all(loaded).filter((o) => o.tzid === LA).every((o) => o.end.endsWith('T10:00:00'))).toBe(true);
+      expect(all(loaded).filter((o) => o.tzid === NEW_YORK).map((o) => o.end)).toEqual([iso('2099-10-19', 14)]);
+    });
+
+    it.each([['no zone', {}], ['the series\' zone', { timezone: LA }]])('its start repeated with the series\' end and %s: it gets that end too', async (_what, zone) => {
+      const loaded = onCalendar([longer()], LA);
+      const run = await edit(named({ start_iso: iso('2099-10-19', 9), end_iso: iso('2099-10-19', 10), ...zone }));
+      expect(timeChange(run.changes, 'End')).toEqual({ from: await asCard(iso('2099-10-19', 11)), to: await asCard(iso('2099-10-19', 10)) });
+      expect(all(loaded).filter((o) => o.tzid === NEW_YORK).map((o) => o.end)).toEqual([iso('2099-10-19', 13)]);
+    });
+
+    it('a new start: the card shows its own end as the old one', async () => {
+      const loaded = onCalendar([longer()], LA);
+      const run = await edit(named({ start_iso: iso('2099-10-19', 11) }));
+      expect(field(run.header, 'End')).toBe(await asCard(iso('2099-10-19', 11)));
+      expect(timeChange(run.changes, 'End')).toEqual({ from: await asCard(iso('2099-10-19', 11)), to: await asCard(iso('2099-10-19', 12)) });
+      expect(all(loaded).every((o) => o.start.endsWith('T11:00:00') && o.end.endsWith('T12:00:00') && o.tzid === LA)).toBe(true);
+    });
+
+    it('its start and zone given for every one: the card names both zones and its own end as the old one', async () => {
+      const loaded = onCalendar([longer()], LA);
+      const run = await edit(named({ start_iso: iso('2099-10-19', 12), timezone: NEW_YORK }));
+      expect(cardChange(run.changes, 'Time zone')).toEqual({ from: LA, to: NEW_YORK });
+      expect(timeChange(run.changes, 'End')).toEqual({ from: await asCard(iso('2099-10-19', 11)), to: await asCard(iso('2099-10-19', 10)) });
+      expect(all(loaded).every((o) => o.start.endsWith('T12:00:00') && o.end.endsWith('T13:00:00') && o.tzid === NEW_YORK)).toBe(true);
+    });
+  });
+
+  it('a start as the read tool prints it in the night the clocks go back keeps its moment', async () => {
+    // 1 November 2099, 01:30 the second time in Los Angeles (UTC-8) is 04:30 in New York; by the first it is 03:30.
+    for (const [offset, hour] of [['UTC-7', 3], ['UTC-8', 4]]) {
+      const loaded = onCalendar([fakeEvent({ id: 'one', title: 'Lunch', startDate: at(LA, '2099-11-01', 20), endDate: at(LA, '2099-11-01', 21) })], LA);
+      const run = await edit({ event_id: 'one', start_iso: `${iso('2099-11-01', 1, 30)} (${offset})`, timezone: NEW_YORK });
+      expect(run.failReason).toBeUndefined();
+      const start = storedStart(loaded, 'one');
+      expect([start.timezone.tzid, digits(start)]).toEqual([NEW_YORK, iso('2099-11-01', hour, 30)]);
+    }
+  });
+
+  it('that printed start repeated with the series\' own zone is no new start: only the title changes', async () => {
+    const changed = [{ rid: at(LA, '2099-11-08', 1, 30), start: at(LA, '2099-11-08', 5), end: at(LA, '2099-11-08', 6) }];
+    const loaded = onCalendar([weekly({ day: '2099-11-01', hour: 1, minute: 30, rule: 'FREQ=WEEKLY;COUNT=4', changed })], LA);
+    const run = await edit(every({ start_iso: `${iso('2099-11-01', 1, 30)} (UTC-8)`, timezone: LA, title: 'Check-in' }));
+    expect(run.failReason).toBeUndefined();
+    expect(loaded.calendar.items[0].title).toBe('Check-in');
+    expect(starts(loaded, '2099-11-08', '2099-11-09')).toEqual([iso('2099-11-08', 5)]);
+  });
+
   it('not for a series that repeats at set hours, also at the same moment', async () => {
     const run = await refused([weekly({ rule: 'FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;COUNT=10' })], every({ start_iso: iso(MONDAY, 12), timezone: NEW_YORK }));
     expect(run.failReason).toContain('repeats at set hours');

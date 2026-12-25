@@ -51,8 +51,8 @@ const LA = 'America/Los_Angeles';
 const SYDNEY = 'Australia/Sydney';
 const la = (day, hour, minute = 0) => at(LA, day, hour, minute);
 
-const FIRST_NIGHT_REPEATED_HOUR = 'the first occurrence would end inside the hour the clocks repeat that night, which the calendar cannot store as the length asked; ask the user for another end time, or to start the change from another occurrence';
-const OTHER_KIND = 'the occurrence this edit names was made all-day or timed on its own, so the new length of the other occurrences cannot be measured from it; give start_iso too, or name another occurrence';
+const FIRST_NIGHT_REPEATED_HOUR = 'the first occurrence would end inside the hour the clocks repeat that night, which the calendar cannot store as the length asked; ask the user for another end time';
+const OTHER_KIND = 'the occurrence this edit names was made all-day or timed on its own, so the new length of the other occurrences cannot be measured from it; name another occurrence';
 const skipped = (digitsIso, tzid) => `${digitsIso} does not exist in ${tzid}: the clocks skip that time that day; ask the user for another time`;
 
 // Refused before the card: no card, nothing written, the assistant told why.

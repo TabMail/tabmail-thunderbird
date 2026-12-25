@@ -53,7 +53,8 @@ gets them, and an edit that replaces the notes can keep what is there.
   named, the assistant is told to ask whether just that one is meant.
 - **An occurrence moved on its own can't be named** for a new start: it is not at the series' time, so the card would show a
   change that is not the series'. A new end alone can: it is a length. With none named, the start is for the first one's
-  place in the series, whatever time that one was moved to.
+  place in the series, whatever time that one was moved to. One in another zone at the series' moment can be named: its
+  times are the ones the edit and the card go by, but whether a zone given is new is asked of the series.
 - **Nor can one the series has at another time of day:** a date added with its own time, or a rule with several hours (other
   programs write both). The change is a difference there, not the time on the card.
 - **A time zone given with a new start is stored,** for a series, one occurrence and a single event, as on the iPhone, and

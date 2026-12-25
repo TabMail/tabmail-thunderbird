@@ -666,8 +666,7 @@ function firstOccurrenceOf(series) {
 // Whether `rid`, a RECURRENCE-ID of `master`'s series, is its first occurrence:
 // the one Thunderbird expands first (firstOccurrenceOf), the one the read tools
 // show for the series. It is the series' own start unless that occurrence is
-// excluded or moved (#386). A whole-series time change names this one (#287),
-// and a split here would leave no occurrence before it.
+// excluded or moved (#386). A split here would leave no occurrence before it.
 function isFirstOccurrence(master, rid) {
   const first = firstOccurrenceOf(master);
   return !!first && first.recurrenceId.compare(rid) === 0;
@@ -1999,8 +1998,8 @@ function shownZoneChange(from, to) {
 // a length.
 
 // The refusals of this reading. Each names what the user can give instead.
-const FIRST_NIGHT_REPEATED_HOUR_ERROR = "the first occurrence would end inside the hour the clocks repeat that night, which the calendar cannot store as the length asked; ask the user for another end time, or to start the change from another occurrence";
-const NAMED_OTHER_KIND_ERROR = "the occurrence this edit names was made all-day or timed on its own, so the new length of the other occurrences cannot be measured from it; give start_iso too, or name another occurrence";
+const FIRST_NIGHT_REPEATED_HOUR_ERROR = "the first occurrence would end inside the hour the clocks repeat that night, which the calendar cannot store as the length asked; ask the user for another end time";
+const NAMED_OTHER_KIND_ERROR = "the occurrence this edit names was made all-day or timed on its own, so the new length of the other occurrences cannot be measured from it; name another occurrence";
 function skippedTimeError(given) {
   return `${digitsOf(given)} does not exist in ${given.timezone.tzid}: the clocks skip that time that day; ask the user for another time`;
 }
@@ -2130,10 +2129,11 @@ function restates(iso, tz, stored, allDay) {
 // start_iso and end_iso, those left once a value that restates `ref`'s (the
 // event, the occurrence, or the occurrence a series edit names) is dropped.
 // An end is dropped only when no new start is left: with a new start, the end
-// given sets the length from it. A start that puts the event in another zone is
-// new also at the same moment: the clocks change on other days there.
-function timesLeft(ref, patch, tz) {
-  const start_iso = patch.start_iso && (namesNewZone(ref.startDate, patch, tz) || !restates(patch.start_iso, tz, ref.startDate, patch.all_day)) ? patch.start_iso : undefined;
+// given sets the length from it. A start that puts the event in another zone
+// (than `inZone`'s: a series' own, where the occurrence has another) is new also
+// at the same moment: the clocks change on other days there.
+function timesLeft(ref, patch, tz, inZone = ref.startDate) {
+  const start_iso = patch.start_iso && (namesNewZone(inZone, patch, tz) || !restates(patch.start_iso, tz, ref.startDate, patch.all_day)) ? patch.start_iso : undefined;
   const end_iso = patch.end_iso && (start_iso || !ref.endDate || !restates(patch.end_iso, tz, ref.endDate, patch.all_day)) ? patch.end_iso : undefined;
   return { start_iso, end_iso };
 }
@@ -2181,13 +2181,15 @@ function resolveEditTimes(item, patch, tz, namedRid) {
   // occurrence's never restates it, so none is dropped).
   const kindError = kindChangeTimesError(!!ref.startDate.isDate, patch);
   if (kindError) return { error: kindError };
-  const left = timesLeft(ref, patch, tz);
+  // Whether a zone given is new is asked of the series, also at an occurrence that
+  // has another one. When it isn't, the end is read in the occurrence's (`left`).
+  const left = timesLeft(ref, patch, tz, slot.startDate);
   if (!left.start_iso && !left.end_iso) return { start: null, length: null, ref, refIsChanged };
   if (!left.start_iso && refIsChanged && !!ref.startDate.isDate !== !!item.startDate.isDate) {
     return { error: NAMED_OTHER_KIND_ERROR };
   }
   const start = left.start_iso ? toCalIDateTimeInFrameOf(item, patch)(left.start_iso, tz) : null;
-  const end = left.end_iso ? toCalIDateTimeInFrameOf(start ? item : ref, patch)(left.end_iso, tz) : null;
+  const end = left.end_iso ? toCalIDateTimeInFrameOf(start ? item : ref, { ...patch, ...left })(left.end_iso, tz) : null;
   const startIsDate = start ? !!start.isDate : !!(end ? ref : item).startDate.isDate;
   const endIsDate = end ? !!end.isDate : !!item.endDate.isDate;
   let length = null;
@@ -2206,7 +2208,7 @@ function resolveEditTimes(item, patch, tz, namedRid) {
 //     new time cannot be read from it. An end alone can: it is a length. With
 //     none named, the time is for the series' own place of its first one.
 //   - Nor can it from one the series has at another time of day (an added date,
-//     a rule with several hours, a night the clocks skip that time).
+//     a rule with several hours).
 //   - Another date moves the series to another day (`anotherDay`: the tool has
 //     the words for the user). With no occurrence named, the user is asked.
 //   - A zone where the occurrence is on another date: the rule's days would be
@@ -2723,9 +2725,8 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               recurrence: recurrenceFieldsOfItem(targetEvent.parentItem || targetEvent),
               ...((next) => (next ? { nextAfterEnd: next } : {}))(nextAfterEndOf(series)),
             };
-            // Whether a given recurrence_id names the series' first occurrence: a
-            // whole-series time change names that one, and one named from a
-            // later occurrence is a change from it on (#287). One that names no
+            // Whether a given recurrence_id names the series' first occurrence:
+            // "from this one on" is every one there. One that names no
             // occurrence is left to the edit, which refuses it. An occurrence
             // moved off its slot also gives its original time (the slot), which
             // the confirmation card states: a part split there starts at it
