@@ -74,7 +74,8 @@ let nextPid = 0;
  * Runs an edit through the tool and, when the tool shows the card, the card
  * state and (unless `confirm` is false) the confirmed write. Returns the
  * session, the final state, the failure the assistant is told, the card's
- * details and changes, and the tool's result (completeExecution).
+ * details and changes, the bubble after the write, and the tool's result
+ * (completeExecution).
  */
 export async function edit(args, { confirm = true } = {}) {
   const { edit: tool, fsm, helpers, context } = await modules();
@@ -86,7 +87,7 @@ export async function edit(args, { confirm = true } = {}) {
   await inBridgeWords(tool, ctx)({ calendar_id: 'cal1', ...args }, { callId: pid });
   for (let i = 0; i < 2000 && !ctx.state; i++) await new Promise((r) => setTimeout(r, 1));
   const sess = ctx.fsmSessions[pid];
-  const out = { sess, card: null, header: null, changes: null };
+  const out = { sess, card: null, header: null, changes: null, done: null };
   const was = ctx.activePid;
   ctx.activePid = pid;
   try {
@@ -100,7 +101,9 @@ export async function edit(args, { confirm = true } = {}) {
       // completeExecution reads to report the write.
       if (confirm && out.card) {
         sess.fsmPrevState = 'calendar_event_edit_exec';
+        helpers.streamText.mockClear();
         await fsm.runStateEditCalendarEventExec();
+        out.done = helpers.streamText.mock.calls.map((c) => String(c[1])).at(-1) ?? null;
       }
     }
     out.state = ctx.state;

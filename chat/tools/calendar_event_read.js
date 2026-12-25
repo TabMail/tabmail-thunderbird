@@ -121,6 +121,9 @@ export async function run(args = {}, options = {}) {
         
         // Find the calendar object for this item
         const itemCal = allCalendars.find(c => c.id === it.calendarId) || { id: it.calendarId || "unknown" };
+        if (it.recurrence?.until || it.recurrence?.count) {
+          it.nextAfterEnd = (await browser.tmCalendar.getCalendarEventDetails(it.id, it.calendarId))?.nextAfterEnd;
+        }
         matches.push(formatDetailed(it, itemCal));
       } catch (e) {
         log(`[TMDBG Tools] calendar_event_read: format error: ${e}`, "warn");
@@ -175,6 +178,11 @@ function safeGetCalendarName(cals, id) {
 // tools take them.
 const weekdayLine = (label, iso) => `${label}: ${formatGregorianDay(iso.slice(0, 10), { weekday: "long" })}`;
 
+// A series with an end: the date it would have had next (nextAfterEnd). A new
+// series that goes on from the old one starts there, and the assistant gets
+// that date wrong too.
+const nextAfterEndLines = (iso) => (iso ? [`next_date_after_series_end: ${iso}`, weekdayLine("next_weekday_after_series_end", iso)] : []);
+
 function formatDetailed(it, cal) {
   const lines = [
     `calendar_id: ${cal.id}`,
@@ -205,6 +213,7 @@ function formatDetailed(it, cal) {
   const recurrenceLine = formatRecurrenceLine(it.recurrence);
   if (recurrenceLine) lines.push(recurrenceLine);
   if (it.recurrence?.until) lines.push(weekdayLine("until_weekday", it.recurrence.until));
+  lines.push(...nextAfterEndLines(it.nextAfterEnd));
   if (it.location) lines.push(`Location: ${it.location}`);
   if (it.organizer) lines.push(`Organizer: ${it.organizer}`);
   if (typeof it.transparency === "string") {
@@ -330,6 +339,7 @@ function formatFromDetails(details) {
   const recurrenceLine = formatRecurrenceLine(details.recurrence);
   if (recurrenceLine) lines.push(recurrenceLine);
   if (details.recurrence?.until) lines.push(weekdayLine("until_weekday", details.recurrence.until));
+  lines.push(...nextAfterEndLines(details.nextAfterEnd));
   if (details.location) lines.push(`Location: ${details.location}`);
   if (details.organizer) {
     // Clean up organizer - remove mailto: prefix if present

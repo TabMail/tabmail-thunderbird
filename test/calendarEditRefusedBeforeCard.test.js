@@ -103,7 +103,6 @@ const EVENT_NOT_FOUND = "event not found: the event_id may not refer to a calend
 const ONE_OCCURRENCE_EXDATES = "an edit of one occurrence cannot also remove other occurrences: retry this edit without exdates_add, then remove the others in an edit of their own that gives only exdates_add, so the user confirms the edit and the deletion on their own cards";
 const NO_OCCURRENCE = (field, iso) => `${field} ${iso} is not the start of an occurrence of this series; pass the occurrence's start_iso as the read tools show it`;
 const KIND_CHANGE = 'changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app';
-const KIND_CHANGE_UNTIL = 'changing these occurrences between all-day and timed would leave their end date (UNTIL) in the other form; give the repeat rule again, its end included, in the same edit (a move to another day goes first, in its own edit)';
 const SET_HOURS = 'this series repeats at set hours or minutes, so its time cannot be moved here; tell the user to change it in their calendar app';
 const EXRULE_MOVE = 'this series cancels occurrences by a rule (EXRULE), which a move to another day cannot carry; tell the user to move it in their calendar app';
 const RULE_DAYS = 'this series repeats on days its rule names in a way a move cannot carry (for example the second Tuesday, or the last day of the month), so it cannot be moved to another day here; move only its time of day, or tell the user to change its days in their calendar app';
@@ -168,7 +167,7 @@ const REFUSALS = [
   ['a whole series made all-day with an added date', () => series({ items: [recurrenceDate('RDATE', fakeDateTime(DAY(6), 19))] }),
     { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: `${DAY(1)}T00:00:00`, end_iso: `${DAY(2)}T00:00:00`, all_day: true }, null, KIND_CHANGE],
   ['a whole series made all-day keeping an UNTIL', () => series({ rules: ['FREQ=DAILY;UNTIL=20991011T065959Z'] }),
-    { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: `${DAY(1)}T00:00:00`, end_iso: `${DAY(2)}T00:00:00`, all_day: true }, null, KIND_CHANGE_UNTIL],
+    { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: `${DAY(1)}T00:00:00`, end_iso: `${DAY(2)}T00:00:00`, all_day: true }, null, KIND_CHANGE],
   ['a time change of a rule with set hours', () => series({ rules: ['FREQ=DAILY;BYHOUR=17,20;COUNT=8'] }), { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: isoAt(1, 18) }, null, SET_HOURS],
   ['a move to another day of a series with an EXRULE', () => series({ rules: ['FREQ=WEEKLY;BYDAY=TH,SA;COUNT=6'], items: [exrule()] }),
     { edit_scope: 'all', recurrence_id: isoAt(1), start_iso: isoAt(2) }, null, EXRULE_MOVE],

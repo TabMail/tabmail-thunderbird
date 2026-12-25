@@ -376,7 +376,6 @@ describe('a move the series cannot follow is refused and writes nothing', () => 
   // changed occurrences and excluded dates already, so the added dates and the
   // end date are what is refused.
   const KIND_CHANGE = 'changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app';
-  const KIND_CHANGE_UNTIL = 'changing these occurrences between all-day and timed would leave their end date (UNTIL) in the other form; give the repeat rule again, its end included, in the same edit (a move to another day goes first, in its own edit)';
   const dayOf = (dt, days) => startIsoOf(after(dt, days)).slice(0, 10);
   const asAllDay = (dt, days) => ({ start_iso: `${dayOf(dt, days)}T00:00:00`, end_iso: `${dayOf(dt, days + 1)}T00:00:00`, all_day: true });
   const asTimed = (dt, days) => ({ start_iso: `${dayOf(dt, days)}T09:00:00`, end_iso: `${dayOf(dt, days)}T10:00:00`, all_day: false });
@@ -401,7 +400,7 @@ describe('a move the series cannot follow is refused and writes nothing', () => 
     ['a timed series with an excluded and an added date only, made all-day on the next day', () => timedWithDatesOnly(makeUserStart()), (s) => asAllDay(s, 1), KIND_CHANGE],
     ['a timed series with an added date only, made all-day on its own day', () => timedWithDatesOnly(makeUserStart(), ['RDATE']), (s) => asAllDay(s, 0), KIND_CHANGE],
     ['an all-day series with an added date, made timed on the next day', allDayWithAddedDate, (s) => asTimed(s, 1), KIND_CHANGE],
-    ['a timed series with an end date (UNTIL), made all-day on its own day', () => seriesFrom(makeUserStart(), [RULES(makeUserStart())[0]]), (s) => asAllDay(s, 0), KIND_CHANGE_UNTIL],
+    ['a timed series with an end date (UNTIL), made all-day on its own day', () => seriesFrom(makeUserStart(), [RULES(makeUserStart())[0]]), (s) => asAllDay(s, 0), KIND_CHANGE],
   ]) {
     it(`${name}: refused, and nothing is written`, async () => {
       const series = make();

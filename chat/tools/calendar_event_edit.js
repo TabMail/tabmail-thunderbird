@@ -10,7 +10,7 @@ export const fsm = true;
 
 import { log } from "../../agent/modules/utils.js";
 import { appendSystemBubble, createNewAgentBubble } from "../chat.js";
-import { REPEAT_RULE_REFUSED, cardShownFor, occurrencesMeant } from "../modules/calendarSeries.js";
+import { MAKE_REPEAT_REFUSED, REPEAT_RULE_REFUSED, cardShownFor, occurrencesMeant } from "../modules/calendarSeries.js";
 import { ctx, initFsmSession } from "../modules/context.js";
 import { toNaiveIso } from "../modules/helpers.js";
 import { canonicalShownIso } from "../modules/repeatedHour.js";
@@ -101,7 +101,8 @@ function normalizeArgs(args = {}) {
   
   // EXDATE additions (exclude specific occurrences)
   if (Array.isArray(a.exdates_add)) {
-    out.exdates_add = a.exdates_add.filter(Boolean).map((v) => String(v));
+    // Read as recurrence_id is; one that can't be read is left for the bridge to refuse.
+    out.exdates_add = a.exdates_add.filter(Boolean).map((v) => canonicalShownIso(v) || toNaiveIso(String(v)) || String(v));
   }
 
   // Timezone override (IANA identifier)
@@ -212,12 +213,6 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
     return;
   }
 
-  // A repeat rule can't be set on any event: refused before anything is read.
-  if ("recurrence" in norm) {
-    await failOut(REPEAT_RULE_REFUSED.error, REPEAT_RULE_REFUSED.line);
-    return;
-  }
-
   // Which occurrences the user means. An event that cannot be read is refused
   // below, after the calendar's own check, whose reason (an event that does
   // not exist) comes first.
@@ -226,6 +221,11 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   const read = await safeFetchEventDetails(norm.event_id, norm.calendar_id, norm.recurrence_id);
   let unreadable = read?.ok ? null : `could not read this event (${read?.error || "unknown error"}); try again`;
   if (read?.ok) {
+    if ("recurrence" in norm) {
+      const { error, line } = read.isRecurring ? REPEAT_RULE_REFUSED : MAKE_REPEAT_REFUSED;
+      await failOut(error, line);
+      return;
+    }
     // Dates taken out of a series name themselves: nothing to ask.
     const meant = read.isRecurring && removesDatesOnly(norm)
       ? { scope: "all" }

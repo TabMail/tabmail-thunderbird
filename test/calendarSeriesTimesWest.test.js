@@ -137,9 +137,6 @@ describe('a whole-series time change, west of UTC: every night ends at the end g
       { W: 9 * H, namedStart: iso('2099-03-07', 22), namedEnd: iso('2099-03-08', 7), fromDay: '2099-03-07', toDay: '2099-03-17' });
   });
 
-  for (const [name, day] of [['autumn', '2099-10-31'], ['spring', '2099-03-07']]) {
-  }
-
   it('end 19:00 on a series starting 10-31 17:00', async () => {
     const loaded = onCalendar([seriesOf({ tzid: LA, day: '2099-10-31', hour: 17 })], LA);
     const { stored } = await seriesRow(loaded, { event_id: 'ser', edit_scope: 'all', end_iso: iso('2099-10-31', 19) },

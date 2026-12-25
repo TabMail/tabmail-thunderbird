@@ -15,10 +15,12 @@
 //   Q3  the answer counts for that series only, and a card uses it up;
 //   Q4  a change from one date on is refused, with the steps the user can take
 //       in Thunderbird; from the first occurrence on is every one (Q2);
-//   Q5  a repeat rule on an existing event is refused, on any event;
+//   Q5  a repeat rule on an existing event is refused, on any event, with
+//       words that fit the event;
 //   Q6  every refusal comes before the card and writes nothing, and the
 //       add-on itself says in the chat that nothing was changed;
-//   Q7  dates taken out of a series name themselves: no question;
+//   Q7  dates taken out of a series name themselves: no question, and the
+//       card names each of them;
 //   Q8  the refusal of Q4 names the weekday of its dates, so that a new series
 //       starts on the right day.
 
@@ -60,8 +62,8 @@ vi.mock('../chat/chat.js', () => ({
 }));
 vi.mock('../chat/fsm/core.js', () => ({ executeAgentAction: vi.fn(async () => {}) }));
 
-const { onCalendar, seriesOf, edit, remove, iso, dayPlus } = await import('./helpers/seriesEditFlow.js');
-const { at, digits } = await import('./helpers/nativeCalendarDates.js');
+const { onCalendar, seriesOf, edit, remove, iso, dayPlus, asCard } = await import('./helpers/seriesEditFlow.js');
+const { at, dateOn, digits } = await import('./helpers/nativeCalendarDates.js');
 const { fakeEvent } = await import('./helpers/calendarBridgeHarness.js');
 const { ctx } = await import('../chat/modules/context.js');
 const { occurrencesMeant } = await import('../chat/modules/calendarSeries.js');
@@ -319,17 +321,22 @@ describe('the day a series can be ended on (Q4)', () => {
 
 describe('a repeat rule on an existing event (Q5)', () => {
   const RULE = `TabMail can't make an existing event repeat, change when a series repeats (another day included), or set when it ends. Tell the user: "I can't change when a series repeats, so nothing was changed. You can do it in Thunderbird's calendar: open the event and choose Edit all occurrences." Nothing was changed. Do NOT do it another way: not every one, no single dates one by one, and no new event unless the user says that they have ended the series themselves.`;
-  for (const [what, make] of [['a series', series], ['an event that does not repeat', oneOff]]) {
+  const MAKE_REPEAT = `TabMail can't make an existing event repeat. Tell the user: "I can't make an event repeat, so nothing was changed. You can do it in Thunderbird's calendar: open the event and set Repeat." Nothing was changed. Do NOT create another event instead unless the user asks for it.`;
+  for (const [what, make, told] of [['a series', series, RULE], ['an event that does not repeat', oneOff, MAKE_REPEAT]]) {
     for (const recurrence of [{ freq: 'WEEKLY', byDay: ['TH'] }, {}, 'FREQ=WEEKLY']) {
-      it(`${what}, ${JSON.stringify(recurrence)}: refused before anything is read`, async () => {
+      it(`${what}, ${JSON.stringify(recurrence)}`, async () => {
         const loaded = onCalendar([make()], LA);
-        const reads = vi.fn();
-        globalThis.browser.tmCalendar = { ...globalThis.browser.tmCalendar, getCalendarEventDetails: reads };
-        refused(await edit({ event_id: 'ser', title: 'Day shift', recurrence, ...one() }), loaded, RULE, REFUSED);
-        expect(reads).not.toHaveBeenCalled();
+        refused(await edit({ event_id: 'ser', title: 'Day shift', recurrence, ...one() }), loaded, told, REFUSED);
       });
     }
   }
+
+  it('an event that cannot be read is refused as any edit of it is', async () => {
+    const loaded = onCalendar([series()], LA);
+    const run = await edit({ event_id: 'gone', recurrence: { freq: 'WEEKLY' } });
+    refused(run, loaded, run.failReason, null);
+    expect(run.failReason).toMatch(/^event not found: /);
+  });
 
   it('null is the same as leaving it out', async () => {
     onCalendar([series()], LA);
@@ -339,20 +346,69 @@ describe('a repeat rule on an existing event (Q5)', () => {
   });
 });
 
+describe('an answer is used up by a card, not by a call that shows none (Q3)', () => {
+  it('a call the calendar refuses, or that changes nothing, leaves it for the next', async () => {
+    onCalendar([series()], LA);
+    await edit({ event_id: 'ser', title: 'Day shift', ...all });
+    said.length = 0;
+    say(assistant(QUESTION), user('All of them'));
+    expect((await edit({ event_id: 'ser', title: 'Day shift', exdates_add: [iso(day(1), 11)], ...all })).failReason).toContain('exdates_add');
+    expect((await edit({ event_id: 'ser', title: 'Night shift', ...all })).result.result).toMatch(/^Nothing changed/);
+    shown(await edit({ event_id: 'ser', title: 'Day shift', ...all }));
+  });
+});
+
 describe('dates taken out of a series (Q7)', () => {
   for (const which of ['one', 'not_said', undefined]) {
-    it(`need no question (which_ones ${which}), and the card and the result say that only they go`, async () => {
+    it(`need no question (which_ones ${which}), and the card, the chat and the result say that only they go`, async () => {
       const loaded = onCalendar([series()], LA);
       const run = await edit({ event_id: 'ser', which_ones: which, exdates_add: [iso(day(1), 10), iso(day(3), 10)] });
       shown(run);
-      expect(run.changes).toContain('**Scope:** Only these dates are deleted. The rest of the series stays.');
-      expect(run.changes).not.toContain('Every occurrence');
+      expect(run.changes.trim().split('\n')).toEqual([
+        'Only these dates are deleted. The rest of the series stays.',
+        `  ${await asCard(iso(day(1), 10))}`, `  ${await asCard(iso(day(3), 10))}`,
+      ]);
+      expect(run.done).toBe('Calendar event updated (only those dates were deleted; the rest of the series stays)');
       expect(run.result).toMatchObject({ ok: true, result: 'Calendar event modified successfully (only the dates in exdates_add were removed; the rest of the series stays).' });
       const [stored] = loaded.calendar.items;
       const gone = stored.recurrenceInfo.getRecurrenceItems().filter((r) => r.isNegative && r.date).map((r) => digits(r.date));
       expect(gone).toEqual([iso(day(1), 10), iso(day(3), 10)]);
     });
   }
+
+  it('of an all-day series are shown as days, however the date is written', async () => {
+    const allDay = series();
+    allDay.startDate = dateOn(day(0));
+    allDay.endDate = dateOn(day(1));
+    onCalendar([allDay], LA);
+    const run = await edit({ event_id: 'ser', which_ones: 'one', exdates_add: [day(1), `${day(3)}T00:00:00`] });
+    shown(run);
+    expect(run.changes.trim().split('\n').slice(1)).toEqual([
+      `  ${await asCard(day(1), { allDay: true })}`, `  ${await asCard(day(3), { allDay: true })}`,
+    ]);
+  });
+
+  it('a date that is no occurrence is refused, however it is written', async () => {
+    for (const date of [iso(day(1), 11), 'next Thursday']) {
+      const loaded = onCalendar([series()], LA);
+      const run = await edit({ event_id: 'ser', which_ones: 'one', exdates_add: [date] });
+      refused(run, loaded, run.failReason, null);
+      expect(run.failReason).toContain('exdates_add');
+    }
+  });
+
+  it('with another change of every occurrence, the card names both', async () => {
+    onCalendar([series()], LA);
+    const args = { event_id: 'ser', title: 'Day shift', exdates_add: [iso(day(1), 10)], ...all };
+    await edit(args);
+    said.length = 0;
+    say(assistant(QUESTION), user('All of them'));
+    const run = await edit(args);
+    shown(run);
+    expect(run.changes).toContain(`**Excluded dates:**\n  ${await asCard(iso(day(1), 10))}\n`);
+    expect(run.changes).toContain('**Scope:** Every occurrence, past ones too');
+    expect(run.done).toBe('Calendar event updated (entire event/series)');
+  });
 
   it('with another change of every occurrence are asked about', async () => {
     const loaded = onCalendar([series()], LA);

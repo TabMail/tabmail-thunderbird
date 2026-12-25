@@ -158,9 +158,13 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
     if (a.recurrence) {
       lines.push(`**Recurrence:** *(updated)*`);
     }
-    if (Array.isArray(a.exdates_add) && a.exdates_add.length > 0) {
-      lines.push(`**Excluded dates:** *(+${a.exdates_add.length} dates)*`);
+    // The dates taken out, one line each: the user is asked nothing else about them.
+    const takenOut = (Array.isArray(a.exdates_add) ? a.exdates_add : []).map((date) => `  ${formatCardTime(date, { allDay: oldAllDay })}`);
+    if (removesDatesOnly(a)) {
+      lines.push("Only these dates are deleted. The rest of the series stays.", ...takenOut);
+      return lines.join("\n");
     }
+    if (takenOut.length > 0) lines.push("**Excluded dates:**", ...takenOut);
 
     // Recurring-event scope — surface this prominently so the user sees that
     // the edit will only apply to part of the series (or just one occurrence).
@@ -175,8 +179,6 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
       // unless the edit gives a new start.
       const originally = d.recurrenceIdSlot ? `, originally ${occurrence(d.recurrenceIdSlot)}` : "";
       lines.push(`**Scope:** This occurrence and all future occurrences (starting ${occurrence(a.recurrence_id)}${originally})`);
-    } else if (scope === "all" && removesDatesOnly(a)) {
-      lines.push(`**Scope:** Only these dates are deleted. The rest of the series stays.`);
     } else if (scope === "all") {
       lines.push(`**Scope:** Every occurrence, past ones too`);
     }
@@ -397,6 +399,8 @@ export async function runStateEditCalendarEventExec() {
       resultMsg += ` (only the occurrence on ${editArgs.recurrence_id}; other occurrences untouched)`;
     } else if (editScope === "this_and_following") {
       resultMsg += ` (this and all later occurrences from ${editArgs.recurrence_id}; earlier ones untouched)`;
+    } else if (removesDatesOnly(editArgs)) {
+      resultMsg += " (only those dates were deleted; the rest of the series stays)";
     } else {
       resultMsg += " (entire event/series)";
     }

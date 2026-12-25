@@ -26,10 +26,16 @@ const ASK = "this event repeats, and TabMail needs the user's answer first, also
 const NEEDS_OCCURRENCE = "which_ones 'one' needs recurrence_id: the occurrence's start_iso as calendar_event_read shows it. Nothing was changed.";
 const NO_OTHER_WAY = "Nothing was changed. Do NOT do it another way: not every one, no single dates one by one, and no new event unless the user says that they have ended the series themselves.";
 
-/** What a call is told for a repeat rule on an existing event, on any event. */
+/** What a call is told for a repeat rule on an event that repeats. */
 export const REPEAT_RULE_REFUSED = {
   line: LINE_REFUSED,
   error: `TabMail can't make an existing event repeat, change when a series repeats (another day included), or set when it ends. Tell the user: "I can't change when a series repeats, so nothing was changed. You can do it in Thunderbird's calendar: open the event and choose Edit all occurrences." ${NO_OTHER_WAY}`,
+};
+
+/** The same on an event that does not repeat. */
+export const MAKE_REPEAT_REFUSED = {
+  line: LINE_REFUSED,
+  error: `TabMail can't make an existing event repeat. Tell the user: "I can't make an event repeat, so nothing was changed. You can do it in Thunderbird's calendar: open the event and set Repeat." Nothing was changed. Do NOT create another event instead unless the user asks for it.`,
 };
 
 // "Thursday, December 31" for the date of an occurrence's start_iso, `offset`
