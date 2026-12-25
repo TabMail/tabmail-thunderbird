@@ -123,6 +123,13 @@ describe.each(['America/Los_Angeles', 'America/New_York', 'UTC', 'Europe/Paris',
     expect([...results.matchAll(/: Trip (\S+)/g)].map((m) => m[1])).toEqual(['off']);
   });
 
+  it('calendar_event_read does not open an event that is only under way at the start asked for', async () => {
+    process.env.TZ = zone;
+    const day = ordinary();
+    load([timed('whole', day, 6, 14)]);
+    expect((await calendarEventRead.run({ start_iso: `${shifted(day, 0)}T09:00:00` })).results).toBe('No entries matched.');
+  });
+
   it('calendar_event_read opens a day off by its start as the tools print it', async () => {
     process.env.TZ = zone;
     const day = ordinary();
@@ -131,15 +138,26 @@ describe.each(['America/Los_Angeles', 'America/New_York', 'UTC', 'Europe/Paris',
     expect([...results.matchAll(/title: (Trip \w+)/g)].map((m) => m[1])).toEqual(['Trip off']);
   });
 
+  const around = (day) => ({
+    'an event earlier that day': timed('a', day, 6, 7), 'an event later that day': timed('b', day, 20, 21),
+    'the day before off': allDay('c', -1, -1, day), 'the day after off': allDay('d', 1, 1, day),
+  });
+
+  it.each(Object.keys(around(ordinary())))('a calendar that was read and has only %s is not named', async (what) => {
+    process.env.TZ = zone;
+    const day = ordinary();
+    load([around(day)[what]]);
+    const range = { from_date: `${shifted(day, 0)}T09:00:00`, to_date: `${shifted(day, 0)}T12:00:00` };
+    expect((await TOOLS.calendar_read(range)).results).toBe('');
+    expect((await TOOLS.calendar_search(range)).results).toBe('');
+    expect((await calendarEventRead.run({ start_iso: range.from_date })).results).toBe('No entries matched.');
+  });
+
   // The calendar answers with its saved copy then. What it has near the hours asked for says nothing about them (#466).
   describe.each([
     ['its download failed', { currentStatus: CAL_ERRORS.READ_FAILED }],
     ['Thunderbird switched it off after a refused download', { disabled: 'true', 'auto-enabled': 'true' }],
   ])('a calendar is named as not read when %s', (_why, properties) => {
-    const around = (day) => ({
-      'an event earlier that day': timed('a', day, 6, 7), 'an event later that day': timed('b', day, 20, 21),
-      'the day before off': allDay('c', -1, -1, day), 'the day after off': allDay('d', 1, 1, day),
-    });
     it.each(Object.keys(around(ordinary())))('and its saved copy has only %s', async (what) => {
       process.env.TZ = zone;
       const day = ordinary();
