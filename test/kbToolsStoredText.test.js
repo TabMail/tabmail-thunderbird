@@ -374,6 +374,17 @@ describe('a tool that asks before it saves', () => {
       expect(writes[0].values).toEqual([STORED, FRESH]);
     });
 
+  it.each(ADDING)('%s of an entry with two hidden values, one of them missing and its id in capitals, adds that one', async (name, start, argument) => {
+    const text = `- [Pinned] Other [CODE_a1b2c3d4e5].\n- ${start} My codes are [CODE_a1b2c3d4e5] and [CODE_B2C3D4E5F6].`;
+    storeKB(text, [STORED]);
+    const tool = await import(`../chat/tools/${name}.js`);
+    await tool.run({ [argument]: 'My codes are 482193 and 771234' },
+      { callId: 'call-1', ...flagged({ [argument]: 'My codes are [CODE_a1b2c3d4e5] and [CODE_b2c3d4e5f6]' }) });
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toBe(text);
+    expect(writes[0].values).toEqual(expect.arrayContaining([STORED, FRESH]));
+  });
+
   it.each(ADDING)('%s of an entry that is there with its value, or reads the same in another form, changes nothing', async (name, start, argument) => {
     const other = entry('c3d4e5f6a7', FRESH.value);
     const forms = {
@@ -398,15 +409,15 @@ describe('a tool that asks before it saves', () => {
     expect(writes).toEqual([]);
   });
 
-  it.each(ADDING)('%s of an entry whose hidden value differs only in letter case is a new entry', async (name, start, argument) => {
-    const [old, corrected] = [entry('c3d4e5f6a7', 'Sunny123'), entry('d4e5f6a7b8', 'sunny123')];
-    for (const [line, values] of [[`- ${start} My code is [CODE_c3d4e5f6a7].`, [old]], [`- ${start} My code is Sunny123.`, []]]) {
+  it.each(ADDING)('%s of an entry whose hidden value differs only in letter case, or in a curly quote, is a new entry', async (name, start, argument) => {
+    const held = (value) => [`- ${start} My code is [CODE_c3d4e5f6a7].`, [entry('c3d4e5f6a7', value)]];
+    for (const [[line, values], value] of [[held('Sunny123'), 'sunny123'], [[`- ${start} My code is Sunny123.`, []], 'sunny123'], [held('It\u2019s4U'), "It's4U"]]) {
       storeKB(line, values);
-      const answer = await again(name, argument, corrected);
+      const answer = await again(name, argument, entry('d4e5f6a7b8', value));
       expect(name === 'kb_add' ? answer.fsm : answer.ok).toBe(true);
     }
     // A knowledge base entry waits for the user's yes; a reminder is saved at once, below the line that stays.
-    expect(writes.map(({ content }) => content.split('\n').length)).toEqual(name === 'kb_add' ? [] : [2, 2]);
+    expect(writes.map(({ content }) => content.split('\n').length)).toEqual(name === 'kb_add' ? [] : [2, 2, 2]);
   });
 
   it('task_add of a task already there changes nothing; one whose line lacks its value takes it once confirmed', async () => {
