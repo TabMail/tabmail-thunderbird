@@ -51,6 +51,8 @@ gets them, and an edit that replaces the notes can keep what is there.
 - **The card shows the occurrence named,** with the times it has now, and the scope "Every occurrence, past ones too".
 - **Another day is refused,** with the words for a repeat rule: a series is moved to another day in Thunderbird. With none
   named, the assistant is told to ask whether just that one is meant.
+- Known limit, as on the iPhone: the date is read in the series' own zone, so a series kept in UTC is refused as another day
+  when an hour's move crosses midnight there. Nothing is written.
 - **An occurrence moved on its own can't be named** for a new start: it is not at the series' time, so the card would show a
   change that is not the series'. A new end alone can: it is a length. With none named, the start is for the first one's
   place in the series, whatever time that one was moved to. One in another zone at the series' moment can be named: its
@@ -67,9 +69,18 @@ gets them, and an edit that replaces the notes can keep what is there.
   Thunderbird moves them by the start's change in UTC, an hour off where the zones change their clocks on other days, which
   would lose the last occurrence or bring an excluded one back.
 
+## A new series
+
+The create card says the repeat in words (`recurrenceInWords`), as the delete card does, and shows every guest. A last day
+before the start is refused before the card with both dates (`endBeforeStartError`): it would not repeat (Thunderbird always
+counts the start as an occurrence, and only that one would be left), and the last day of the old series is easily taken over
+with the rest of its rule. A rule with both a count and a last day stops at the earlier one, so the card names both.
+Accepted limit: a last day after the start but before the rule's first own day also leaves only the start, and reaches the card.
+
 The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); no tool reaches it.
 
 Tests: `test/calendarSeriesQuestion.test.js` (the rules, through both tools, the cards and the bridge),
+`test/calendarCreateAllDayEnd.test.js` (a new series that ends before it starts),
 `test/calendarSeriesNewTime.test.js` (a new time for every occurrence, and time zones),
 `test/helpers/readWeekdayCases.js` (weekdays and the date after the end, west and east of UTC). The older calendar tests name the bridge's scopes;
 `test/helpers/bridgeWords.js` turns those into the assistant's words with the user's answer already in the chat.

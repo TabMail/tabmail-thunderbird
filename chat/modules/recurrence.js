@@ -76,7 +76,8 @@ function byDayWords(code) {
  * A stored rule (the bridge's recurrence fields) in words, as the iOS
  * confirmation card words it: `every 2 weeks on Monday, Wednesday (10 times)`.
  * "" when the rule cannot be fully stated (no `freq`, or `other` parts the
- * fields cannot express): a part left out would name a different rule.
+ * fields cannot express): a part left out would name a different rule. The last
+ * day is written as the cards write a date.
  */
 export function recurrenceInWords(recurrence) {
   if (!recurrence || typeof recurrence !== "object") return "";
@@ -93,8 +94,11 @@ export function recurrenceInWords(recurrence) {
   }
   if (Array.isArray(r.byDay) && r.byDay.length) parts.push(`on ${r.byDay.map(byDayWords).join(", ")}`);
   if (r.wkst) parts.push(`week starts ${DAY_NAMES[r.wkst] || r.wkst}`);
-  if (Number.isInteger(r.count)) parts.push(`(${r.count} ${r.count === 1 ? "time" : "times"})`);
-  else if (r.until) parts.push(`(until ${r.until})`);
+  // A rule with both ends stops at the earlier one, so both are said.
+  const ends = [];
+  if (Number.isInteger(r.count)) ends.push(`${r.count} ${r.count === 1 ? "time" : "times"}`);
+  if (r.until) ends.push(`until ${r.until.replaceAll("-", "/")}`);
+  if (ends.length) parts.push(`(${ends.join(", ")})`);
   return parts.join(" ");
 }
 
@@ -174,6 +178,16 @@ export function recurrenceArgError(recurrence, { canClear }) {
   if ("wkst" in r && !(typeof r.wkst === "string" && DAY_CODE.test(r.wkst))) return invalid("wkst", r.wkst, "one of MO, TU, WE, TH, FR, SA, SU");
   if ("other" in r) return invalid("other", r.other, canClear ? OTHER_PARTS_NOTE : CREATE_OTHER_PARTS_NOTE);
   return null;
+}
+
+/**
+ * The tool error for a new series whose last day (`until`) is before its first,
+ * or null: it would not repeat (Thunderbird keeps only its start). The end date
+ * of an older series is easily taken over with the rest of its rule.
+ */
+export function endBeforeStartError(until, startDay) {
+  if (!until || until >= startDay) return null;
+  return `recurrence.until "${until}", the last day of the series, is before its start on ${startDay}, so it would not repeat. If that date comes from an older series, it is that one's last day: leave until out for a series that goes on. Otherwise ask the user for its last day, then retry`;
 }
 
 /**

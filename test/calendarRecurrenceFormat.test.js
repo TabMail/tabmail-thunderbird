@@ -1691,8 +1691,8 @@ describe('recurrenceInWords: a stored rule in the card\'s words', () => {
     [{ freq: 'WEEKLY', interval: 2, byDay: ['TU'], wkst: 'SU' }, 'every 2 weeks on Tuesday week starts Sunday'],
     [{ freq: 'DAILY', count: 1 }, 'daily (1 time)'],
     [{ freq: 'WEEKLY', interval: 2, byDay: ['MO', 'WE'], count: 10 }, 'every 2 weeks on Monday, Wednesday (10 times)'],
-    [{ freq: 'DAILY', until: someDay }, `daily (until ${someDay})`],
-    [{ freq: 'DAILY', count: 10, until: someDay }, 'daily (10 times)'],
+    [{ freq: 'DAILY', until: someDay }, `daily (until ${someDay.replaceAll('-', '/')})`],
+    [{ freq: 'DAILY', count: 10, until: someDay }, `daily (10 times, until ${someDay.replaceAll('-', '/')})`],
   ];
   for (const [fields, words] of CASES) {
     it(`${JSON.stringify(fields)} → ${words}`, () => {
