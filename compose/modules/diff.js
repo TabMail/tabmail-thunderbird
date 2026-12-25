@@ -102,10 +102,9 @@ if (!TabMail.computeDiff) {
         try {
           const cfg = (TabMail.config && TabMail.config.tokens) || {};
           const maxTok = typeof cfg.sampleLogCount === "number" ? cfg.sampleLogCount : 20;
-          console.groupCollapsed("[TabMail] Token Diff Debug");
-          console.debug("[TabMail] tokenEq.normalizeWhitespace:", !!cfg.normalizeWhitespaceForEquality);
-          console.debug("[TabMail] origTokens sample:", origTokens.slice(0, maxTok).map((t) => JSON.stringify(t)));
-          console.debug("[TabMail] newTokens sample:", newTokens.slice(0, maxTok).map((t) => JSON.stringify(t)));
+          TabMail.log.debug("diff", "tokenEq.normalizeWhitespace:", !!cfg.normalizeWhitespaceForEquality);
+          TabMail.log.debug("diff", "origTokens sample:", origTokens.slice(0, maxTok).map((t) => JSON.stringify(t)));
+          TabMail.log.debug("diff", "newTokens sample:", newTokens.slice(0, maxTok).map((t) => JSON.stringify(t)));
           // Table for tokenOps blocks
           const tokenOpsTable = tokenOps.slice(0, 40).map((b) => ({
             op: b.op,
@@ -114,15 +113,14 @@ if (!TabMail.computeDiff) {
             aText: JSON.stringify((b.a || []).join("").slice(0, 80)),
             bText: JSON.stringify((b.b || []).join("").slice(0, 80)),
           }));
-          console.table(tokenOpsTable);
+          TabMail.log.debug("diff", "Token diff blocks:", tokenOpsTable);
           // Table for flattened token-level diffs
           const tokenLevelTable = tokenLevelDiffs.slice(0, 40).map((d) => ({
             op: d[0],
             len: (d[1] || "").length,
             txt: JSON.stringify((d[1] || "").slice(0, 120)),
           }));
-          console.table(tokenLevelTable);
-          console.groupEnd();
+          TabMail.log.debug("diff", "Token-level diffs:", tokenLevelTable);
         } catch (e) {
           console.warn("[TabMail] Unable to render token diff debug", e);
         }

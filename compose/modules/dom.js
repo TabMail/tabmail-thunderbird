@@ -1654,5 +1654,5 @@ if (typeof TabMail !== "undefined" && !TabMail._dbgSlice) {
     const end = Math.min(txt.length, i + w);
     return txt.slice(start, i) + "⦿" + txt.slice(i, end).replace(/\n/g, "⏎");
   };
-  console.log("[TMDBG] _dbgSlice helper installed");
+  TabMail.log.debug("dom", "_dbgSlice helper installed");
 }
