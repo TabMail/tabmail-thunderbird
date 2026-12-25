@@ -217,6 +217,18 @@ all-day `start_iso` satisfied the provider (`compare(end) == 0`, not `< 0`) and 
 bridge. The provider's bounded range query is now the only window filter. Grade the fix on what it
 deleted; do not reintroduce a bridge-side overlap pass "for safety".
 
+**The provider's range misses hours of an all-day event's own day (#634, 2026-12-25).** It compares the
+DATE as midnight to midnight UTC (`cal.item.checkIfInRange`), so 17:00 to 23:00 in Vancouver and 08:00 to
+10:00 in Auckland did not return that day's all-day event, and `calendar_event_read` could not open one by
+its `start_iso` east of UTC. `readEachCalendar` (`chat/modules/calendarUnread.js`), the one place both read
+paths ask through, asks for two days more on each side: an all-day event whose end is its start (older
+versions and other programs wrote those) counts only at that one midnight UTC, and a DATE can carry a zone of
+its own. It keeps an event with a time only when it is in the range, by its instants and Thunderbird's own
+rule, and an all-day one when the caller's `coversDay` says so, by day digits. An event without a zone goes by
+the time it shows; Thunderbird compares that time as if it were UTC. This is not the bridge-side pass above:
+no DATE is compared with a moment. A calendar whose download failed is judged on what is kept (note 064).
+Pinned by `test/calendarAllDayInHours.test.js`; measured in Thunderbird 162 in both zones.
+
 ## How it is pinned
 
 `test/calendarAllDayFrame.test.js` pins the process zone to `America/Vancouver` before any Date
