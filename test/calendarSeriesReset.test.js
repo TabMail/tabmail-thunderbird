@@ -93,22 +93,6 @@ describe('a series time change resets like Google Calendar', () => {
     expect(starts(stored, '2099-01-01', '2099-02-01')).toContain(iso('2099-01-16', 9));
   });
 
-  it('a move to another day resets as well and moves the rule\'s days', async () => {
-    const series = seriesOf({
-      tzid: LA, day: '2099-01-12', hour: 10, rule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
-      changed: [{ rid: la('2099-01-19', 10), start: la('2099-01-19', 15), end: la('2099-01-19', 16), title: 'Moved' }],
-      exdates: [la('2099-01-26', 10)],
-    });
-    const loaded = onCalendar([series], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-12', 10), start_iso: iso('2099-01-13', 10) });
-    expect(run.failReason).toBeUndefined();
-    const [stored] = loaded.calendar.items;
-    expect(ruleOf(stored)).toContain('BYDAY=TU');
-    expect(exceptionsOf(stored)).toEqual([]);
-    expect(exdatesOf(stored)).toEqual([]);
-    expect(starts(stored, '2099-01-01', '2099-03-01')).toEqual(['2099-01-13', '2099-01-20', '2099-01-27', '2099-02-03', '2099-02-10', '2099-02-17'].map((d) => iso(d, 10)));
-  });
-
   it('an end alone keeps every changed occurrence\'s start and fields, gives it the new length, and keeps deleted ones deleted', async () => {
     const loaded = onCalendar([busySeries()], LA);
     const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-10', 10), end_iso: iso('2099-01-10', 12) });
@@ -126,7 +110,7 @@ describe('a series time change resets like Google Calendar', () => {
   // The series' own start, named at its first occurrence moved on its own,
   // with a new end: the start is the one the series already has, so the edit
   // is a new length, measured from that start. Nothing is reset.
-  it('the series\' own start with a new end, named at the moved first occurrence, is a new length: nothing reset, the card shows the end only', async () => {
+  it('the series\' own start with a new end, the first occurrence moved on its own, is a new length: nothing reset, the card shows the end only', async () => {
     const series = seriesOf({
       tzid: LA, day: '2099-01-10', hour: 10, rule: 'FREQ=DAILY;COUNT=10',
       changed: [
@@ -136,7 +120,7 @@ describe('a series time change resets like Google Calendar', () => {
       exdates: [la('2099-01-14', 10)],
     });
     const loaded = onCalendar([series], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: iso('2099-01-10', 11), start_iso: iso('2099-01-10', 10), end_iso: iso('2099-01-10', 12, 30) });
+    const run = await edit({ event_id: 'ser', edit_scope: 'all', start_iso: iso('2099-01-10', 10), end_iso: iso('2099-01-10', 12, 30) });
     expect(run.failReason).toBeUndefined();
     expect(run.changes).not.toContain(NOTE);
     expect(flow.timeChange(run.changes, 'Start')).toBeNull();
@@ -254,34 +238,4 @@ describe('a series time change resets like Google Calendar', () => {
   // Zero days is no all-day length: the move keeps it, so the edit is the
   // all-day end refusal, asking the user, and is never stretched over the
   // days between the new start and the old one.
-  it('a zero-length all-day series given an earlier start is refused before the card, never stretched (series, #317)', async () => {
-    const ev = fakeEvent({ id: 'ser', title: 'Deadline', startDate: dateOn('2099-01-12'), endDate: dateOn('2099-01-12') });
-    ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=WEEKLY;COUNT=4')]);
-    ev.recurrenceInfo.item = ev;
-    const loaded = onCalendar([ev], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: '2099-01-12', start_iso: '2099-01-10', all_day: true });
-    expect(run.failReason).toMatch(/^this is an all-day event, so its end_iso is the day after its last day and must be later than start_iso/);
-    expect(run.card).toBeNull();
-    expect(loaded.modifications).toHaveLength(0);
-    const [stored] = loaded.calendar.items;
-    expect([digits(stored.startDate), digits(stored.endDate)]).toEqual(['2099-01-12T00:00:00', '2099-01-12T00:00:00']);
-  });
-
-  // One day, stored as a DATE in the user's zone, on the spring change: the
-  // day is 23 hours by instant.
-  it('a one-day all-day series whose first day is the spring change keeps one day on a start move (#330)', async () => {
-    const oneDay = () => {
-      const ev = fakeEvent({ id: 'ser', title: 'Holiday', startDate: dateOn('2099-03-08', LA), endDate: dateOn('2099-03-09', LA) });
-      ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=WEEKLY;COUNT=4')]);
-      ev.recurrenceInfo.item = ev;
-      return ev;
-    };
-    const loaded = onCalendar([oneDay()], LA);
-    const run = await edit({ event_id: 'ser', edit_scope: 'all', recurrence_id: '2099-03-08', start_iso: '2099-03-09', all_day: true });
-    expect(run.failReason).toBeUndefined();
-    const [moved] = loaded.calendar.items;
-    expect([digits(moved.startDate), digits(moved.endDate)]).toEqual(['2099-03-09T00:00:00', '2099-03-10T00:00:00']);
-    for (const o of occurrencesOf(moved, '2099-03-01', '2099-04-10')) expect(flow.clockDiff(o.end, o.start), o.start).toBe(86400);
-  });
-
 });

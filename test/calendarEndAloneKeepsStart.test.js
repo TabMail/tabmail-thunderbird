@@ -221,7 +221,7 @@ describe('a whole series given an end alone keeps every start', () => {
   });
 });
 
-describe('a whole-series edit named from a later occurrence, given an end alone, starts at the slot', () => {
+describe('an end alone named at a later occurrence, moved on its own or not', () => {
   const withMoved = () => series({ exceptions: [changed(5, 'Moved', fakeDateTime(day(5), 19), fakeDateTime(day(5), 20))] });
 
   it('at an occurrence moved on its own to 19:00 (its slot 17:00): the part starts at 17:00 and takes the length read from 19:00; that occurrence keeps 19:00 and takes the end', async () => {
@@ -240,13 +240,16 @@ describe('a whole-series edit named from a later occurrence, given an end alone,
     expect(loaded.modifications).toHaveLength(0);
   });
 
-  it('the card names that occurrence by the time the user sees and states its original time', async () => {
+  it('the card shows that occurrence\'s own times, and says that every occurrence changes', async () => {
     const { sess, pid } = await runTool(withMoved(), { edit_scope: 'all', recurrence_id: at(5, 19), end_iso: at(5, 21) });
     expect(sess.failReason).toBeUndefined();
-    expect(await card(pid)).toContain(`(starting ${at(5, 19)}, originally ${at(5, 17)})`);
+    const changes = await card(pid);
+    expect(changes).toMatch(/\*\*End time:\*\*\n.* 20:00:00 .*→ \*\*.* 21:00:00 /);
+    expect(changes).not.toContain('Start time');
+    expect(changes).toContain('**Scope:** Every occurrence, past ones too');
   });
 
-  it('in a series in a zone east of the user\'s, the card states both times in the user\'s zone', async () => {
+  it('in a series in a zone east of the user\'s, the card states its times in the user\'s zone', async () => {
     const slot = fakeDateTime(day(5), 10, 0, EAST);
     const movedTo = fakeDateTime(day(5), 12, 0, EAST);
     const eastSeries = () => {
@@ -261,7 +264,8 @@ describe('a whole-series edit named from a later occurrence, given an end alone,
     const end = fakeDateTime(day(5), 14, 0, EAST);
     const { sess, pid } = await runTool(eastSeries(), { edit_scope: 'all', recurrence_id: shown(movedTo), end_iso: shown(end) });
     expect(sess.failReason).toBeUndefined();
-    expect(await card(pid)).toContain(`(starting ${shown(movedTo)}, originally ${shown(slot)})`);
+    const clock = (dt) => shown(dt).slice(11);
+    expect(await card(pid)).toMatch(new RegExp(`\\*\\*End time:\\*\\*\\n.* ${clock(fakeDateTime(day(5), 13, 0, EAST))} .*→ \\*\\*.* ${clock(end)} `));
   });
 
   it('at an occurrence moved before its slot, an end before the slot is a length read from that occurrence: the part starts at the slot and lasts as long', async () => {
@@ -272,12 +276,6 @@ describe('a whole-series edit named from a later occurrence, given an end alone,
     expect([part.startDate.toString(), part.endDate.toString()]).toEqual([digits(5, 17), digits(5, 18, 30)]);
     const x = changedOf(part, 5);
     expect([x.startDate.toString(), x.endDate.toString(), x.title]).toEqual([digits(5, 15), digits(5, 16, 30), 'Early']);
-  });
-
-  it('the card states no original time for an occurrence at its slot', async () => {
-    const { sess, pid } = await runTool(withMoved(), { edit_scope: 'all', recurrence_id: at(3, 17), end_iso: at(3, 19) });
-    expect(sess.failReason).toBeUndefined();
-    expect(await card(pid)).toContain(`(starting ${at(3, 17)})`);
   });
 
   async function card(pid) {

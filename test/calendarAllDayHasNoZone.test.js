@@ -113,16 +113,16 @@ describe('create: an all-day event is written as dates with no zone', () => {
 
 describe('whole-series edit: the new all-day dates have no zone', () => {
   // Thunderbird moves a series' UNTIL with its start, so the series keeps its days.
-  it('an all-day series moved a day later keeps all its days, its last one moved too', async () => {
+  it('an all-day series made two days long keeps all its days', async () => {
     const { api, calendar, res } = await createdSeries();
     const edit = await api.modifyCalendarEvent({
-      event_id: res.event_id, calendar_id: 'cal1', all_day: true, start_iso: `${nextDay(START_DAY)}T00:00:00`, end_iso: `${nextDay(nextDay(START_DAY))}T00:00:00`,
+      event_id: res.event_id, calendar_id: 'cal1', all_day: true, start_iso: `${START_DAY}T00:00:00`, end_iso: `${nextDay(nextDay(START_DAY))}T00:00:00`,
     });
     expect(edit).toMatchObject({ ok: true });
     const [item] = calendar.items;
-    expectAllDayWithoutZone(item.startDate, nextDay(START_DAY));
+    expectAllDayWithoutZone(item.startDate, START_DAY);
     expectAllDayWithoutZone(item.endDate, nextDay(nextDay(START_DAY)));
-    expect(occurrenceDays(item)).toEqual(daysFrom(nextDay(START_DAY), nextDay(LAST_DAY)));
+    expect(occurrenceDays(item)).toEqual(daysFrom(START_DAY, LAST_DAY));
   });
 
   it('a series stored with a zoned all-day start keeps its last day once its dates are restated', async () => {

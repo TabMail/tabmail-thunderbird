@@ -14,7 +14,6 @@ import { MAKE_REPEAT_REFUSED, REPEAT_RULE_REFUSED, cardShownFor, occurrencesMean
 import { ctx, initFsmSession } from "../modules/context.js";
 import { toNaiveIso } from "../modules/helpers.js";
 import { canonicalShownIso } from "../modules/repeatedHour.js";
-import { shownEventTimesIso } from "./calendar_event_read.js";
 
 function normalizeArgs(args = {}) {
   const a = args || {};
@@ -136,6 +135,9 @@ export function restatedFields(editArgs, details) {
   };
   return Object.keys(holds).filter((field) => holds[field]);
 }
+// What the assistant is told when the check finds nothing to write.
+const NO_CHANGE = "Nothing changed: the event already has every time and value this edit gives, so nothing was written and no confirmation was shown.";
+const ZONE_ALONE = "Nothing changed: a time zone changes an event only together with a new start, so nothing was written and no confirmation was shown. To put the event in that time zone, call calendar_event_edit again with timezone and start_iso, its start on that zone's clock.";
 const RESTATABLE_FIELDS = ["title", "location", "description", "transparency"];
 
 export async function run(args = {}, options = {}) {
@@ -238,16 +240,6 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
     else delete norm.recurrence_id;
   }
 
-  // A whole-series time change works as calendar apps do (#287): named from
-  // the series' first occurrence it moves the whole series; named from a later
-  // one it changes that occurrence and the following ones; with no occurrence
-  // named and a date other than the series' own, the user is asked which.
-  const routing = await routeSeriesTimeChange(norm);
-  if (routing) {
-    await failOut(routing);
-    return;
-  }
-
   // The event as the confirmation card shows it: the series on an edit of the
   // whole series, else the occurrence the edit names (#369). A field the edit
   // only restates (restatedFields, the card's own comparison) is dropped here,
@@ -286,6 +278,10 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
     await failOut(`the calendar could not check this edit (${e}); try again`);
     return;
   }
+  if (check.anotherDay) {
+    await failOut(REPEAT_RULE_REFUSED.error, REPEAT_RULE_REFUSED.line);
+    return;
+  }
   if (check.ok === false) {
     await failOut(String(check.error || "the calendar refused this edit"));
     return;
@@ -298,7 +294,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   if (check.changes === false) {
     log(`[TMDBG Tools] calendar_event_edit: the edit changes nothing; no card shown`);
     try {
-      if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].editNoChange = true;
+      if (pid && ctx.fsmSessions[pid]) ctx.fsmSessions[pid].editNoChange = norm.timezone && !norm.start_iso ? ZONE_ALONE : NO_CHANGE;
     } catch (_) {}
     ctx.state = "exec_success";
     const core = await import("../fsm/core.js");
@@ -308,6 +304,7 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   try {
     if (pid && ctx.fsmSessions[pid]) {
       ctx.fsmSessions[pid].editTimes = check.times;
+      ctx.fsmSessions[pid].editZoneChange = check.zoneChange;
       ctx.fsmSessions[pid].editResetsChangedOccurrences = check.resetsChangedOccurrences === true;
     }
   } catch (_) {}
@@ -364,7 +361,13 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   // names its occurrence, so the card can state that occurrence's original
   // time when it was moved off it.
   try {
-    const details = cardDetails || await safeFetchEventDetails(...cardDetailsArgs);
+    let details = cardDetails || await safeFetchEventDetails(...cardDetailsArgs);
+    // A change of every occurrence is shown at the one the user named: the
+    // series, with that occurrence's times.
+    if (scope === "all" && norm.recurrence_id && details?.ok) {
+      const { start, end, isAllDay, startDay, endDay } = read;
+      details = { ...details, start, end, isAllDay, startDay, endDay };
+    }
     if (details && details.ok) {
       try { const pid = ctx.activePid || ctx.activeToolCallId || 0; if (pid) ctx.fsmSessions[pid].editEventDetails = details; } catch (_) {}
       log(`[TMDBG Tools] calendar_event_edit: pre-fetched event details for id=${norm.event_id}`);
@@ -385,29 +388,6 @@ async function _runEditCalendarEvent(args = {}, options = {}) {
   // Kick off FSM immediately now that waiter should be registered
   const core = await import("../fsm/core.js");
   await core.executeAgentAction();
-}
-
-const ASK_WHICH_OCCURRENCES = "ask the user which date they mean; then pass which_ones 'one' with recurrence_id (the occurrence's start_iso as calendar_event_read shows it)";
-
-// Routes a time change of a repeating series whose scope resolves to "all":
-// rewrites norm.edit_scope to "this_and_following" when recurrence_id names a
-// later occurrence, and returns the question for the user when it cannot tell
-// which occurrences are meant (or that the event could not be read), or null.
-// What the bridge refuses (a recurrence_id that names no occurrence) is left
-// to its check, which reads the series in its own zone.
-async function routeSeriesTimeChange(norm) {
-  const scope = norm.edit_scope || (norm.recurrence_id ? "this_only" : "all");
-  if (scope !== "all" || !(norm.start_iso || norm.end_iso)) return null;
-  const details = await safeFetchEventDetails(norm.event_id, norm.calendar_id, norm.recurrence_id);
-  if (!details?.ok) return `could not read this event (${details?.error || "unknown error"}); try again`;
-  if (!details.isRecurring) return null;
-  if (norm.recurrence_id) {
-    if (details.recurrenceIdIsFirst === false) norm.edit_scope = "this_and_following";
-    return null;
-  }
-  const shown = shownEventTimesIso(details);
-  const [given, own] = norm.start_iso ? [norm.start_iso, shown.start_iso] : [norm.end_iso, shown.end_iso];
-  return given.slice(0, 10) === own.slice(0, 10) ? null : ASK_WHICH_OCCURRENCES;
 }
 
 async function safeFetchEventDetails(eventId, calendarId = null, recurrenceId = null) {
@@ -453,7 +433,7 @@ export async function completeExecution(currentState, prevState) {
   // The check found nothing to write (see _runEditCalendarEvent).
   if (sess?.editNoChange) {
     log(`[TMDBG Tools] calendar_event_edit.completeExecution: nothing changed`);
-    return { ok: true, result: "Nothing changed: the event already has every time and value this edit gives, so nothing was written and no confirmation was shown." };
+    return { ok: true, result: sess.editNoChange };
   }
   
   if (prevState === "calendar_event_edit_exec" && sess?.editResult) {

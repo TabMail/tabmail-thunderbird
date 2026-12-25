@@ -105,12 +105,12 @@ describe('an all-day event edited without all_day stays all-day', () => {
     expectAllDay(item.endDate, nextDay(MOVED_DAY));
   });
 
-  it('a whole series moved a day later keeps all its days, its last one moved too', async () => {
+  it('a whole series made two days long keeps all its days', async () => {
     const loaded = await createdSeries();
-    const item = await edited(loaded, loaded.res.event_id, { start_iso: `${nextDay(START_DAY)}T00:00:00` });
-    expectAllDay(item.startDate, nextDay(START_DAY));
+    const item = await edited(loaded, loaded.res.event_id, { start_iso: `${START_DAY}T00:00:00`, end_iso: `${nextDay(nextDay(START_DAY))}T00:00:00` });
+    expectAllDay(item.startDate, START_DAY);
     expectAllDay(item.endDate, nextDay(nextDay(START_DAY)));
-    expect(occurrenceDays(item)).toEqual(daysFrom(nextDay(START_DAY), nextDay(LAST_DAY)));
+    expect(occurrenceDays(item)).toEqual(daysFrom(START_DAY, LAST_DAY));
   });
 
   it('one occurrence moved to another day', async () => {
@@ -218,7 +218,7 @@ describe('an all-day event given a time of day without all_day is refused, askin
 
   it('a whole series given a time of day: its days stay', async () => {
     const loaded = await createdSeries();
-    await refused(loaded, { start_iso: `${nextDay(START_DAY)}T09:00:00` });
+    await refused(loaded, { start_iso: `${START_DAY}T09:00:00` });
     expect(occurrenceDays(loaded.calendar.items[0])).toEqual(daysFrom(START_DAY, LAST_DAY));
   });
 
@@ -253,8 +253,9 @@ describe('an all-day event given a time of day without all_day is refused, askin
   it('a check of an edit that would be written passes and writes nothing: whole event, one occurrence, a split', async () => {
     const loaded = await createdSeries();
     const moved = { start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${nextDay(MOVED_DAY)}T00:00:00`, check_only: true };
-    for (const scope of [{}, { edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00` }, { edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00` }]) {
-      const res = await loaded.api.modifyCalendarEvent({ event_id: loaded.res.event_id, calendar_id: 'cal1', ...scope, ...moved });
+    const longer = { start_iso: `${START_DAY}T00:00:00`, end_iso: `${nextDay(nextDay(START_DAY))}T00:00:00` };
+    for (const scope of [longer, { edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00` }, { edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00` }]) {
+      const res = await loaded.api.modifyCalendarEvent({ event_id: loaded.res.event_id, calendar_id: 'cal1', ...moved, ...scope });
       expect(res).toMatchObject({ ok: true, changes: true });
     }
     expect(loaded.modifications).toEqual([]);
