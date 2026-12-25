@@ -25,7 +25,7 @@ no `CalItipMessageSender`, no `SCHEDULE-AGENT`.
   (`calendar.type === "storage"`, Thunderbird's CalStorageCalendar) returns `guest_notice` "This calendar is kept
   only on this computer, so no one is emailed about it." (it takes precedence over the no-address line). Plain
   CalDAV stays silent; Google and Outlook are unchanged. One helper, `guestNoticeOf(calendar, results)`, builds
-  the notice on create, every edit scope (a split counts both parts) and delete this_only / this_and_following.
+  the notice on create, every edit scope and delete this_only.
 
 ## Where it runs
 
@@ -44,16 +44,14 @@ no `CalItipMessageSender`, no `SCHEDULE-AGENT`.
 - "has guests" for a series means the series or any changed occurrence has some; every changed occurrence without
   an organizer gets the series' person (`organizerLike`: address, name and organizer flag only, never server
   parameters such as SCHEDULE-STATUS), on every series write above; one with its own organizer keeps it.
-- split: on the new series AND the earlier part, before the ask-again step, so the organizer (same address as
-  an attendee entry) is not reset to NEEDS-ACTION.
-- delete `this_only` / `this_and_following`: on the series written in place (`replacement`), after `check_only`.
+- delete `this_only`: on the series written in place (`replacement`), after `check_only`.
 - whole-event `deleteItem`: unchanged; writing an organizer first would itself be an invitation.
 
 `send_invitations`, `sendCalendarInvitations`, `getInvitePolicy` etc. stay for now (cleanup is TB #429).
 Supersedes the 050 statements that an edit's organizer is whatever `organizer_email` the tool fills in.
 Tests: `test/calendarOwnOrganizer.test.js` (harness `loadCalendarBridge` takes `calendarProperties`).
-`guest_notice` is declared in the experiment's `schema.json` returns of createCalendarEvent, modifyCalendarEvent
-and splitRecurringEvent (the schema check the guest-change tests run caught it undeclared, 2026-11-12). A
+`guest_notice` is declared in the experiment's `schema.json` returns of createCalendarEvent and modifyCalendarEvent
+(the schema check the guest-change tests run caught it undeclared, 2026-11-12). A
 this_only edit that writes the series replaces the stored series object: tests read the stored item back from the
 calendar, not the original fixture object.
 TbSync (owner ruling 2026-11-12, option B): the local line is only for a "storage" calendar that TbSync did not

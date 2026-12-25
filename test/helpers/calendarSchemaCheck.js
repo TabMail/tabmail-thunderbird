@@ -44,7 +44,7 @@ export function checkAgainst(spec, value, path) {
 
 // The functions whose answers are checked by name (checkNames): the edit's,
 // whose check before the card the edit tool reads.
-const RETURNS_CHECKED = new Set(['modifyCalendarEvent', 'splitRecurringEvent']);
+const RETURNS_CHECKED = new Set(['modifyCalendarEvent']);
 
 // Every name of a returned object (and of each declared object in it) is one
 // the schema declares, so a caller reads only what the experiment promises.

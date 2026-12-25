@@ -295,7 +295,7 @@ function extractExdatesFromItem(item) {
 }
 
 // Excludes the occurrence whose RECURRENCE-ID is `rid`, at that RECURRENCE-ID
-// written in the series' zone, as the split point is: Thunderbird's own
+// written in the series' zone: Thunderbird's own
 // removeOccurrenceAt, which adds the EXDATE and removes the occurrence's changed
 // copy with it. An EXDATE alone would not do: Thunderbird applies one only to a
 // query whose range holds its date (CalRecurrenceInfo.calculateDates), so a
@@ -308,9 +308,8 @@ function addExdateToItem(item, rid) {
 }
 
 // -------- Recurrence: one format for reading and writing --------
-// The tools read a rule in the same fields they write it with (freq, interval,
-// count, until, byDay, byMonthDay, byMonth, wkst), so a rule read from an event
-// can be passed back unchanged. `until` is a plain date: the last day of the
+// The tools read a rule in the same fields a new event's is given in (freq,
+// interval, count, until, byDay, byMonthDay, byMonth, wkst). `until` is a plain date: the last day of the
 // series in the event's own zone. Parts those fields cannot express are shown
 // as `other` and are never written.
 
@@ -395,7 +394,7 @@ function untilDayFromIcs(value, item) {
   // time in the skipped interval reads that much late). The day is shown only when Thunderbird's
   // own comparison, by instant, agrees: the stored bound and the bound the edit
   // tool writes for that day each keep that day's occurrence and not the next
-  // day's. Otherwise the bound stays in `other`, and restating it is refused.
+  // day's. Otherwise the bound stays in `other`.
   const written = boundFromIcs(untilForRRule(shown, item));
   const lastOnly = (b) => !!b && occurrenceInstantOn(day, item) <= b.nativeTime
     && occurrenceInstantOn(day + 86400 * 1000, item) > b.nativeTime;
@@ -461,8 +460,7 @@ function recurrenceFieldsOfItem(item) {
     else other.push(part.trim());
   }
   // A further rule adds its own occurrences, which the fields above cannot
-  // express: shown in `other`, so restating the fields (which would leave one
-  // rule) is refused and the series keeps every rule.
+  // express: shown in `other`.
   for (const further of furtherRules) other.push(`RRULE:${further}`);
   const out = {};
   for (const k of ["freq", "interval", "count", "until", "byDay", "byMonthDay", "byMonth", "wkst"]) if (k in f) out[k] = f[k];
@@ -488,10 +486,9 @@ function untilForRRule(until, item) {
   return `${u.year}${pad2(u.month + 1)}${pad2(u.day)}T${pad2(u.hour)}${pad2(u.minute)}${pad2(u.second)}Z`;
 }
 
-// The RRULE value for validated fields (the tools refuse invalid ones before the
-// confirmation card). Returns "" for `{}`, which clears the rule.
+// The RRULE value for validated fields (the create tool refuses invalid ones, and
+// `{}`, before the confirmation card).
 function buildRRuleValueFromDetails(details, item) {
-  if (!details || typeof details !== "object" || !details.freq) return "";
   const parts = [`FREQ=${details.freq}`];
   if (Number(details.interval) > 1) parts.push(`INTERVAL=${details.interval}`);
   if (details.count) parts.push(`COUNT=${details.count}`);
@@ -508,12 +505,6 @@ function isRuleItem(r) {
   try { return String(r?.icalProperty?.propertyName || "").toUpperCase() === "RRULE"; } catch (_) { return false; }
 }
 
-// A series' rule cancelling occurrences (EXRULE). Thunderbird keeps one as a
-// negative rule from comm-central bug 2082832 on (see ruleValuesOfItem).
-function isNegativeRuleItem(r) {
-  try { return String(r?.icalProperty?.propertyName || "").toUpperCase() === "EXRULE"; } catch (_) { return false; }
-}
-
 // Writes `value` into one rule item, in place, so the rule keeps its position
 // among the series' rules (the first is the one the tools' fields describe).
 // Every writer of a rule value goes through here.
@@ -521,28 +512,6 @@ function writeRuleItem(rule, value) {
   const prop = getIcsService().createIcalProperty("RRULE");
   prop.value = value;
   rule.icalProperty = prop;
-}
-
-// Writes `value` as the item's rule. Replaces only the RRULE items in the item's
-// own recurrence info, so its excluded dates (EXDATE), added dates (RDATE) and
-// changed occurrences stay with the series; creates the recurrence info when the
-// item has none.
-function setRuleOnItem(item, value) {
-  const rule = Cc["@mozilla.org/calendar/recurrence-rule;1"].createInstance(Ci.calIRecurrenceRule);
-  writeRuleItem(rule, value);
-  let rinfo = item.recurrenceInfo;
-  if (rinfo) {
-    // A copy: the native list is live, and deleting from it while iterating
-    // skips the item after each one deleted.
-    for (const r of [...(rinfo.getRecurrenceItems({}) || [])]) {
-      if (isRuleItem(r)) rinfo.deleteRecurrenceItem(r);
-    }
-  } else {
-    rinfo = Cc["@mozilla.org/calendar/recurrence-info;1"].createInstance(Ci.calIRecurrenceInfo);
-    rinfo.item = item;
-    item.recurrenceInfo = rinfo;
-  }
-  rinfo.appendRecurrenceItem(rule);
 }
 
 // The date, on the user's clock, on which a series would have repeated next had
@@ -575,8 +544,7 @@ function nextAfterEndOf(item) {
 }
 
 // The occurrence of `item`'s series that a recurrence_id names, for every edit
-// that targets occurrences (one occurrence, or this and the following ones), and
-// that an exdates_add value names (`field`, for the error).
+// that targets one occurrence, and that an exdates_add value names (`field`, for the error).
 // The tools document recurrence_id as the occurrence's start_iso, which the read
 // tools print in the user's zone (a floating time at its own digits, asShown),
 // and for an all-day series as its date. It is read in the user's zone whatever
@@ -666,7 +634,7 @@ function firstOccurrenceOf(series) {
 // Whether `rid`, a RECURRENCE-ID of `master`'s series, is its first occurrence:
 // the one Thunderbird expands first (firstOccurrenceOf), the one the read tools
 // show for the series. It is the series' own start unless that occurrence is
-// excluded or moved (#386). A split here would leave no occurrence before it.
+// excluded or moved (#386).
 function isFirstOccurrence(master, rid) {
   const first = firstOccurrenceOf(master);
   return !!first && first.recurrenceId.compare(rid) === 0;
@@ -707,121 +675,11 @@ function exdatesNamedBy(item, isos) {
   return { rids };
 }
 
-// A DATE's day `days` days away, as [YYYY, MM, DD] from its own digits. A DATE's
-// epoch time depends on the zone it carries (an all-day event TabMail made
-// before #303 is a DATE in the user's zone), so all-day day arithmetic never
-// uses it.
-function dayDigitsFrom(date, days) {
-  const d = new Date(Date.UTC(date.year, date.month, date.day + days));
-  return [String(d.getUTCFullYear()).padStart(4, "0"), pad2(d.getUTCMonth() + 1), pad2(d.getUTCDate())];
-}
-
-// The DATE `days` days after `date`, in its zone.
-function dayDateFrom(date, days) {
-  const [y, m, d] = dayDigitsFrom(date, days).map(Number);
-  const out = date.clone();
-  out.resetTo(y, m - 1, d, 0, 0, 0, date.timezone);
-  out.isDate = true;
-  return out;
-}
-
-// The day-naming parts of a rule a plain shift can move (#287): a weekday list
-// and a list of month days. Any other part that names days (an ordinal or
-// last-of weekday, a set position, a year day, a week number, a month crossed)
-// cannot be moved by a whole number of days and is refused.
-const RULE_SHIFT_WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-// The week start a rule has when it names none (RFC 5545 3.3.10).
-const RULE_DEFAULT_WKST = "MO";
-// The last month day every month has: a rule on a later one skips the shorter
-// months, so a move onto or off one would drop or add occurrences.
-const DAYS_IN_SHORTEST_MONTH = 28;
-const FEBRUARY = 1; // calIDateTime months count from 0
-const LEAP_DAY = 29;
 const SET_TIME_PARTS = /^(BYHOUR|BYMINUTE|BYSECOND)=/i;
-
-// A rule value shifted by `days` days, `{ value }`, or `{ error }` when its
-// occurrences cannot all move by that much. `was` and `now` are the series'
-// start before and after the move, in its own frame. The refusals are the
-// cases where ical.js would, or could, expand the shifted rule to other dates
-// than the old occurrences moved by `days` (a leap day is refused either way).
-function ruleShiftedByDays(value, days, was, now) {
-  const refused = { error: "this series repeats on days its rule names in a way a move cannot carry (for example the second Tuesday, or the last day of the month), so it cannot be moved to another day here; move only its time of day, or tell the user to change its days in their calendar app" };
-  const parts = String(value).split(";").map((p) => p.trim()).filter(Boolean);
-  const valueOf = (key) => {
-    const part = parts.find((p) => p.split("=")[0].toUpperCase() === key);
-    return part === undefined ? null : String(part.split("=")[1] || "").toUpperCase();
-  };
-  const freq = valueOf("FREQ");
-  const interval = Number(valueOf("INTERVAL") || 1);
-  const monthChanged = was.month !== now.month || was.year !== now.year;
-  const shiftDay = (code) => RULE_SHIFT_WEEKDAYS[(((RULE_SHIFT_WEEKDAYS.indexOf(code) + days) % 7) + 7) % 7];
-  const inEveryMonth = (day) => day >= 1 && day <= DAYS_IN_SHORTEST_MONTH;
-  // A rule with no day part repeats on its start's day: monthly on its day of
-  // the month, yearly on its day of the year.
-  const dayFromStart = ["BYDAY", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO"].every((key) => valueOf(key) === null);
-  if (dayFromStart && freq === "MONTHLY" && (monthChanged || !inEveryMonth(was.day) || !inEveryMonth(now.day))) return refused;
-  if (dayFromStart && freq === "YEARLY") {
-    const isLeapDay = (d) => d.month === FEBRUARY && d.day === LEAP_DAY;
-    const ms = (d) => Date.UTC(d.year, d.month, d.day);
-    const [from, to] = [ms(was), ms(now)].sort((a, b) => a - b);
-    // The end of February moves with the leap years, so a move across it does not
-    // keep the days between the occurrences.
-    const crossesMarch = [was.year, now.year].some((y) => from < Date.UTC(y, FEBRUARY + 1, 1) && Date.UTC(y, FEBRUARY + 1, 1) <= to);
-    if (isLeapDay(was) || isLeapDay(now) || crossesMarch) return refused;
-  }
-  const out = [];
-  for (const part of parts) {
-    const [name, list] = part.split("=");
-    const key = String(name).toUpperCase();
-    if (key === "BYDAY") {
-      // A weekday list moves exactly only where every occurrence's week or
-      // period is cut where the moved days are: not inside named months, and,
-      // when it repeats every few weeks, with its week start moved too (below).
-      if (valueOf("BYMONTH") !== null) return refused;
-      if (interval > 1 && freq !== "WEEKLY" && freq !== "DAILY") return refused;
-      const shifted = [];
-      for (const day of String(list).split(",")) {
-        const code = day.trim().toUpperCase();
-        if (!RULE_SHIFT_WEEKDAYS.includes(code)) return refused;
-        shifted.push(shiftDay(code));
-      }
-      out.push(`BYDAY=${shifted.join(",")}`);
-    } else if (key === "BYMONTHDAY") {
-      const shifted = [];
-      for (const day of String(list).split(",")) {
-        if (!/^\d+$/.test(day.trim())) return refused;
-        const moved = Number(day) + days;
-        if (!inEveryMonth(Number(day)) || !inEveryMonth(moved)) return refused;
-        shifted.push(String(moved));
-      }
-      out.push(`BYMONTHDAY=${shifted.join(",")}`);
-    } else if (key === "BYMONTH") {
-      // Named months keep a monthly or yearly series' days when its start stays
-      // in its month; a daily or weekly one is cut at each month's end.
-      if (monthChanged || (freq !== "MONTHLY" && freq !== "YEARLY")) return refused;
-      out.push(part);
-    } else if (key === "BYSETPOS" || key === "BYYEARDAY" || key === "BYWEEKNO") {
-      return refused;
-    } else if (key === "WKST") {
-      // Written below when it moves.
-    } else {
-      out.push(part);
-    }
-  }
-  // Every few weeks on several days: ical.js groups the days into weeks from
-  // the week start, so the week start moves with the days.
-  const wkst = valueOf("WKST");
-  if (freq === "WEEKLY" && interval > 1 && valueOf("BYDAY") !== null) {
-    out.push(`WKST=${shiftDay(wkst || RULE_DEFAULT_WKST)}`);
-  } else if (wkst !== null) {
-    out.push(`WKST=${wkst}`);
-  }
-  return { value: out.join(";") };
-}
 
 // The scopes a delete of a repeating event takes (delete_scope), the same
 // values as an edit's edit_scope.
-const DELETE_SCOPES = ["this_only", "this_and_following", "all"];
+const DELETE_SCOPES = ["this_only", "all"];
 
 // An edit's event_id that names no event on the user's calendars: the id may
 // be stale or another kind of id, so the assistant looks it up again rather
@@ -836,73 +694,42 @@ const EDIT_EVENT_NOT_FOUND_ERROR = "event not found: the event_id may not refer 
 // RECURRENCE-IDs in the start's value type. Thunderbird keeps theirs and moves
 // them by the start's change in UTC (onStartDateChange), which for a DATE and a
 // timed start is their time and zone offset, not whole days, even on the same
-// day: excluded dates come back. A series (or the following part of a split)
-// carrying any of them is refused, with one check for both edits, made before
-// anything else moves. A change between all-day and timed is made with a new
-// start, which has reset the changed occurrences and the excluded dates
-// already (resetChangedOccurrences), so only the dates the same edit excludes
-// and the added dates are left to refuse here, and an end date, unless the edit
-// gives a new rule, which is written in the start's value type (the edit tool
-// refuses every rule, so from there an end date is always refused).
+// day: excluded dates come back. A series carrying any of them is refused,
+// before anything else moves. A change between all-day and timed is made with a
+// new start, which has reset the changed occurrences and the excluded dates
+// already (resetChangedOccurrences), so only the dates the same edit excludes,
+// the added dates and an end date are left to refuse here.
 const KIND_CHANGE_ERROR = "changing these occurrences between all-day and timed would leave their excluded or added dates or end date in the other form; change it in the calendar app";
-function kindChangeError(item, oldStart, patch) {
+function kindChangeError(item, oldStart) {
   const info = item.recurrenceInfo;
   if (!info || !oldStart || !item.startDate || !!item.startDate.isDate === !!oldStart.isDate) return null;
   const items = [...(info.getRecurrenceItems({}) || [])];
-  const untilKept = (r) => !patch.recurrence?.freq && /\bUNTIL=/i.test(String(r.icalProperty?.value || ""));
-  return items.some((r) => !isRuleItem(r) || untilKept(r)) ? KIND_CHANGE_ERROR : null;
+  const hasUntil = (r) => /\bUNTIL=/i.test(String(r.icalProperty?.value || ""));
+  return items.some((r) => !isRuleItem(r) || hasUntil(r)) ? KIND_CHANGE_ERROR : null;
 }
 
-// A whole-series time change as a plain shift, as calendar apps make it (#287):
-// called after `item`'s start has moved from `oldStart` (a series, or the
-// following part of a split). Thunderbird has already moved the excluded and
-// added dates and each UNTIL by the start's change in UTC
-// (onStartDateChange). This moves the rest: on a move to another day, the days
-// the rule names. A new start has reset every changed occurrence first
-// (resetChangedOccurrences), as Google Calendar's "All events" does, so none is
-// moved here. Called only when an edit leaves a new start; the new start is in
-// the item's own frame (resolveEditTimes), so the two starts' digits are read
-// as they are. `{ error }` when the move cannot be made; nothing is saved then.
-// One that stops the series repeating changes nothing here.
-function shiftSeriesWithStart(item, oldStart, patch) {
-  const newStart = item.startDate;
+// Why a series can't take the new start `item` has (it was `oldStart`), or null:
+// a change of kind its dates can't follow (kindChangeError), or a new time of
+// day for a rule that names its own hours. Its date never changes
+// (seriesTimeRefusal), so the days its rule names stay as they are; Thunderbird
+// has moved its dates and each UNTIL with the start (onStartDateChange).
+function newStartError(item, oldStart) {
+  const start = item.startDate;
   const info = item.recurrenceInfo;
-  const stopsRepeating = !!patch.recurrence && typeof patch.recurrence === "object" && !patch.recurrence.freq;
-  if (stopsRepeating || !info || !oldStart || !newStart) return {};
-  const kindError = kindChangeError(item, oldStart, patch);
-  if (kindError) return { error: kindError };
-  const was = oldStart, now = newStart;
-  const days = Math.round((Date.UTC(now.year, now.month, now.day) - Date.UTC(was.year, was.month, was.day)) / 86400000);
-  const timeChanged = !newStart.isDate && (was.hour !== now.hour || was.minute !== now.minute || was.second !== now.second);
-  const items = [...(info.getRecurrenceItems({}) || [])];
-  const rules = items.filter((r) => isRuleItem(r) && /\bFREQ=/i.test(String(r.icalProperty?.value || "")));
-  if (timeChanged && rules.some((r) => String(r.icalProperty.value).split(";").some((p) => SET_TIME_PARTS.test(p.trim())))) {
-    return { error: "this series repeats at set hours or minutes, so its time cannot be moved here; tell the user to change it in their calendar app" };
+  if (!info || !oldStart || !start) return null;
+  const kindError = kindChangeError(item, oldStart);
+  if (kindError) return kindError;
+  const timeChanged = !start.isDate && (oldStart.hour !== start.hour || oldStart.minute !== start.minute || oldStart.second !== start.second);
+  const setsTimes = (r) => isRuleItem(r) && String(r.icalProperty?.value || "").split(";").some((p) => SET_TIME_PARTS.test(p.trim()));
+  if (timeChanged && (info.getRecurrenceItems({}) || []).some(setsTimes)) {
+    return "this series repeats at set hours or minutes, so its time cannot be moved here; tell the user to change it in their calendar app";
   }
-  if (days !== 0) {
-    if (patch.recurrence?.freq) {
-      return { error: "a new repeat rule cannot be given with a move of the series to another day; make the move first, then change the repeat in a second edit (calendar_event_read then shows the moved end)" };
-    }
-    if (items.some(isNegativeRuleItem)) {
-      return { error: "this series cancels occurrences by a rule (EXRULE), which a move to another day cannot carry; tell the user to move it in their calendar app" };
-    }
-    const shifted = [];
-    for (const r of rules) {
-      const res = ruleShiftedByDays(r.icalProperty.value, days, was, now);
-      if (res.error) return { error: res.error };
-      shifted.push([r, res.value]);
-    }
-    for (const [r, value] of shifted) if (value !== String(r.icalProperty.value)) writeRuleItem(r, value);
-  }
-  return {};
+  return null;
 }
 
 // Every occurrence changed on its own that `item` keeps takes each field the
 // edit names, as `item` does and as Google Calendar's "All events" edit makes
-// it: title, location, description, busy/free. `item` is the series on a
-// whole-series edit, or the following part of a split, whose changed
-// occurrences (the one it starts at included) take the fields in that one
-// write; the earlier part's keep their own. Fields the edit does not name keep
+// it: title, location, description, busy/free. Fields the edit does not name keep
 // the occurrence's own value, and no time is written here: its start and end
 // are the time path's. Guest changes are not made here:
 // applyGuestChangeToSeries makes them on every item the edit covers.
@@ -912,7 +739,8 @@ function applyEditToChangedOccurrences(item, patch) {
     const named = info.getExceptionFor(rid).clone();
     if (typeof patch.title === "string" && patch.title) named.title = patch.title;
     if (typeof patch.location === "string") named.setProperty("LOCATION", patch.location);
-    // A new description replaces the occurrence's in every form (see the split).
+    // A new description replaces the occurrence's in every form: Thunderbird's own HTML version goes with the text
+    // (descriptionText), and the HTML copies other calendars write would still show the old one.
     if (typeof patch.description === "string") {
       named.descriptionText = patch.description;
       for (const name of ["X-ALT-DESC", "X-MOZ-HTML", "X-MOZ-ALT-DESC"]) named.deleteProperty(name);
@@ -924,164 +752,19 @@ function applyEditToChangedOccurrences(item, patch) {
   }
 }
 
-// How one rule of `master`'s series divides at `split`, the first occurrence of
-// the following part (#265). `afterSplit` is just after the split (the next day
-// for an all-day series, the next second otherwise), and `cap` the UNTIL value
-// that ends a rule just before it.
-//   - earlier: the rule's value for the earlier part, capped at the split; null
-//     when the rule already ends before it and stays as it is.
-//   - following: its value for the following part; null when it has nothing
-//     left. UNTIL stays, and COUNT becomes the occurrences still to come.
-//   - aligned: whether the split is one of the rule's own occurrences. A rule
-//     is expanded from its event's start, and the following part starts at the
-//     split, so only a rule that makes an occurrence there keeps its dates when
-//     it carries on.
-// `{ error }` when the rule's end or count cannot be read. A rule Thunderbird
-// does not support expands to nothing, so it is never aligned.
-function splitRule(rule, master, split, afterSplit, cap) {
-  const value = String(rule?.icalProperty?.value || "");
-  const parts = value.split(";").map((p) => p.trim()).filter(Boolean);
-  const valueOf = (key) => {
-    const part = parts.find((p) => p.slice(0, p.indexOf("=")).trim().toUpperCase() === key);
-    return part === undefined ? null : part.slice(part.indexOf("=") + 1).trim();
-  };
-  const capped = parts.filter((p) => !/^(UNTIL|COUNT)=/i.test(p)).concat(`UNTIL=${cap}`).join(";");
-  const carriedOn = (following) => ({
-    earlier: capped,
-    following,
-    aligned: rule.getOccurrences(master.startDate, split, afterSplit, 0).length > 0,
-  });
-  const until = valueOf("UNTIL");
-  if (until !== null) {
-    const bound = boundFromIcs(until);
-    if (!bound) return { error: `this series' end cannot be read (UNTIL=${until})` };
-    // compare, not epoch times: an all-day split is a DATE, compared by its
-    // digits, and its epoch time depends on its zone.
-    return bound.compare(split) < 0 ? { earlier: null, following: null, aligned: false } : carriedOn(value);
-  }
-  const count = valueOf("COUNT");
-  if (count !== null) {
-    if (!/^\d+$/.test(count)) return { error: `this series' count cannot be read (COUNT=${count})` };
-    const left = Number(count) - rule.getOccurrences(master.startDate, master.startDate, split, 0).length;
-    if (!(left > 0)) return { earlier: null, following: null, aligned: false };
-    return carriedOn(parts.map((p) => (/^COUNT=/i.test(p) ? `COUNT=${left}` : p)).join(";"));
-  }
-  return carriedOn(value);
-}
-
-// The series before the occurrence whose RECURRENCE-ID is `rid`: every rule
-// capped just before it (splitRule), added and excluded dates and changed
-// occurrences from it on dropped, all-day dates written as plain dates. It is
-// the earlier part of a split ("this and following"), and what a delete of an
-// occurrence and every later one keeps. Built on a copy of `master`; nothing
-// is written. `{ part, splitDt, untilValue, plans, fromSplitOn }`: `splitDt`
-// is `rid` read in the series' own zone, `untilValue` the cap, `plans` each
-// recurrence item's splitRule result in the series' order (null for an item
-// that is not a rule with FREQ), `fromSplitOn` whether a date is at or after
-// the cut. `{ error }` when the series cannot be cut there.
-function earlierPartBefore(master, rid) {
-  // The series divides at the occurrence's RECURRENCE-ID, read in the series'
-  // own zone (a RECURRENCE-ID can be stored in another, e.g. UTC), so a changed
-  // occurrence divides where it belongs.
-  const splitDt = rid.isDate ? rid.clone() : rid.getInTimezone(master.startDate.timezone);
-
-  // Compute UNTIL so the master ends BEFORE `splitDt` (the first
-  // occurrence that should belong to the new series), and the bound
-  // just after the split (the next day for an all-day series; the next
-  // second otherwise), which bounds the check that a rule makes an
-  // occurrence at the split.
-  //
-  // RFC 5545 §3.3.10: the UNTIL value type MUST match DTSTART's.
-  //   - All-day master (DTSTART is VALUE=DATE) → UNTIL must be a bare
-  //     DATE `YYYYMMDD`. Use (split − 1 day), from the DATE's own digits.
-  //   - Zoned timed master → UNTIL is a UTC date-time `…THHMMSSZ`.
-  //     Use (split − 1 second).
-  //   - Floating timed master → UNTIL is a floating date-time
-  //     `…THHMMSS` (no Z), (split − 1 second) by its digits. A
-  //     floating value's instant is its digits at offset 0, so these
-  //     are the UTC digits of that instant without the Z.
-  // `toIcsUntil` only emits the date-time form, so the all-day branch
-  // formats the bare DATE itself.
-  const isAllDayMaster = !!master.startDate?.isDate;
-  let untilValue, afterSplit;
-  if (isAllDayMaster) {
-    untilValue = dayDigitsFrom(splitDt, -1).join("");
-    afterSplit = dayDateFrom(splitDt, 1);
-  } else {
-    const splitMs = splitDt.nativeTime / 1000;
-    const capUtc = toIcsUntil(new Date(splitMs - 1000).toISOString());
-    untilValue = zonedStartZone(master) ? capUtc : capUtc?.replace(/Z$/, "");
-    afterSplit = boundFromIcs(toIcsUntil(new Date(splitMs + 1000).toISOString()));
-  }
-  if (!untilValue || !afterSplit) return { error: "failed to compute UNTIL value" };
-
-  // How each rule divides at the split (splitRule). The series'
-  // items are read from its recurrence info, the only place
-  // Thunderbird stores and expands them; `plans` follows their order,
-  // which a clone of the recurrence info keeps.
-  const masterItems = [...(master.recurrenceInfo.getRecurrenceItems({}) || [])];
-  if (masterItems.some(isNegativeRuleItem)) {
-    return { error: "this series cancels occurrences by a rule (EXRULE), which a split cannot keep; change it in the calendar app" };
-  }
-  const isSeriesRule = (r) => isRuleItem(r) && /\bFREQ=/i.test(String(r?.icalProperty?.value || ""));
-  const plans = [];
-  for (const r of masterItems) {
-    if (!isSeriesRule(r)) { plans.push(null); continue; }
-    const plan = splitRule(r, master, splitDt, afterSplit, untilValue);
-    if (plan.error) return { error: plan.error };
-    plans.push(plan);
-  }
-  const fromSplitOn = (dt) => !!dt && dt.compare(splitDt) >= 0;
-
-  // The earlier part: the series before the split. Each rule is
-  // capped there; excluded and added dates and changed occurrences
-  // from the split on leave it.
-  // An all-day part is written as plain dates (asAllDayItem), so its
-  // bare-date UNTIL keeps the day before the split: ical.js compares
-  // UNTIL by instant, and a start that kept a zone west of UTC would
-  // fall after an UNTIL of its own day.
-  const cappedClone = master.clone();
-  try {
-    asAllDayItem(cappedClone);
-    const earlierInfo = cappedClone.recurrenceInfo;
-    [...(earlierInfo.getRecurrenceItems({}) || [])].forEach((r, i) => {
-      if (plans[i]) {
-        if (plans[i].earlier) writeRuleItem(r, plans[i].earlier);
-      } else if (fromSplitOn(r.date)) {
-        earlierInfo.deleteRecurrenceItem(r);
-      }
-    });
-    for (const rid of [...(earlierInfo.getExceptionIds({}) || [])]) {
-      if (fromSplitOn(rid)) earlierInfo.removeExceptionFor(rid);
-    }
-  } catch (re) {
-    console.error("[tmCalendar] earlierPartBefore: capping the earlier part failed:", re);
-    return { error: `failed to apply capped RRULE: ${re}` };
-  }
-  return { part: cappedClone, splitDt, untilValue, plans, fromSplitOn };
-}
-
-// Sets or clears an item's rule (`setRuleOnItem`). `{}` removes the recurrence.
-// An all-day item's dates are first written with no zone (asAllDayItem): its
-// UNTIL is a bare date, which ical.js compares with each occurrence by instant
-// at offset 0, so a start stored in a zone west of UTC (as TabMail wrote
-// all-day dates before #303) would end the series a day before the day named.
+// Gives a new event the rule the create tool's fields describe.
 function applyRecurrenceToItem(item, recurrenceDetails) {
   try {
-    if (!recurrenceDetails || typeof recurrenceDetails !== "object") return { applied: false, cleared: false };
-    if (recurrenceDetails.freq) asAllDayItem(item);
     const value = buildRRuleValueFromDetails(recurrenceDetails, item);
-    if (!value) {
-      item.recurrenceInfo = null;
-      tmCalendarDebugLog("[tmCalendar] applyRecurrenceToItem: cleared recurrence");
-      return { applied: false, cleared: true };
-    }
-    setRuleOnItem(item, value);
+    const rule = Cc["@mozilla.org/calendar/recurrence-rule;1"].createInstance(Ci.calIRecurrenceRule);
+    writeRuleItem(rule, value);
+    const info = Cc["@mozilla.org/calendar/recurrence-info;1"].createInstance(Ci.calIRecurrenceInfo);
+    info.item = item;
+    item.recurrenceInfo = info;
+    info.appendRecurrenceItem(rule);
     tmCalendarDebugLog("[tmCalendar] applyRecurrenceToItem: applied RRULE=", value);
-    return { applied: true, cleared: false, value };
   } catch (e) {
     console.warn("[tmCalendar] applyRecurrenceToItem failed:", e);
-    return { applied: false, cleared: false, error: String(e) };
   }
 }
 
@@ -1803,27 +1486,23 @@ function asAllDayDate(dt) {
 // otherwise expanded by instant against a bare-date UNTIL, which west of UTC
 // ends it a day before the date the UNTIL names (asAllDayDate). Every write of
 // an all-day series' own dates goes through here first: an edit of the whole
-// series, a rule written onto one (applyRecurrenceToItem), and both parts of a
-// split. A one-occurrence edit writes none of the series' dates and leaves it
-// as stored. A rule's date-time UNTIL (older TabMail versions wrote every
+// series, and a delete of one occurrence. A one-occurrence edit writes none of
+// the series' dates and leaves it as stored. A rule's date-time UNTIL (older TabMail versions wrote every
 // UNTIL as one, and so do some apps) is written as the plain date of the last
 // day Thunderbird shows now: the bound's date in the start's stored zone, since
 // ical.js compares it with each zoned date at midnight in that zone (RFC 5545
-// 3.3.10: UNTIL takes DTSTART's value type); `stored` is that start, the
-// item's own unless its start has been written already (a split's following
-// part, which starts at the split as a plain date). A date UNTIL is kept as
-// written.
+// 3.3.10: UNTIL takes DTSTART's value type). A date UNTIL is kept as written.
 // Each value keeps its digits, so no occurrence moves: Thunderbird diffs the
 // two starts in UTC (onStartDateChange), where a DATE keeps its day, and keys a
 // changed occurrence and an excluded date by the RECURRENCE-ID's date
 // (getRidKey), which the relabel keeps, so each stays attached to its
 // occurrence. Timed values (a timed item, or a date-time in its lists) are left
 // as they are.
-function asAllDayItem(item, stored = item?.startDate) {
+function asAllDayItem(item) {
   if (!item?.startDate?.isDate) return;
   const info = item.recurrenceInfo;
-  const zone = stored.timezone?.tzid && stored.timezone.tzid !== "floating"
-    ? stored.timezone : getTimezoneService().UTC;
+  const stored = item.startDate.timezone;
+  const zone = stored?.tzid && stored.tzid !== "floating" ? stored : getTimezoneService().UTC;
   for (const r of info?.getRecurrenceItems({}) || []) {
     if (r.date?.isDate) r.date = asAllDayDate(r.date.clone());
     if (!isRuleItem(r)) continue;
@@ -1857,7 +1536,7 @@ function namesTimeOfDay(iso) {
 
 // Why an edit that gave `item` new times is refused, or null. The item has its
 // new times: a start alone keeps the length, an end alone keeps the start (the
-// item's own: the event's, one occurrence's, a split's slot). Nothing has been
+// item's own: the event's, or one occurrence's). Nothing has been
 // written yet, and the assistant is told what to give or to ask the user:
 // - All-day, with a time of day and no all_day: the user may want it timed, or
 //   all-day on that date, and dropping the time would keep it all-day without
@@ -1983,7 +1662,7 @@ function shownZoneChange(from, to) {
 }
 
 // -------- Series time edits: one reading of an edit's times --------
-// A time change of a repeating series (or of the part a split starts) works as
+// A time change of a repeating series works as
 // Google Calendar's "All events" (#287, #351): its times are read against the
 // occurrence the edit names as Thunderbird builds it, and a time that only
 // restates what the read tools print for it is no change. Its length is
@@ -2144,8 +1823,8 @@ function seriesLength(item) {
   return item.endDate.subtractDate(item.startDate).inSeconds;
 }
 
-// The one decision point for a time change of a series, or of the part a split
-// starts (`item`, an all-day one already through asAllDayItem): the edit's
+// The one decision point for a time change of a series (`item`, an all-day one
+// already through asAllDayItem): the edit's
 // times read against the occurrence it names (`namedRid`, or the first one),
 // as Thunderbird builds it. Returns `{ error }`, or `{ start, length, ref,
 // refIsChanged, named }`: the item's new start in its frame (or null), the
@@ -2281,11 +1960,11 @@ function seriesStartFor(item, slotStart, start) {
   return out;
 }
 
-// Writes a series' (or a split part's) times: `start` when given, and the end
+// Writes a series' times: `start` when given, and the end
 // Thunderbird reads `length` after it (afterElapsed), so every plain occurrence
 // lasts `length` by the clock. `{ error }` when the first occurrence would end
 // in the first pass of the hour the clocks repeat; nothing is written then.
-// The only writer of a series' or part's times.
+// The only writer of a series' times.
 function writeSeriesTimes(item, start, length) {
   const end = afterElapsed(start || item.startDate, length);
   if (!end) return { error: FIRST_NIGHT_REPEATED_HOUR_ERROR };
@@ -2316,16 +1995,13 @@ function isExdateItem(r) {
   return !!r?.isNegative && !!r.date;
 }
 
-// A new start of a series (or of the following part of a split) resets it, as
+// A new start of a series resets it, as
 // Google Calendar's "All events" does: every occurrence changed on its own goes
 // back to the series' times and fields, and every excluded date comes back.
-// Called before the edit's own excluded dates are added, so those stay. An edit
-// that stops the series repeating resets nothing. Returns whether anything was
-// reset (the card says so).
-function resetChangedOccurrences(item, patch) {
+// Called before the edit's own excluded dates are added, so those stay. Returns
+// whether anything was reset (the card says so).
+function resetChangedOccurrences(item) {
   const info = item.recurrenceInfo;
-  const stopsRepeating = !!patch.recurrence && typeof patch.recurrence === "object" && !patch.recurrence.freq;
-  if (!info || stopsRepeating) return false;
   const changed = [...(info.getExceptionIds({}) || [])];
   const excluded = [...(info.getRecurrenceItems({}) || [])].filter(isExdateItem);
   for (const rid of changed) info.removeExceptionFor(rid);
@@ -2347,7 +2023,7 @@ function shownEditTimes(from, to) {
   return { from: a, to: b };
 }
 
-// The card's times for a series or split part `item` once its times are
+// The card's times for a series `item` once its times are
 // written: from the occurrence the edit named (`resolved.ref`) to that
 // occurrence as written. An end alone at an occurrence changed on its own
 // resized that one; otherwise the occurrence is the named one at its slot as
@@ -2358,17 +2034,6 @@ function seriesEditTimes(item, resolved) {
     ? item.recurrenceInfo.getExceptionFor(resolved.ref.recurrenceId)
     : item.createProxy(resolved.named);
   return shownEditTimes(resolved.ref, to);
-}
-
-// Whether two event times are the same: two DATEs on the same day, or two
-// date-times at the same instant in the same zone (floating with floating). A
-// time relabelled into another zone is a change even at the same instant: the
-// series' later occurrences follow that zone's daylight saving time, and
-// Thunderbird's prepareSequence compares DTSTART with its TZID.
-function sameTime(a, b) {
-  if (!a || !b || !!a.isDate !== !!b.isDate) return false;
-  if (a.isDate) return a.compare(b) === 0;
-  return a.timezone?.tzid === b.timezone?.tzid && a.nativeTime === b.nativeTime;
 }
 
 function toEpochMsUTC(calDt) {
@@ -2594,10 +2259,6 @@ function pickEditTarget(item, details) {
 
 var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
   getAPI(context) {
-    // Lexical self-reference so methods can call sibling methods without
-    // relying on `this` (the WebExtension framework can rebind `this` on
-    // experiment APIs, so `this.splitRecurringEvent` would not be reliable
-    // inside `modifyCalendarEvent`'s edit_scope routing).
     const tmCalApi = {
         async listCalendars() {
           return listCalendarsInternal();
@@ -2720,25 +2381,20 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               calendarId: String(targetCalendar?.id || ""),
               calendarName: String(targetCalendar?.name || targetCalendar?.id || ""),
               isRecurring: !!targetEvent.recurrenceInfo,
-              // The rule in the create/edit tools' own fields (see
+              // The rule in the create tool's own fields (see
               // recurrenceFieldsOfItem); null when the event does not repeat.
               recurrence: recurrenceFieldsOfItem(targetEvent.parentItem || targetEvent),
               ...((next) => (next ? { nextAfterEnd: next } : {}))(nextAfterEndOf(series)),
             };
             // Whether a given recurrence_id names the series' first occurrence:
-            // "from this one on" is every one there. One that names no
-            // occurrence is left to the edit, which refuses it. An occurrence
-            // moved off its slot also gives its original time (the slot), which
-            // the confirmation card states: a part split there starts at it
-            // unless the edit gives a new start. The fields an edit can name
+            // from there on is every one. One that names no
+            // occurrence is left to the edit, which refuses it. The fields an edit can name
             // (title, place, notes, busy/free) are then that occurrence's own,
             // as the calendar shows it, so an occurrence changed on its own is
             // compared and shown with its own values, as its times and kind
             // are (above).
             if (named?.occurrence) {
-              const { recurrenceId: slot, startDate } = named.occurrence;
-              details.recurrenceIdIsFirst = isFirstOccurrence(series, slot);
-              if (shownIso(startDate) !== shownIso(slot)) details.recurrenceIdSlot = shownIso(slot);
+              details.recurrenceIdIsFirst = isFirstOccurrence(series, named.occurrence.recurrenceId);
               Object.assign(details, editableFieldsOf(named.occurrence));
             }
             // Return the event's own id, not re-derived from master
@@ -2832,10 +2488,8 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             // A repeating event is deleted by scope (delete_scope), which it
             // must name: there is no default. "all" deletes the stored series;
             // "this_only" excludes the occurrence recurrence_id names (as the
-            // series edit's exdates_add does, on a copy); "this_and_following"
-            // writes the series before that occurrence (earlierPartBefore, the
-            // split's earlier part), so it and every later occurrence go. An
-            // event that does not repeat is deleted whatever the scope says.
+            // series edit's exdates_add does, on a copy). An event that does
+            // not repeat is deleted whatever the scope says.
             // `replacement` is the series written in place of the stored one,
             // or null when the stored item is deleted.
             const series = targetEvent.parentItem || targetEvent;
@@ -2844,28 +2498,18 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             if (series.recurrenceInfo) {
               scope = String(d.delete_scope || "");
               if (!DELETE_SCOPES.includes(scope)) {
-                return { ok: false, error: "delete_scope is required for a repeating event: 'this_only', 'this_and_following' or 'all'" };
+                return { ok: false, error: "delete_scope is required for a repeating event: 'this_only' or 'all'" };
               }
-              if (scope !== "all") {
+              if (scope === "this_only") {
                 const recurIdStr = String(d.recurrence_id || "");
                 if (!recurIdStr) {
                   return { ok: false, error: `delete_scope='${scope}' requires recurrence_id (the occurrence's start_iso as calendar_event_read shows it). Retry the call including recurrence_id.` };
                 }
                 const named = occurrenceNamedBy(series, recurIdStr);
                 if (named.error) return { ok: false, error: named.error };
-                const rid = named.occurrence.recurrenceId;
-                if (scope === "this_only") {
-                  replacement = series.clone();
-                  asAllDayItem(replacement);
-                  addExdateToItem(replacement, rid);
-                } else {
-                  if (isFirstOccurrence(series, rid)) {
-                    return { ok: false, error: "recurrence_id is the series' first occurrence: to delete every occurrence, use delete_scope 'all'" };
-                  }
-                  const earlier = earlierPartBefore(series, rid);
-                  if (earlier.error) return { ok: false, error: earlier.error };
-                  replacement = earlier.part;
-                }
+                replacement = series.clone();
+                asAllDayItem(replacement);
+                addExdateToItem(replacement, named.occurrence.recurrenceId);
               }
             }
             // A check before the confirmation card stops here, before any
@@ -3004,8 +2648,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
 
             // Recurrence
             if (details.recurrence && typeof details.recurrence === "object") {
-              const recRes = applyRecurrenceToItem(ev, details.recurrence);
-              try { if (recRes.value) tmCalendarDebugLog("[tmCalendar] createCalendarEvent: RRULE=", recRes.value); } catch (_) {}
+              applyRecurrenceToItem(ev, details.recurrence);
             }
 
             // Persist (returns the created item)
@@ -3066,35 +2709,12 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             const calendar_id = String(details.calendar_id || "");       // optional calendar ID for faster lookup
             if (!eventId) return { ok: false, error: "event_id is required" };
 
-            // edit_scope routing (calendar_event_edit-v1.5.21+):
-            //   - "all"               → series edit (default when no recurrence_id)
-            //   - "this_only"         → single-occurrence override (existing recurrence_id path below)
-            //   - "this_and_following" → delegate to splitRecurringEvent so the master is
-            //                            capped and a new series is created in one bridge call.
-            // We resolve the scope here so the callers don't need a separate JS routing layer.
+            // edit_scope: "this_only" edits the occurrence recurrence_id names
+            // (the default with one), "all" the series.
             const rawScope = typeof details.edit_scope === "string" ? details.edit_scope.toLowerCase() : null;
             const editScope = rawScope || (recurIdStr ? "this_only" : "all");
-            // An edit of one occurrence, or of it and the following ones, names
-            // that occurrence.
-            if ((editScope === "this_only" || editScope === "this_and_following") && !recurIdStr) {
+            if (editScope === "this_only" && !recurIdStr) {
               return { ok: false, error: `edit_scope='${editScope}' requires recurrence_id (the start_iso of the target occurrence — use calendar_event_read or calendar_read to find it). Retry the call including recurrence_id.` };
-            }
-            if (editScope === "this_and_following") {
-              // Re-pack the LLM-style top-level patch fields into the shape splitRecurringEvent expects.
-              const splitPatch = {};
-              for (const k of ["title", "location", "description", "transparency",
-                               "add_attendees", "remove_attendees", "send_invitations", "recurrence",
-                               "start_iso", "end_iso", "all_day", "exdates_add"]) {
-                if (details[k] !== undefined) splitPatch[k] = details[k];
-              }
-              return await tmCalApi.splitRecurringEvent({
-                event_id: eventId,
-                calendar_id: calendar_id || undefined,
-                recurrence_id: recurIdStr,
-                timezone: details.timezone,
-                patch: splitPatch,
-                check_only: details.check_only,
-              });
             }
             // Only a "this_only" edit targets one occurrence, so the lookup
             // below reads recurrence_id only for it. "all" edits the series; a
@@ -3179,8 +2799,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             if (exdates.error) return { ok: false, error: exdates.error };
             // A new time for every occurrence is given for the one it names,
             // whichever that is; its date stays (seriesTimeRefusal).
-            const movesSeries = scope === "series" && !!base.recurrenceInfo && !!(patch.start_iso || patch.end_iso)
-              && !(patch.recurrence && typeof patch.recurrence === "object" && !patch.recurrence.freq);
+            const movesSeries = scope === "series" && !!base.recurrenceInfo && !!(patch.start_iso || patch.end_iso);
             // With no recurrence_id the edit names the first occurrence the
             // read tools show for the series (firstOccurrenceOf, #404).
             let namedRid = null;
@@ -3206,7 +2825,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             if (refusal) return { ok: false, ...refusal };
             const resolved = movesSeries ? resolveEditTimes(clone, patch, editTzOverride, namedRid) : null;
             if (resolved?.error) return { ok: false, error: resolved.error };
-            const resets = resolved?.start ? resetChangedOccurrences(clone, patch) : false;
+            const resets = resolved?.start ? resetChangedOccurrences(clone) : false;
 
             // The dates the edit excludes, after the reset so they stay, and
             // before the time change, which moves them with the series
@@ -3220,15 +2839,14 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
 
             let times, zoneChange;
             if (movesSeries) {
-              // The series' times (writeSeriesTimes); a new start moves the
-              // rule's days with it, an end alone gives every changed
-              // occurrence the new length from its own start.
+              // The series' times (writeSeriesTimes); an end alone gives every
+              // changed occurrence the new length from its own start.
               if (resolved.length !== null) {
                 const written = writeSeriesTimes(clone, resolved.start, resolved.length);
                 if (written.error) return { ok: false, error: written.error };
                 if (resolved.start) {
-                  const shifted = shiftSeriesWithStart(clone, base.startDate, patch);
-                  if (shifted.error) return { ok: false, error: shifted.error };
+                  const startError = newStartError(clone, base.startDate);
+                  if (startError) return { ok: false, error: startError };
                   moveDatesToNewZone(clone, base.startDate);
                   zoneChange = shownZoneChange(base.startDate, clone.startDate);
                 } else {
@@ -3237,8 +2855,8 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               }
               times = resolved.length !== null ? seriesEditTimes(clone, resolved) : undefined;
             } else {
-              // An event, one occurrence, a series given no time, or one that
-              // stops repeating: a start alone keeps the length, an end alone
+              // An event, one occurrence, or a series given no time: a start
+              // alone keeps the length, an end alone
               // keeps the start, once a time that only restates the event's is
               // dropped (timesLeft, the same rule as a series'). Mirrored in
               // durationPreservationLogic.js so the math is unit-testable
@@ -3356,12 +2974,6 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
               }
             }
 
-            // Recurrence update
-            if (Object.prototype.hasOwnProperty.call(patch, "recurrence")) {
-              const recRes = applyRecurrenceToItem(clone, patch.recurrence);
-              try { if (recRes.value) tmCalendarDebugLog("[tmCalendar] modifyCalendarEvent: RRULE=", recRes.value); } catch (_) {}
-            }
-
             // The series' changed occurrences take the fields the edit names.
             if (scope === "series") applyEditToChangedOccurrences(clone, patch);
 
@@ -3375,8 +2987,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             // new start resets changed occurrences.
             const changes = !!times || !!zoneChange || typeof patch.title === "string" || typeof patch.location === "string"
               || typeof patch.transparency === "string" || typeof patch.description === "string" || !!patch.description_html
-              || !!guestChange || exdates.rids.length > 0 || (!!patch.recurrence && typeof patch.recurrence === "object")
-              || details.send_invitations === true;
+              || !!guestChange || exdates.rids.length > 0 || details.send_invitations === true;
             if (details.check_only) return { ok: true, changes, times, zoneChange, resetsChangedOccurrences: resets };
 
             // The organizer was set above (setOwnOrganizerIfGuests), only when
@@ -3495,376 +3106,6 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             };
           } catch (e) {
             console.error("[tmCalendar] modifyCalendarEvent failed:", e);
-            return { ok: false, error: String(e) };
-          }
-        },
-
-        // splitRecurringEvent — atomic-ish "this and following events" split for a
-        // recurring series (#265). The original (master) series becomes the
-        // earlier part: each rule is capped just before recurrence_id (no
-        // invitation fired to attendees about that), and it keeps its excluded
-        // dates, added dates and changed occurrences from before the split. A
-        // NEW series, the following part, starts at recurrence_id with the rest:
-        // each rule that carries on (UNTIL kept, COUNT reduced to the occurrences
-        // still to come) and the dates and changed occurrences from the split on,
-        // with the caller's `patch` applied on top. Together the two parts make
-        // the same occurrences as the series did. Invitations (if
-        // send_invitations=true) fire exactly once, on the new series.
-        //
-        // Both parts are built before anything is written, and a split that
-        // cannot keep the series is refused then. If the new-series creation
-        // fails after the master cap succeeded, we attempt to revert the cap
-        // (best-effort).
-        //
-        // details = {
-        //   event_id, calendar_id?, recurrence_id (required: the start, as the
-        //   read tools show it, of the occurrence that becomes the NEW series'
-        //   first; for a changed occurrence that is its own start, not its
-        //   RECURRENCE-ID), patch (object with fields to apply to the new
-        //   series: title, location, description, transparency, add_attendees,
-        //   remove_attendees, send_invitations, recurrence, start_iso, end_iso, all_day,
-        //   exdates_add), timezone? (for start_iso and end_iso)
-        // The new series keeps the series' organizer: an edit names none (the
-        // edit tool fills organizer_email with the calendar's own address, and
-        // an edit of the whole series never sets one either).
-        // }
-        async splitRecurringEvent(details) {
-          try {
-            const Ci = globalThis.Ci; const Cc = globalThis.Cc;
-            const mgr = getCalendarManager();
-            if (!mgr) return { ok: false, error: "calendar manager unavailable" };
-
-            const eventId = String(details.event_id || "");
-            const calendarIdHint = String(details.calendar_id || "");
-            const splitIso = String(details.recurrence_id || "");
-            const patch = (details && details.patch && typeof details.patch === "object") ? details.patch : {};
-            const sendInvites = !!patch.send_invitations;
-            const tzOverride = typeof details.timezone === "string" && details.timezone ? details.timezone : null;
-
-            if (!eventId) return { ok: false, error: "event_id is required" };
-            if (!splitIso) return { ok: false, error: "recurrence_id is required for splitRecurringEvent" };
-
-            // 1. Locate the master event (series parent) — scan all calendars if no hint.
-            const allCals = Array.from(mgr.getCalendars({}));
-            let master = null, cal = null;
-            const visit = async (c) => {
-              try {
-                const item = await c.getItem(eventId);
-                if (item) {
-                  master = item.parentItem || item;
-                  cal = c;
-                  return true;
-                }
-              } catch (e) {
-                console.warn(`[tmCalendar] splitRecurringEvent: getItem failed on ${c.id}:`, e);
-              }
-              return false;
-            };
-            if (calendarIdHint) {
-              const targetCal = allCals.find(c => String(c.id) === calendarIdHint);
-              if (targetCal) await visit(targetCal);
-            }
-            if (!master) {
-              for (const c of allCals) {
-                if (await visit(c)) break;
-              }
-            }
-            if (!master || !cal) return { ok: false, error: EDIT_EVENT_NOT_FOUND_ERROR };
-
-            // 2. The series must be recurring for a split to make sense.
-            if (!master.recurrenceInfo) {
-              return { ok: false, error: "event is not recurring — use modifyCalendarEvent for one-off events" };
-            }
-
-            // 3. The split point: the occurrence recurrence_id names
-            // (occurrenceNamedBy, which refuses a time that is not one).
-            const named = occurrenceNamedBy(master, splitIso);
-            if (named.error) return { ok: false, error: named.error };
-            const splitRid = named.occurrence.recurrenceId;
-            if (isFirstOccurrence(master, splitRid)) {
-              return { ok: false, error: "recurrence_id is the series' first occurrence: to change every occurrence, edit the whole series (edit_scope 'all')" };
-            }
-            // The occurrences exdates_add names, in the series as it is before
-            // the split; each goes to the part its RECURRENCE-ID falls in.
-            const exdates = Array.isArray(patch.exdates_add) ? exdatesNamedBy(master, patch.exdates_add) : { rids: [] };
-            if (exdates.error) return { ok: false, error: exdates.error };
-
-            // 4-6. The earlier part: the series before the split, every rule
-            // capped there (earlierPartBefore, which a delete of this and the
-            // following occurrences writes too). The series divides at the
-            // occurrence's RECURRENCE-ID read in its own zone (`splitDt`), so the
-            // following part keeps the series' zone, in which its rule expands.
-            // Nothing is written yet.
-            // Note: we don't send any "series-ended" notification here — only the
-            // new series triggers an invitation (controlled by patch.send_invitations).
-            const earlier = earlierPartBefore(master, splitRid);
-            if (earlier.error) return { ok: false, error: earlier.error };
-            const { part: cappedClone, splitDt, untilValue, plans, fromSplitOn } = earlier;
-            const isAllDayMaster = !!master.startDate?.isDate;
-            // The following part carries the series' rules on, so it needs one.
-            if (!plans.some(Boolean)) {
-              return { ok: false, error: "master event has no parseable RRULE (its recurrenceInfo holds no FREQ=… rule)" };
-            }
-            // A rule carried on must make an occurrence at the split to keep its
-            // dates. A new rule for the following part replaces every rule it
-            // would carry on, so then their alignment does not matter; the split
-            // point is an occurrence of the series either way (step 3).
-            const newRule = !!(patch.recurrence && typeof patch.recurrence === "object");
-            const masterItems = [...(master.recurrenceInfo.getRecurrenceItems({}) || [])];
-            for (const [i, plan] of plans.entries()) {
-              if (!newRule && plan?.following && !plan.aligned) {
-                return { ok: false, error: `recurrence_id ${splitIso} is not an occurrence of this series' rule ${String(masterItems[i].icalProperty.value)}, so the part from there on cannot keep its dates; split at an occurrence every rule makes, or give the following part its own recurrence` };
-              }
-            }
-            // The excluded dates the edit names before the split go to the
-            // earlier part.
-            try {
-              for (const rid of exdates.rids) if (!fromSplitOn(rid)) addExdateToItem(cappedClone, rid);
-            } catch (re) {
-              console.error("[tmCalendar] splitRecurringEvent: aborting — capping the earlier part failed:", re);
-              return { ok: false, error: `failed to apply capped RRULE: ${re}` };
-            }
-
-            // 7. Build the new series, the following part: a copy of the series,
-            // made as Thunderbird copies an event (calendar-clipboard.js: a
-            // clone with a new id), so it keeps every property, reminder,
-            // attachment and attendee the series has, and its organizer. Its id is
-            // cleared for the calendar to give it one when it is added. Its
-            // recurrence is replaced (below) by the series' from the split on.
-            const newEv = master.clone();
-            newEv.id = null;
-
-            // Title
-            if (typeof patch.title === "string" && patch.title) newEv.title = patch.title;
-
-            // The part starts at the split, as long as the series' occurrences
-            // (Thunderbird's own length of the series, which it adds to each
-            // occurrence's start by the clock): the occurrence at the split as
-            // the series has it. Refused when that occurrence would end in the
-            // first pass of the hour the clocks repeat, which the part's stored
-            // end cannot give.
-            const partTimes = writeSeriesTimes(newEv, isAllDayMaster ? asAllDayDate(splitDt.clone()) : splitDt, seriesLength(cappedClone));
-            if (partTimes.error) return { ok: false, error: partTimes.error };
-            const slotStart = newEv.startDate.clone();
-            const slotEnd = newEv.endDate.clone();
-
-            // Location ("" removes it)
-            if (typeof patch.location === "string") newEv.setProperty("LOCATION", patch.location);
-
-            // Description: a new one replaces the series' in every form, as an
-            // edit's does. Thunderbird's own HTML version goes with the text it
-            // replaces (descriptionText), and so do the HTML copies other
-            // calendars write, which would otherwise still show the old one.
-            if (typeof patch.description === "string") {
-              newEv.descriptionText = patch.description;
-              for (const name of ["X-ALT-DESC", "X-MOZ-HTML", "X-MOZ-ALT-DESC"]) newEv.deleteProperty(name);
-            }
-
-            // Transparency (busy/free)
-            if (typeof patch.transparency === "string") {
-              newEv.setProperty("TRANSP", patch.transparency.toLowerCase() === "free" ? "TRANSPARENT" : "OPAQUE");
-            }
-
-            // Recurrence — the master's from the split on: each rule that carries
-            // on (splitRule), and the excluded and added dates and changed
-            // occurrences from the split on. The clone's changed occurrences take
-            // the new series as their parent, and its id when the calendar gives
-            // it one (Thunderbird's onIdChange).
-            try {
-              const followingInfo = master.recurrenceInfo.clone();
-              followingInfo.item = newEv;
-              [...(followingInfo.getRecurrenceItems({}) || [])].forEach((r, i) => {
-                if (plans[i]) {
-                  if (!plans[i].following) followingInfo.deleteRecurrenceItem(r);
-                  else if (plans[i].following !== String(r.icalProperty.value)) writeRuleItem(r, plans[i].following);
-                } else if (!fromSplitOn(r.date)) {
-                  followingInfo.deleteRecurrenceItem(r);
-                }
-              });
-              for (const rid of [...(followingInfo.getExceptionIds({}) || [])]) {
-                if (!fromSplitOn(rid)) followingInfo.removeExceptionFor(rid);
-              }
-              newEv.recurrenceInfo = followingInfo;
-              // The rules' UNTIL is read in the series' stored zone: the
-              // part's start is already a plain date.
-              asAllDayItem(newEv, master.startDate);
-            } catch (re) {
-              console.error("[tmCalendar] splitRecurringEvent: aborting — building the following part's recurrence failed:", re);
-              return { ok: false, error: `failed to build the new series' recurrence: ${re}` };
-            }
-
-            // The edit's time change, on the following part only, as on a
-            // whole series: its times read against the occurrence the split
-            // names (resolveEditTimes); a new start resets the part's changed
-            // occurrences and excluded dates first (the earlier part keeps
-            // its own).
-            const resolved = resolveEditTimes(newEv, patch, tzOverride, splitRid);
-            if (resolved.error) return { ok: false, error: resolved.error };
-            const resets = resolved.start ? resetChangedOccurrences(newEv, patch) : false;
-            // The guest change, on the new series and each changed occurrence
-            // it carries; the earlier part keeps its guests.
-            const guestChange = guestChangeOf(patch);
-            if (guestChange) applyGuestChangeToSeries(newEv, guestChange);
-            // After the reset so they stay, and before the time change below,
-            // which moves them with the part (onStartDateChange).
-            for (const rid of exdates.rids) if (fromSplitOn(rid)) addExdateToItem(newEv, rid);
-            // The part's times (writeSeriesTimes); a new start moves the rule's
-            // days with it, as a whole series' does (#287), an end alone gives
-            // every changed occurrence the part carries the new length.
-            if (resolved.length !== null) {
-              const written = writeSeriesTimes(newEv, resolved.start, resolved.length);
-              if (written.error) return { ok: false, error: written.error };
-              if (resolved.start) {
-                const followingShift = shiftSeriesWithStart(newEv, slotStart, patch);
-                if (followingShift.error) return { ok: false, error: followingShift.error };
-              } else {
-                applyNewLength(newEv, resolved.length);
-              }
-            }
-            const times = resolved.length !== null ? seriesEditTimes(newEv, resolved) : undefined;
-            // Invitations need someone to invite, once the change is applied.
-            if (sendInvites && newEv.getAttendees().length === 0) {
-              return { ok: false, error: "send_invitations=true requires at least one attendee on the new series" };
-            }
-
-            // A new rule for the following part (written in its start's value
-            // type, after the time change); `{}` stops it repeating.
-            if (newRule) {
-              const recRes = applyRecurrenceToItem(newEv, patch.recurrence);
-              if (recRes.error) return { ok: false, error: `failed to apply the new series' recurrence: ${recRes.error}` };
-              // `{}` makes the following part one event built from the series.
-              // A changed occurrence at the split would lose its changes.
-              if (recRes.cleared && master.recurrenceInfo.getExceptionFor(splitRid)) {
-                return { ok: false, error: `the occurrence at ${splitIso} was changed on its own, and ending the series there would lose its changes; change it in the calendar app` };
-              }
-            }
-
-            // Every changed occurrence carried into the following part takes
-            // the fields the edit names, as on a whole-series edit. Before the
-            // answers below, so a new place asks its attendees again.
-            applyEditToChangedOccurrences(newEv, patch);
-
-            // The attendees answered for the series' times and place. When the
-            // split moves the following occurrences (their start or end, all-day
-            // or timed, or a rule other than the one carried on) or changes their
-            // location, everyone but the organizer is asked again: Thunderbird
-            // asks every attendee again when an organizer moves a meeting
-            // (CalItipMessageSender, on a major change), and RFC 6638 3.2.8 has
-            // a scheduling server reset their answers. The following part is a
-            // new event, which a server's reset never reaches. A value the split
-            // only restates is no change.
-            const carriedRules = plans.filter((p) => p?.following).map((p) => p.following).sort().join("\n");
-            const reschedules = !sameTime(newEv.startDate, slotStart)
-              || !sameTime(newEv.endDate, slotEnd)
-              || (newRule && ruleValuesOfItem(newEv).sort().join("\n") !== carriedRules)
-              || (typeof patch.location === "string" && patch.location !== String(master.getProperty("LOCATION") || ""));
-            // Both parts name the calendar's own address as organizer when they
-            // have guests and none, before the answers below are asked again,
-            // so the organizer is never reset to NEEDS-ACTION.
-            const organizerResult = setOwnOrganizerIfGuests(newEv, cal);
-            const earlierOrganizerResult = setOwnOrganizerIfGuests(cappedClone, cal);
-            const organizer = attendeeAddress(newEv.organizer?.id);
-            const askAgain = (item) => {
-              for (const att of item.getAttendees()) {
-                if (organizer && attendeeAddress(att.id) === organizer) continue;
-                att.participationStatus = "NEEDS-ACTION";
-                att.rsvp = "TRUE";
-              }
-            };
-            if (reschedules) askAgain(newEv);
-            // Each changed occurrence of the part carries its own attendees,
-            // who answered for its own time and place: they are asked again
-            // when the split moves it or changes its place. A new start has
-            // reset every changed occurrence, so one left never moved: its
-            // stored self is at the same RECURRENCE-ID.
-            const partInfo = newEv.recurrenceInfo;
-            if (partInfo) {
-              for (const rid of [...(partInfo.getExceptionIds({}) || [])]) {
-                const ex = partInfo.getExceptionFor(rid);
-                const stored = master.recurrenceInfo.getExceptionFor(rid);
-                const changed = !stored || !sameTime(ex.startDate, stored.startDate) || !sameTime(ex.endDate, stored.endDate)
-                  || String(ex.getProperty("LOCATION") || "") !== String(stored.getProperty("LOCATION") || "");
-                if (!changed) continue;
-                const asked = ex.clone();
-                askAgain(asked);
-                partInfo.modifyException(asked, false);
-              }
-            }
-
-            // A check before the confirmation card stops here, at the first
-            // write: every refusal is above, and both parts are still unsaved
-            // copies. It says whether the split changes anything (each term
-            // is the guard of a write above; a split that changes nothing is
-            // not made. A change of kind is in `times`: it comes with both
-            // times or is refused above, kindChangeTimesError), the times the
-            // card shows, and whether a new start resets the part's changed
-            // occurrences.
-            const changes = !!times || (typeof patch.title === "string" && !!patch.title) || newRule
-              || exdates.rids.length > 0 || !!guestChange || typeof patch.location === "string"
-              || typeof patch.description === "string" || typeof patch.transparency === "string"
-              || patch.send_invitations === true;
-            if (details.check_only) return { ok: true, changes, times, resetsChangedOccurrences: resets };
-
-            // 8. Write the earlier part.
-            let cappedMaster;
-            try {
-              cappedMaster = await cal.modifyItem(cappedClone, master);
-              tmCalendarDebugLog(`[tmCalendar] splitRecurringEvent: capped master series ${eventId} with UNTIL=${untilValue}`);
-            } catch (e) {
-              return { ok: false, error: `failed to cap master series: ${e}` };
-            }
-
-            // 9. Persist the new series.
-            let created;
-            try {
-              created = await cal.addItem(newEv);
-              tmCalendarDebugLog("[tmCalendar] splitRecurringEvent: created new series with id:", created?.id);
-            } catch (e) {
-              // Revert master cap — best-effort recovery so we don't leave the calendar
-              // in a "series ended, no replacement" state.
-              try {
-                await cal.modifyItem(master, cappedMaster);
-                tmCalendarDebugLog("[tmCalendar] splitRecurringEvent: reverted master cap after new-series creation failure");
-              } catch (revertErr) {
-                console.error("[tmCalendar] splitRecurringEvent: REVERT FAILED — master is capped but new series was not created:", revertErr);
-              }
-              return { ok: false, error: `failed to create new series: ${e}` };
-            }
-
-            // 10. Invitations — fire exactly once, on the new series only.
-            let invitationResult = null;
-            if (sendInvites && newEv.getAttendees().length > 0) {
-              const policy = getInvitePolicy(cal);
-              tmCalendarDebugLog(`[tmCalendar] splitRecurringEvent: invite policy=${policy}`);
-              if (policy === "mail") {
-                invitationResult = { ok: false, error: "Email invitations via Thunderbird are not implemented yet." };
-              } else {
-                invitationResult = { ok: true, message: "provider/server notifications assumed (new series only)" };
-              }
-            }
-
-            return {
-              ok: true,
-              calendar_id: cal?.id || null,
-              event_id: created?.id || null,
-              // The new part's first occurrence as Thunderbird expands it (a
-              // changed occurrence at its own time, an excluded one skipped),
-              // its start as the read tools print it in recurrence_id: the
-              // occurrence event_id now names. Not DTSTART, which may be moved
-              // or excluded, nor the recurrence_id the edit named (of the old
-              // series).
-              recurrence_id: (() => {
-                const first = firstOccurrenceOf(created);
-                return first ? shownIso(first.startDate) : null;
-              })(),
-              old_event_id: eventId,
-              title: created?.title || null,
-              invitations: invitationResult,
-              ...guestNoticeOf(cal, [organizerResult, earlierOrganizerResult]),
-              split_at: splitIso,
-            };
-          } catch (e) {
-            console.error("[tmCalendar] splitRecurringEvent failed:", e);
             return { ok: false, error: String(e) };
           }
         },

@@ -10,14 +10,11 @@
 //     moved by that amount (UNTIL), or after as many occurrences (COUNT). As
 //     Google Calendar's "All events" does, a new start resets every occurrence
 //     changed on its own and brings back every excluded date;
-//   - named from a later occurrence, the occurrences before it stay as they
-//     were, and the ones from it on move and reset as above (this and
-//     following, #328);
 //   - with no occurrence named and another date, the tool asks the user which
 //     one they mean;
-//   - a move the rule's days cannot follow, a time change of a rule with set
-//     hours, and a new rule given with a move to another day are refused and
-//     write nothing.
+//   - a move to another day, a change between all-day and timed that would leave
+//     dates in the other form, and a time change of a rule with set hours are
+//     refused and write nothing.
 // Every start kind: the user's zone, a zone east of UTC, UTC, floating, and
 // all-day (made in UTC and in a zone east of UTC).
 
@@ -229,42 +226,7 @@ describe('a new time for the whole series moves every occurrence by as much', ()
 
 function makeUserStart() { return START_KINDS["timed in the user's zone"](); }
 
-describe('a series named from a later occurrence changes it and the following ones', () => {
-  for (const [kind, makeStart] of Object.entries(START_KINDS)) {
-    for (const rule of RULES(makeStart())) {
-      it(`a series ${kind} (${rule.replace(/;UNTIL=.*/, ';UNTIL')}): a day and an hour later leaves the earlier occurrences and moves and resets the following ones`, async () => {
-        const start = makeStart();
-        const at = fullSeries(start, rule).dates[3];
-        // The two parts as a split there makes them, with no change of time
-        // (new notes, which every occurrence of the following part takes and
-        // the keys do not show; a title would rename its changed occurrences):
-        // the earlier part of the full series, and the following part of the
-        // series as a new start resets it.
-        const parts = async (series) => {
-          const plain = load(series);
-          const plainRes = await plain.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), description: 'From here on' });
-          expect(plainRes, plainRes.error).toMatchObject({ ok: true });
-          return [plain.calendar.items.find((it) => it.id === 'ser'), plain.calendar.items.find((it) => it.id !== 'ser')].map(occurrenceKeys);
-        };
-        const [earlier, fullFollowing] = await parts(fullSeries(start, rule).series);
-        expect(fullFollowing.filter((k) => k.startsWith('changed '))).toHaveLength(2);
-        const [, following] = await parts(resetSeries(start, rule));
-        expect(following.length).toBeGreaterThan(fullFollowing.length);
-
-        const { api, calendar } = load(fullSeries(start, rule).series);
-        const res = await api.modifyCalendarEvent({
-          event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), ...movedTo(at, 1, 1),
-        });
-        expect(res, res.error).toMatchObject({ ok: true });
-        expect(occurrenceKeys(calendar.items.find((it) => it.id === 'ser'))).toEqual(earlier);
-        expect(occurrenceKeys(calendar.items.find((it) => it.id !== 'ser'))).toEqual(shiftAll(following, 1, start.isDate ? 0 : 1));
-      });
-    }
-  }
-});
-
 describe('a change the series cannot follow is refused and writes nothing', () => {
-  const RULE_DAYS = 'this series repeats on days its rule names in a way a move cannot carry (for example the second Tuesday, or the last day of the month), so it cannot be moved to another day here; move only its time of day, or tell the user to change its days in their calendar app';
   const ANOTHER_DAY = { ok: false, anotherDay: true, error: "the new start is on another date than the occurrence it names, and a whole series can't be moved to another day" };
   const SET_HOURS = 'this series repeats at set hours or minutes, so its time cannot be moved here; tell the user to change it in their calendar app';
   // Another day is refused whatever the rule, also one a move could carry.
@@ -381,132 +343,9 @@ describe('a change the series cannot follow is refused and writes nothing', () =
     expect(occurrenceKeys(calendar.items[0])).toEqual(['20991001', '20991003', '20991008', '20991010']);
   });
 
-  it('a timed series with an end date is made all-day on its own day when its rule is given again', async () => {
-    const start = makeUserStart();
-    const { api, calendar } = load(seriesFrom(start, [`FREQ=DAILY;UNTIL=${untilAfter(start, 5)}`]));
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'all', recurrence_id: startIsoOf(start), ...asAllDay(start, 0), recurrence: { freq: 'DAILY', until: dayOf(start, 5) },
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    expect(ruleValues(calendar.items[0])).toEqual([`FREQ=DAILY;UNTIL=${dayOf(start, 5).replace(/-/g, '')}`]);
-    expect(occurrenceKeys(calendar.items[0])).toEqual([0, 1, 2, 3, 4, 5].map((d) => dayOf(start, d).replace(/-/g, '')));
-  });
-
-  // The following part of a split goes through the same check.
-  for (const [name, make, change] of [
-    ['a timed series with changed occurrences and excluded and added dates, made all-day on the next day', () => fullSeries(makeUserStart(), RULES(makeUserStart())[1]).series, (at) => asAllDay(at, 1)],
-    ['an all-day series with an added date, made timed on the next day', allDayWithAddedDate, (at) => asTimed(at, 1)],
-  ]) {
-    it(`from a later occurrence, ${name}: refused, and nothing is written`, async () => {
-      const series = make();
-      const at = ruleDatesOf(RULES(series.startDate)[1], series.startDate)[3];
-      const before = occurrenceKeys(series);
-      const { api, calendar, modifications } = load(series);
-      const res = await api.modifyCalendarEvent({
-        event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), ...change(at),
-      });
-      expect(res).toEqual({ ok: false, error: KIND_CHANGE });
-      expect(modifications).toEqual([]);
-      expect(calendar.items).toEqual([series]);
-      expect(occurrenceKeys(series)).toEqual(before);
-    });
-  }
-
-  it('from a later occurrence, an all-day series with one changed occurrence is made timed: the following part takes the change, that occurrence reset', async () => {
-    const series = allDayWithOneChanged();
-    const at = ruleDatesOf(ALL_DAY_RULE, series.startDate)[3];
-    const { api, calendar } = load(series);
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), ...asTimed(at, 0),
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    const following = calendar.items.find((it) => it.id !== 'ser');
-    expect(following.startDate.isDate).toBe(false);
-    expect(following.recurrenceInfo.getExceptionIds()).toEqual([]);
-    expect(occurrenceKeys(following).every((k) => !k.startsWith('changed ') && !/^\d{8}$/.test(k))).toBe(true);
-  });
-
-  it('from an occurrence changed in its details on, a new time is made in one write: the earlier part keeps its changed occurrences, the following part moves and every changed occurrence in it is reset', async () => {
-    const start = makeUserStart();
-    const rule = RULES(start)[1];
-    const dates = ruleDatesOf(rule, start);
-    const planning = fakeEvent({
-      id: 'ser', title: 'Planning', startDate: dates[3].clone(), endDate: after(dates[3], 0, 1), recurrenceId: dates[3].clone(),
-      attendees: [fakeAttendee({ id: 'mailto:ana@example.com', participationStatus: 'ACCEPTED' })],
-    });
-    const series = seriesFrom(start, [rule], { exceptions: [planning, changedAt(dates[5], 'Kept', false), changedAt(dates[6], 'Moved', true)] });
-    const before = occurrenceKeys(series);
-    const splitMs = dates[3].nativeTime / 1000;
-    const keyMs = (k) => Date.parse(k.replace(/^changed (\S+) .*$/, '$1'));
-    const earlier = before.filter((k) => keyMs(k) < splitMs);
-    const following = occurrenceKeys(seriesFrom(start, [rule])).filter((k) => keyMs(k) >= splitMs);
-    const { api, calendar } = load(series);
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(dates[3]), ...movedTo(dates[3], 0, 2),
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    const capped = calendar.items.find((it) => it.id === 'ser');
-    const fresh = calendar.items.find((it) => it.id !== 'ser');
-    expect(occurrenceKeys(capped)).toEqual(earlier);
-    expect(occurrenceKeys(fresh)).toEqual(shiftAll(following, 0, 2));
-    expect(fresh.recurrenceInfo.getExceptionIds()).toEqual([]);
-  });
-
   // Guests answer for an occurrence's own time and place.
   const guest = (name, status = 'ACCEPTED') => fakeAttendee({ id: `mailto:${name}@example.com`, participationStatus: status });
-  const answers = (item) => item.getAttendees().map((a) => [a.id, a.participationStatus]);
-  const changedNamed = (item, title) => item.recurrenceInfo.getExceptionIds().map((rid) => item.recurrenceInfo.getExceptionFor(rid)).find((ex) => ex.title === title);
   const withGuests = (ex, guests) => fakeEvent({ id: 'ser', title: ex.title, startDate: ex.startDate, endDate: ex.endDate, recurrenceId: ex.recurrenceId, attendees: guests });
-
-  it('from a changed occurrence on, a new title alone keeps its guests\' answers', async () => {
-    const start = makeUserStart();
-    const rule = RULES(start)[1];
-    const dates = ruleDatesOf(rule, start);
-    const own = withGuests(changedAt(dates[3], 'Planning', true), [guest('ana')]);
-    const { api, calendar } = load(seriesFrom(start, [rule], { exceptions: [own] }));
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(own.startDate), title: 'Review',
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    const fresh = calendar.items.find((it) => it.id !== 'ser');
-    expect(answers(changedNamed(fresh, 'Review'))).toEqual([['mailto:ana@example.com', 'ACCEPTED']]);
-  });
-
-  it('a split with a new start resets the later changed occurrences, their guests\' own answers with them', async () => {
-    const start = makeUserStart();
-    const rule = RULES(start)[1];
-    const dates = ruleDatesOf(rule, start);
-    const series = seriesFrom(start, [rule], {
-      exceptions: [withGuests(changedAt(dates[5], 'Kept', false), [guest('ana')]), withGuests(changedAt(dates[6], 'Moved', true), [guest('bo')])],
-    });
-    const { api, calendar } = load(series);
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(dates[3]), ...movedTo(dates[3], 0, 2),
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    const fresh = calendar.items.find((it) => it.id !== 'ser');
-    expect(fresh.recurrenceInfo.getExceptionIds()).toEqual([]);
-    expect(answers(fresh)).toEqual([]);
-  });
-
-  it('from an occurrence moved on its own, the series\' own time is no change: the check reports none, and that occurrence keeps its time and its guests\' answers', async () => {
-    const start = makeUserStart();
-    const rule = RULES(start)[1];
-    const dates = ruleDatesOf(rule, start);
-    const own = withGuests(changedAt(dates[3], 'Planning', true), [guest('ana')]);
-    const args = {
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(own.startDate), start_iso: startIsoOf(dates[3]),
-    };
-    const checked = load(seriesFrom(start, [rule], { exceptions: [own] }));
-    expect(await checked.api.modifyCalendarEvent({ ...args, check_only: true })).toMatchObject({ ok: true, changes: false });
-    const { api, calendar } = load(seriesFrom(start, [rule], { exceptions: [withGuests(changedAt(dates[3], 'Planning', true), [guest('ana')])] }));
-    const res = await api.modifyCalendarEvent(args);
-    expect(res, res.error).toMatchObject({ ok: true });
-    const fresh = calendar.items.find((it) => it.id !== 'ser');
-    const x = changedNamed(fresh, 'Planning');
-    expect(x.startDate.toString()).toBe(after(dates[3], 0, 2).toString());
-    expect(answers(x)).toEqual([['mailto:ana@example.com', 'ACCEPTED']]);
-  });
 
   it('a new time for the whole series that adds a guest gives the guest to the series, every changed occurrence reset', async () => {
     const start = makeUserStart();
@@ -526,83 +365,21 @@ describe('a change the series cannot follow is refused and writes nothing', () =
     expect(saved.startDate.toString()).toBe(after(start, 0, 1).toString());
   });
 
-  it('stopping the repeat from a later occurrence while making it all-day is made, though the series has excluded and added dates', async () => {
-    const start = makeUserStart();
-    const series = timedWithDatesOnly(start);
-    const at = ruleDatesOf(RULES(start)[1], start)[3];
-    const { api, calendar } = load(series);
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), ...asAllDay(at, 0), recurrence: {},
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    const following = calendar.items.find((it) => it.id !== 'ser');
-    expect(following.recurrenceInfo).toBeFalsy();
-    expect(following.startDate.isDate).toBe(true);
-    expect(following.startDate.toString()).toBe(dayOf(at, 0).replace(/-/g, ''));
-  });
-
-  it('stopping the repeat from a later occurrence with a move to another day is made, even for a rule a move could not carry', async () => {
-    const start = makeUserStart();
-    const rule = 'FREQ=MONTHLY;BYDAY=1TH;COUNT=6';
-    const at = ruleDatesOf(rule, start)[3];
-    const { api, calendar } = load(seriesFrom(start, [rule]));
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), ...movedTo(at, 1, 0), recurrence: {},
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    expect(calendar.items).toHaveLength(2);
-    const following = calendar.items.find((it) => it.id !== 'ser');
-    expect(following.recurrenceInfo).toBeFalsy();
-    expect(following.startDate.toString()).toBe(after(at, 1).toString());
-  });
-
-  it('stopping the repeat with a move to another day is made, even for a rule a move could not carry', async () => {
-    const start = makeUserStart();
-    const series = seriesFrom(start, ['FREQ=MONTHLY;BYDAY=1TH;COUNT=3']);
-    const { api, calendar } = load(series);
-    const res = await api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', ...movedTo(start, 1, 0), recurrence: {} });
-    expect(res, res.error).toMatchObject({ ok: true });
-    expect(ruleValues(calendar.items[0])).toEqual([]);
-    expect(calendar.items[0].startDate.toString()).toBe(after(start, 1).toString());
-  });
-
-  it('a following part moved to another day with a new repeat rule is refused, and the series is kept', async () => {
-    const start = makeUserStart();
-    const { series, dates } = fullSeries(start, RULES(start)[0]);
-    const before = occurrenceKeys(series);
-    const { api, calendar } = load(series);
-    const res = await api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: startIsoOf(dates[3]),
-      ...movedTo(dates[3], 1, 0), recurrence: { freq: 'DAILY', count: 3 },
-    });
-    expect(res).toMatchObject({ ok: false, error: expect.stringMatching(/^a new repeat rule cannot be given with a move of the series to another day/) });
-    expect(calendar.items).toEqual([series]);
-    expect(occurrenceKeys(series)).toEqual(before);
-  });
-
   // The edit tool asks the bridge to check every edit before the
   // confirmation card (check_only): each refusal of the move is made by that
   // check, so the user is never shown a card for an edit that is then refused,
   // and the check writes nothing.
-  const NEW_RULE_MOVE = 'a new repeat rule cannot be given with a move of the series to another day; make the move first, then change the repeat in a second edit (calendar_event_read then shows the moved end)';
   const withExrule = (start) => seriesFrom(start, ['FREQ=WEEKLY;BYDAY=TH,SA;COUNT=12'], {
     extraItems: [{ isNegative: true, icalProperty: { propertyName: 'EXRULE', value: 'FREQ=WEEKLY;BYDAY=SA' } }],
   });
-  // Each case: the series, the edit, and the refusal: of a whole series where it
-  // stays on its own day, and of the part from a later occurrence on.
+  // Each case: the series, the edit, and the refusal.
   const CHECKED_REFUSALS = [
-    ['the rule\'s days', () => seriesFrom(makeUserStart(), ['FREQ=MONTHLY;BYDAY=1TH;COUNT=6']), (at) => movedTo(at, 1, 0), RULE_DAYS],
-    ['set hours', () => seriesFrom(makeUserStart(), ['FREQ=DAILY;BYHOUR=17,20;COUNT=8']), (at) => movedTo(at, 0, 1), SET_HOURS],
-    ['a rule that cancels occurrences (EXRULE)', () => withExrule(makeUserStart()), (at) => movedTo(at, 1, 0), 'this series cancels occurrences by a rule (EXRULE), which a split cannot keep; change it in the calendar app'],
-    ['a change between timed and all-day', () => fullSeries(makeUserStart(), RULES(makeUserStart())[1]).series, (at) => asAllDay(at, 0), KIND_CHANGE],
-    ['a change between all-day and timed', allDayWithAddedDate, (at) => asTimed(at, 0), KIND_CHANGE],
-    ['a new repeat rule with a move to another day', () => fullSeries(makeUserStart(), RULES(makeUserStart())[0]).series, (at) => ({ ...movedTo(at, 1, 0), recurrence: { freq: 'DAILY', count: 3 } }), NEW_RULE_MOVE],
+    ['the rule\'s days', () => seriesFrom(makeUserStart(), ['FREQ=MONTHLY;BYDAY=1TH;COUNT=6']), (at) => movedTo(at, 1, 0), ANOTHER_DAY],
+    ['set hours', () => seriesFrom(makeUserStart(), ['FREQ=DAILY;BYHOUR=17,20;COUNT=8']), (at) => movedTo(at, 0, 1), { ok: false, error: SET_HOURS }],
+    ['a rule that cancels occurrences (EXRULE)', () => withExrule(makeUserStart()), (at) => movedTo(at, 1, 0), ANOTHER_DAY],
+    ['a change between timed and all-day', () => fullSeries(makeUserStart(), RULES(makeUserStart())[1]).series, (at) => asAllDay(at, 0), { ok: false, error: KIND_CHANGE }],
+    ['a change between all-day and timed', allDayWithAddedDate, (at) => asTimed(at, 0), { ok: false, error: KIND_CHANGE }],
   ];
-  // A later occurrence the rule makes, at the series' own time of day.
-  const laterOccurrence = (series) => {
-    const rule = ruleValues(series)[0];
-    return ruleDatesOf(rule, series.startDate).filter((dt) => dt.isDate || dt.hour === series.startDate.hour)[3];
-  };
   async function checkOnly(series, args) {
     const before = occurrenceKeys(series);
     const rulesBefore = ruleValues(series);
@@ -618,14 +395,7 @@ describe('a change the series cannot follow is refused and writes nothing', () =
     it(`the check before the card refuses a whole-series move for ${what}, writing nothing`, async () => {
       const series = make();
       const res = await checkOnly(series, { edit_scope: 'all', recurrence_id: startIsoOf(series.startDate), ...change(series.startDate) });
-      expect(res).toEqual([KIND_CHANGE, SET_HOURS].includes(error) ? { ok: false, error } : ANOTHER_DAY);
-    });
-
-    it(`the check before the card refuses a move from a later occurrence on for ${what}, writing nothing`, async () => {
-      const series = make();
-      const at = laterOccurrence(series);
-      const res = await checkOnly(series, { edit_scope: 'this_and_following', recurrence_id: startIsoOf(at), ...change(at) });
-      expect(res).toEqual({ ok: false, error });
+      expect(res).toEqual(error);
     });
   }
 });

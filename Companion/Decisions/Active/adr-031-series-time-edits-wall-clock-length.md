@@ -1,10 +1,11 @@
 # ADR-031: A Series' Time Edit Has One Decision Point, a Wall-Clock Length and One Zone Conversion
 
 **Status:** Accepted (2026-11-11). Issues #369, #365, #330, #368, #326 (excluded dates and changed
-occurrences), the series halves of #352 and #317. Detail: note 050 (*Whole-series time change*, *Split*).
+occurrences), the series halves of #352 and #317. Detail: note 050 (*Whole-series time change*), note 066 (the split).
 
 **Amended 2026-12-25 (#465):** a new time for every occurrence can be named at any one that is at the series' time, stays on
-its date, and stores a time zone given with it, which the card then names (note 065, *A new time for every occurrence*).
+its date, and stores a time zone given with it, which the card then names (note 065, *A new time for every occurrence*). A series is no longer cut in two: what this record says about
+a split or `this_and_following` is history (note 066); the rest stands for every occurrence, one occurrence and single events.
 
 ## Context
 

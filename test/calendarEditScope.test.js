@@ -56,10 +56,9 @@ vi.mock('../chat/fsm/core.js', () => ({
   executeAgentAction: vi.fn(async () => {}),
 }));
 
-// browser.tmCalendar surface — we instrument both modifyCalendarEvent and
-// splitRecurringEvent so we can assert which was called and inspect args.
+// browser.tmCalendar surface — modifyCalendarEvent is instrumented so its args
+// can be inspected.
 const modifyMock = vi.fn(async () => ({ ok: true, event_id: 'evt', title: 't' }));
-const splitMock = vi.fn(async () => ({ ok: true, event_id: 'newevt', title: 't' }));
 const getCalendarEventDetailsMock = vi.fn(async () => ({
   ok: true,
   attendeeList: [{ email: 'existing@example.com', name: 'Existing' }],
@@ -68,7 +67,6 @@ const getCalendarEventDetailsMock = vi.fn(async () => ({
 globalThis.browser = {
   tmCalendar: {
     modifyCalendarEvent: modifyMock,
-    splitRecurringEvent: splitMock,
     getCalendarEventDetails: getCalendarEventDetailsMock,
   },
 };
@@ -99,7 +97,6 @@ function setEditArgs(args) {
 describe('runStateEditCalendarEventExec — edit_scope dispatch', () => {
   beforeEach(() => {
     modifyMock.mockClear();
-    splitMock.mockClear();
     getCalendarEventDetailsMock.mockClear();
     fsmCtx.state = '';
     fsmCtx.fsmSessions['pid-test'] = {};
@@ -120,7 +117,6 @@ describe('runStateEditCalendarEventExec — edit_scope dispatch', () => {
     await runStateEditCalendarEventExec();
 
     expect(modifyMock).toHaveBeenCalledTimes(1);
-    expect(splitMock).not.toHaveBeenCalled();
     const args = modifyMock.mock.calls[0][0];
     expect(args.edit_scope).toBe('all');
     expect(args.title).toBe('New title');
@@ -133,7 +129,6 @@ describe('runStateEditCalendarEventExec — edit_scope dispatch', () => {
     await runStateEditCalendarEventExec();
 
     expect(modifyMock).toHaveBeenCalledTimes(1);
-    expect(splitMock).not.toHaveBeenCalled();
   });
 
   it('passes edit_scope="this_only" + recurrence_id through to modifyCalendarEvent', async () => {
@@ -147,40 +142,16 @@ describe('runStateEditCalendarEventExec — edit_scope dispatch', () => {
     await runStateEditCalendarEventExec();
 
     expect(modifyMock).toHaveBeenCalledTimes(1);
-    expect(splitMock).not.toHaveBeenCalled();
     const args = modifyMock.mock.calls[0][0];
     expect(args.edit_scope).toBe('this_only');
     expect(args.recurrence_id).toBe(RID);
     expect(args.title).toBe('Override title');
   });
 
-  it('passes edit_scope="this_and_following" through to modifyCalendarEvent (bridge dispatches internally)', async () => {
-    setEditArgs({
-      event_id: 'evt-1',
-      calendar_id: 'cal-1',
-      edit_scope: 'this_and_following',
-      recurrence_id: RID,
-      title: 'New series title',
-      location: 'Room 5',
-    });
-
-    await runStateEditCalendarEventExec();
-
-    // JS layer no longer routes — bridge does. From the FSM's perspective,
-    // every edit goes through modifyCalendarEvent regardless of scope.
-    expect(modifyMock).toHaveBeenCalledTimes(1);
-    expect(splitMock).not.toHaveBeenCalled();
-    const args = modifyMock.mock.calls[0][0];
-    expect(args.edit_scope).toBe('this_and_following');
-    expect(args.recurrence_id).toBe(RID);
-    expect(args.title).toBe('New series title');
-    expect(args.location).toBe('Room 5');
-  });
-
   // The guest change goes to the bridge as given: the bridge applies it to
   // each item the edit covers, so the flow neither reads the stored guests nor
   // merges.
-  for (const scope of ['this_only', 'this_and_following', 'all']) {
+  for (const scope of ['this_only', 'all']) {
     it(`${scope} + a guest change: passed to the bridge as given, with no merge in the flow`, async () => {
       const change = { add_attendees: [{ email: 'alice@example.com', name: 'Alice' }], remove_attendees: [{ email: 'existing@example.com' }] };
       setEditArgs({ event_id: 'evt-1', edit_scope: scope, recurrence_id: RID, ...change });
@@ -209,7 +180,6 @@ describe('runStateEditCalendarEventExec — edit_scope dispatch', () => {
     await runStateEditCalendarEventExec();
 
     expect(modifyMock).toHaveBeenCalledTimes(1);
-    expect(splitMock).not.toHaveBeenCalled();
     expect(fsmCtx.state).toBe('exec_fail');
     expect(fsmCtx.fsmSessions['pid-test'].failReason).toMatch(/requires recurrence_id/);
   });
@@ -218,7 +188,6 @@ describe('runStateEditCalendarEventExec — edit_scope dispatch', () => {
 describe('runStateEditCalendarEventExec — resolved edit_scope echoed into editResult', () => {
   beforeEach(() => {
     modifyMock.mockClear();
-    splitMock.mockClear();
     getCalendarEventDetailsMock.mockClear();
     fsmCtx.state = '';
     fsmCtx.fsmSessions['pid-test'] = {};
@@ -228,21 +197,6 @@ describe('runStateEditCalendarEventExec — resolved edit_scope echoed into edit
     setEditArgs({ event_id: 'evt-1', edit_scope: 'all', title: 'X' });
     await runStateEditCalendarEventExec();
     expect(fsmCtx.fsmSessions['pid-test'].editResult.edit_scope).toBe('all');
-  });
-
-  it('explicit edit_scope="this_and_following" is stored with its recurrence_id', async () => {
-    setEditArgs({
-      event_id: 'evt-1',
-      edit_scope: 'this_and_following',
-      recurrence_id: RID,
-      title: 'X',
-    });
-    await runStateEditCalendarEventExec();
-    const r = fsmCtx.fsmSessions['pid-test'].editResult;
-    expect(r.edit_scope).toBe('this_and_following');
-    // The occurrence the user named; recurrence_id is what the bridge reports
-    // event_id names (the new part's first occurrence), which this mock omits.
-    expect(r.named_recurrence_id).toBe(RID);
   });
 
   it('INFERRED scope (recurrence_id present, no edit_scope) is resolved to "this_only" and echoed', async () => {

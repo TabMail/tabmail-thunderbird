@@ -4,7 +4,7 @@
 
 // calendarUnknownZoneRefused.test.js: a `timezone` the caller names is used or
 // refused, never replaced. A create or an edit (whole event, one occurrence,
-// this and following, and the edit tool's check before its card) that names a
+// and the edit tool's check before its card) that names a
 // zone Thunderbird does not know fails with an error naming that zone, and
 // nothing is saved; before, its times were read in the user's own zone and
 // saved there. A known zone, and no zone at all, behave as before. Run through
@@ -51,7 +51,6 @@ function load(items = []) {
   return loaded;
 }
 const ms = (dt) => dt.nativeTime / 1000;
-const ruleValues = (item) => item.recurrenceInfo.getRecurrenceItems().map((r) => r.icalProperty.value);
 
 function expectRefusedByName(res) {
   expect(res.ok).toBe(false);
@@ -94,15 +93,6 @@ describe('an unknown zone is refused by name, and nothing is saved', () => {
     expectRefusedByName(res);
     expect(modifications).toHaveLength(0);
     expect(calendar.items[0].recurrenceInfo.getExceptionIds()).toHaveLength(0);
-  });
-
-  it('edit of this and the following occurrences (split)', async () => {
-    const { api, calendar, modifications } = load([series()]);
-    const res = await api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: '2099-10-03T17:00:00', start_iso: '2099-10-03T09:00:00', timezone: UNKNOWN });
-    expectRefusedByName(res);
-    expect(modifications).toHaveLength(0);
-    expect(calendar.items).toHaveLength(1);
-    expect(ruleValues(calendar.items[0])).toEqual(['FREQ=DAILY;COUNT=10']);
   });
 
   it('create naming "floating": Thunderbird\'s floating zone is not a time zone, so it is refused', async () => {

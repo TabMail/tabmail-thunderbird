@@ -159,8 +159,7 @@ async function _runDeleteCalendarEvent(args = {}, options = {}) {
       details = series;
     }
 
-    // Every delete the bridge would refuse (an occurrence that is not one, a
-    // series it cannot cut there, ...) is refused here, before the card: the
+    // Every delete the bridge would refuse (an occurrence that is not one, ...) is refused here, before the card: the
     // bridge runs the same delete up to its first write and writes nothing.
     let check = null;
     try {
@@ -248,7 +247,6 @@ export function resetPaginationSessions() {}
 // What the assistant is told went, by the scope the bridge deleted.
 const DELETED_RESULT = {
   this_only: "Occurrence deleted successfully; the rest of the series stays.",
-  this_and_following: "This and every later occurrence deleted successfully; earlier ones stay.",
   all: "Repeating event deleted successfully: every occurrence.",
 };
 

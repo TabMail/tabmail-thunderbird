@@ -77,7 +77,7 @@ counts the start as an occurrence, and only that one would be left), and the las
 with the rest of its rule. A rule with both a count and a last day stops at the earlier one, so the card names both.
 Accepted limit: a last day after the start but before the rule's first own day also leaves only the start, and reaches the card.
 
-The bridge can still split a series (`splitRecurringEvent`, and "this and following" on edit and delete); no tool reaches it.
+The bridge cannot cut a series in two any more; how it did is in [066](../History/066-calendar-series-cut-in-two.md).
 
 Tests: `test/calendarSeriesQuestion.test.js` (the rules, through both tools, the cards and the bridge),
 `test/calendarCreateAllDayEnd.test.js` (a new series that ends before it starts),

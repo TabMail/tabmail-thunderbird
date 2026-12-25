@@ -10,9 +10,9 @@
 //   I1 an occurrence starting in the first pass (a series stored in UTC at
 //      08:30Z, which is 01:30 before the clocks go back) is named by the
 //      01:30 the tools print: it can be deleted on its own, excluded with
-//      exdates_add and edited on its own, and only it changes; a split or a
-//      following delete there cuts at its slot, and a whole-series time
-//      change named at it (the first occurrence) moves every occurrence;
+//      exdates_add and edited on its own, and only it changes; a
+//      whole-series time change named at it (the first occurrence) moves
+//      every occurrence;
 //   I2 an occurrence starting in the second pass (a series stored in the
 //      user's zone at 01:30) is still named by its printed 01:30;
 //   I3 a bare time that two occurrences share (one in each pass) names
@@ -25,9 +25,9 @@
 // "2099-11-01T01:30:00 (UTC-7)" before the clocks go back and "(UTC-8)"
 // after; every other time without one:
 //   I5 every value the read prints, given back, names exactly that
-//      occurrence, for a delete of it alone or of it and the following ones,
-//      an excluded date, an edit of it alone, a split there, and a time
-//      change of the whole series named at its first occurrence;
+//      occurrence, for a delete of it alone, an excluded date, an edit of it
+//      alone, and a time change of the whole series named at its first
+//      occurrence;
 //   I6 a printed value that only restates the occurrence's time is no change;
 //   I7 a printed value as a new time is that moment, through the event's own
 //      zone, which refuses the first pass it cannot store;
@@ -152,8 +152,7 @@ describe('an occurrence in the first pass of the repeated hour is named by its p
   });
 });
 
-describe('a first-pass occurrence names the cut of a split, a following delete and a whole-series change (I1)', () => {
-  const firstPassSeries = () => seriesOf({ tzid: 'UTC', day: '2099-10-30', hour: 8, minute: 30, rule: 'FREQ=DAILY;COUNT=4' });
+describe('a first-pass occurrence names a whole-series change (I1)', () => {
   const FIRST_PASS_SLOT = `${NIGHT}T08:30:00`;
 
   it('a whole-series time change named at a first occurrence in the first pass moves every occurrence', async () => {
@@ -287,10 +286,6 @@ describe('every value the read prints, given back, names exactly that occurrence
       expect(run.result.recurrence_id).toBe(shown);
       expect(run.result.result).toContain(`only the occurrence on ${shown};`);
     });
-  }
-
-  for (const [i, [slot, shown]] of HOURLY.entries()) {
-    if (i === 0) continue; // the first occurrence: a split or a following delete there is the whole series
   }
 
   it('a time change of the whole series named at its first occurrence by its printed value moves every occurrence', async () => {

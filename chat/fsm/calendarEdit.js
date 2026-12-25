@@ -159,9 +159,6 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
         ...removes.map((att) => `- ${att.email === "*" ? "(all attendees)" : cardGuest(guest(att))}`),
       ].join("\n")));
     }
-    if (a.recurrence) {
-      lines.push(`**Recurrence:** *(updated)*`);
-    }
     // The dates taken out, one line each: the user is asked nothing else about them.
     const takenOut = (Array.isArray(a.exdates_add) ? a.exdates_add : []).map((date) => `  ${formatCardTime(date, { allDay: oldAllDay })}`);
     if (removesDatesOnly(a)) {
@@ -177,12 +174,6 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
     const occurrence = (naiveIso) => formatCardTime(naiveIso, { allDay: oldAllDay });
     if (scope === "this_only" && a.recurrence_id) {
       lines.push(`**Scope:** Just this occurrence (${occurrence(a.recurrence_id)})`);
-    } else if (scope === "this_and_following" && a.recurrence_id) {
-      // Named by the start the user sees; an occurrence moved off its usual
-      // time also shows that original time, where the following part starts
-      // unless the edit gives a new start.
-      const originally = d.recurrenceIdSlot ? `, originally ${occurrence(d.recurrenceIdSlot)}` : "";
-      lines.push(`**Scope:** This occurrence and all future occurrences (starting ${occurrence(a.recurrence_id)}${originally})`);
     } else if (scope === "all") {
       lines.push(`**Scope:** Every occurrence, past ones too`);
     }
@@ -359,12 +350,8 @@ export async function runStateEditCalendarEventExec() {
   let resultMsg = "";
   let editResult = null;
   try {
-    // The bridge's modifyCalendarEvent is the single entry point for all three
-    // scopes — its schema accepts `edit_scope` and routes internally:
-    //   - "all"               → series edit
-    //   - "this_only"         → single-occurrence override (uses recurrence_id)
-    //   - "this_and_following" → delegates to splitRecurringEvent inside the bridge
-    // So we just pass editArgs through; no JS-side routing.
+    // The bridge takes `edit_scope`: "all" edits the series, "this_only" the
+    // occurrence recurrence_id names.
     log(`[CalendarEdit] modifyCalendarEvent edit_scope=${editScope}`);
     const res = await browser.tmCalendar.modifyCalendarEvent(editArgs);
     const ok = !!(res && (res.ok === true || res === true));
@@ -384,8 +371,7 @@ export async function runStateEditCalendarEventExec() {
       event_title: res.title,
       edit_scope: editScope,
       // The occurrence the user named, for the result text, and the one the
-      // bridge reports event_id names (a split's new part starts its own
-      // series, at the new start when the edit moved it).
+      // bridge reports event_id names (at its new start when the edit moved it).
       named_recurrence_id: editArgs.recurrence_id || null,
       recurrence_id: res.recurrence_id || null,
       invitations: res.invitations,
@@ -401,8 +387,6 @@ export async function runStateEditCalendarEventExec() {
     resultMsg = "Calendar event updated";
     if (editScope === "this_only") {
       resultMsg += ` (only the occurrence on ${editArgs.recurrence_id}; other occurrences untouched)`;
-    } else if (editScope === "this_and_following") {
-      resultMsg += ` (this and all later occurrences from ${editArgs.recurrence_id}; earlier ones untouched)`;
     } else if (removesDatesOnly(editArgs)) {
       resultMsg += " (only those dates were deleted; the rest of the series stays)";
     } else {

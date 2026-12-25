@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // One recurrence format for the calendar tools. The read tools show a rule in
-// the same fields the create and edit tools take, so the model can pass back
-// exactly what it read:
+// the same fields the create tool takes, so the model reads a rule as it would
+// give one:
 //
 //   recurrence: {"freq":"WEEKLY","byDay":["MO","WE"],"until":"2099-12-31"}
 //
@@ -102,11 +102,6 @@ export function recurrenceInWords(recurrence) {
   return parts.join(" ");
 }
 
-/** True for `{}`, which clears an event's rule. */
-export function isClearRecurrence(recurrence) {
-  return !!recurrence && typeof recurrence === "object" && Object.keys(recurrence).length === 0;
-}
-
 function shown(value) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
@@ -134,30 +129,25 @@ function listError(field, value, isValid, allowed) {
 }
 
 /**
- * The tool error for a `recurrence` argument the tools cannot write, or null.
+ * The tool error for a `recurrence` argument the create tool cannot write, or null.
  * Checked before the confirmation card, so a field the read tools would never
  * show (an unknown key, a value outside its field's form, `other`) is refused
  * rather than written with a part silently dropped or changed. Combinations of
  * valid fields are not checked here (#275).
- *
- * `{}` clears the rule, so it is valid only where there is a rule to clear
- * (`canClear`, the edit tool). On create it would make a one-off event out of
- * a request to repeat, so it is refused there, and create's messages suggest
- * neither `{}` nor leaving recurrence out to keep a rule.
+ * `{}` would make a one-off event out of a request to repeat, so it is refused.
  */
-export function recurrenceArgError(recurrence, { canClear }) {
-  const clearHint = canClear ? ", or {} to clear the rule" : "";
+export function recurrenceArgError(recurrence) {
   if (!recurrence || typeof recurrence !== "object" || Array.isArray(recurrence)) {
-    return `recurrence has an invalid value "${shown(recurrence)}": an object of recurrence fields${clearHint}`;
+    return `recurrence has an invalid value "${shown(recurrence)}": an object of recurrence fields`;
   }
-  if (isClearRecurrence(recurrence)) {
-    return canClear ? null : `recurrence {} sets no rule: give freq, such as {"freq":"WEEKLY"}, or omit recurrence for an event that does not repeat`;
+  if (Object.keys(recurrence).length === 0) {
+    return `recurrence {} sets no rule: give freq, such as {"freq":"WEEKLY"}, or omit recurrence for an event that does not repeat`;
   }
   const r = recurrence;
   for (const key of Object.keys(r)) {
     if (!FIELDS.includes(key)) return `recurrence.${key} is not a recurrence field: use ${FIELDS.slice(0, -1).join(", ")}`;
   }
-  if (!FREQS.includes(r.freq)) return invalid("freq", r.freq ?? "", `one of ${FREQS.join(", ")}${canClear ? " (use {} to clear the rule)" : ""}`);
+  if (!FREQS.includes(r.freq)) return invalid("freq", r.freq ?? "", `one of ${FREQS.join(", ")}`);
   if ("interval" in r && !isPositiveInteger(r.interval)) return invalid("interval", r.interval, "a positive integer");
   if ("count" in r && !isPositiveInteger(r.count)) return invalid("count", r.count, "a positive integer");
   if ("until" in r && !(typeof r.until === "string" && isValidPlainDate(r.until))) {
@@ -176,7 +166,7 @@ export function recurrenceArgError(recurrence, { canClear }) {
     if (e) return e;
   }
   if ("wkst" in r && !(typeof r.wkst === "string" && DAY_CODE.test(r.wkst))) return invalid("wkst", r.wkst, "one of MO, TU, WE, TH, FR, SA, SU");
-  if ("other" in r) return invalid("other", r.other, canClear ? OTHER_PARTS_NOTE : CREATE_OTHER_PARTS_NOTE);
+  if ("other" in r) return invalid("other", r.other, CREATE_OTHER_PARTS_NOTE);
   return null;
 }
 
@@ -188,16 +178,4 @@ export function recurrenceArgError(recurrence, { canClear }) {
 export function endBeforeStartError(until, startDay) {
   if (!until || until >= startDay) return null;
   return `recurrence.until "${until}", the last day of the series, is before its start on ${startDay}, so it would not repeat. If that date comes from an older series, it is that one's last day: leave until out for a series that goes on. Otherwise ask the user for its last day, then retry`;
-}
-
-/**
- * The tool error for an edit that restates the rule of a series whose stored
- * rule has parts the tools cannot express, or null. Restating it would drop
- * those parts. `{}` (stop repeating) is not a restatement.
- */
-export function otherPartsRefusal(recurrenceArg, storedRecurrence) {
-  if (!recurrenceArg || isClearRecurrence(recurrenceArg)) return null;
-  const parts = storedRecurrence && typeof storedRecurrence === "object" ? storedRecurrence.other : "";
-  if (!parts) return null;
-  return `this series repeats in a way the edit tool cannot express (${parts}); omit recurrence to keep it, or change the repeat in the calendar app`;
 }

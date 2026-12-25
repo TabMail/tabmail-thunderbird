@@ -7,9 +7,10 @@
 // convert zones with JavaScript dates, which keep the instant and never land in
 // a skipped hour; Thunderbird's conversion does both near a daylight saving
 // change. Each case checks the property the read format promises: a rule read
-// in the tools' fields and written back expands to the same occurrences, and a
-// last day shown is the series' last day, or the read shows the part it cannot
-// express in `other`, so restating it is refused.
+// in the tools' fields and given to a new series (as one that takes over from an
+// ended one is) expands to the same occurrences, and a last day shown is the
+// series' last day, or the read shows the part it cannot express in `other`,
+// which the create tool refuses.
 
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -18,7 +19,7 @@ import { resolve } from 'node:path';
 import ICAL from './fixtures/mozilla/Ical.sys.mjs';
 import { loadCalendarBridge, fakeEvent, fakeRecurrenceInfo, recurrenceItem } from './helpers/calendarBridgeHarness.js';
 import { NativeZone, NativeDateTime, NativeDuration } from './helpers/nativeCalendarDates.js';
-import { otherPartsRefusal } from '../chat/modules/recurrence.js';
+import { recurrenceArgError } from '../chat/modules/recurrence.js';
 
 // Thunderbird's own CalDateTime and CalDuration (nativeCalendarDates.js).
 function vtimezone(tzid, daylight, standard) {
@@ -94,25 +95,35 @@ function nativeLoaded(items, zone) {
 
 const storedRule = (loaded) => loaded.calendar.items[0].recurrenceInfo.getRecurrenceItems()[0].icalProperty.value;
 
-// Reads the series, then either writes the read fields back and returns both
-// expansions, or confirms the read shows the unexpressible part in `other`
-// and an edit restating it is refused. A last day shown is the day of the
-// last occurrence.
-async function readAndRestate(loaded) {
-  const before = expanded(storedRule(loaded), loaded.calendar.items[0].startDate);
-  const details = await loaded.api.getCalendarEventDetails('ser', 'cal1');
+const naive = (dt) => `${dt.year}-${pad2(dt.month + 1)}-${pad2(dt.day)}T${pad2(dt.hour)}:${pad2(dt.minute)}:00`;
+
+// A new series from `start` with the rule `fields` name, as the create tool makes it.
+async function newSeries(fields, start, zone) {
+  const loaded = nativeLoaded([], zone);
+  const end = start.clone();
+  end.hour += 1;
+  const res = await loaded.api.createCalendarEvent({ calendar_id: 'cal1', title: 'Series', start_iso: naive(start), end_iso: naive(end), recurrence: fields });
+  expect(res, res.error).toMatchObject({ ok: true });
+  return loaded;
+}
+
+// Reads the series, then either gives the read fields to a new series from the
+// same start and returns both expansions, or confirms that the read shows the
+// unexpressible part in `other`, which the create tool refuses. A last day shown
+// is the day of the last occurrence.
+async function readAndRestate(loaded, zone) {
+  const [item] = loaded.calendar.items;
+  const before = expanded(storedRule(loaded), item.startDate);
+  const details = await loaded.api.getCalendarEventDetails(item.id, 'cal1');
   expect(details.ok).toBe(true);
   const read = details.recurrence;
   if (read.until) expect(read.until.replaceAll('-', ''), 'the last day shown is the last occurrence\'s').toBe(before.at(-1).slice(0, 8));
   if (read.other) {
-    const { other, ...fields } = read;
-    // With every part in `other` there is nothing to restate (`{}` clears).
-    if (Object.keys(fields).length) expect(otherPartsRefusal(fields, read)).not.toBeNull();
+    expect(recurrenceArgError(read)).not.toBeNull();
     return { read, before, after: null };
   }
-  const res = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', recurrence: read });
-  expect(res.ok).toBe(true);
-  return { read, before, after: expanded(storedRule(loaded), loaded.calendar.items[0].startDate) };
+  const again = await newSeries(read, item.startDate, zone);
+  return { read, before, after: expanded(storedRule(again), again.calendar.items[0].startDate) };
 }
 
 // One day before or after each change, and the change day itself.
@@ -134,7 +145,7 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
     }
   });
 
-  // The bound a split writes: the split occurrence minus one second.
+  // A bound one second before an occurrence, as an app that cuts a series there writes it.
   for (const { zone, name, month, days, starts } of changes) {
     it(`a series capped just before an occurrence, around the ${name} change, keeps its occurrences and reads its last day, or reads as \`other\``, async () => {
       for (const start of starts) {
@@ -142,7 +153,7 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
           const cut = at(zone, month, day, ...start).innerObject.toUnixTime() - 1;
           const bound = new Date(cut * 1000).toISOString().replace(/[-:]/g, '').replace('.000', '');
           const loaded = nativeBridge(`FREQ=DAILY;UNTIL=${bound}`, at(zone, month - 1, 20, ...start), zone);
-          const { read, before, after } = await readAndRestate(loaded);
+          const { read, before, after } = await readAndRestate(loaded, zone);
           const label = `${clock(start)} cut before ${dayString(month, day)}`;
           if (after) expect(after, label).toEqual(before);
           else expect(read.other, label).toBe(`UNTIL=${bound}`);
@@ -159,10 +170,8 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
       for (const start of starts.filter(([hour]) => name !== 'spring, at midnight' || hour !== 0)) {
         for (const day of days) {
           const until = dayString(month, day);
-          const loaded = nativeBridge('FREQ=DAILY', at(zone, month - 1, 20, ...start), zone);
-          const written = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', recurrence: { freq: 'DAILY', until } });
-          expect(written.ok).toBe(true);
-          const { read, before, after } = await readAndRestate(loaded);
+          const loaded = await newSeries({ freq: 'DAILY', until }, at(zone, month - 1, 20, ...start), zone);
+          const { read, before, after } = await readAndRestate(loaded, zone);
           const label = `${clock(start)} until ${until}`;
           expect(before.at(-1).slice(0, 8), label).toBe(until.replaceAll('-', ''));
           if (after) {
@@ -178,9 +187,8 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
 
   it('away from a daylight saving change, a written last day reads back as that day for every start time', async () => {
     for (const start of [[0, 30], [1, 30], [12, 0], [23, 30]]) {
-      const loaded = nativeBridge('FREQ=DAILY', at(pacific, 6, 1, ...start), pacific);
-      await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', recurrence: { freq: 'DAILY', until: '2099-06-20' } });
-      const { read, after, before } = await readAndRestate(loaded);
+      const loaded = await newSeries({ freq: 'DAILY', until: '2099-06-20' }, at(pacific, 6, 1, ...start), pacific);
+      const { read, after, before } = await readAndRestate(loaded, pacific);
       expect(read).toEqual({ freq: 'DAILY', until: '2099-06-20' });
       expect(after).toEqual(before);
     }
@@ -189,7 +197,7 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
   for (const [bound, startMonth] of [['20991101T073000Z', 10], ['20991101T083000Z', 10], ['20991102T083000Z', 10], ['20990308T093000Z', 3]]) {
     it(`a bound another app stored (UNTIL=${bound}) keeps its occurrences, or reads as \`other\``, async () => {
       const loaded = nativeBridge(`FREQ=DAILY;UNTIL=${bound}`, at(pacific, startMonth, 1, 0, 30), pacific);
-      const { read, before, after } = await readAndRestate(loaded);
+      const { read, before, after } = await readAndRestate(loaded, pacific);
       if (after) expect(after).toEqual(before);
       else expect(read.other).toBe(`UNTIL=${bound}`);
     });
@@ -205,7 +213,7 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
   ]) {
     it(`a rule that repeats at other times of day (${rule}) shows its last day or keeps its bound in \`other\``, async () => {
       const loaded = nativeBridge(rule, at(pacific, 6, 1, ...start), pacific);
-      const { read, after } = await readAndRestate(loaded);
+      const { read, after } = await readAndRestate(loaded, pacific);
       if (!read.until) expect(read.other).toContain(/UNTIL=[^;]+/.exec(rule)[0]);
     });
   }
@@ -218,7 +226,7 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
   ]) {
     it(`a ${fields.freq.toLowerCase()} rule with a stored UNTIL (${rule}) reads its last day and restates to the same occurrences`, async () => {
       const loaded = nativeBridge(rule, at(pacific, 6, 15, 9, 0), pacific);
-      const { read, before, after } = await readAndRestate(loaded);
+      const { read, before, after } = await readAndRestate(loaded, pacific);
       expect(read).toEqual(fields);
       expect(after).toEqual(before);
     });
@@ -233,7 +241,7 @@ describe('recurrence read and restate against Thunderbird\'s own date and recurr
       'FREQ=YEARLY;COUNT=3;BYDAY=MO;BYSETPOS=-20',
     ]) {
       const loaded = nativeBridge(rule, at(pacific, 1, 1, 9, 0), pacific);
-      const { read, after } = await readAndRestate(loaded);
+      const { read, after } = await readAndRestate(loaded, pacific);
       expect(read.other, rule).toBe(/BYSETPOS=[^;]+/.exec(rule)[0]);
       expect(after, rule).toBeNull();
     }
@@ -261,15 +269,11 @@ describe('an all-day series the assistant creates, against Thunderbird\'s own da
   });
 });
 
-// A split caps the part before it with a bare-date UNTIL, the day before the
-// split, and an edit writes the last day it is given as one. An all-day series
-// stored with its dates in a zone west of UTC (as TabMail wrote them before it
-// wrote plain dates, or as another app does) starts each day after the UTC
+// An all-day series stored with its dates in a zone west of UTC (as TabMail
+// wrote them before it wrote plain dates, or as another app does) starts each day after the UTC
 // midnight that UNTIL names, so ical.js, which compares UNTIL by instant, ends
 // it a day before the date named. An edit of the series writes its dates as
-// plain dates, which keep that day. (The split, and excluded and added dates,
-// run on the harness's fakes, whose recurrence code does not take Thunderbird's
-// dates.)
+// plain dates, which keep that day.
 describe('an all-day series stored in a zone west of UTC, against Thunderbird\'s own date and recurrence code', () => {
   it('an edit of the series writes its dates as plain dates, so its bare-date UNTIL keeps the day it names, which the zoned start loses', async () => {
     const day = (d) => new NativeDateTime(new ICAL.Time({ year: 2099, month: 10, day: d, isDate: true }, pacific));

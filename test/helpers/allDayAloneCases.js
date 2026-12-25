@@ -16,8 +16,8 @@
 // card, wrote nothing and reported success, and a change to timed with a start only
 // kept the all-day length as a 24-hour timed event.
 //
-// Two guards hold whatever the outcome: an edit that reports success has
-// changed what is stored, and a split never leaves two parts of the same kind.
+// One guard holds whatever the outcome: an edit that reports success has
+// changed what is stored.
 // An all_day equal to the stored kind is "Nothing changed".
 
 import { describe, it, expect } from 'vitest';
@@ -126,15 +126,11 @@ async function kindChangeRefused(userTzid, items, args, { toAllDay, onlyNamedDif
   const after = table(loaded.calendar.items);
   const stored = loaded.calendar.items;
 
-  // Guards: never success with nothing changed, never two parts of one kind.
+  // Guard: never success with nothing changed.
   if (run.result?.ok) {
     expect(run.result, 'a change of kind is never "Nothing changed"').not.toEqual({ ok: true, result: NOTHING_CHANGED });
     expect(after, 'an edit that reports success has changed what is stored').not.toEqual(before);
   }
-  if (stored.length === 2) {
-    expect(!!stored[0].startDate.isDate, 'a split must not leave two parts of the same kind (identical parts)').not.toBe(!!stored[1].startDate.isDate);
-  }
-
   // Refused before the card, nothing written, every occurrence as stored.
   expect(run.card, 'refused before the card').toBeNull();
   expect(run.state).toBe('exec_fail');

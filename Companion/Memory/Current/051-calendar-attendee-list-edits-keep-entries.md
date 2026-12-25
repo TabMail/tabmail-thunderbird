@@ -11,10 +11,7 @@ it, with one function, to each item the edit covers.
 - The items an edit covers, each changed on its OWN list:
   - a one-off event: the event;
   - `this_only`: that occurrence (its own list when it was changed before, else the series' list it starts from);
-  - `all`: the series and every occurrence changed on its own (`applyGuestChangeToSeries`);
-  - `this_and_following`: the new series and every changed occurrence carried into it. The earlier part
-    keeps its guests. A split at a changed occurrence is made, guests and every other field the edit names
-    included (#287): that occurrence takes the edit and keeps its own changes the edit does not name.
+  - `all`: the series and every occurrence changed on its own (`applyGuestChangeToSeries`).
 - An occurrence with guests of its own keeps its own differences apart from what the change names: a guest
   it added stays, a guest it removed stays removed unless the change adds them.
 - Reading an address (`attendeeAddress`): trimmed, every leading `mailto:` dropped (any case, spaces after
@@ -30,8 +27,8 @@ it, with one function, to each item the edit covers.
   same: it keeps the attendee objects it does not change.
 - `send_invitations` is checked AFTER the change is applied: refused only when the edited item ends with
   no guests. An edit of an event that has guests need not restate them.
-- The experiment's `schema.json` declares `add_attendees` / `remove_attendees` on `modifyCalendarEvent` and
-  on the split's patch; a flat `attendees` list is declared only for `createCalendarEvent`. A guest item's
+- The experiment's `schema.json` declares `add_attendees` / `remove_attendees` on `modifyCalendarEvent`;
+  a flat `attendees` list is declared only for `createCalendarEvent`. A guest item's
   `name` is `"optional": true` (a schema property is required unless marked optional).
 - The confirmation card lists the people added and removed, with no count: the lists an edit covers can differ.
   The create and edit cards show the full event (`cardGuest`, `cardText` in
@@ -48,18 +45,15 @@ it, with one function, to each item the edit covers.
 Before #297, whole-series and single-occurrence edits removed every attendee and created a fresh one per
 address (email, name, `RSVP=TRUE`, no answer). Everyone who stayed lost their answer, role and other
 parameters on every attendee change, and the reset reached the calendar where the other attendees see it.
-The split's following part kept entries since #291; #297 moved that step into the shared helper.
 
 From #297 until #332/#333, the edit flow merged the delta (`applyAttendeeDelta`) against the SERIES' list and
 handed the bridge one flat list (`patch.attendees`), written to one item by `setAttendeeList`. A this-only
-edit of an occurrence with its own guests overwrote them with the series' list (#332), and a whole-series or
-this-and-following change never reached the changed occurrences (#333). Both functions are gone.
+edit of an occurrence with its own guests overwrote them with the series' list (#332), and a whole-series
+change never reached the changed occurrences (#333). Both functions are gone.
 
 ## Related
 
-- The split's own rule for asking attendees again when it reschedules the following part:
-  [050-calendar-recurrence-one-format.md](050-calendar-recurrence-one-format.md).
-- Tests: `test/calendarAttendeeChangeKeepsEntries.test.js` checks the rule for all three edit kinds and for
+- Tests: `test/calendarAttendeeChangeKeepsEntries.test.js` checks the rule for both edit scopes and for
   an occurrence already changed on its own.
 - Tests: `test/calendarGuestChange.test.js` runs the table of guest changes from the tool's `run` for every scope,
   with each bridge call checked against `schema.json`.

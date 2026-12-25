@@ -8,9 +8,8 @@
 // timed; only an `all_day` the edit gives changes the kind. Pinned through the
 // real bridge, west of UTC (where an all-day date read as a time is the
 // previous evening at UTC), for every edit that writes new times: a whole
-// event, a series, a new start or end alone, one occurrence, and a "this and
-// following" split (a start alone keeps the length, an end alone keeps the
-// start). An all-day event given a time of day without all_day, or
+// event, a series, a new start or end alone (a start alone keeps the length, an
+// end alone keeps the start), and one occurrence. An all-day event given a time of day without all_day, or
 // an all-day end on or before its start, is refused before anything is
 // written, and the assistant is told to ask the user.
 
@@ -31,7 +30,7 @@ const {
 const START_DAY = '2099-10-01';
 const LAST_DAY = '2099-10-31';
 const RANGE_END = '2099-11-30';
-const SPLIT_DAY = '2099-10-15';
+const LATER_DAY = '2099-10-15';
 const MOVED_DAY = '2099-10-20';
 
 const dayOf = (dt) => `${dt.year}-${String(dt.month + 1).padStart(2, '0')}-${String(dt.day).padStart(2, '0')}`;
@@ -116,29 +115,14 @@ describe('an all-day event edited without all_day stays all-day', () => {
   it('one occurrence moved to another day', async () => {
     const loaded = await createdSeries();
     const item = await edited(loaded, loaded.res.event_id, {
-      edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00`, start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${nextDay(MOVED_DAY)}T00:00:00`,
+      edit_scope: 'this_only', recurrence_id: `${LATER_DAY}T00:00:00`, start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${nextDay(MOVED_DAY)}T00:00:00`,
     });
     const changed = item.recurrenceInfo.getExceptionIds().map((rid) => item.recurrenceInfo.getExceptionFor(rid));
     expect(changed).toHaveLength(1);
     guardLength(changed, 1);
-    expect(dayOf(changed[0].recurrenceId)).toBe(SPLIT_DAY);
+    expect(dayOf(changed[0].recurrenceId)).toBe(LATER_DAY);
     expectAllDay(changed[0].startDate, MOVED_DAY);
     expectAllDay(changed[0].endDate, nextDay(MOVED_DAY));
-  });
-
-  it('"this and following" with a new start: the following part stays all-day and keeps its days', async () => {
-    const loaded = await createdSeries();
-    const res = await loaded.api.modifyCalendarEvent({
-      event_id: loaded.res.event_id, calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00`,
-      start_iso: `${nextDay(SPLIT_DAY)}T00:00:00`,
-    });
-    expect(res).toMatchObject({ ok: true });
-    const capped = loaded.calendar.items.find((it) => it.id === loaded.res.event_id);
-    const fresh = loaded.calendar.items.find((it) => it.id !== loaded.res.event_id);
-    expectAllDay(fresh.startDate, nextDay(SPLIT_DAY));
-    expectAllDay(fresh.endDate, nextDay(nextDay(SPLIT_DAY)));
-    expect(occurrenceDays(capped)).toEqual(daysFrom(START_DAY, '2099-10-14'));
-    expect(occurrenceDays(fresh)).toEqual(daysFrom(nextDay(SPLIT_DAY), nextDay(LAST_DAY)));
   });
 });
 
@@ -222,19 +206,10 @@ describe('an all-day event given a time of day without all_day is refused, askin
     expect(occurrenceDays(loaded.calendar.items[0])).toEqual(daysFrom(START_DAY, LAST_DAY));
   });
 
-  it('"this and following" with times of one day: nothing is written', async () => {
-    const loaded = await createdSeries();
-    await refused(loaded, {
-      edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00`, start_iso: `${SPLIT_DAY}T09:00:00`, end_iso: `${SPLIT_DAY}T17:00:00`,
-    });
-    expect(loaded.calendar.items).toHaveLength(1);
-    expect(occurrenceDays(loaded.calendar.items[0])).toEqual(daysFrom(START_DAY, LAST_DAY));
-  });
-
   it('one occurrence given a time of day: nothing is written', async () => {
     const loaded = await createdSeries();
     await refused(loaded, {
-      edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00`, start_iso: `${MOVED_DAY}T09:00:00`,
+      edit_scope: 'this_only', recurrence_id: `${LATER_DAY}T00:00:00`, start_iso: `${MOVED_DAY}T09:00:00`,
     });
     const [item] = loaded.calendar.items;
     expect(item.recurrenceInfo.getExceptionIds()).toEqual([]);
@@ -246,15 +221,15 @@ describe('an all-day event given a time of day without all_day is refused, askin
     await refused(loaded, { start_iso: `${MOVED_DAY}T15:00:00`, check_only: true });
     const series = await createdSeries();
     await refused(series, {
-      edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00`, start_iso: `${SPLIT_DAY}T09:00:00`, check_only: true,
+      edit_scope: 'this_only', recurrence_id: `${LATER_DAY}T00:00:00`, start_iso: `${LATER_DAY}T09:00:00`, check_only: true,
     });
   });
 
-  it('a check of an edit that would be written passes and writes nothing: whole event, one occurrence, a split', async () => {
+  it('a check of an edit that would be written passes and writes nothing: whole series, one occurrence', async () => {
     const loaded = await createdSeries();
     const moved = { start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${nextDay(MOVED_DAY)}T00:00:00`, check_only: true };
     const longer = { start_iso: `${START_DAY}T00:00:00`, end_iso: `${nextDay(nextDay(START_DAY))}T00:00:00` };
-    for (const scope of [longer, { edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00` }, { edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00` }]) {
+    for (const scope of [longer, { edit_scope: 'this_only', recurrence_id: `${LATER_DAY}T00:00:00` }]) {
       const res = await loaded.api.modifyCalendarEvent({ event_id: loaded.res.event_id, calendar_id: 'cal1', ...moved, ...scope });
       expect(res).toMatchObject({ ok: true, changes: true });
     }
@@ -301,19 +276,6 @@ describe('an edit that would end an all-day event on or before its start is refu
     expect(loaded.modifications).toEqual([]);
   });
 
-  it('"this and following" with dates of one day: nothing is written', async () => {
-    const loaded = await createdSeries();
-    const res = await loaded.api.modifyCalendarEvent({
-      event_id: loaded.res.event_id, calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00`,
-      start_iso: `${SPLIT_DAY}T00:00:00`, end_iso: `${SPLIT_DAY}T00:00:00`,
-    });
-    expect(res).toMatchObject({ ok: false });
-    expect(res.error).toMatch(REFUSAL);
-    expect(loaded.modifications).toEqual([]);
-    expect(loaded.calendar.items).toHaveLength(1);
-    expect(occurrenceDays(loaded.calendar.items[0])).toEqual(daysFrom(START_DAY, LAST_DAY));
-  });
-
   it('a new start alone, past the end of an event stored with its end on its start', async () => {
     const ev = fakeEvent({ id: 'evt', title: 'Holiday', startDate: fakeDate(START_DAY), endDate: fakeDate(START_DAY) });
     const loaded = loadCalendarBridge(bridgeUrl, { items: [ev] });
@@ -326,7 +288,7 @@ describe('an edit that would end an all-day event on or before its start is refu
   it('one occurrence given dates of one day: nothing is written', async () => {
     const loaded = await createdSeries();
     const res = await loaded.api.modifyCalendarEvent({
-      event_id: loaded.res.event_id, calendar_id: 'cal1', edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00`,
+      event_id: loaded.res.event_id, calendar_id: 'cal1', edit_scope: 'this_only', recurrence_id: `${LATER_DAY}T00:00:00`,
       start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${MOVED_DAY}T00:00:00`,
     });
     expect(res).toMatchObject({ ok: false });

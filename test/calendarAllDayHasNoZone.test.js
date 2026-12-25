@@ -13,14 +13,11 @@
 //   - a whole-series edit (an all-day series moved, a timed event made all-day,
 //     a new start alone with the end following it);
 //   - a one-occurrence edit;
-//   - a "this and following" split of a series TabMail created, which is not
-//     refused and keeps every occurrence on one side or the other;
 //   - a series stored with a zoned all-day start (as TabMail wrote them before):
-//     an edit of the whole series (its rule, its dates, or its title alone) and
-//     a split (both parts) write every all-day value as a plain date with the
-//     same day (start, end, excluded and added dates, and each changed
-//     occurrence's RECURRENCE-ID, start and end), so a rule keeps the last day
-//     its UNTIL names, a daily split is not refused, and none of its dates move.
+//     an edit of the whole series (its dates, or its title alone) writes every
+//     all-day value as a plain date with the same day (start, end, excluded and
+//     added dates, and each changed occurrence's RECURRENCE-ID, start and end),
+//     so a rule keeps the last day its UNTIL names, and none of its dates move.
 
 // West of UTC, where a zoned DATE's midnight is after the same day's UTC one.
 process.env.TZ = 'America/Vancouver';
@@ -41,7 +38,7 @@ const {
 const START_DAY = '2099-10-01';
 const LAST_DAY = '2099-10-31';
 const RANGE_END = '2099-11-30';
-const SPLIT_DAY = '2099-10-15';
+const LATER_DAY = '2099-10-15';
 const MOVED_DAY = '2099-10-20';
 const EAST = fixedZone('Test/East+0900', 9 * 60);
 
@@ -125,20 +122,6 @@ describe('whole-series edit: the new all-day dates have no zone', () => {
     expect(occurrenceDays(item)).toEqual(daysFrom(START_DAY, LAST_DAY));
   });
 
-  it('a series stored with a zoned all-day start keeps its last day once its dates are restated', async () => {
-    const start = fakeDate(START_DAY, LOCAL_ZONE);
-    const ev = fakeEvent({ id: 'ser', title: 'Old', startDate: start, endDate: fakeDate(nextDay(START_DAY), LOCAL_ZONE) });
-    const loaded = loadCalendarBridge(bridgeUrl, { items: [ev] });
-    const edit = await loaded.api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', all_day: true, start_iso: `${START_DAY}T00:00:00`, end_iso: `${nextDay(START_DAY)}T00:00:00`,
-      recurrence: { freq: 'DAILY', until: LAST_DAY },
-    });
-    expect(edit).toMatchObject({ ok: true });
-    const item = loaded.calendar.items.find((it) => it.id === 'ser');
-    expectAllDayWithoutZone(item.startDate, START_DAY);
-    expect(occurrenceDays(item)).toEqual(daysFrom(START_DAY, LAST_DAY));
-  });
-
   it('a timed event made all-day', async () => {
     const ev = fakeEvent({ id: 'evt', title: 'Talk', startDate: fakeDateTime(START_DAY, 17), endDate: fakeDateTime(START_DAY, 18) });
     const loaded = loadCalendarBridge(bridgeUrl, { items: [ev] });
@@ -165,7 +148,7 @@ describe('one-occurrence edit: the changed occurrence\'s new dates have no zone'
   it('an occurrence of a created series moved to another day', async () => {
     const { api, calendar, res } = await createdSeries();
     const edit = await api.modifyCalendarEvent({
-      event_id: res.event_id, calendar_id: 'cal1', edit_scope: 'this_only', recurrence_id: `${SPLIT_DAY}T00:00:00`,
+      event_id: res.event_id, calendar_id: 'cal1', edit_scope: 'this_only', recurrence_id: `${LATER_DAY}T00:00:00`,
       all_day: true, start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${nextDay(MOVED_DAY)}T00:00:00`,
     });
     expect(edit).toMatchObject({ ok: true });
@@ -173,39 +156,9 @@ describe('one-occurrence edit: the changed occurrence\'s new dates have no zone'
     const changed = item.recurrenceInfo.getExceptionIds().map((rid) => item.recurrenceInfo.getExceptionFor(rid));
     expect(changed).toHaveLength(1);
     guardLength(changed, 1);
-    expect(dayOf(changed[0].recurrenceId)).toBe(SPLIT_DAY);
+    expect(dayOf(changed[0].recurrenceId)).toBe(LATER_DAY);
     expectAllDayWithoutZone(changed[0].startDate, MOVED_DAY);
     expectAllDayWithoutZone(changed[0].endDate, nextDay(MOVED_DAY));
-  });
-});
-
-describe('"this and following" split of a series TabMail created', () => {
-  async function splitCreated(patch) {
-    const loaded = await createdSeries();
-    const res = await loaded.api.modifyCalendarEvent({
-      event_id: loaded.res.event_id, calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00`, ...patch,
-    });
-    return {
-      res,
-      capped: loaded.calendar.items.find((it) => it.id === loaded.res.event_id),
-      fresh: loaded.calendar.items.find((it) => it.id !== loaded.res.event_id),
-    };
-  }
-
-  it('is not refused, and every day is on one side or the other', async () => {
-    const { res, capped, fresh } = await splitCreated({ title: 'Renamed' });
-    expect(res).toMatchObject({ ok: true });
-    expect(occurrenceDays(capped)).toEqual(daysFrom(START_DAY, '2099-10-14'));
-    expect(occurrenceDays(fresh)).toEqual(daysFrom(SPLIT_DAY, LAST_DAY));
-    expectAllDayWithoutZone(fresh.startDate, SPLIT_DAY);
-    expectAllDayWithoutZone(fresh.endDate, nextDay(SPLIT_DAY));
-  });
-
-  it('new all-day dates for the following part have no zone', async () => {
-    const { res, fresh } = await splitCreated({ all_day: true, start_iso: `${MOVED_DAY}T00:00:00`, end_iso: `${nextDay(MOVED_DAY)}T00:00:00` });
-    expect(res).toMatchObject({ ok: true });
-    expectAllDayWithoutZone(fresh.startDate, MOVED_DAY);
-    expectAllDayWithoutZone(fresh.endDate, nextDay(MOVED_DAY));
   });
 });
 
@@ -252,18 +205,6 @@ describe('a series stored with a zoned all-day start', () => {
   it('precondition: as stored, west of UTC, it ends a day before its UNTIL', () => {
     expect(occurrenceDays(stored())).toEqual([...without(daysFrom(START_DAY, '2099-10-30'), DAILY.excluded), DAILY.added]);
     expect(zonedAllDayValues(stored())).toHaveLength(7);
-  });
-
-  it('a rule-only edit keeps the last day it names, moves none of its dates, and writes every one as a plain date', async () => {
-    const loaded = loadCalendarBridge(bridgeUrl, { items: [stored()] });
-    const edit = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', recurrence: { freq: 'DAILY', until: '2099-10-25' } });
-    expect(edit).toMatchObject({ ok: true });
-    const item = loaded.calendar.items.find((it) => it.id === 'ser');
-    expectAllDayWithoutZone(item.startDate, START_DAY);
-    expectAllDayWithoutZone(item.endDate, nextDay(START_DAY));
-    expect(occurrenceDays(item)).toEqual([...without(daysFrom(START_DAY, '2099-10-25'), DAILY.excluded), DAILY.added]);
-    expect(datesOf(item)).toEqual(DAILY_DATES);
-    expect(zonedAllDayValues(item)).toEqual([]);
   });
 
   it('a whole-series edit restating its dates moves none of its dates, keeps the last day its UNTIL names, and writes every one as a plain date', async () => {
@@ -318,68 +259,16 @@ describe('a series stored with a zoned all-day start', () => {
     expect({ isDate: one.startDate.isDate, zone: one.startDate.timezone, day: dayOf(one.startDate) }).toEqual({ isDate: true, zone: LOCAL_ZONE, day: '2099-10-12' });
   });
 
-  async function splitStored(series, patch) {
-    const loaded = loadCalendarBridge(bridgeUrl, { items: [series] });
-    const res = await loaded.api.modifyCalendarEvent({
-      event_id: 'ser', calendar_id: 'cal1', edit_scope: 'this_and_following', recurrence_id: `${SPLIT_DAY}T00:00:00`, ...patch,
-    });
-    expect(res, res.error).toMatchObject({ ok: true });
-    return {
-      capped: loaded.calendar.items.find((it) => it.id === 'ser'),
-      fresh: loaded.calendar.items.find((it) => it.id !== 'ser'),
-    };
-  }
-
-  // Daily, so the day before the split is an occurrence: the capped part's
-  // bare-date UNTIL names it, and it stays because the part's start is a plain date.
-  it('a daily split keeps every day on one side or the other, each part written as plain dates', async () => {
-    const { capped, fresh } = await splitStored(stored(), { title: 'Renamed' });
-    expect(occurrenceDays(capped)).toEqual(without(daysFrom(START_DAY, '2099-10-14'), DAILY.excluded));
-    expect(occurrenceDays(fresh)).toEqual([...daysFrom(SPLIT_DAY, LAST_DAY), DAILY.added]);
-    expect(datesOf(capped)).toEqual({ excluded: [DAILY.excluded], added: [], changed: [DAILY.changed] });
-    expect(datesOf(fresh)).toEqual({ excluded: [], added: [DAILY.added], changed: [] });
-    expect(zonedAllDayValues(capped)).toEqual([]);
-    expect(zonedAllDayValues(fresh)).toEqual([]);
-  });
-
-  const WEEKLY = { rule: 'FREQ=WEEKLY;UNTIL=20991031', excluded: '2099-10-22', added: '2099-10-24', changed: '2099-10-08' };
-  const storedWeekly = (days = 1) => storedZonedSeries(WEEKLY.rule, { ...WEEKLY, days });
-
-  it('a split giving the following part a new rule keeps the last day it names', async () => {
-    const { capped, fresh } = await splitStored(storedWeekly(), { recurrence: { freq: 'WEEKLY', until: '2099-11-05' } });
-    expectAllDayWithoutZone(fresh.startDate, SPLIT_DAY);
-    expect(occurrenceDays(fresh)).toEqual([SPLIT_DAY, WEEKLY.added, '2099-10-29', '2099-11-05']);
-    expect(excludedDays(fresh)).toEqual([WEEKLY.excluded]);
-    expect(occurrenceDays(capped)).toEqual([START_DAY, WEEKLY.changed]);
-    expect(exceptionDays(capped)).toEqual([WEEKLY.changed]);
-    expect(zonedAllDayValues(capped)).toEqual([]);
-    expect(zonedAllDayValues(fresh)).toEqual([]);
-  });
-
-  it('a split restating the following part\'s dates moves none of its dates', async () => {
-    const { capped, fresh } = await splitStored(storedWeekly(), { all_day: true, start_iso: `${SPLIT_DAY}T00:00:00`, end_iso: `${nextDay(SPLIT_DAY)}T00:00:00` });
-    expectAllDayWithoutZone(fresh.startDate, SPLIT_DAY);
-    expect(occurrenceDays(fresh)).toEqual([SPLIT_DAY, WEEKLY.added, '2099-10-29']);
-    expect(excludedDays(fresh)).toEqual([WEEKLY.excluded]);
-    expect(occurrenceDays(capped)).toEqual([START_DAY, WEEKLY.changed]);
-    expect(exceptionDays(capped)).toEqual([WEEKLY.changed]);
-    expect(zonedAllDayValues(capped)).toEqual([]);
-    expect(zonedAllDayValues(fresh)).toEqual([]);
-  });
-
-  it('a split of a series of three-day events keeps three days for each event of both parts', async () => {
-    const { capped, fresh } = await splitStored(storedWeekly(3), { title: 'Renamed' });
-    for (const part of [capped, fresh]) {
-      expect(dayCount(part.startDate, part.endDate)).toBe(3);
-      const changed = part.recurrenceInfo.getExceptionIds().map((rid) => part.recurrenceInfo.getExceptionFor(rid));
-      for (const ex of changed) expect(dayCount(ex.startDate, ex.endDate)).toBe(3);
-      for (const o of seriesOccurrences(part, fakeDate(START_DAY), fakeDate(RANGE_END))) expect(dayCount(o.start, (o.item.recurrenceId ? o.item : o.item.createProxy(o.start)).endDate)).toBe(3);
-    }
-    expectAllDayWithoutZone(fresh.endDate, '2099-10-18');
-    expect(occurrenceDays(capped)).toEqual([START_DAY, WEEKLY.changed]);
-    expect(occurrenceDays(fresh)).toEqual([SPLIT_DAY, WEEKLY.added, '2099-10-29']);
-    expect(zonedAllDayValues(capped)).toEqual([]);
-    expect(zonedAllDayValues(fresh)).toEqual([]);
+  it('a whole-series edit of a series of three-day events keeps three days for each event', async () => {
+    const WEEKLY = { rule: 'FREQ=WEEKLY;UNTIL=20991031', excluded: '2099-10-22', added: '2099-10-24', changed: '2099-10-08' };
+    const loaded = loadCalendarBridge(bridgeUrl, { items: [storedZonedSeries(WEEKLY.rule, { ...WEEKLY, days: 3 })] });
+    const edit = await loaded.api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', edit_scope: 'all', title: 'Renamed' });
+    expect(edit).toMatchObject({ ok: true });
+    const item = loaded.calendar.items.find((it) => it.id === 'ser');
+    expect(occurrenceDays(item)).toEqual([START_DAY, WEEKLY.changed, '2099-10-15', WEEKLY.added, '2099-10-29']);
+    expect(dayCount(item.startDate, item.endDate)).toBe(3);
+    for (const o of seriesOccurrences(item, fakeDate(START_DAY), fakeDate(RANGE_END))) expect(dayCount(o.start, (o.item.recurrenceId ? o.item : o.item.createProxy(o.start)).endDate)).toBe(3);
+    expect(zonedAllDayValues(item)).toEqual([]);
   });
 
   // An occurrence of an all-day series moved to a time of day, and an excluded
@@ -422,40 +311,6 @@ describe('a series stored with a zoned all-day start', () => {
     expect(timedValues(item)).toEqual(TIMED_EXPECTED());
   });
 
-  it('a daily split keeps an occurrence moved to a time of day and an excluded date-time timed in the part before it', async () => {
-    const { capped } = await splitStored(storedWithTimedValues(), { title: 'Renamed' });
-    expectAllDayWithoutZone(capped.startDate, START_DAY);
-    expect(timedValues(capped)).toEqual(TIMED_EXPECTED());
-  });
-
-  // East of UTC, a date-time UNTIL at local midnight names that day as the last
-  // one; the split's following part keeps it, written as a plain date.
-  it('east of UTC, a split\'s following part keeps the last day a date-time UNTIL gives it', async () => {
-    const day = (d) => fakeDate(d, EAST);
-    const ev = fakeEvent({ id: 'ser', title: 'Old', startDate: day(START_DAY), endDate: day(nextDay(START_DAY)) });
-    ev.recurrenceInfo = fakeRecurrenceInfo([recurrenceItem('RRULE', 'FREQ=DAILY;UNTIL=20991024T150000Z')]);
-    ev.recurrenceInfo.item = ev;
-    expect(occurrenceDays(ev).at(-1), 'as stored').toBe('2099-10-25');
-    const { capped, fresh } = await splitStored(ev, { title: 'Renamed' });
-    expect(occurrenceDays(capped)).toEqual(daysFrom(START_DAY, '2099-10-14'));
-    expect(occurrenceDays(fresh)).toEqual(daysFrom(SPLIT_DAY, '2099-10-25'));
-    const ruleOf = (item) => item.recurrenceInfo.getRecurrenceItems().find((r) => !r.date).icalProperty.value;
-    expect(ruleOf(fresh)).toBe('FREQ=DAILY;UNTIL=20991025');
-    expect(zonedAllDayValues(fresh)).toEqual([]);
-  });
-});
-
-describe('a single all-day event stored with a zone that is given a rule', () => {
-  it('writes its dates as plain dates, so the rule keeps the last day it names', async () => {
-    const ev = fakeEvent({ id: 'one', title: 'Once', startDate: fakeDate(START_DAY, LOCAL_ZONE), endDate: fakeDate(nextDay(START_DAY), LOCAL_ZONE) });
-    const loaded = loadCalendarBridge(bridgeUrl, { items: [ev] });
-    const edit = await loaded.api.modifyCalendarEvent({ event_id: 'one', calendar_id: 'cal1', recurrence: { freq: 'DAILY', until: LAST_DAY } });
-    expect(edit).toMatchObject({ ok: true });
-    const item = loaded.calendar.items.find((it) => it.id === 'one');
-    expectAllDayWithoutZone(item.startDate, START_DAY);
-    expectAllDayWithoutZone(item.endDate, nextDay(START_DAY));
-    expect(occurrenceDays(item)).toEqual(daysFrom(START_DAY, LAST_DAY));
-  });
 });
 
 function guardLength(list, n) {

@@ -220,15 +220,12 @@ const ALLOWED = [
   // Errors the experiments caught.
   ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'GlodaPublic.sys.mjs:", e1'],
   ['chat/experiments/glodaSearch/glodaSearch.sys.mjs', 'GlodaConstants.sys.mjs:", e2'],
-  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'capping the earlier part failed:", re', 2],
-  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'recurrence failed:", re'],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'verify fetch failed:", ve', 2],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'duration preservation failed:", durationResult.error'],
   // An event's free/busy status, and its recurrence rule (frequency, interval, days, end): values, not text.
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'getCalendarEventDetails: TRANSP=", raw'],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'item TRANSP=", raw'],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'applied RRULE=", value'],
-  ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'RRULE=", recRes.value', 2],
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'item recurrence=", JSON.stringify(recurrence)'],
   // A description's lengths, whether two copies match, and the HTML flag ("true").
   ['chat/experiments/tmCalendar/tmCalendar.sys.mjs', 'matches: ${verifyDesc === textDesc}'],
