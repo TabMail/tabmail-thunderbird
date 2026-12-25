@@ -47,7 +47,7 @@ const { runStateCreateCalendarEventList } = await import('../chat/fsm/calendarCr
 const { runStateEditCalendarEventList } = await import('../chat/fsm/calendarEdit.js');
 const { runStateDeleteCalendarEventList } = await import('../chat/fsm/calendarDelete.js');
 const { renderMarkdown } = await import('../chat/modules/markdown.js');
-const { streamText } = await import('../chat/modules/helpers.js');
+const { formatCardTime, streamText } = await import('../chat/modules/helpers.js');
 const { ctx } = await import('../chat/modules/context.js');
 
 const { document } = new JSDOM('').window;
@@ -111,6 +111,20 @@ describe('the create card', () => {
     const { blocks } = await createCard({ attendees: [{ email: 'mailto:ana@example.com', name: '' }, { name: 'Bo', email: '' }, { name: '', email: '' }] });
     expect(blocks).toEqual(['<ana@example.com>\nBo\n(unknown)']);
   });
+
+  it.each([
+    [{ freq: 'WEEKLY', interval: 2, byDay: ['MO'], count: 10 }, 'Repeats every 2 weeks on Monday (10 times)'],
+    [{ freq: 'MONTHLY', byDay: ['-1FR'], until: '2099-12-25' }, 'Repeats monthly on the last Friday (until 2099/12/25)'],
+    [{ freq: 'DAILY' }, 'Repeats daily'],
+  ])('says the repeat %j in words', async (recurrence, words) => {
+    const { body, rows } = await createCard({ recurrence });
+    expect(rows).toContain(words);
+    expect(body.textContent).not.toMatch(/freq|Recurrence/);
+  });
+
+  it('says nothing of a repeat for an event that does not repeat', async () => {
+    expect((await createCard({})).body.textContent).not.toContain('Repeats');
+  });
 });
 
 describe('the edit card', () => {
@@ -130,6 +144,12 @@ describe('the edit card', () => {
     const { blocks } = await editCard({ add_attendees: added, remove_attendees: removed }, details);
     const shown = there.map((g) => ({ ...g, email: g.email.toUpperCase() }));
     expect(blocks).toEqual([lines(shown), [lines(added, '+ '), lines(shown, '- '), '- <zed@example.com>'].join('\n')]);
+  });
+
+  it('names the one occurrence it changes as every other time on the card', async () => {
+    const { rows } = await editCard({ recurrence_id: '2099-01-12T10:00:00', edit_scope: 'this_only', title: 'Sync' }, { isRecurring: true });
+    expect(rows).toContain(`Scope: Just this occurrence (${formatCardTime('2099-01-12T10:00:00')})`);
+    expect(formatCardTime('2099-01-12T10:00:00')).toMatch(/^Monday 2099\/01\/12 10:00:00 \S+$/);
   });
 
   it('says that the old title and place were empty', async () => {

@@ -204,7 +204,7 @@ describe('delete card for a repeating event', () => {
     expect(readUntil).toBe(lastDay);
     const card = await showCard('ser', harness);
     expect(card).toContain(SERIES_LINE);
-    expect(repeatsLine(card)).toBe(`Repeats daily (until ${readUntil})`);
+    expect(repeatsLine(card)).toBe(`Repeats daily (until ${readUntil.replaceAll('-', '/')})`);
   });
 
   it('a one-off event: no series line', async () => {

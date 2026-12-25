@@ -9,6 +9,7 @@ import { createNewAgentBubble } from "../chat.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
 import { cardGuest, cardText, cardValue, formatCardTime, streamText } from "../modules/helpers.js";
+import { recurrenceInWords } from "../modules/recurrence.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 
 async function formatEventArgsForDisplay(args) {
@@ -50,9 +51,8 @@ async function formatEventArgsForDisplay(args) {
     if (Array.isArray(a.attendees) && a.attendees.length > 0) {
       lines.push(`Attendees: ${a.attendees.length} invitee(s)`, cardText(a.attendees.map(cardGuest).join("\n")));
     }
-    if (a.recurrence) {
-      lines.push(`Recurrence: ${JSON.stringify(a.recurrence)}`);
-    }
+    // The tool lets through only a rule that can be fully stated (recurrenceArgError).
+    if (a.recurrence) lines.push(`Repeats ${recurrenceInWords(a.recurrence)}`);
     if (a.timezone) lines.push(`Timezone: ${cardValue(a.timezone)}`);
     return lines.join("\n");
   } catch (e) {

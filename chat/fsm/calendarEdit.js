@@ -172,9 +172,9 @@ function formatChangesForDisplay(editArgs, currentDetails, check = {}) {
 
     // Recurring-event scope — surface this prominently so the user sees that
     // the edit will only apply to part of the series (or just one occurrence).
-    // An all-day occurrence is named by its date.
+    // The occurrence is named as every other time on the card is, an all-day one by its date.
     const scope = typeof a.edit_scope === "string" ? a.edit_scope : null;
-    const occurrence = (naiveIso) => (oldAllDay ? formatCardTime(naiveIso, { allDay: true }) : naiveIso);
+    const occurrence = (naiveIso) => formatCardTime(naiveIso, { allDay: oldAllDay });
     if (scope === "this_only" && a.recurrence_id) {
       lines.push(`**Scope:** Just this occurrence (${occurrence(a.recurrence_id)})`);
     } else if (scope === "this_and_following" && a.recurrence_id) {

@@ -96,6 +96,42 @@ describe('calendar_event_create against the real bridge, before the confirmation
   }
 });
 
+describe('a new series whose last day is before its start', () => {
+  const weekly = (until, over = {}) => ({ start_iso: '2099-10-20T18:00:00', end_iso: '2099-10-20T19:00:00', recurrence: { freq: 'WEEKLY', until }, ...over });
+
+  it.each([
+    ['given its start', weekly('2099-10-19')],
+    ['all-day', weekly('2099-10-19', { all_day: true, start_iso: '2099-10-20', end_iso: '2099-10-21' })],
+    ['on the clock of the zone it names', weekly('2099-10-19', { timezone: 'Asia/Tokyo' })],
+  ])('%s, is refused before the card with both dates, and nothing is written', async (_what, args) => {
+    const { sess, loaded } = await runCreate(args);
+    expect(sess.failReason).toBe('recurrence.until "2099-10-19", the last day of the series, is before its start on 2099-10-20, so it would have no occurrence. If that date comes from an older series, it is that one\'s last day: leave until out for a series that goes on, or ask the user for its last day, then retry');
+    expect(ctx.state).toBe('exec_fail');
+    expect(sess.createEventArgs).toBeUndefined();
+    expect(loaded.calendar.items).toHaveLength(0);
+  });
+
+  it('given no start, it starts now: yesterday is refused and today is not', async () => {
+    const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const now = (until) => ({ recurrence: { freq: 'DAILY', until } });
+    vi.useFakeTimers({ now: new Date().setHours(20, 0, 0, 0), toFake: ['Date'] });
+    try {
+      expect((await runCreate(now(day(-1)))).sess.failReason).toContain('is before its start');
+      expect((await runCreate(now(day(0)))).sess.failReason).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('on its start is taken: one occurrence', async () => {
+    const { sess } = await runCreate(weekly('2099-10-20'));
+    expect(sess.failReason).toBeUndefined();
+    const { api, calendar } = loadCalendarBridge(bridgeUrl, { items: [] });
+    expect(await api.createCalendarEvent(sess.createEventArgs)).toMatchObject({ ok: true });
+    expect(calendar.items).toHaveLength(1);
+  });
+});
+
 describe('the bridge\'s create', () => {
   it('refuses an all-day event whose end is on its start, and writes nothing', async () => {
     const { api, calendar } = loadCalendarBridge(bridgeUrl, { items: [] });

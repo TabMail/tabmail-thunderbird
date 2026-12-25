@@ -13,7 +13,7 @@ import { createNewAgentBubble } from "../chat.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { ctx, initFsmSession } from "../modules/context.js";
 import { toNaiveIso, toIsoNoMs } from "../modules/helpers.js";
-import { recurrenceArgError } from "../modules/recurrence.js";
+import { endBeforeStartError, recurrenceArgError } from "../modules/recurrence.js";
 import { toShownIso, wallClockAt } from "../modules/repeatedHour.js";
 
 function normalizeArgs(args = {}) {
@@ -200,7 +200,9 @@ async function _runCreateCalendarEvent(args = {}, options = {}) {
   // (toNaiveIso gives null for a date it cannot read.)
   const recurrenceError = badDate
     ? `${badDate} "${args[badDate]}" is not a date and time the calendar can read. Use YYYY-MM-DDTHH:MM:SS, or YYYY-MM-DD for a date, then retry.`
-    : ("recurrence" in norm ? recurrenceArgError(norm.recurrence, { canClear: false }) : null);
+    : ("recurrence" in norm
+      ? recurrenceArgError(norm.recurrence, { canClear: false }) || endBeforeStartError(norm.recurrence.until, (read.start_iso || toNaiveIso(new Date())).slice(0, 10))
+      : null);
   if (recurrenceError) {
     log(`[TMDBG Tools] calendar_event_create: refused the dates or the recurrence (len=${String(recurrenceError).length})`, "error");
     try {
