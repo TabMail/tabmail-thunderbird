@@ -12,7 +12,9 @@ into an empty or shorter list.
   Before, each of these answered with `[]` or with the part that had arrived.
 - **A failed download does not throw.** A network calendar answers with its saved copy, often nothing. No events together
   with one of these marks is "not read" (`lastReadFailed`, checked in Thunderbird 162); a saved copy that does give events
-  is listed as it is, without a note:
+  is listed as it is, without a note. "No events" means none in the range asked for: the tools ask the calendar for two
+  days more on each side (note 034), so each row from such a calendar carries `lastReadFailed`, and `readEachCalendar`
+  names the calendar when it keeps none of them. The marks:
   - `getProperty("currentStatus")` is `READ_FAILED`. `MODIFICATION_FAILED` is a failed change, not a failed read.
   - `disabled` with `auto-enabled`: Thunderbird switched the calendar off itself after the server refused the download
     (a 4xx or 5xx answer, an expired password), until its next start. Its `currentStatus` says 0.

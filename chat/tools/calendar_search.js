@@ -248,7 +248,11 @@ async function buildCalendarSummary(args) {
   if (!Array.isArray(targetCalendars)) targetCalendars = [];
   log(`[TMDBG CalendarSummary] query calendars=${targetCalendars.length} window=[${fromIso}..${toIso}]`);
 
-  const { items, unread } = await readEachCalendar(targetCalendars, fromIso, toIso);
+  // The requested days. An all-day event covers the days from its start to the one before its end, or its start alone.
+  const firstDayKey = makeDayKeyFromNormalized(normalizedFromDate);
+  const endDayKey = makeDayKeyFromNormalized(new Date(normalizedToDate.getTime() - 1));
+  const { items, unread } = await readEachCalendar(targetCalendars, fromIso, toIso,
+    ({ startDay, endDay }) => startDay <= endDayKey && (startDay >= firstDayKey || endDay > firstDayKey));
 
   // Step 3: Normalize ALL calendar items immediately after retrieval
   const normalizedItems = items.map((item, index) => {
@@ -361,12 +365,10 @@ async function buildCalendarSummary(args) {
     log(`[TMDBG CalendarSummary] post-filter error: ${e}`, "warn");
   }
 
-  // Step 5: Group by day, then by calendar (using pre-normalized data). An event that covers any requested day is listed:
-  // on the day it begins, or, when that is before the range, on the first requested day (#632).
-  const firstDayKey = makeDayKeyFromNormalized(normalizedFromDate);
-  const endDayKey = makeDayKeyFromNormalized(new Date(normalizedToDate.getTime() - 1));
+  // Step 5: Group by day, then by calendar (using pre-normalized data). An event is listed on the day it begins, or, when
+  // that is before the range, on the first requested day (#632).
   const listedItems = filteredItems
-    .filter((it) => it.dayKey && it.lastDayKey >= firstDayKey && it.dayKey <= endDayKey)
+    .filter((it) => it.dayKey)
     .map((it) => ({ ...it, listedDayKey: it.dayKey < firstDayKey ? firstDayKey : it.dayKey }));
   const days = {};
   const order = [];

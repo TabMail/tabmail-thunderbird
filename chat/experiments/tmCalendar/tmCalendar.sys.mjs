@@ -1095,7 +1095,8 @@ async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
     // No limit on the number: a provider gives single events before repeating ones, so a limit drops whole series.
     const NO_LIMIT = 0;
     const items = await getItemsPromise(calObj, filter, NO_LIMIT, start, end);
-    if (!items.length && lastReadFailed(calObj)) throw new Error("the calendar's last read failed");
+    const readFailed = lastReadFailed(calObj);
+    if (!items.length && readFailed) throw new Error("the calendar's last read failed");
     // The provider's getItems(filter, count, start, end) is the window
     // filter. A second compare-based overlap pass here is not equivalent:
     // calIDateTime.compare treats an all-day DATE as equal to any
@@ -1150,6 +1151,8 @@ async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
           } catch (_) { return "busy"; }
         })(),
       };
+      // From a saved copy: a caller that keeps none of these events has not read the calendar.
+      if (readFailed) resultItem.lastReadFailed = true;
       try {
         const recurrence = recurrenceFieldsOfItem(master);
         resultItem.isRecurring = !!(master && master.recurrenceInfo);

@@ -86,8 +86,15 @@ export async function run(args = {}, options = {}) {
     const windowStart = new Date(Math.min(...named) - tol);
     const windowEnd = new Date(Math.max(...named) + tol);
 
+    // All-day items start on their own calendar date (local midnight),
+    // not on the UTC-midnight epoch the bridge carries for a DATE (#47).
+    const startsThen = (it) => {
+      const s = it.isAllDay && it.startDay ? new Date(`${it.startDay}T00:00:00`) : normalizeDate(it.startMs);
+      return named.some((ms) => isWithinTolerance(s, new Date(ms), tol));
+    };
+
     // Query all target calendars
-    const { items: allItems, unread } = await readEachCalendar(targetCalendars, windowStart.toISOString(), windowEnd.toISOString());
+    const { items: allItems, unread } = await readEachCalendar(targetCalendars, windowStart.toISOString(), windowEnd.toISOString(), startsThen);
 
     log(`[TMDBG CalendarEntry] total items from ${targetCalendars.length} calendars: ${allItems.length}`);
     try {
@@ -99,10 +106,7 @@ export async function run(args = {}, options = {}) {
     const matches = [];
     for (const it of allItems) {
       try {
-        // All-day items match on their own calendar date (local midnight),
-        // not on the UTC-midnight epoch the bridge carries for a DATE (#47).
-        const s = it.isAllDay && it.startDay ? new Date(`${it.startDay}T00:00:00`) : normalizeDate(it.startMs);
-        if (!named.some((ms) => isWithinTolerance(s, new Date(ms), tol))) continue;
+        if (!startsThen(it)) continue;
         if (titleFilter && (String(it.title || "").trim() !== titleFilter)) continue;
         // Debug: log raw item shape for filtering
         try {
