@@ -202,24 +202,34 @@ function uidCandidates(uid) {
   return m ? [s, m[1]] : [s];
 }
 
+// The calendars the read tools ask. One turned off in Thunderbird is left out, as Thunderbird's own views do. Throws when
+// they cannot be listed: an empty list would read as "no events" (#466).
 function listCalendarsInternal() {
   const mgr = getCalendarManager();
-  if (!mgr) return [];
-  try {
-    const cals = Array.from(mgr.getCalendars({}));
-    const out = cals.map((c) => ({
-      id: String(c.id || ""),
-      name: String((c.name || c.uri?.spec || c.id || "").toString()),
-      type: String(c.type || ""),
-      uri: String((c.uri && c.uri.spec) || ""),
-      readOnly: !!c.readOnly,
-    }));
-    // debug listing suppressed
-    return out;
-  } catch (e) {
-    console.error("[tmCalendar] listCalendarsInternal failed:", e);
-    return [];
-  }
+  if (!mgr) throw new Error("calendar manager unavailable");
+  return Array.from(mgr.getCalendars({})).filter((c) => !isTurnedOff(c)).map((c) => ({
+    id: String(c.id || ""),
+    name: String((c.name || c.uri?.spec || c.id || "").toString()),
+    type: String(c.type || ""),
+    uri: String((c.uri && c.uri.spec) || ""),
+    readOnly: !!c.readOnly,
+  }));
+}
+
+// Turned off by the user. Thunderbird also sets `disabled` itself until its next start, with `auto-enabled`, when a
+// server refuses the download (an expired password, a 503); that one is asked, for its saved copy. After a 410 (gone) or
+// a redirect the user refused it sets `disabled` alone, which can't be told from the user's own switch.
+function isTurnedOff(calObj) {
+  return !!calObj.getProperty?.("disabled") && !calObj.getProperty("auto-enabled");
+}
+
+// Whether the last read of a calendar that is not turned off failed. Such a calendar does not throw: it answers with what
+// it has, often nothing. A file that can't be parsed shows only in `readOnly`, true without the calendar's own setting:
+// its `currentStatus` is back to 0 after the next refresh, which finds the file unchanged and does not parse it again.
+function lastReadFailed(calObj) {
+  const property = (name) => calObj.getProperty?.(name);
+  return property("currentStatus") === globalThis.Ci.calIErrors.READ_FAILED || !!property("disabled")
+    || (!!calObj.readOnly && !property("readOnly"));
 }
 
 function toIcsUntil(iso) {
@@ -1045,118 +1055,121 @@ function applyRecurrenceToItem(item, recurrenceDetails) {
   }
 }
 
+// How many rows are built before the window gets its turn. Measured in Thunderbird 162 on a calendar with 9,000
+// occurrences in a search's range: all rows at once stopped the window for 1.2 s, 100 at a time for 46 ms at most.
+const ROWS_PER_TURN = 100;
+function letTheWindowTakeItsTurn() {
+  return new Promise((resolve) => Services.tm.dispatchToMainThread(resolve));
+}
+
+// The events of the named calendars, each read whole. Throws when one of them cannot be read, so a caller that has to say
+// which one asks for one at a time (#466).
 async function queryCalendarItemsInternal(startIso, endIso, calendarIds) {
   const mgr = getCalendarManager();
-  if (!mgr) return [];
-  try {
-    const Ci = globalThis.Ci;
-    const Cc = globalThis.Cc;
-    if (!startIso || !endIso) {
-      console.error(`[tmCalendar] queryCalendarItemsInternal: missing start/end ISO (start len=${String(startIso || "").length}, end len=${String(endIso || "").length})`);
-      return [];
-    }
-    // initial request logging is handled by API layer
-    const selected = Array.isArray(calendarIds) && calendarIds.length > 0
-      ? Array.from(mgr.getCalendars({})).filter((c) => calendarIds.includes(String(c.id)))
-      : Array.from(mgr.getCalendars({}));
-
-    const start = toCalIDateTime(startIso);
-    const end = toCalIDateTime(endIso);
-    
-    if (!start || !end) {
-      console.error("[tmCalendar] queryCalendarItemsInternal: failed to construct calIDateTime from given ISO strings");
-      return [];
-    }
-    const typeEvent = Ci?.calICalendar?.ITEM_FILTER_TYPE_EVENT || 0;
-    const includeOcc = (Ci?.calICalendar?.ITEM_FILTER_INCLUDE_OCCURRENCES ?? 0) || (Ci?.calICalendar?.ITEM_FILTER_CLASS_OCCURRENCES ?? 0) || 0;
-    const filter = typeEvent | includeOcc;
-    // filter computed
-
-    // Per-calendar query only (no composite, minimal logging)
-    const allResults = [];
-    const tStart = Date.now();
-    for (const calObj of selected) {
-      try {
-        const MAX_COUNT = 100;
-        const items = await getItemsPromise(calObj, filter, MAX_COUNT, start, end);
-        // The provider's getItems(filter, count, start, end) is the window
-        // filter. A second compare-based overlap pass here is not equivalent:
-        // calIDateTime.compare treats an all-day DATE as equal to any
-        // date-time on the same day, so a tight window (start_iso ±60s) that
-        // the provider satisfies was dropped again by the bridge (#47).
-        for (const occurrence of (items || [])) {
-          const org = occurrence.organizer || null;
-          const attendeesArr = safeGetAttendees(occurrence);
-          const attendeesList = formatAttendees(attendeesArr);
-          const desc = String(occurrence.getProperty?.("DESCRIPTION") || "");
-          const url = String(occurrence.getProperty?.("URL") || "");
-
-          // Use stable IDs: occurrence.id preserves suffix, master.id sometimes doesn't
-          const master = occurrence.parentItem || occurrence;
-          const isOccurrence = !!occurrence.recurrenceId;
-          const isAllDay = !!occurrence.startDate?.isDate;
-          // Prefer the occurrence's id (Google shows suffix there even when master is bare)
-          const seriesId = String(occurrence.id || master.id || "");
-          
-          const resultItem = {
-            id: seriesId,                                   // use occurrence's id to preserve suffix
-            // An all-day RECURRENCE-ID is a DATE; emit it in the naive shape the
-            // edit/delete tools can round-trip (see allDayNaiveIso).
-            recurrenceId: (() => {
-              if (!isOccurrence) return "";
-              const rid = occurrence.recurrenceId;
-              if (rid?.isDate) return allDayNaiveIso(toDayString(rid));
-              return String(rid?.toString() || "");
-            })(),
-            isOccurrence,
-            calendarId: String(calObj.id || ""),
-            title: String(occurrence.title || ""),
-            startDate: String(occurrence.startDate?.toString() || ""),
-            endDate: String(occurrence.endDate?.toString() || ""),
-            startMs: toEpochMsUTC(asShown(occurrence.startDate)),
-            endMs: toEpochMsUTC(asShown(occurrence.endDate)),
-            isAllDay,
-            startDay: isAllDay ? toDayString(occurrence.startDate) : "",
-            endDay: isAllDay ? toDayString(occurrence.endDate) : "",
-            location: String(occurrence.getProperty?.("LOCATION") || ""),
-            organizer: org ? String(org.commonName || org.id || "") : "",
-            attendees: attendeesArr.length,
-            attendeeList: attendeesList,
-            description: desc,
-            url,
-            transparency: (() => {
-              try {
-                const raw = String(occurrence.getProperty?.("TRANSP") || master.getProperty?.("TRANSP") || "");
-                const mapped = raw.toUpperCase() === "TRANSPARENT" ? "free" : "busy";
-                tmCalendarDebugLog("[tmCalendar] item TRANSP=", raw || "(empty)", "mapped=", mapped);
-                return mapped;
-              } catch (_) { return "busy"; }
-            })(),
-          };
-          try {
-            const recurrence = recurrenceFieldsOfItem(master);
-            resultItem.isRecurring = !!(master && master.recurrenceInfo);
-            if (recurrence) resultItem.recurrence = recurrence;
-            // Also surface EXDATEs
-            try {
-              const exd = extractExdatesFromItem(master);
-              if (exd) resultItem.exdates = exd;
-            } catch (_) {}
-            if (recurrence) tmCalendarDebugLog("[tmCalendar] item recurrence=", JSON.stringify(recurrence), "id=", resultItem.id);
-          } catch (_) {}
-          try {
-            tmCalendarDebugLog(`[tmCalendar] item cal=${String(calObj.id || "")} id=${resultItem.id} titleLen=${(resultItem.title || "").length} att=${attendeesArr.length} descLen=${desc.length} url=${Boolean(url)}`);
-          } catch (_) {}
-          allResults.push(resultItem);
-        }
-      } catch (_) {}
-    }
-    tmCalendarDebugLog(`[tmCalendar] query: total ${allResults.length} items across ${selected.length} calendars in ${Date.now() - tStart}ms`);
-    return allResults;
-  } catch (e) {
-    // suppressed
-    return [];
+  if (!mgr) throw new Error("calendar manager unavailable");
+  const Ci = globalThis.Ci;
+  const Cc = globalThis.Cc;
+  if (!startIso || !endIso) {
+    throw new Error(`queryCalendarItems: missing start/end ISO (start len=${String(startIso || "").length}, end len=${String(endIso || "").length})`);
   }
+  // initial request logging is handled by API layer
+  const selected = Array.isArray(calendarIds) && calendarIds.length > 0
+    ? Array.from(mgr.getCalendars({})).filter((c) => calendarIds.includes(String(c.id)))
+    : Array.from(mgr.getCalendars({}));
+
+  const start = toCalIDateTime(startIso);
+  const end = toCalIDateTime(endIso);
+    
+  if (!start || !end) {
+    throw new Error("queryCalendarItems: failed to construct calIDateTime from given ISO strings");
+  }
+  const typeEvent = Ci?.calICalendar?.ITEM_FILTER_TYPE_EVENT || 0;
+  const includeOcc = (Ci?.calICalendar?.ITEM_FILTER_INCLUDE_OCCURRENCES ?? 0) || (Ci?.calICalendar?.ITEM_FILTER_CLASS_OCCURRENCES ?? 0) || 0;
+  const filter = typeEvent | includeOcc;
+  // filter computed
+
+  // Per-calendar query only (no composite, minimal logging)
+  const allResults = [];
+  const tStart = Date.now();
+  for (const calObj of selected) {
+    // No limit on the number: a provider gives single events before repeating ones, so a limit drops whole series.
+    const NO_LIMIT = 0;
+    const items = await getItemsPromise(calObj, filter, NO_LIMIT, start, end);
+    if (!items.length && lastReadFailed(calObj)) throw new Error("the calendar's last read failed");
+    // The provider's getItems(filter, count, start, end) is the window
+    // filter. A second compare-based overlap pass here is not equivalent:
+    // calIDateTime.compare treats an all-day DATE as equal to any
+    // date-time on the same day, so a tight window (start_iso ±60s) that
+    // the provider satisfies was dropped again by the bridge (#47).
+    for (const occurrence of items) {
+      const org = occurrence.organizer || null;
+      const attendeesArr = safeGetAttendees(occurrence);
+      const attendeesList = formatAttendees(attendeesArr);
+      const desc = String(occurrence.getProperty?.("DESCRIPTION") || "");
+      const url = String(occurrence.getProperty?.("URL") || "");
+
+      // Use stable IDs: occurrence.id preserves suffix, master.id sometimes doesn't
+      const master = occurrence.parentItem || occurrence;
+      const isOccurrence = !!occurrence.recurrenceId;
+      const isAllDay = !!occurrence.startDate?.isDate;
+      // Prefer the occurrence's id (Google shows suffix there even when master is bare)
+      const seriesId = String(occurrence.id || master.id || "");
+          
+      const resultItem = {
+        id: seriesId,                                   // use occurrence's id to preserve suffix
+        // An all-day RECURRENCE-ID is a DATE; emit it in the naive shape the
+        // edit/delete tools can round-trip (see allDayNaiveIso).
+        recurrenceId: (() => {
+          if (!isOccurrence) return "";
+          const rid = occurrence.recurrenceId;
+          if (rid?.isDate) return allDayNaiveIso(toDayString(rid));
+          return String(rid?.toString() || "");
+        })(),
+        isOccurrence,
+        calendarId: String(calObj.id || ""),
+        title: String(occurrence.title || ""),
+        startDate: String(occurrence.startDate?.toString() || ""),
+        endDate: String(occurrence.endDate?.toString() || ""),
+        startMs: toEpochMsUTC(asShown(occurrence.startDate)),
+        endMs: toEpochMsUTC(asShown(occurrence.endDate)),
+        isAllDay,
+        startDay: isAllDay ? toDayString(occurrence.startDate) : "",
+        endDay: isAllDay ? toDayString(occurrence.endDate) : "",
+        location: String(occurrence.getProperty?.("LOCATION") || ""),
+        organizer: org ? String(org.commonName || org.id || "") : "",
+        attendees: attendeesArr.length,
+        attendeeList: attendeesList,
+        description: desc,
+        url,
+        transparency: (() => {
+          try {
+            const raw = String(occurrence.getProperty?.("TRANSP") || master.getProperty?.("TRANSP") || "");
+            const mapped = raw.toUpperCase() === "TRANSPARENT" ? "free" : "busy";
+            tmCalendarDebugLog("[tmCalendar] item TRANSP=", raw || "(empty)", "mapped=", mapped);
+            return mapped;
+          } catch (_) { return "busy"; }
+        })(),
+      };
+      try {
+        const recurrence = recurrenceFieldsOfItem(master);
+        resultItem.isRecurring = !!(master && master.recurrenceInfo);
+        if (recurrence) resultItem.recurrence = recurrence;
+        // Also surface EXDATEs
+        try {
+          const exd = extractExdatesFromItem(master);
+          if (exd) resultItem.exdates = exd;
+        } catch (_) {}
+        if (recurrence) tmCalendarDebugLog("[tmCalendar] item recurrence=", JSON.stringify(recurrence), "id=", resultItem.id);
+      } catch (_) {}
+      try {
+        tmCalendarDebugLog(`[tmCalendar] item cal=${String(calObj.id || "")} id=${resultItem.id} titleLen=${(resultItem.title || "").length} att=${attendeesArr.length} descLen=${desc.length} url=${Boolean(url)}`);
+      } catch (_) {}
+      allResults.push(resultItem);
+      if (allResults.length % ROWS_PER_TURN === 0) await letTheWindowTakeItsTurn();
+    }
+  }
+  tmCalendarDebugLog(`[tmCalendar] query: total ${allResults.length} items across ${selected.length} calendars in ${Date.now() - tStart}ms`);
+  return allResults;
 }
 
 /**
@@ -1288,8 +1301,10 @@ function toCalIDateTime(iso, tzId) {
   }
 }
 
+// Every item the calendar gives, or a rejection when it throws, breaks off or takes longer than its time: a part of its
+// items would read as all of them.
 function getItemsPromise(calObj, filter, count, start, end, label = "cal") {
-  return new Promise(async (resolve) => {
+  return new Promise(async (resolve, reject) => {
     const results = [];
     const calId = String(calObj?.id || label || "");
     const startedAt = Date.now();
@@ -1329,8 +1344,8 @@ function getItemsPromise(calObj, filter, count, start, end, label = "cal") {
       stream = calObj.getItems(filter, count, start, end);
       // stream obtained
     } catch (e) {
-      // suppressed
-      resolve(results);
+      try { if (timer) timer.cancel(); } catch (_) {}
+      reject(e);
       return;
     }
 
@@ -1340,16 +1355,17 @@ function getItemsPromise(calObj, filter, count, start, end, label = "cal") {
       cancelTimer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
       const CANCEL_AFTER_MS = 10000; // 10s
       cancelTimer.init(async () => {
+        // Rejected first, so that nothing the cancel does can end the read below as if it were complete.
+        if (!resolved) {
+          try { if (timer) timer.cancel(); } catch (_) {}
+          resolved = true;
+          reject(new Error(`no complete answer after ${CANCEL_AFTER_MS}ms`));
+        }
         try {
           if (stream && typeof stream.cancel === 'function') {
             try { await stream.cancel(); } catch (ce) {}
           }
         } catch (_) {}
-        if (!resolved) {
-          try { if (timer) timer.cancel(); } catch (_) {}
-          resolved = true;
-          resolve(results);
-        }
       }, CANCEL_AFTER_MS, Ci.nsITimer.TYPE_ONE_SHOT);
     } catch (tErr) {
       // suppressed
@@ -1364,32 +1380,28 @@ function getItemsPromise(calObj, filter, count, start, end, label = "cal") {
           const { done, value } = await reader.read();
           if (done) break;
           chunkIndex += 1;
-          try {
-            const arr = Array.isArray(value) ? value : (value && Array.from(value)) || [];
-            if (arr.length) results.push(...arr);
-            // chunk received
-          } catch (ce) {
-            // suppressed
-          }
+          const arr = Array.isArray(value) ? value : (value && Array.from(value)) || [];
+          for (const item of arr) results.push(item);
+          // chunk received
         }
       } else if (stream && typeof stream[Symbol.asyncIterator] === 'function') {
         let chunkIndex = 0;
         for await (const value of stream) {
           chunkIndex += 1;
           const arr = Array.isArray(value) ? value : (value && Array.from(value)) || [];
-          if (arr.length) results.push(...arr);
+          for (const item of arr) results.push(item);
           // chunk received
         }
       } else {
-        // unsupported return type
+        throw new Error("the calendar's answer is no stream");
       }
+      resolve(results);
     } catch (e) {
-      // suppressed
+      reject(e);
     } finally {
       try { if (timer) timer.cancel(); } catch (_) {}
       try { if (cancelTimer) cancelTimer.cancel(); } catch (_) {}
       resolved = true;
-      resolve(results);
     }
   });
 }
@@ -2447,26 +2459,14 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
     // inside `modifyCalendarEvent`'s edit_scope routing).
     const tmCalApi = {
         async listCalendars() {
-          try {
-            const res = listCalendarsInternal();
-            return res;
-          } catch (e) {
-            // suppressed
-            return [];
-          }
+          return listCalendarsInternal();
         },
         async queryCalendarItems(start, end, calendarIds) {
-          try {
-            const s = String(start || "");
-            const e = String(end || "");
-            const ids = Array.isArray(calendarIds) ? calendarIds.map(String) : [];
-            tmCalendarDebugLog(`[tmCalendar] queryCalendarItems invoked (start len=${s.length}, end len=${e.length}) calIds=${JSON.stringify(ids)}`);
-            const res = await queryCalendarItemsInternal(s, e, ids);
-            return res;
-          } catch (e) {
-            // suppressed
-            return [];
-          }
+          const s = String(start || "");
+          const e = String(end || "");
+          const ids = Array.isArray(calendarIds) ? calendarIds.map(String) : [];
+          tmCalendarDebugLog(`[tmCalendar] queryCalendarItems invoked (start len=${s.length}, end len=${e.length}) calIds=${JSON.stringify(ids)}`);
+          return await queryCalendarItemsInternal(s, e, ids);
         },
         async getCalendars() {
           try {
@@ -2513,6 +2513,8 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
             let targetEvent = null;
             let targetCalendar = null;
             const allCalendars = Array.from(mgr.getCalendars({}));
+            // The calendars whose lookup threw, for a caller to name when the event is in none of the others.
+            const threw = new Set();
             
             // If calendar_id is provided, search that calendar first
             if (calendar_id) {
@@ -2521,7 +2523,7 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 try {
                   const item = await cal.getItem(eid);
                   if (item) { targetEvent = item; targetCalendar = cal; }
-                } catch (_) {}
+                } catch (_) { threw.add(cal); }
               }
             }
             
@@ -2531,11 +2533,14 @@ var tmCalendar = class extends ExtensionCommonTMCal.ExtensionAPI {
                 try {
                   const item = await cal.getItem(eid);
                   if (item) { targetEvent = item; targetCalendar = cal; break; }
-                } catch (_) {}
+                } catch (_) { threw.add(cal); }
               }
             }
             
-            if (!targetEvent) return { ok: false, error: "event not found" };
+            if (!targetEvent) {
+              const unread = allCalendars.filter((c) => !isTurnedOff(c) && (threw.has(c) || lastReadFailed(c)));
+              return { ok: false, error: "event not found", ...(unread.length ? { unread: unread.map((c) => String(c.name || c.id || "")) } : {}) };
+            }
             let attendeesCount = 0;
             let attendeeList = [];
             try { 

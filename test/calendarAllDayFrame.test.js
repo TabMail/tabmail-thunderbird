@@ -251,10 +251,10 @@ describe('bridge producer: the provider range query is the only window filter', 
     const { api, getItemsCalls } = loadCalendarBridge(bridgeUrl, { items: [allDayEvent('ad', 'Holiday', DAY, NEXT_DAY)] });
     const rows = await api.queryCalendarItems(from, to, ['cal1']);
     expect(getItemsCalls).toHaveLength(1);
-    // The bridge asks for events (with occurrences), bounded, over exactly the
+    // The bridge asks for events (with occurrences), all of them, over exactly the
     // caller's window: a Z-suffixed ISO is carried as UTC components in UTC.
     expect(getItemsCalls[0].filter & 1).toBe(1);
-    expect(getItemsCalls[0].count).toBeGreaterThan(0);
+    expect(getItemsCalls[0].count).toBe(0);
     expect(dtComponents(getItemsCalls[0].start)).toEqual(utcComponents(from));
     expect(dtComponents(getItemsCalls[0].end)).toEqual(utcComponents(to));
     expect(getItemsCalls[0].start.timezone).toBe(UTC_ZONE);
@@ -270,12 +270,11 @@ describe('bridge producer: the provider range query is the only window filter', 
     expect(after).toEqual([]);
   });
 
-  it('the query stays bounded: a provider holding more items than the cap returns the cap', async () => {
+  it('the query has no limit on the number: every item of a full day is returned', async () => {
     const items = Array.from({ length: 101 }, (_, i) => timedEvent(`t${i}`, `Slot ${i}`, DAY, 0));
-    const { api, getItemsCalls } = loadCalendarBridge(bridgeUrl, { items });
+    const { api } = loadCalendarBridge(bridgeUrl, { items });
     const rows = await api.queryCalendarItems(`${DAY}T00:00:00`, `${NEXT_DAY}T00:00:00`, ['cal1']);
-    expect(rows).toHaveLength(getItemsCalls[0].count);
-    expect(rows.length).toBeLessThan(items.length);
+    expect(rows).toHaveLength(items.length);
   });
 
   it('calendar_event_read by the all-day start_iso the summary showed finds the item through the real bridge', async () => {

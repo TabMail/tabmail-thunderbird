@@ -6,6 +6,7 @@
 
 import { formatGregorianDay } from "../../agent/modules/gregorianDate.js";
 import { log } from "../../agent/modules/utils.js";
+import { readEachCalendar, withUnreadNote } from "../modules/calendarUnread.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { toIsoNoMs } from "../modules/helpers.js";
 import { recurrenceMark } from "../modules/recurrence.js";
@@ -151,14 +152,16 @@ export async function run(args = {}, options = {}) {
     const pageSize = resolvePageSize();
     const summarySessions = sessions.of(options.headlessRun);
     const sKey = sessionKey(args);
-    if (!summarySessions[sKey]) {
+    const pageIndexArg = Number.isFinite(args?.page_index) ? Number(args.page_index) : 1;
+    // A call for the first page tries a calendar that could not be read again; later pages stay with the saved result.
+    if (!summarySessions[sKey] || (pageIndexArg <= 1 && summarySessions[sKey].unread.length)) {
       if (!browser.tmCalendar) {
         return { error: "calendar bridge not available" };
       }
       log(`[TMDBG Tools] calendar_search: using tmCalendar experiment bridge (new session)`);
       const summary = await buildCalendarSummary(args);
       if (summary.error) return { error: summary.error };
-      const { days, order } = summary;
+      const { days, order, unread } = summary;
       const flat = [];
       // Flatten per-day payloads for pagination stability
       for (const dayKey of order) {
@@ -170,13 +173,13 @@ export async function run(args = {}, options = {}) {
         items: flat,
         pageSize,
         total: flat.length,
+        unread,
       };
       log(`[TMDBG Tools] calendar_search: session created pageSize=${pageSize} totalDays=${flat.length}`);
     }
 
     const session = summarySessions[sKey];
     const totalPages = Math.max(1, Math.ceil(session.total / session.pageSize));
-    const pageIndexArg = Number.isFinite(args?.page_index) ? Number(args.page_index) : 1;
     const pageIndex = Math.max(0, pageIndexArg - 1);
     const safeIndex = Math.min(pageIndex, totalPages - 1);
 
@@ -188,7 +191,12 @@ export async function run(args = {}, options = {}) {
     const nonEmptyItems = pageItems.filter(
       (s) => typeof s === "string" && s.trim().length > 0
     );
-    const results = nonEmptyItems.join("\n\n");
+    // With a calendar left out, "nothing found" says that it holds for the others only.
+    let found = nonEmptyItems.join("\n\n");
+    if (session.unread.length && !session.items.some((s) => s)) {
+      found = `No calendar events found ${bypass ? "" : `matching '${q}' `}in the requested date range in the calendars that could be read.`;
+    }
+    const results = withUnreadNote(found, session.unread);
     const result = {
       results,
       page: safeIndex + 1,
@@ -230,18 +238,18 @@ async function buildCalendarSummary(args) {
   const normalizedToDate = normalizeTimeInput(toIso, userTz);
   log(`[TMDBG CalendarSummary] Normalized date range: ${normalizedFromDate.toISOString()} to ${normalizedToDate.toISOString()}`);
   
-  const targetCalendars = await resolveTargetCalendars(args);
+  let targetCalendars;
+  try {
+    targetCalendars = await browser.tmCalendar.listCalendars();
+  } catch (e) {
+    log(`[TMDBG CalendarSummary] listCalendars failed: ${e}`, "error");
+    return { error: `failed to list calendars: ${String(e)}` };
+  }
+  if (!Array.isArray(targetCalendars)) targetCalendars = [];
   log(`[TMDBG CalendarSummary] query calendars=${targetCalendars.length} window=[${fromIso}..${toIso}]`);
 
-  let items = [];
-  try {
-    items = await browser.tmCalendar.queryCalendarItems(fromIso, toIso, targetCalendars.map(c => c.id));
-  } catch (e) {
-    log(`[TMDBG CalendarSummary] queryCalendarItems failed: ${e}`, "error");
-    return { days: {}, order: [] };
-  }
-  if (!Array.isArray(items)) items = [];
-  
+  const { items, unread } = await readEachCalendar(targetCalendars, fromIso, toIso);
+
   // Step 3: Normalize ALL calendar items immediately after retrieval
   const normalizedItems = items.map((item, index) => {
     try {
@@ -355,20 +363,18 @@ async function buildCalendarSummary(args) {
   // Determine if we should pre-create all days in range or only days with events
   const hasQueryFilter = args?.query && typeof args.query === "string" && args.query.trim().length > 0;
   
-  const allDayKeys = new Set();
+  // The days of the requested range, built once: a calendar can hold thousands of events.
+  const requestedDayKeys = new Set();
+  for (let d = new Date(normalizedFromDate); d < normalizedToDate; d.setDate(d.getDate() + 1)) {
+    const dayKey = makeDayKeyFromNormalized(new Date(d));
+    if (dayKey) {
+      requestedDayKeys.add(dayKey);
+    }
+  }
   
   // If there's a query filter, only include days that have matching events
   // If there's no query, show all days in the range (even if empty)
-  if (!hasQueryFilter) {
-    log(`[TMDBG CalendarSummary] No query filter - pre-creating all days in range`);
-    // Add query range days
-    for (let d = new Date(normalizedFromDate); d < normalizedToDate; d.setDate(d.getDate() + 1)) {
-      const dayKey = makeDayKeyFromNormalized(new Date(d));
-      if (dayKey) {
-        allDayKeys.add(dayKey);
-      }
-    }
-  }
+  const allDayKeys = new Set(hasQueryFilter ? [] : requestedDayKeys);
   
   // Add days from all filtered items (these are the days with actual matching events)
   for (const it of filteredItems) {
@@ -405,14 +411,6 @@ async function buildCalendarSummary(args) {
       }
       
       // Only process items that fall within our requested date range
-      const requestedDayKeys = new Set();
-      for (let d = new Date(normalizedFromDate); d < normalizedToDate; d.setDate(d.getDate() + 1)) {
-        const requestedDayKey = makeDayKeyFromNormalized(new Date(d));
-        if (requestedDayKey) {
-          requestedDayKeys.add(requestedDayKey);
-        }
-      }
-      
       if (!requestedDayKeys.has(dayKey)) {
         log(`[TMDBG CalendarSummary] SKIPPING ITEM: dayKey '${dayKey}' not in requested range`, "warn");
         continue;
@@ -493,7 +491,7 @@ async function buildCalendarSummary(args) {
 
   const flattened = {};
   for (const k of order) flattened[k] = days[k].payload;
-  return { days: flattened, order };
+  return { days: flattened, order, unread };
 }
 
 // The day key is already the user's local calendar day, so the header is that
@@ -634,21 +632,3 @@ export const _testExports = {
   resolveDateRange,
   normalizeArgs,
 };
-
-async function resolveTargetCalendars(args) {
-  let calendars = [];
-  try {
-    calendars = await browser.tmCalendar.listCalendars();
-  } catch (e) {
-    log(`[TMDBG Tools] calendar_search: tmCalendar.listCalendars failed: ${e}`, "error");
-    return [];
-  }
-  const allCalendars = Array.isArray(calendars) ? calendars : [];
-  
-  log(`[TMDBG Tools] calendar_search: including all calendars; total=${allCalendars.length}`);
-  return allCalendars;
-}
-
-
-
-

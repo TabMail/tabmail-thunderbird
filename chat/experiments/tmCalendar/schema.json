@@ -6,7 +6,7 @@
       {
         "name": "listCalendars",
         "type": "function",
-        "description": "Lists available calendars.",
+        "description": "Lists the calendars that are turned on. Rejects when they cannot be listed.",
         "parameters": [],
         "async": true
       },
@@ -50,6 +50,7 @@
             "recurrenceIdSlot": { "type": "string", "optional": true, "description": "With recurrence_id naming an occurrence moved off its usual time: that usual (original) time, as the read tools show a start_iso; absent otherwise." },
             "recurrence": { "type": "object", "optional": true, "additionalProperties": { "type": "any" }, "description": "The rule in the create/edit tools' fields (freq, interval, count, until as the last day, byDay, byMonthDay, byMonth, wkst; other = parts those fields cannot express); null when the event does not repeat." },
             "transparency": { "type": "string", "description": "Event availability: 'busy' or 'free'" },
+            "unread": { "type": "array", "optional": true, "items": { "type": "string" }, "description": "With 'event not found': the names of the calendars that could not be read; absent when all were." },
             "error": { "type": "string", "description": "Error message if ok is false" }
           }
         },
@@ -58,7 +59,7 @@
       {
         "name": "queryCalendarItems",
         "type": "function",
-        "description": "Queries events in a time range from selected calendars.",
+        "description": "Queries events in a time range from selected calendars. Rejects when one of them cannot be read.",
         "parameters": [
           { "name": "start", "type": "string", "description": "Start time in ISO format" },
           { "name": "end", "type": "string", "description": "End time in ISO format" }, 
