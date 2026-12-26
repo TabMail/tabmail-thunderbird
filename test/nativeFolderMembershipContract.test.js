@@ -1286,6 +1286,32 @@ describe("native helper update reconnect", () => {
     expect(nativeFtsSearch.getHostStatus().status).toBe("available");
   });
 
+  it("ignores an update's success that comes after its request timed out: the helper's exit is an ordinary disconnect (#244)", async () => {
+    const { SETTINGS } = await import("../agent/modules/config.js");
+    vi.resetModules();
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", manifestFetch());
+    const first = makeNativePort(true, null, {
+      canSelfUpdate: true,
+      deferUpdateRequest: true,
+      updateRequestResult: { success: true, oldVersion: "0.11.2", newVersion: "0.11.3", requiresRestart: true, message: "updated" },
+    });
+    const second = makeNativePort(true, null, { canSelfUpdate: true });
+    installBrowser(first, second);
+    const { initNativeFts, nativeFtsSearch } = await import("../fts/nativeEngine.js");
+
+    const started = initNativeFts();
+    await vi.advanceTimersByTimeAsync(SETTINGS.memoryManagement.nativeRpcTimeoutMs);
+    expect(await started).toBe(true); // the start goes on without the update
+    expect(methods(first)).toEqual(["hello", "updateCheck", "updateRequest", "init"]);
+
+    first.releaseUpdateRequest();
+    first.disconnect();
+    expect(nativeFtsSearch.getHostStatus().status).toBe("missing");
+    await vi.advanceTimersByTimeAsync(30_000); // inside the reconnect cooldown
+    expect(browser.runtime.connectNative).toHaveBeenCalledOnce();
+  });
+
   it("does not request an update that failed again on a later connection, but a manual check does", async () => {
     vi.resetModules();
     vi.stubGlobal("fetch", manifestFetch());

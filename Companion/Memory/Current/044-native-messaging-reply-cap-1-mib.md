@@ -106,9 +106,10 @@ Recorded 2026-10-19. Found in the tier-1 review of the no-query `memory_search` 
   a time through `inLine`, a promise chain: each starts once the one before it has finished, however
   it finished (a `.catch` on the chain logs an unexpected throw and says it in the status line, so
   the line always moves on). None puts another in line, and the wait is bounded: each request ends
-  within the helper's own deadline (`nativeEngine.js` `RPC_TIMEOUT_MS`, 60 s) once the helper is
-  running; the wait for a helper that is still starting has no deadline of its own (issue #244,
-  shared by every helper request, not only this tab's). So a later request
+  within its one deadline (`nativeEngine.js` `nativeRPC`, `nativeRpcTimeoutMs`, 60 s), which covers
+  the wait for a helper that is still starting and the helper's answer together (issue #244, every
+  helper request, not only this tab's); a request whose deadline ends while it waits is never sent.
+  So a later request
   always reads memory after an earlier one's change, and the list ends on the last one asked; there
   is no superseded answer to filter or drop. A listing's reads (stats, turns, the size limit, the
   entries) all run inside its own turn. A failed read of the stats or of the turns shows its numbers

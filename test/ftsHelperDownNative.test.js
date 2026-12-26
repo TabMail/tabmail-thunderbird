@@ -14,7 +14,10 @@
 // 3. One storage failure while the engine starts must not leave search down for
 //    the rest of the session: once storage works again, the background's own
 //    recheck (alarm or a UI's availability probe) brings search back.
-// 4. A scan left running by an interrupted session is not shown as running
+// 4. A request's deadline also covers its wait for a helper that is still
+//    starting (#244): it is answered in time, and one whose wait ran out is
+//    never sent, not even once the helper is ready.
+// 5. A scan left running by an interrupted session is not shown as running
 //    once the engine has started, even with incremental indexing off.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +41,8 @@ const MAIL = { msgId: MAIL_KEY, uniqueId: MAIL_KEY, subject: 'Harbour trip plan'
 
 // A stand-in helper behind connectNative. While `missing`, it never answers and
 // drops the port, as the browser does for an uninstalled host. While
-// `slowManifest`, the adapter's update-manifest fetch waits until released.
+// `holdStart`, a start-up step after hello does not answer until released; a
+// `silent` method gets no answer. While `slowManifest`, the adapter's update-manifest fetch waits until released.
 function makeBrowser(h, store) {
   return {
     storage: { local: {
@@ -69,7 +73,7 @@ function makeBrowser(h, store) {
           disconnect: vi.fn(() => { if (!port.closed) { port.closed = true; disconnects.forEach(fn => fn()); } }),
           postMessage(msg) {
             h.methods.push(msg.method);
-            if (h.missing) return;
+            if (h.missing || msg.method === h.silent) return;
             let result = { ok: true };
             if (msg.method === 'hello') result = { hostVersion: '0.11.5', schemaVersion: 1, canSelfUpdate: h.slowManifest, capabilities: { memorySizeLimitV1: true, memoryPreviewV1: true, memoryFilterBeforeLimitV1: true } };
             if (msg.method === 'init') result = { dbPath: '/test/profile/index.sqlite' };
@@ -95,7 +99,10 @@ function makeBrowser(h, store) {
         return port;
       }),
     },
-    tmMsgNotify: { getFtsDataDir: async () => '/test/profile/extension-data' },
+    tmMsgNotify: { getFtsDataDir: async () => {
+      if (h.holdStart) await new Promise(resolve => { h.finishStart = resolve; });
+      return '/test/profile/extension-data';
+    } },
     tmUpdates: { showUpdateBar: vi.fn(async () => {}) },
     alarms: { create: vi.fn(), clear: vi.fn(), onAlarm: { addListener: fn => { h.alarm = fn; } } },
   };
@@ -153,6 +160,92 @@ describe('a page changing chat memory while the helper is not ready (#175)', () 
     expect(answer).toEqual({ ok: true });
     expect(h.memory).toEqual([]);
     expect(h.methods.indexOf('memoryClear')).toBeGreaterThan(h.methods.indexOf('init'));
+  });
+});
+
+describe('a request while the helper is still starting (#244)', () => {
+  const TIMEOUT_MS = 60000;
+  // The engine has said hello, and its next start-up step does not answer.
+  async function starting() {
+    vi.useFakeTimers();
+    const h = await setup();
+    h.holdStart = true;
+    const started = h.engine.initFtsEngine();
+    await flush();
+    expect(h.finishStart).toBeTypeOf('function');
+    expect(h.methods).toEqual(['hello']);
+    return { h, started };
+  }
+  const answerOf = promise => {
+    const seen = { answer: 'unanswered' };
+    promise.then(value => { seen.answer = value; }, error => { seen.answer = { error: error.message }; });
+    return seen;
+  };
+
+  it('is answered when its deadline ends, and never sent once the helper is ready', async () => {
+    const { h, started } = await starting();
+    const page = { memoryClear: answerOf(h.send({ cmd: 'memoryClear' })), search: answerOf(h.send({ cmd: 'search', q: 'harbour' })) };
+    const background = answerOf(h.engine.ftsSearch.removeBatch([MAIL_KEY]));
+    const all = () => [page.memoryClear, page.search, background].map(seen => seen.answer);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    expect(all()).toEqual(['unanswered', 'unanswered', 'unanswered']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(all()).toEqual(['memoryClear', 'search', 'removeBatch'].map(method => ({ error: `Native RPC '${method}' timed out after ${TIMEOUT_MS}ms` })));
+
+    h.finishStart();
+    await started;
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    for (const method of ['memoryClear', 'search', 'removeBatch']) expect(h.methods).not.toContain(method);
+    expect({ mail: h.mail, memory: h.memory }).toEqual({ mail: [MAIL], memory: [PRIOR] });
+    // The start itself was not ended by them: the helper answers the next request.
+    expect(browser.runtime.connectNative).toHaveBeenCalledTimes(1);
+    expect(await h.send({ cmd: 'search', q: 'harbour' })).toEqual(SEARCH_HIT);
+  });
+
+  it('has one deadline for the wait and the answer together', async () => {
+    const { h, started } = await starting();
+    h.silent = 'search';
+    const search = answerOf(h.send({ cmd: 'search', q: 'harbour' }));
+    await vi.advanceTimersByTimeAsync(40000);
+    h.finishStart();
+    await started;
+    await flush();
+    expect(h.methods).toContain('search');
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 40000 - 1);
+    expect(search.answer).toBe('unanswered');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(search.answer).toEqual({ error: `Native RPC 'search' timed out after ${TIMEOUT_MS}ms` });
+  });
+
+  it('is sent once the helper is ready within the deadline', async () => {
+    const { h, started } = await starting();
+    const clearing = answerOf(h.send({ cmd: 'memoryClear' }));
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    h.finishStart();
+    await started;
+    await flush();
+    expect(clearing.answer).toEqual({ ok: true });
+    expect(h.memory).toEqual([]);
+    // Nothing is left to end it a second time.
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(clearing.answer).toEqual({ ok: true });
+  });
+
+  it('ends in time too when the request itself reconnects the helper', async () => {
+    vi.useFakeTimers();
+    const h = await setup({ missing: true });
+    await expect(h.engine.initFtsEngine()).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS); // past the reconnect cooldown
+    Object.assign(h, { missing: false, holdStart: true, methods: [] });
+    const clearing = answerOf(h.send({ cmd: 'memoryClear' }));
+    await flush();
+    expect(h.methods).toEqual(['hello']);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(clearing.answer).toEqual({ error: `Native RPC 'memoryClear' timed out after ${TIMEOUT_MS}ms` });
+    h.finishStart();
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(h.methods).toEqual(['hello', 'init']);
+    expect(h.memory).toEqual([PRIOR]);
   });
 });
 
