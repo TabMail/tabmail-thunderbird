@@ -268,12 +268,26 @@ describe('_getDateMidnightsInTimezone', () => {
     expect(todayMidnight.getSeconds()).toBe(0);
   });
 
-  it('tomorrowMidnight is exactly 1 day after todayMidnight when no timezone', () => {
-    const now = new Date();
-    const { todayMidnight, tomorrowMidnight } = _getDateMidnightsInTimezone(
-      now.getFullYear(), now.getMonth(), now.getDate(), null
-    );
-    expect(tomorrowMidnight.getTime() - todayMidnight.getTime()).toBe(86400000);
+  it('tomorrowMidnight is the next calendar day at 00:00 when no timezone, also on the days the clocks change', () => {
+    const systemZone = process.env.TZ;
+    const digits = (d) => [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()];
+    const from = new Date();
+    const hours = new Set();
+    try {
+      process.env.TZ = 'America/Los_Angeles'; // its clocks change twice a year, at 02:00
+      for (let n = 0; n < 366; n++) {
+        const noon = new Date(from.getFullYear(), from.getMonth(), from.getDate() + n, 12);
+        vi.useFakeTimers({ now: noon, toFake: ['Date'] });
+        const { todayMidnight, tomorrowMidnight } = _getDateMidnightsInTimezone(noon.getFullYear(), noon.getMonth(), noon.getDate(), null);
+        const next = new Date(Date.UTC(noon.getFullYear(), noon.getMonth(), noon.getDate() + 1));
+        expect(digits(tomorrowMidnight)).toEqual([next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate(), 0, 0, 0, 0]);
+        hours.add((tomorrowMidnight - todayMidnight) / 3_600_000);
+      }
+    } finally {
+      vi.useRealTimers();
+      if (systemZone === undefined) delete process.env.TZ; else process.env.TZ = systemZone;
+    }
+    expect([...hours].sort()).toEqual([23, 24, 25]);
   });
 
   it('dueMidnight matches the given date when no timezone', () => {
