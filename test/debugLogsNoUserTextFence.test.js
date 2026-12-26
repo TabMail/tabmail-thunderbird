@@ -165,7 +165,6 @@ const ALLOWED = [
   ['agent/modules/summary.js', 'JSON.stringify(actions)'],
   // The account's own address and calendar: identity, not message text.
   ['agent/background.js', 'matchingCal.organizer_email'],
-  ['agent/modules/accessAuth.js', 'isLoggedIn: email=${data?.email'],
   ['agent/modules/folderResolver.js', 'email'],
   ['agent/modules/supabaseAuth.js', 'session.user?.email'],
   ['agent/modules/utils.js', 'defaultIdentity.email'],
@@ -195,7 +194,6 @@ const ALLOWED = [
   ['agent/modules/onMoved.js', 'onDeleted unclassified'],
   ['agent/modules/quoteAndSignature.js', 'Signature delimiter hits'],
   ['fts/diagnostics.js', 'results.config'],
-  ['fts/diagnostics.js', 'results.workerTest'],
   ['fts/diagnostics.js', 'configResponse'],
   ['fts/diagnostics.js', 'ftsResponse'],
   ['fts/diagnostics.js', 'results.engineTest'],

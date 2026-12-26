@@ -233,12 +233,22 @@ describe('the page policy', () => {
     const csp = parsePolicy(manifest.content_security_policy.extension_pages);
     expect(csp['img-src']).toEqual(["'self'"]);
     expect(csp['frame-src']).toEqual(["'none'"]);
-    expect(csp['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'"]);
+    expect(csp['script-src']).toEqual(["'self'"]);
     expect(csp['worker-src']).toEqual(["'self'"]);
     expect(csp['object-src']).toEqual(["'self'"]);
     // Debug mode's servers are on the dev domain; its sign-in project is on supabase.co like production's.
     expect(csp['connect-src']).toEqual(["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://*.tabmail.ai', 'wss://*.tabmail.ai', 'https://*.tabmail.dev', 'wss://*.tabmail.dev']);
     expect(Object.keys(csp).sort()).toEqual(['connect-src', 'frame-src', 'img-src', 'object-src', 'script-src', 'worker-src']);
+  });
+
+  // PDF.js would load WebAssembly for some pictures and compile some color functions with it; the add-on reads only a
+  // PDF's text, and PDF.js computes those functions in JavaScript when it may not compile.
+  it('allows no WebAssembly and no eval, and the add-on ships no WebAssembly file', () => {
+    const policies = Object.values(manifest.content_security_policy);
+    expect(policies).toHaveLength(1);
+    expect(policies.join(' ')).not.toContain('unsafe');
+    expect(filesUnder(root, ['.mjs']).map(rel)).toContain('chat/libs/pdfjs/pdf.worker.min.mjs');
+    expect(filesUnder(root, ['.wasm']).map(rel)).toEqual([]);
   });
 
   it('a repeated directive is refused, since the browser would use the first', () => {

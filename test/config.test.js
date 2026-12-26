@@ -92,7 +92,6 @@ describe('SETTINGS', () => {
 
   it('has auth configuration', () => {
     expect(typeof SETTINGS.authSignInTimeoutMs).toBe('number');
-    expect(typeof SETTINGS.authSignOutTimeoutMs).toBe('number');
     expect(typeof SETTINGS.authAutoReauthEnabled).toBe('boolean');
     expect(typeof SETTINGS.authTokenRefreshRetries).toBe('number');
   });
