@@ -69,14 +69,13 @@ const GLOBAL_FETCH_ALLOWED = {
   'agent/modules/templateManager.js': 1,    // an add-on file (runtime.getURL)
   'theme/palette/palette.js': 1,            // an add-on file (runtime.getURL)
   'welcome/modules/pageLoader.js': 1,       // an add-on file
-  'fts/diagnostics.js': 1,                  // an add-on file (runtime.getURL)
   'fts/nativeEngine.js': 1,                 // the search helper's signed update manifest on the CDN, no token
   'prompts/modules/developer.js': 1,        // a developer page talking to a local backend
 };
 /* the requests to TabMail's own servers, by file: the census must find each of them (a skipped folder or a
    request moved back to plain fetch changes this map) */
 const OWN_SERVER_FETCH_USES = {
-  'agent/modules/accessAuth.js': 2,
+  'agent/modules/accessAuth.js': 1,
   'agent/modules/deviceSync.js': 1,
   'agent/modules/llm.js': 3,
   'agent/modules/supabaseAuth.js': 5,

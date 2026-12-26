@@ -558,16 +558,20 @@ export async function ftsDebugSample() {
       cmd: "debugSample",
     });
 
-    console.log("=== FTS DEBUG SAMPLE ===", result?.count);
+    // The helper answers with a list. Its own error, or no answer, is not an empty index.
+    if (!Array.isArray(result)) {
+      throw new Error(result?.error || "no answer from the search helper");
+    }
 
-    if (result?.samples?.length > 0) {
-      $("status").textContent = `Found ${result.count} sample records - check console for details`;
+    console.log("=== FTS DEBUG SAMPLE ===", result.length);
+
+    if (result.length > 0) {
+      $("status").textContent = `Found ${result.length} sample records - check console for details`;
       // Log first sample for quick inspection
-      const first = result.samples[0];
+      const first = result[0];
       console.log("First sample record:", {
-        weMsgId: first.weMsgId,
-        type: typeof first.weMsgId,
-        headerMessageId: first.headerMessageId,
+        msgId: first.msgId,
+        dateMs: first.dateMs,
       });
     } else {
       $("status").textContent = "No records found in database";

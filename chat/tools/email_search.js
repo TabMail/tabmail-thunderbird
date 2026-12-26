@@ -106,7 +106,7 @@ export async function run(args = {}, options = {}) {
     const sort = norm.sort;
     const pageSize = resolvePageSize();
     // The search sorts every match before it takes this many (native-fts #46).
-    const fetchLimit = Math.max(1, Number(CHAT_SETTINGS.emailSearchMaxResults) || 1);
+    const fetchLimit = CHAT_SETTINGS.emailSearchMaxResults;
 
     // Date range handling
     const toDateStr = norm.to_date || "";

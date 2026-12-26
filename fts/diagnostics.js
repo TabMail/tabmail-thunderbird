@@ -9,8 +9,6 @@ export async function runFtsDiagnostics() {
   const results = {
     timestamp: new Date().toISOString(),
     config: null,
-    wasmFiles: {},
-    workerTest: null,
     engineTest: null,
     messageHandlers: {}
   };
@@ -35,63 +33,7 @@ export async function runFtsDiagnostics() {
     console.error("[FTS Diagnostics] ❌ Configuration load failed:", e);
   }
 
-  // 2. Check WASM files accessibility
-  const wasmFiles = [
-    'sqlite3.js',
-    'sqlite3.wasm', 
-    'sqlite3-opfs-async-proxy.js'
-  ];
-
-  for (const file of wasmFiles) {
-    try {
-      const url = browser.runtime.getURL(`fts/${file}`);
-      const response = await fetch(url);
-      results.wasmFiles[file] = {
-        url,
-        status: response.status,
-        size: response.headers.get('content-length') || 'unknown',
-        contentType: response.headers.get('content-type') || 'unknown'
-      };
-      console.log(`[FTS Diagnostics] ✅ File ${file} accessible:`, results.wasmFiles[file]);
-    } catch (e) {
-      results.wasmFiles[file] = { error: e.message };
-      console.error(`[FTS Diagnostics] ❌ File ${file} failed:`, e);
-    }
-  }
-
-  // 3. Test worker creation and SQLite initialization
-  try {
-    const workerUrl = browser.runtime.getURL("fts/worker.js");
-    const testWorker = new Worker(workerUrl, { type: "module" });
-    
-    // Test worker communication
-    const testPromise = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("Worker timeout")), 10000); // Longer timeout for init
-      
-      testWorker.onmessage = (e) => {
-        clearTimeout(timeout);
-        testWorker.terminate();
-        resolve(e.data);
-      };
-      
-      testWorker.onerror = (e) => {
-        clearTimeout(timeout);
-        testWorker.terminate();
-        reject(e);
-      };
-      
-      // Test actual SQLite initialization to check OPFS
-      testWorker.postMessage({ id: "init-test", method: "init" });
-    });
-
-    results.workerTest = await testPromise;
-    console.log("[FTS Diagnostics] ✅ Worker + SQLite init test:", results.workerTest);
-  } catch (e) {
-    results.workerTest = { error: e.message };
-    console.error("[FTS Diagnostics] ❌ Worker test failed:", e);
-  }
-
-  // 4. Test runtime message handlers
+  // 2. Test runtime message handlers
   try {
     // Test chat config handler
     const configResponse = await browser.runtime.sendMessage({ 
@@ -117,7 +59,7 @@ export async function runFtsDiagnostics() {
     console.error("[FTS Diagnostics] ❌ Message handler test failed:", e);
   }
 
-  // 5. Test FTS engine direct import
+  // 3. Test FTS engine direct import
   try {
     const { ftsSearch } = await import("./engine.js");
     if (ftsSearch) {
