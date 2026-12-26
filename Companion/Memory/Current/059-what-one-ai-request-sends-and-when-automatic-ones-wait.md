@@ -1,6 +1,6 @@
 # 059 — What one AI request sends again, and when automatic requests wait
 
-2026-12-23 (#476, #468, #552).
+2026-12-23 (#476, #468, #552), 2026-12-25 (#646).
 
 ## Rounds and tries (`sendChatCompletions`, `agent/modules/llm.js`)
 
@@ -21,6 +21,17 @@ is the user's: always sent, and it shows its own error.
 - **The user's key was rejected** (`byok_key_rejected`): the queue holds its AI items (a tag clean-up still runs), until
   the provider, model or key changes, a good answer comes with that key, or a connectivity test passes. With Device Sync
   connected the items still run, because another device may have the answer; nothing is sent for them.
+- **The user's key is limited by its provider, or out of credit** (`byok_rate_limited`, HTTP 200): no automatic request is
+  sent with it for as long as the provider asks (`retry_after_seconds`), or, when it names no time, `ownKeyFirstWaitSeconds`
+  doubled each time up to `ownKeyMaxWaitSeconds`. Then one goes first (`takeKeyTurn`); the others follow at the queue's
+  next try, once the provider has answered with that key. In real Thunderbird, three new emails asked 36 times in half a
+  second before this, with a ten-minute wait named.
+  - The wait belongs to the key, not to the request: the backend picks the tier by the prompt (`byok_tier`), so a prepared
+    reply runs on the interactive key, a summary and an action on the background one. Every request carries both, so
+    "any key it carries" would hold summaries for a limit on the chat key. A new automatic prompt on the interactive
+    tier has to be named in `aiRequestLimits.js`.
+  - An answer to a request sent before the wait began does not end it. The backend leaves out a wait of an hour or more.
+  - The queue holds its items only while both tiers' keys wait; with one, the items run and make what they can.
 - **429:** a request waits the whole time the backend asks, `rateLimitMaxWaitSeconds` in all, then ends with a message.
   An automatic request whose first round gets a 429 ends at once and sends nothing until the time is over; it waits
   holding no worker slot. In a later round it waits in place, so its finished tools are kept.
@@ -30,7 +41,8 @@ is the user's: always sent, and it shows its own error.
 **`job.held`:** `createReply` writing nothing counts as a finished reply, so a refused request alone would lose the
 reply. The queue passes one `{automatic, held}` object per job, the user's recomputes too, through the generators to
 `sendChat`, which sets `held` whenever one of the limits stops a request, in a later round too; `processMessage` is then
-not ok and the queue keeps the job. A new generator the queue runs must pass `job` on.
+not ok and the queue keeps the job. A rejected key and a 429 also set `ended`: the job sends nothing more. A limited key
+doesn't, since the job's other requests may run on the other key. A new generator the queue runs must pass `job` on.
 
 ## Tests
 

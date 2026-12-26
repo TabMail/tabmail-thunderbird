@@ -2,11 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// The limits automatic AI requests obey (#552): the user's own key rejected by its provider, and the backend's rate
-// limit (429). The whole path runs for real: the message queue, the processor, the summary, action and reply generators
+// The limits automatic AI requests obey (#552): the user's own key rejected or limited (#646) by its provider,
+// and the backend's rate limit (429). The whole path runs for real: the message queue, the processor, the summary, action and reply generators
 // and the request code. The server answers by the prompt it is asked for, and every request it gets is counted.
 
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 }); // minutes of fake time take real seconds
@@ -118,6 +120,8 @@ const toolRound = () => json({ tool_calls: [{ id: "c1", type: "function", functi
 const onlyReplyMissing = (id) => Object.assign(h.idb, { [`summary:${keyOf(id)}`]: { blurb: "A synthetic summary.", values: [] }, [`action:${keyOf(id)}`]: "archive" });
 const answered = ({ prompt, byok }) => json({ assistant: answers[prompt] ?? "Hello.", ...(byok && { byok_tier: TIER_OF[prompt] ?? "interactive" }) });
 const rejected = (tier) => json({ assistant: null, error: null, error_code: "byok_key_rejected", byok_tier: tier });
+/** The provider of the user's own key limits it, or it is out of credit; `seconds` only when the provider named a time. */
+const keyLimited = (tier, seconds) => json({ assistant: null, error: null, error_code: "byok_rate_limited", byok_tier: tier, ...(seconds !== undefined && { retry_after_seconds: seconds }) });
 const limited = (retry_after_seconds) => json({ error: "rate_limited", retry_after_seconds }, 429);
 /** Every key but the good one is rejected. */
 const onlyKey = (good) => (request) => {
@@ -400,6 +404,280 @@ describe("a key its provider rejected holds automatic requests", () => {
     expect(Object.keys(session)).not.toHaveLength(0);
     expect(JSON.stringify(session)).not.toMatch(/synthetic|small-model|large-model|openai|anthropic/);
     expect(Object.keys(local).filter((k) => k.startsWith("aiRequestLimits"))).toEqual([]);
+  });
+});
+
+describe("a key its provider limits holds the automatic requests that run on it", () => {
+  const tierOf = ({ prompt }) => TIER_OF[prompt] ?? "interactive";
+  const limitedFor = (seconds) => (request) => keyLimited(tierOf(request), seconds);
+  /** Only requests on `tier` are limited. */
+  const onlyLimited = (tier, seconds) => (request) => (tierOf(request) === tier ? keyLimited(tier, seconds) : answered(request));
+  const since = (before) => asked.slice(before).map((r) => r.prompt);
+  const SHARED = { "byok.heavy.provider": "openai", "byok.heavy.openai.model": "small-model" };
+  const held = { err: "Automatic AI requests are held." };
+  /** An automatic request of its own job, by the prompt it runs on. */
+  const automatic = (prompt, job = { automatic: true, held: false, ended: false }) => llm.sendChat([{ role: "system", content: prompt }], { ignoreSemaphore: true, job });
+
+  it.each(FORMS)("nothing is sent before the wait it named is over, then every email is finished: %s", async (_name, form) => {
+    streamed = form;
+    saveKeys();
+    respond = limitedFor(600);
+    await deliver(1, 2, 3);
+    const first = asked.length;
+    expect(first).toBeLessThanOrEqual(6); // one summary and one reply per email, all under way at once
+    await pass(MINUTE); // the first try ends
+    const read = h.bodiesRead;
+    const end = Math.max(...asked.map((r) => r.at)) + 600_000;
+    await pass(end - 1000 - (Date.now() - startedAt));
+    expect(asked).toHaveLength(first);
+    expect(h.bodiesRead).toBe(read); // held emails are not worked on either
+    expect(pending()).toBe(3);
+
+    respond = answered;
+    await pass(3 * MINUTE);
+    expect([1, 2, 3].map(finished)).toEqual(Array(3).fill([true, true, true]));
+    expect(pending()).toBe(0);
+  });
+
+  it("after the wait one request goes first with each key, and while the limit goes on it stays at one", async () => {
+    saveKeys();
+    respond = limitedFor(90);
+    await deliver(1, 2, 3);
+    for (let i = 0; i < 3; i++) {
+      const before = asked.length;
+      await pass(2 * MINUTE);
+      expect(since(before).sort()).toEqual(["system_prompt_compose", "system_prompt_summary"]);
+    }
+  });
+
+  it("the others wait while the one that goes first is out, and follow once it is answered", async () => {
+    saveKeys();
+    respond = limitedFor(20);
+    await automatic("system_prompt_summary");
+    await pass(21_000);
+    let answer;
+    respond = () => new Promise((resolve) => { answer = () => resolve(answered({ prompt: "system_prompt_summary", byok: {} })); });
+    const goesFirst = automatic("system_prompt_summary");
+    await settle();
+    expect(await automatic("system_prompt_action")).toEqual(held);
+    expect(asked).toHaveLength(2);
+
+    answer();
+    expect((await goesFirst).err).toBeUndefined();
+    respond = answered;
+    expect((await automatic("system_prompt_action")).err).toBeUndefined();
+    expect((await automatic("system_prompt_summary")).err).toBeUndefined();
+  });
+
+  it.each([
+    ["the server can't be reached", () => { throw new TypeError("Failed to fetch"); }],
+    ["the provider is down", () => json({ assistant: null, error: null, error_code: "byok_provider_down", byok_tier: "background" })],
+  ])("when the one that goes first fails because %s, the next one takes its place, one at a time", async (_name, fails) => {
+    saveKeys();
+    respond = limitedFor(20);
+    await automatic("system_prompt_summary");
+    await pass(21_000);
+    respond = fails;
+    const failed = automatic("system_prompt_summary");
+    await pass(MINUTE); // its own tries end
+    await failed;
+
+    let answer;
+    respond = () => new Promise((resolve) => { answer = () => resolve(answered({ prompt: "system_prompt_summary", byok: {} })); });
+    const next = automatic("system_prompt_summary");
+    await settle();
+    expect(answer).toBeDefined();
+    expect(await automatic("system_prompt_summary")).toEqual(held);
+    answer();
+    await next;
+  });
+
+  it("a limited chat key holds the replies alone: summaries and actions are still made", async () => {
+    saveKeys();
+    respond = onlyLimited("interactive", 600);
+    await deliver(1);
+    await deliver(2);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill([true, true, false]));
+    expect(since(0).filter((p) => p === "system_prompt_compose")).toHaveLength(1);
+    expect(pending()).toBe(2);
+
+    await pass(3 * MINUTE); // the reply alone is missing, and stays unsent
+    expect(since(0).filter((p) => p === "system_prompt_compose")).toHaveLength(1);
+    respond = answered;
+    await pass(9 * MINUTE);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill([true, true, true]));
+    expect(pending()).toBe(0);
+  });
+
+  it("a job whose request met one key's limit still sends what runs on the other key", async () => {
+    saveKeys();
+    respond = onlyLimited("background", 600);
+    const job = { automatic: true, held: false, ended: false };
+    await automatic("system_prompt_summary", job);
+    expect((await automatic("system_prompt_compose", job)).err).toBeUndefined();
+    expect(since(0)).toEqual(["system_prompt_summary", "system_prompt_compose"]);
+    expect(job.held).toBe(true);
+  });
+
+  it("a limited background key holds summaries and actions alone: replies are still made", async () => {
+    saveKeys();
+    respond = onlyLimited("background", 600);
+    await deliver(1);
+    await deliver(2);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill([false, false, true]));
+    expect(since(0).filter((p) => p !== "system_prompt_compose")).toEqual(["system_prompt_summary"]);
+    expect(pending()).toBe(2);
+  });
+
+  it("two tiers with the same provider, model and key share one wait", async () => {
+    saveKeys();
+    Object.assign(local, SHARED);
+    respond = limitedFor(600);
+    await automatic("system_prompt_summary");
+    expect(await automatic("system_prompt_compose")).toEqual(held);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("an answer naming no tier starts the wait of every key the request carried", async () => {
+    saveKeys();
+    respond = () => keyLimited(undefined, 600);
+    await userRequest();
+    for (const prompt of Object.keys(TIER_OF)) expect(await automatic(prompt)).toEqual(held);
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each([
+    ["the key", () => saveKeys({ light: "another-key", heavy: "another-key" })],
+    ["the model", () => Object.assign(local, { "byok.light.openai.model": "other-model", "byok.heavy.anthropic.model": "other-model" })],
+    ["the provider, to TabMail", () => Object.assign(local, { "byok.light.provider": "tabmail", "byok.heavy.provider": "tabmail" })],
+  ])("the emails are done within a minute of changing %s, and a late answer with the old key changes nothing", async (_name, change) => {
+    saveKeys();
+    respond = limitedFor(1800);
+    await deliver(1, 2);
+    let late;
+    respond = () => new Promise((resolve) => { late = () => resolve(keyLimited("interactive", 1800)); });
+    const old = userRequest();
+    await settle();
+    change();
+    respond = answered;
+    late();
+    await old;
+    await pass(NEXT_TRY);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill([true, true, true]));
+    expect(pending()).toBe(0);
+  });
+
+  it.each([["no time", undefined], ["no seconds at all", 0]])("a provider that names %s is asked again after 5 s, then twice as long each time, at most 5 minutes; a good answer starts over", async (_name, seconds) => {
+    saveKeys();
+    respond = limitedFor(seconds);
+    const waited = async () => {
+      const before = asked.length;
+      let s = 0;
+      while (asked.length === before) { await pass(1000); s++; await automatic("system_prompt_summary"); }
+      return s;
+    };
+    await automatic("system_prompt_summary");
+    const waits = [];
+    for (let i = 0; i < 8; i++) waits.push(await waited());
+    expect(waits).toEqual([5, 10, 20, 40, 80, 160, 300, 300]);
+
+    respond = answered;
+    await waited();
+    respond = limitedFor(seconds);
+    await automatic("system_prompt_summary");
+    expect(await waited()).toBe(5);
+  });
+
+  it("refusals of requests that were under way together count as one", async () => {
+    saveKeys();
+    respond = limitedFor();
+    await Promise.all(Array(4).fill().map(() => userRequest({ job: null })));
+    respond = answered;
+    await pass(4000);
+    expect(await automatic("system_prompt_compose")).toEqual(held);
+    await pass(1000);
+    expect((await automatic("system_prompt_compose")).err).toBeUndefined();
+  });
+
+  it("a shorter time named later does not cut the wait", async () => {
+    saveKeys();
+    for (const seconds of [600, 10, undefined]) {
+      respond = limitedFor(seconds);
+      await userRequest();
+    }
+    await pass(11_000);
+    expect(await automatic("system_prompt_compose")).toEqual(held);
+  });
+
+  it("the user's own request is sent during the wait and gets its refusal; its good answer ends the wait", async () => {
+    saveKeys();
+    respond = limitedFor(600);
+    await userRequest();
+    expect((await userRequest()).error_code).toBe("byok_rate_limited");
+    expect(asked).toHaveLength(2);
+    expect(await automatic("system_prompt_compose")).toEqual(held);
+
+    respond = answered;
+    await pass(1000);
+    await userRequest();
+    expect((await automatic("system_prompt_compose")).err).toBeUndefined();
+  });
+
+  it("a good answer to a request sent before the wait began does not end it", async () => {
+    saveKeys();
+    let answer;
+    respond = () => new Promise((resolve) => { answer = () => resolve(answered({ byok: {} })); });
+    const early = userRequest();
+    await settle();
+    await pass(1000);
+    respond = limitedFor(600);
+    await userRequest();
+    answer();
+    expect((await early).assistant).toBe("Hello.");
+    expect(await automatic("system_prompt_compose")).toEqual(held);
+  });
+
+  it("a recompute the user asks for is sent once; its later tries wait like the rest", async () => {
+    saveKeys();
+    respond = limitedFor(600);
+    await deliver(1);
+    const before = asked.length;
+    await queue.enqueueProcessMessage(headers.get(1), { isPriority: true, forceRecompute: true });
+    await pass(WORK);
+    const sent = asked.length - before;
+    await pass(5 * MINUTE);
+    expect(sent).toBeGreaterThan(0);
+    expect(asked).toHaveLength(before + sent);
+    expect(pending()).toBe(1);
+  });
+
+  it("with Device Sync connected an email still takes another device's answers, and nothing is sent", async () => {
+    saveKeys();
+    respond = limitedFor(1800);
+    await deliver(1);
+    const before = asked.length;
+    h.connected = true;
+    h.peer = { summary: { blurb: "From another device." }, action: "archive", reply: { reply: "From another device.", replyValues: [] } };
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+    expect(asked).toHaveLength(before);
+  });
+
+  it("no part of a key is kept: only a digest, and only in memory", async () => {
+    saveKeys();
+    respond = limitedFor(600);
+    await userRequest();
+    expect(Object.keys(session)).toHaveLength(1);
+    expect(JSON.stringify(session)).not.toMatch(/synthetic|small-model|large-model|openai|anthropic/);
+    expect(Object.keys(local).filter((k) => k.startsWith("aiRequestLimits"))).toEqual([]);
+  });
+
+  it("the backend runs these prompts on the tiers the add-on counts with", () => {
+    const file = path.resolve(import.meta.dirname, "../../tabmail-backend/src/config/systemPromptTiers.json");
+    const { systemPromptConfigs: configs } = JSON.parse(fs.readFileSync(file, "utf8"));
+    const served = { ...configs, system_prompt_action: configs.system_prompt_action_llm }; // what answers with a user's key
+    expect(Object.fromEntries(Object.keys(TIER_OF).map((prompt) => [prompt, served[prompt].byok_tier]))).toEqual(TIER_OF);
   });
 });
 

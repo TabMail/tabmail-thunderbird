@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { carriesRejectedKey } from "./aiRequestLimits.js";
+import { carriesRejectedKey, everyKeyWaits } from "./aiRequestLimits.js";
 import { buildByokPayload } from "./byokStorage.js";
 import { SETTINGS } from "./config.js";
 import { isInboxFolder } from "./folderUtils.js";
@@ -380,11 +380,12 @@ function _isAutomatic(item) {
 }
 
 /**
- * Whether automatic AI work waits because the user's own key was rejected. With Device Sync connected it goes on, since
- * another device may have the answer; no request is sent for it (`sendChat`).
+ * Whether automatic AI work waits because the user's own key was rejected, or both tiers' keys wait for their provider.
+ * With Device Sync connected it goes on, since another device may have the answer; no request is sent for it (`sendChat`).
  */
 async function _automaticAIHeld() {
-  if (!(await carriesRejectedKey(await buildByokPayload()))) return false;
+  const byok = await buildByokPayload();
+  if (!(await carriesRejectedKey(byok)) && !(await everyKeyWaits(byok))) return false;
   const { isConnected } = await import("./deviceSync.js");
   return !isConnected();
 }
@@ -578,7 +579,7 @@ async function _processOneItem(it) {
   }
 
   // Attempt processing; only remove from queue when processMessage reports ok=true.
-  const job = { automatic: _isAutomatic(it), held: false };
+  const job = { automatic: _isAutomatic(it), held: false, ended: false };
   const attemptNo = (Number(it?.attempts) || 0) + 1;
   _updatePendingItem(it, { ...it, attempts: attemptNo });
   try {
