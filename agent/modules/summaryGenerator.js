@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { endedUnreadable, noteUnreadable } from "./aiRequestLimits.js";
 import { readValues } from "./privacyFilter/encoded.js";
 import * as idb from "./idbStorage.js";
-import { processSummaryJson, sendChat, STRUCTURED_JSON_READER } from "./llm.js";
+import { processSummaryJson, requestSettings, sendChat, STRUCTURED_JSON_READER } from "./llm.js";
 import { PRIVACY_REFUSED, privacyRefusedJobs } from "./privacyLoop.js";
 // We'll build placeholder messages directly
 import { formatTimestampForAgent, getUserName } from "../../chat/modules/helpers.js";
@@ -143,7 +144,7 @@ export async function getSummaryWithHeaderId(headerId) {
  * @param {Object} messageHeader - The header object of the message.
  * @param {boolean} [highPriority=false] - Whether to prioritize the summary generation.
  * @param {boolean} [cacheOnly=false] - Whether to only return cached data without generating a new summary.
- * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job=null] - The queue job this summary is for (`sendChat`'s `job`).
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[], unreadable: Set<string>}|null} [job=null] - The queue job this summary is for (`sendChat`'s `job`).
  * @returns {Promise<Object|null>} The summary object if found or generated, or null if not found and cacheOnly is true.
  */
 export async function getSummary(
@@ -383,15 +384,20 @@ export async function generateSummary(messageHeader, highPriority = false, job =
     log(`${PFX}Summary for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
     return null;
   }
+  const settings = await requestSettings();
+  const ask = { prompt: systemMsg.content, key: uniqueKey, byok: settings.byok, job };
+  if (await endedUnreadable(ask)) return null;
   const resp = await sendChat([systemMsg], {
     ignoreSemaphore: highPriority,
     disableTools: false,
     job,
+    settings,
     privacyReader: STRUCTURED_JSON_READER,
   });
   if (resp?.[PRIVACY_REFUSED]) privacyRefusedJobs.add("summary", uniqueKey);
   if (!resp?.assistant) {
     log(`${PFX}LLM returned empty summary for ${uniqueKey}`, "error");
+    await noteUnreadable(ask, resp);
     return null;
   }
 
@@ -400,8 +406,9 @@ export async function generateSummary(messageHeader, highPriority = false, job =
   const parsed = processSummaryJson(answer.text);
   const result = parsed && { ...parsed, values: readValues(answer.values) };
   if (!result) {
-    // Not the summary object: cache nothing, so the summary is asked for again later.
+    // Not the summary object: cache nothing.
     log(`${PFX}LLM summary for ${uniqueKey} is not a readable summary`, "error");
+    await noteUnreadable(ask, resp);
     return null;
   }
   

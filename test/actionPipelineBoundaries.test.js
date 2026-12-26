@@ -39,7 +39,7 @@ vi.mock('../agent/modules/replyGenerator.js',()=>({createReply:(...args)=>depend
 vi.mock('../agent/modules/tagHelper.js',()=>({runThreadAggregation:async()=>{},applyPriorityTag:async(_id,action)=>owner.setAction(header,action)}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:(...a)=>dependencies.peer(...a)}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
+vi.mock('../agent/modules/llm.js',()=>({ requestSettings: async () => ({ webSearchEnabled: false, byok: null }), sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 vi.mock('../agent/modules/proactiveCheckin.js',()=>({onInboxUpdated:async()=>{}}));
 
 beforeEach(async()=>{
@@ -51,7 +51,7 @@ beforeEach(async()=>{
  const {SETTINGS}=await import('../agent/modules/config.js');
  SETTINGS.actionGenerationParallelCalls=1;
  SETTINGS.agentQueues={processMessage:{watchIntervalMs:0,kickDelayMs:-1,persistDebounceMs:0,batchSize:100,retryDelayMs:10000,itemTimeoutMs:120000}};
- browser.storage={local:{get:async()=>({}),set:async()=>{}},session:{get:async()=>({})}};
+ browser.storage={ session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local:{get:async()=>({}),set:async()=>{}}};
 });
 const waitStarted=async f=>{for(let n=0;n<250&&!f();n++)await Promise.resolve();expect(f()).toBeTruthy();};
 it('clear-all overrides an older user recompute on a cache miss; fresh user work remains usable',async()=>{
@@ -123,14 +123,14 @@ it('newer thread-effective action defeats older recompute and allows fresh work'
  expect(h.store['action:'+key]).toBe('archive');expect(h.native.get(1)).toBe('archive');
  expect(afterOld).toEqual({durable:'reply',native:'reply'});
 });
-it('invalid generated action remains retryable and a valid retry writes both stores',async()=>{
+it('an invalid generated action ends the automatic work, and a recompute the user asks for writes both stores',async()=>{
  h.resolve.mockResolvedValue({weID:1,weFolder:folder,headerID:header.headerMessageId});
  dependencies.chat.mockResolvedValueOnce({assistant:'{"action":"snooze"}'});
  const queue=await import('../agent/modules/messageProcessorQueue.js');
  await queue.enqueueProcessMessage(header); await queue.drainProcessMessageQueue();
- const afterInvalid={pending:queue.getProcessMessageQueueStatus().pending,durable:h.store['action:'+key],native:h.native.get(1)};
- await queue.drainProcessMessageQueue();
- expect(afterInvalid).toEqual({pending:1,durable:undefined,native:undefined});
+ const afterInvalid={asked:dependencies.chat.mock.calls.length,durable:h.store['action:'+key],native:h.native.get(1)};
+ expect(afterInvalid).toEqual({asked:1,durable:undefined,native:undefined});
+ await queue.enqueueProcessMessage(header,{isPriority:true,forceRecompute:true}); await queue.drainProcessMessageQueue();
  expect(dependencies.chat).toHaveBeenCalledTimes(2);
  expect({pending:queue.getProcessMessageQueueStatus().pending,durable:h.store['action:'+key],native:h.native.get(1)}).toEqual({pending:0,durable:'archive',native:'archive'});
 });

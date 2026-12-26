@@ -21,7 +21,7 @@ vi.mock('../agent/modules/summaryGenerator.js',()=>({getSummary:async()=>({id:'a
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/messagePrefilter.js',()=>({analyzeEmailForReplyFilter:async()=>({isNoReply:false,hasUnsubscribe:false})}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:(...a)=>h.peer(...a),isAutoEnabled:async()=>false}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...a)=>h.chat(...a),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
+vi.mock('../agent/modules/llm.js',()=>({ requestSettings: async () => ({ webSearchEnabled: false, byok: null }), sendChat:(...a)=>h.chat(...a),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 const account={id:'account1',type:'imap',identities:[{email:'me@example.com'},{email:'alias@example.com'}]};
 const other={id:'account2',type:'imap',identities:[{email:'secondary@company.com'}]};
 let getAction;
@@ -31,7 +31,7 @@ beforeEach(async()=>{
  h.header={id:1,headerMessageId:'review@example.test',subject:'Synthetic subject',author:'sender@example.com',recipients:['recipient@example.com'],ccList:['me@example.com'],folder:{id:'inbox',accountId:'account1',path:'/INBOX',specialUse:['inbox']}};
  h.chat.mockReset().mockResolvedValue({assistant:'{"action":"archive"}'});h.peer.mockReset().mockResolvedValue(null);
  h.get.mockReset().mockImplementation(async id=>id===account.id?account:id===other.id?other:null);h.list.mockReset().mockResolvedValue([account,other]);
- globalThis.browser={accounts:{get:h.get,list:h.list},messages:{query:async()=>({messages:[h.header]})},tmHdr:{getRepliedBulk:async()=>[false],setAction:async(id,a)=>{h.native.set(id,a);return true;},getAddressFields:async ids=>ids.map(id=>id===h.header.id?tbAddressFields({from:h.header.author,to:h.header.recipients.join(', '),cc:h.header.ccList.join(', ')}):null)}};
+ globalThis.browser={storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },accounts:{get:h.get,list:h.list},messages:{query:async()=>({messages:[h.header]})},tmHdr:{getRepliedBulk:async()=>[false],setAction:async(id,a)=>{h.native.set(id,a);return true;},getAddressFields:async ids=>ids.map(id=>id===h.header.id?tbAddressFields({from:h.header.author,to:h.header.recipients.join(', '),cc:h.header.ccList.join(', ')}):null)}};
  ({getAction}=await import('../agent/modules/actionGenerator.js'));h.owner=await import('../agent/modules/actionCache.js');
 });
 afterEach(()=>h.owner.cleanupActionCache());

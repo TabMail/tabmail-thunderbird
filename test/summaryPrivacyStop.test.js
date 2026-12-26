@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const h = vi.hoisted(() => ({ sendChat: vi.fn() }));
 
 vi.mock("../agent/modules/llm.js", () => ({
+  requestSettings: async () => ({ webSearchEnabled: false, byok: null }),
   sendChat: (...args) => h.sendChat(...args),
   processSummaryJson: () => null,
   STRUCTURED_JSON_READER: { kind: "json", read: () => null },
@@ -34,7 +35,7 @@ vi.mock("../agent/modules/messagePrefilter.js", () => ({ analyzeEmailForReplyFil
 vi.mock("../agent/modules/senderFilter.js", () => ({ computeRecipientStatus: async () => null }));
 
 globalThis.browser = {
-  storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+  storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} },  local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
   runtime: { getManifest: () => ({ version: "9.8.7" }) },
 };
 

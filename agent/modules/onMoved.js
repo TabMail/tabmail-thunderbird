@@ -688,6 +688,8 @@ export function attachOnMovedListeners({ scheduleSweep = true } = {}) {
                       const beforeKey = await getUniqueMessageKey(beforeList[i]);
                       if (beforeKey) {
                         await clearActions([{ uniqueKey: beforeKey }]);
+                        const { dropWaitingMessages } = await import("./messageProcessorQueue.js");
+                        await dropWaitingMessages((key) => key === beforeKey);
                         log(`[TMDBG onMoved] Eagerly cleared inbox action cache: ${beforeKey}`);
                       }
                     } catch (eCacheEager) {
@@ -892,6 +894,14 @@ export function attachOnMovedListeners({ scheduleSweep = true } = {}) {
             }
           } catch (e) {
             log(`[TMDBG onDeleted] headerIndex cleanup failed for deleted messages: ${e}`, "warn");
+          }
+
+          try {
+            const { dropWaitingMessages } = await import("./messageProcessorQueue.js");
+            const keys = await Promise.all((details.messages ?? []).map((message) => getUniqueMessageKey(message)));
+            await dropWaitingMessages((key) => keys.includes(key));
+          } catch (e) {
+            log(`[TMDBG onDeleted] dropping queued work for deleted messages failed: ${e}`, "warn");
           }
 
           // Clean up snippet cache for deleted messages

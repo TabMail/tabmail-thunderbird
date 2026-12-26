@@ -23,7 +23,7 @@ vi.mock('../agent/modules/config.js', () => ({
   SETTINGS: { verboseLogging: false, debugLogging: false, debugMode: false, logTruncateLength: 100, getFullDiag: {} },
 }));
 vi.mock('../agent/modules/thinkBuffer.js', () => ({ getAndClearThink: vi.fn(() => null) }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn(), STRUCTURED_JSON_READER: {}, processEditJson: raw => (raw ? JSON.parse(raw) : {}), processReplyJson: raw => (raw ? JSON.parse(raw).body : null) }));
+vi.mock('../agent/modules/llm.js', () => ({ requestSettings: async () => ({ webSearchEnabled: false, byok: null }),  sendChat: vi.fn(), STRUCTURED_JSON_READER: {}, processEditJson: raw => (raw ? JSON.parse(raw) : {}), processReplyJson: raw => (raw ? JSON.parse(raw).body : null) }));
 vi.mock('../agent/modules/utils.js', async importOriginal => ({
   ...(await importOriginal()),
   saveChatLog: vi.fn(),
@@ -93,6 +93,7 @@ beforeEach(() => {
     return { id: 100 + opened.length };
   };
   globalThis.browser = {
+    storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
     accounts: {
       list: vi.fn(async () => structuredClone(ACCOUNTS)),
       get: vi.fn(async id => structuredClone(ACCOUNTS.find(a => a.id === id) ?? null)),

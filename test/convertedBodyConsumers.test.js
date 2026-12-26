@@ -14,7 +14,7 @@ vi.mock('../agent/modules/config.js', () => ({
 }));
 vi.mock('../agent/modules/thinkBuffer.js', () => ({ getAndClearThink: vi.fn(() => null) }));
 vi.mock('../agent/modules/utils.js', async importOriginal => ({ ...(await importOriginal()), safeGetFull: h.full }));
-vi.mock('../agent/modules/llm.js', () => ({ sendChat: h.send, STRUCTURED_JSON_READER: {} }));
+vi.mock('../agent/modules/llm.js', () => ({ requestSettings: async () => ({ webSearchEnabled: false, byok: null }),  sendChat: h.send, STRUCTURED_JSON_READER: {} }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserCompositionPrompt: async () => '', getUserKBPrompt: async () => '' }));
 vi.mock('../chat/modules/helpers.js', () => ({ getSenderName: async () => 'Example User', formatTimestampForAgent: () => 'synthetic-time' }));
 vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: h.tools }));
@@ -43,7 +43,7 @@ beforeEach(() => vi.clearAllMocks());
 
 async function composeEditMessage(full) {
   h.full.mockResolvedValueOnce(full);
-  vi.stubGlobal('browser', { messages: { get: vi.fn(async () => ({ id: 2, subject: 'Example' })) } });
+  vi.stubGlobal('browser', { storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } }, messages: { get: vi.fn(async () => ({ id: 2, subject: 'Example' })) } });
   const chat = await buildComposeEditChat({ mode: 'reply', relatedEmailId: '2', request: 'Summarize the link' });
   expect(h.full).toHaveBeenCalledTimes(1);
   expect(h.send).not.toHaveBeenCalled();

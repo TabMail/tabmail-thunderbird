@@ -15,7 +15,7 @@ vi.hoisted(() => {
   const identities = () => Object.values(h.accounts).flatMap(a => a.identities);
   globalThis.browser = {
     runtime: { getManifest: () => ({ version: '1.0.0' }) },
-    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: event() },
+    storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} },  local: { get: async () => ({}), set: async () => {} }, onChanged: event() },
     tabs: { onCreated: { addListener: (fn) => { h.created = fn; }, removeListener() {} }, onRemoved: { addListener: (fn) => { h.removed = fn; }, removeListener() {} } },
     compose: { getComposeDetails: async () => structuredClone(h.window), onBeforeSend: event(), onAfterSend: event() },
     messages: { get: async () => structuredClone(h.message) },

@@ -1,6 +1,6 @@
 # 059 — What one AI request sends again, and when automatic requests wait
 
-2026-12-23 (#476, #468, #552), 2026-12-25 (#646), 2026-12-26 (#653).
+2026-12-23 (#476, #468, #552), 2026-12-25 (#646), 2026-12-26 (#653, #658).
 
 ## Rounds and tries (`sendChatCompletions`, `agent/modules/llm.js`)
 
@@ -35,22 +35,38 @@ is the user's: always sent, and it shows its own error.
     An answer to a request sent before the wait began does not end it either. The backend leaves out a wait of an hour or more.
 - **What the queue holds** (`_aiHeld`), for a rejected and a limited key alike: with both tiers held, every AI item but the
   first try of a recompute the user asked for (a tag clean-up still runs). With one, an item runs once and makes what it can, then is left alone until that hold ends
-  (`waitsFor`, kept with the item in the stored queue and when the email is queued again, unless only its reply waited
-  and its action is gone since: then it starts anew). Without that, emails waiting
+  (`waitsFor`, kept with the item in the stored queue and when the email is queued again, unless its action did not wait
+  and is gone since: then it starts anew). Without that, emails waiting
   for a rejected key, which can last for days, would be read again every minute and, being the oldest, fill the batch
-  before new ones, and what is asked for again each time (a recompute's action, a reply that can't be read) would be
-  paid for each minute. So a reply that failed by itself waits for the background key too; a summary or an action that
+  before new ones, and what is asked for again each time (a recompute's action) would be paid for each minute. So a reply that failed by itself waits for the background key too; a summary or an action that
   failed by itself is tried again. With Device Sync connected the items still run, because another device may have the
   answer; nothing is sent for them. An email whose reply alone is held counts as processed for the proactive check-in,
   or its new reminder would wait for the key too.
 - **429:** a request waits the whole time the backend asks, `rateLimitMaxWaitSeconds` in all, then ends with a message.
   An automatic request whose first round gets a 429 ends at once and sends nothing until the time is over; it waits
   holding no worker slot. In a later round it waits in place, so its finished tools are kept.
+- **An answer came but can't be read** (#658): empty without an error, or not the object the prompt asks for. In real
+  Thunderbird such a summary or action was asked for 60 times an hour without an end, across restarts too, and an email with all
+  three 240 times. It now ends that part of that email (`noteUnreadable`): no automatic request asks for it (`endedUnreadable`)
+  until the next start, another provider, model or key for that part, AI turned on again, or the user's own request
+  (opening, a recompute). Kept per email (its unique key, as the caches), prompt, and provider, model and key.
+  - The email stays in the queue and is left alone while the note stands (`waitsFor`, `endedParts`), with Device Sync
+    connected too: it is not read again and takes no place in the batch. Only the queue can bring the part back, since
+    every scan skips an email that has its action. In real Thunderbird an email dropped with only its summary unreadable
+    was not asked for again after a restart.
+  - An email left alone (`waitsFor`) has no next try that would notice it is gone, so the move, delete and
+    account-removed listeners take it out (`dropWaitingMessages`).
+  - A recompute forgets the notes when it is queued (`forgetUnreadable`), not at its first request: a try that fails
+    before that leaves the next one to the queue, which would obey the note. A recompute that ends with an unreadable
+    part waits as ordinary work, so its action is not made again.
+  - An error, a limit, a rejected key, a lost connection or a privacy stop is no answer and never counts as one; the
+    backend names a rejected key with a code and no error, so the code is looked at too.
+  - `job.unreadable` holds the parts of one job: an action asks for the summary again, and must not send a second one.
 - The state is in `storage.session`: in memory only, shared by the add-on's pages, kept while the background sleeps. A
   rejected key is one entry per provider, model and key, named by a SHA-256 digest. The key itself is never in it.
 
 **`job.held`:** `createReply` writing nothing counts as a finished reply, so a refused request alone would lose the
-reply. The queue passes one `{automatic, held, ended, heldOn}` object per job, the user's recomputes too, through the generators to
+reply. The queue passes one `{automatic, held, ended, heldOn, unreadable}` object per job, the user's recomputes too, through the generators to
 `sendChat`, which sets `held` whenever one of the limits stops a request, in a later round too; `processMessage` is then
 not ok and the queue keeps the job. A 429 also sets `ended`: the job sends nothing more. A rejected or limited key
 doesn't, since the job's other requests may run on the other key; a request it stops, sent or not, names its tier in

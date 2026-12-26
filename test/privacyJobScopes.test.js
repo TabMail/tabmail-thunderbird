@@ -16,7 +16,7 @@ import { textAnswer } from "./helpers/storedFields.js";
 
 const h = vi.hoisted(() => {
   globalThis.browser = {
-    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } },
+    storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} },  local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } },
     runtime: { getManifest: () => ({ version: '1.0.0' }) },
     tmHdr: { getHasReBulk: async ids => ids.map(() => false) },
     messages: { get: async () => ({ id: 2, subject: 'Example' }) },

@@ -33,7 +33,7 @@ beforeEach(async () => {
     get: async key => ({ [key]: state.stored[key] }),
     set: async value => Object.assign(state.stored, structuredClone(value)),
     remove: async key => { delete state.stored[key]; },
-  } } };
+  }, session: { get: async () => ({}) } } };
   queue = await import('../agent/modules/messageProcessorQueue.js');
 });
 afterEach(async () => {

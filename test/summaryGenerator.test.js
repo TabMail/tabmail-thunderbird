@@ -65,6 +65,7 @@ const mockGetRealSubject = vi.fn(async (header) => header?.subject || "");
 
 // ─── Mock llm.js ────────────────────────────────────────────────────────────
 vi.mock("../agent/modules/llm.js", () => ({
+  requestSettings: async () => ({ webSearchEnabled: false, byok: null }),
   STRUCTURED_JSON_READER: {},
   // The real reader is in structuredJsonAnswers.test.js.
   processSummaryJson: vi.fn((text) => ({
@@ -115,6 +116,7 @@ globalThis.browser = {
     getHasReBulk: vi.fn(async (ids) => ids.map(() => false)),
   },
   storage: {
+    session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
     local: {
       get: vi.fn(async () => ({})),
       set: vi.fn(async () => {}),

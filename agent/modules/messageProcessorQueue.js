@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { heldTiers } from "./aiRequestLimits.js";
+import { endedParts, forgetUnreadable, heldTiers } from "./aiRequestLimits.js";
 import { buildByokPayload, TIERS } from "./byokStorage.js";
 import { SETTINGS } from "./config.js";
 import { isInboxFolder } from "./folderUtils.js";
@@ -24,8 +24,9 @@ const MIN_RETRY_ALARM_MS = 60_000;
 
 // EVICTION POLICY: Items are ONLY removed from the queue when:
 //   For processMessage (AI pipeline):
-//     1. processMessage succeeds (ok=true)
-//     2. The message is confirmed no longer in the inbox (moved/archived/deleted)
+//     1. processMessage succeeds (ok=true), and no part ended with an answer that can't be read (#658)
+//     2. The message is confirmed no longer in the inbox (moved/archived/deleted), at its next try or by
+//        `dropWaitingMessages`
 //     3. The uniqueKey is malformed (data integrity issue)
 //     4. The message is confirmed deleted from the whole account via broad
 //        headerMessageId query (after maxResolveAttempts resolve failures). A DELETED
@@ -241,6 +242,20 @@ browser.alarms?.onAlarm.addListener((alarm) => {
   }).catch((e) => log(`[TMDBG PMQ] Retry alarm drain error: ${e}`, "warn"));
 });
 
+browser.accounts?.onDeleted?.addListener((accountId) => dropWaitingMessages((key) => key.startsWith(`${accountId}:`)));
+
+/** The emails whose key `isGone` accepts were deleted, left their folder or lost their account. One that is left alone
+ * (`waitsFor`) has no next try to notice that, so it leaves the queue here; any other is checked at its next try. One
+ * that goes during its first try and is then left alone stays until the next start, at no cost. */
+export async function dropWaitingMessages(isGone) {
+  await _ensureRestored();
+  const gone = [..._pending.values()].filter((item) => item.waitsFor && isGone(item.uniqueKey));
+  if (gone.length === 0) return;
+  gone.forEach(_dropPendingItem);
+  _schedulePersist();
+  await _syncRetryAlarm();
+}
+
 function _scheduleKick() {
   const delayMs = _kickDelayMs();
   if (delayMs < 0) return;
@@ -290,9 +305,12 @@ export async function enqueueProcessMessage(messageHeader, opts = {}) {
       return { ok: false, error: "uniqueKey-failed" };
     }
 
-    // An email that waits for its reply alone, and whose action is gone since (it was archived and brought back), starts anew.
+    // An email whose action did not wait and is gone since, such as one kept too long, starts anew.
     const waits = _pending.get(uniqueKey)?.waitsFor;
-    const actionGone = !!waits && !waits.includes("background") && !(await getActionForUniqueKey(uniqueKey));
+    const actionGone = !!waits && !waits.some(wait => wait === "background" || wait.startsWith("system_prompt_action."))
+      && !(await getActionForUniqueKey(uniqueKey));
+    // Before the first try: one that fails before its request leaves the next to the queue, which would obey the note.
+    if (opts.forceRecompute === true) await forgetUnreadable(uniqueKey);
 
     const now = Date.now();
     const prev = _pending.get(uniqueKey);
@@ -386,13 +404,15 @@ function _isAutomatic(item) {
   return !(item?.opts?.isPriority && !item.attempts);
 }
 
-/** Whether held requests are what kept this try from finishing: no summary or action is missing for another reason, such
- * as an email that could not be read. A reply that failed by itself does not count: without a hold it is asked for once. */
-const _onlyHeld = ({ heldOn, ended }, { summaryOk, actionOk } = {}) =>
-  heldOn.length > 0 && !ended && ((summaryOk && actionOk) || heldOn.includes("background"));
+/** Whether held requests, or answers that could not be read, are what kept this try from finishing: no summary or action
+ * is missing for another reason, such as an email that could not be read. A reply that failed by itself does not count:
+ * without a hold it is asked for once. */
+const _onlyHeld = ({ heldOn, ended, unreadable }, { summaryOk, actionOk } = {}) =>
+  heldOn.length + unreadable.size > 0 && !ended && ((summaryOk && actionOk) || heldOn.includes("background"));
 
 /** Whether this item waits for the user's own keys, `held` being the tiers whose key was rejected or waits for its
- * provider. `waitsFor`: the tiers whose hold alone kept its last try from finishing; until then it may need both. Such an
+ * provider. `waitsFor`: the tiers whose hold alone kept its last try from finishing, and the parts of the email that an
+ * unreadable answer ended (`endedParts`, also in `held`); until then it may need both. Such an
  * item is left alone: a rejection can last for days, and the items it holds would be read again every minute and fill the
  * batch. With Device Sync connected it goes on, since another device may have the answer, but sends nothing. */
 function _aiHeld(item, held) {
@@ -589,14 +609,15 @@ async function _processOneItem(it, aiHeld) {
   }
 
   // Attempt processing; only remove from queue when processMessage reports ok=true.
-  const job = { automatic: _isAutomatic(it), held: false, ended: aiHeld, heldOn: [] };
+  const job = { automatic: _isAutomatic(it), held: false, ended: aiHeld, heldOn: [], unreadable: new Set() };
   const attemptNo = (Number(it?.attempts) || 0) + 1;
   _updatePendingItem(it, { ...it, attempts: attemptNo });
   try {
     log(`[TMDBG PMQ] Attempting processMessage: weId=${header.id} key=${key} attempt=${attemptNo}`);
     const res = await processMessage(header, { ...it?.opts, token: it.token, job });
     const ok = !!res?.ok;
-    if (ok) {
+    const ended = [...job.unreadable].map(prompt => `${prompt}.${key}`); // as `endedParts` names them
+    if (ok && ended.length === 0) {
       _dropPendingItem(it);
       log(`[TMDBG PMQ] processMessage OK: weId=${header.id} key=${key} removedFromQueue=true`);
       return { status: "processed", operationType };
@@ -608,13 +629,15 @@ async function _processOneItem(it, aiHeld) {
       _updatePendingItem(it, {
         ..._pending.get(key),
         lastErrorAtMs: Date.now(),
-        ...(_onlyHeld(job, res) && { waitsFor: job.heldOn }),
+        ...(_onlyHeld(job, res) && { waitsFor: [...job.heldOn, ...ended] }),
+        // Only the queue still knows what the next start or a changed AI setting asks for again; a recompute itself is over.
+        ...(ok && { opts: { ..._pending.get(key)?.opts, forceRecompute: false } }),
       });
       log(
         `[TMDBG PMQ] processMessage incomplete: weId=${header.id} key=${key} attempt=${attemptNo} res=${JSON.stringify(res || {})}`,
         "warn"
       );
-      return { status: "retry", operationType, onlyReplyHeld: job.held && res?.summaryOk && res.actionOk };
+      return { status: "retry", operationType, onlyRestWaits: (ok || job.held) && res?.summaryOk && res.actionOk };
     }
   } catch (eProc) {
     _updatePendingItem(it, {
@@ -649,16 +672,19 @@ export async function drainProcessMessageQueue() {
     }
 
     const batchSize = _batchSize();
-    const held = await heldTiers(await buildByokPayload());
-    const connected = held.length > 0 && (await import("./deviceSync.js")).isConnected();
+    const byok = await buildByokPayload();
+    const ended = await endedParts(byok);
+    const tiers = await heldTiers(byok);
+    const held = [...tiers, ...ended];
+    const connected = tiers.length > 0 && (await import("./deviceSync.js")).isConnected();
     const items = Array.from(_pending.values())
       .filter(it => !_inFlight.has(it.uniqueKey))
-      .filter(it => connected || !_aiHeld(it, held))
+      .filter(it => !_aiHeld(it, connected ? ended : held))
       .sort((a, b) => (Number(a?.timestamp) || 0) - (Number(b?.timestamp) || 0))
       .slice(0, batchSize);
 
     if (items.length === 0) {
-      log(`[TMDBG PMQ] All pending items are in-flight (${_inFlight.size}) or held (heldTiers=${held}), skipping drain cycle`);
+      log(`[TMDBG PMQ] All pending items are in-flight (${_inFlight.size}) or held (heldTiers=${tiers}, endedParts=${ended.length}), skipping drain cycle`);
       return;
     }
 
@@ -704,7 +730,7 @@ export async function drainProcessMessageQueue() {
 
     log(`[TMDBG PMQ] Drain cycle complete: processed=${processed} dropped=${dropped} remaining=${_pending.size}`);
 
-    const processedAI = results.some(r => (r.status === "processed" || r.onlyReplyHeld) && r.operationType !== "tagCleanupOnLeaveInbox");
+    const processedAI = results.some(r => (r.status === "processed" || r.onlyRestWaits) && r.operationType !== "tagCleanupOnLeaveInbox");
     if (processedAI) {
       // Check for reminder changes → may trigger proactive check-in
       try {

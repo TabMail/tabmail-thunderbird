@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { endedUnreadable, noteUnreadable } from "./aiRequestLimits.js";
 import { formatTimestampForAgent, getSenderName } from "../../chat/modules/helpers.js";
 import { executeToolsHeadless } from "../../chat/tools/core.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
-import { processReplyJson, sendChat, STRUCTURED_JSON_READER } from "./llm.js";
+import { processReplyJson, requestSettings, sendChat, STRUCTURED_JSON_READER } from "./llm.js";
 import { readValues } from "./privacyFilter/encoded.js";
 import { PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusedJobs } from "./privacyLoop.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "./promptGenerator.js";
@@ -109,7 +110,7 @@ async function _persistReply(key, replyText, values) {
  * @param {string} [windowIdentityId] – The identity an open reply window sends from, when the reply is written for that
  *   window alone: signed as that identity and returned (`{ reply, values }`), never cached or taken from a peer,
  *   since a cached reply is one written for the message's account (#474).
- * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job] – The queue job this reply is for (`sendChat`'s `job`).
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[], unreadable: Set<string>}|null} [job] – The queue job this reply is for (`sendChat`'s `job`).
  */
 export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, ignoreSemaphore = false, windowIdentityId = "", job = null) {
 
@@ -217,11 +218,15 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
         log(`${PFX}Reply for ${uniqueMessageKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
         return;
     }
+    const settings = await requestSettings();
+    const ask = { prompt: systemMsg.content, key: uniqueMessageKey, byok: settings.byok, job };
+    if (await endedUnreadable(ask)) return;
     // The job's chain, on a fresh context of its own: every tool round's output filters on it.
     const response = await sendChat([systemMsg], {
         disableTools: false,
         ignoreSemaphore,
         job,
+        settings,
         onToolExecution: scopedExecutor,
         privacyScope: (engine) => PrivacyLoopScope.job(engine),
         privacyReader: STRUCTURED_JSON_READER,
@@ -238,6 +243,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     const assistantResp = response?.assistant || "";
     if (!assistantResp) {
         log(`${PFX}LLM returned empty response for reply key ${uniqueMessageKey}`, "error");
+        await noteUnreadable(ask, response);
         return;
     }
 
@@ -247,6 +253,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
     if (!replyBody) {
         // Not a reply with a body: store nothing, never the raw answer.
         log(`${PFX}LLM reply for key ${uniqueMessageKey} is not a readable reply`, "error");
+        await noteUnreadable(ask, response);
         return;
     }
 
@@ -294,7 +301,7 @@ const replyRequestsInFlight = new Set();
  * This can be triggered proactively or reactively with priority.
  * @param {number} messageId - The ID of the message to start from.
  * @param {boolean} isPriority - If true, tells the backend to prioritize this job.
- * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job] - See `cacheReply`.
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[], unreadable: Set<string>}|null} [job] - See `cacheReply`.
  */
 export async function createReply(messageId, isPriority = false, job = null) {
     if (replyRequestsInFlight.has(messageId)) {
@@ -366,7 +373,7 @@ export async function createReply(messageId, isPriority = false, job = null) {
  * @param {object} messageHeader - The header object of the message to reply to.
  * @param {boolean} isPriority - If true, the backend should prioritize this reply generation.
  * @param {string} [windowIdentityId] - See `cacheReply`.
- * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job] - See `cacheReply`.
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[], unreadable: Set<string>}|null} [job] - See `cacheReply`.
  *
  * This function prepares all necessary metadata and context, then triggers the backend
  * to generate a reply draft using the full message content and relevant user/account info.
