@@ -243,7 +243,7 @@ same design (tabmail-ios #421).
     Writing the named occurrence's new start straight into DTSTART moved UNTIL/RDATE by the whole gap and
     kept COUNT counting the excluded date: one extra occurrence at the end. The card's `to` is the named
     occurrence at its slot as written (`resolved.named`). A DTSTART that is not on the rule's own days (a rule naming other weekdays) is still an occurrence:
-    `CalRecurrenceInfo.calculateDates` always adds it. The test calendar (`seriesOccurrences`) leaves it out. A first occurrence moved on its own is now shown at its own times; an end alone with no
+    `CalRecurrenceInfo.calculateDates` always adds it. So does the test calendar (`seriesOccurrences`, #641). A first occurrence moved on its own is now shown at its own times; an end alone with no
     `recurrence_id` is still a new length for the whole series (`writeSeriesTimes` + `applyNewLength`),
     measured from the start the read shows. Accepted limit: a first occurrence made all-day (or timed) on its own
     in a series of the other kind refuses an end alone with no `recurrence_id` (`NAMED_OTHER_KIND_ERROR`, nothing
@@ -354,7 +354,7 @@ from one date on ([which occurrences a call means](065-which-occurrences-of-a-re
   occurrence), and appending to a recurrence info without a base item throws as `appendRecurrenceItem` does. A rule
   expands through Thunderbird's own ical.js (`getOccurrences`: the start's digits stepped, read in the start's frame,
   UNTIL compared as CalDateTime does); setting a master's start runs `onStartDateChange` and setting its id
-  `onIdChange`; changed occurrences are keyed by `getRidKey`. `seriesOccurrences` expands a whole series (rules,
+  `onIdChange`; changed occurrences are keyed by `getRidKey`. `seriesOccurrences` expands a whole series (its own start, rules,
   RDATEs less EXDATEs, changed occurrences at their own time) as CalRecurrenceInfo does.
 - `seriesOccurrences` drops a changed occurrence whose RECURRENCE-ID an EXDATE names, as `calculateDates` does;
   excluded-date tests assert the occurrence is gone, so an EXDATE at a moved occurrence's start (not its id) fails.

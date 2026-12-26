@@ -593,7 +593,9 @@ export function recurrenceItem(propertyName, value) {
 export function seriesOccurrences(item, rangeStart, rangeEnd) {
   const info = item.recurrenceInfo;
   if (!info) return inRange(item, rangeStart, rangeEnd) ? [{ start: item.startDate, item }] : [];
-  const dates = new Map();
+  // CalRecurrenceInfo.calculateDates: the series' own start is always one of its dates, on a day of
+  // its rules or not; an EXDATE or a changed occurrence takes it out below, as any other.
+  const dates = new Map(inRange(item, rangeStart, rangeEnd) ? [[ridKey(item.startDate), item.startDate]] : []);
   const items = info.getRecurrenceItems();
   // CalRecurrenceInfo.calculateDates asks each rule and date for the range
   // made date-times (cal.dtz.ensureDateTime), from the range's start moved

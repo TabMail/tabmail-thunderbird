@@ -494,12 +494,11 @@ describe('a new time for the whole series keeps its frame and dates', () => {
         expect(occurrenceKeys(master).filter((k) => k.startsWith('changed '))).toHaveLength(2);
         const before = occurrenceKeys(timedSeries(makeStart, resets));
         // The edit gives the series' first occurrence's new times, as the read
-        // tools show the series at it (#386, #404): the series' start is no
-        // occurrence (the rule names other weekdays), so it is the rule's
-        // first date, and the series moves by the same hour from its start.
-        const [first] = master.recurrenceInfo.getRecurrenceItems()[0].getOccurrences(start, start, RANGE[1], 0);
+        // tools show the series at it (#386, #404): its own start, which
+        // Thunderbird always keeps, although the rule names other weekdays.
+        expect(before[0]).toBe(instantKey(start));
         const { api, calendar } = loadCalendarBridge(bridgeUrl, { items: [master] });
-        const res = await api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', ...newTime(first) });
+        const res = await api.modifyCalendarEvent({ event_id: 'ser', calendar_id: 'cal1', ...newTime(start) });
         expect(res, res.error).toMatchObject({ ok: true });
         const saved = calendar.items[0];
         expect(saved[field].timezone).toBe(start.timezone);

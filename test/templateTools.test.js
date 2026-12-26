@@ -6,6 +6,7 @@
 // template_share, template_search tools and idTranslator template support.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { backendFile } from './helpers/backendFile.js';
 
 // ---------------------------------------------------------------------------
 // globalThis.browser mock
@@ -687,7 +688,7 @@ describe('Backend FSM state transition prompt files exist', () => {
   it('curr_state prompt files exist for all template FSM states', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
-    const backendDir = path.resolve(import.meta.dirname, '../../tabmail-backend/src/prompts/common');
+    const backendDir = backendFile('src/prompts/common');
 
     const currStates = [
       'template_create_list-v1.0.0.md',
@@ -704,7 +705,7 @@ describe('Backend FSM state transition prompt files exist', () => {
   it('next_state prompt files exist for all template FSM states', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
-    const backendDir = path.resolve(import.meta.dirname, '../../tabmail-backend/src/prompts/common');
+    const backendDir = backendFile('src/prompts/common');
 
     const nextStates = [
       'template_create_exec-v1.0.0.md',
@@ -720,9 +721,8 @@ describe('Backend FSM state transition prompt files exist', () => {
 
   it('promptGenerator.ts stateTransitions includes template states', async () => {
     const fs = await import('node:fs');
-    const path = await import('node:path');
     const src = fs.readFileSync(
-      path.resolve(import.meta.dirname, '../../tabmail-backend/src/helpers/promptGenerator.ts'),
+      backendFile('src/helpers/promptGenerator.ts'),
       'utf-8'
     );
     expect(src).toContain("'template_create_list'");
@@ -742,9 +742,8 @@ describe('Backend FSM state transition prompt files exist', () => {
 describe('System prompt template tool guidance', () => {
   it('iOS system prompt mentions template tools', async () => {
     const fs = await import('node:fs');
-    const path = await import('node:path');
     const src = fs.readFileSync(
-      path.resolve(import.meta.dirname, '../../tabmail-backend/src/prompts/ios/system_prompt_agent-v1.5.0.md'),
+      backendFile('src/prompts/ios/system_prompt_agent-v1.5.0.md'),
       'utf-8'
     );
     expect(src).toContain('template_create');
@@ -757,9 +756,8 @@ describe('System prompt template tool guidance', () => {
 
   it('TB system prompt includes [Template](N) pill format', async () => {
     const fs = await import('node:fs');
-    const path = await import('node:path');
     const src = fs.readFileSync(
-      path.resolve(import.meta.dirname, '../../tabmail-backend/src/prompts/thunderbird/system_prompt_agent-v1.5.0.md'),
+      backendFile('src/prompts/thunderbird/system_prompt_agent-v1.5.0.md'),
       'utf-8'
     );
     // Verify the exact pill format is documented
@@ -768,9 +766,8 @@ describe('System prompt template tool guidance', () => {
 
   it('TB system prompt mentions template tools', async () => {
     const fs = await import('node:fs');
-    const path = await import('node:path');
     const src = fs.readFileSync(
-      path.resolve(import.meta.dirname, '../../tabmail-backend/src/prompts/thunderbird/system_prompt_agent-v1.5.0.md'),
+      backendFile('src/prompts/thunderbird/system_prompt_agent-v1.5.0.md'),
       'utf-8'
     );
     expect(src).toContain('template_create');
