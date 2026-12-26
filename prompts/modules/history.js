@@ -48,8 +48,8 @@ const removing = new Set();
 // asked: each starts once the one before it has finished, however it finished,
 // so a later one always reads memory after an earlier one's change, and the
 // list ends on the last one asked. None puts another in line. Each one before
-// it ends within the search helper's own request deadline, which also covers
-// the wait for a helper that is still starting (#244).
+// it ends: every request it sends has the search helper's own deadline, which
+// also covers the wait for a helper that is still starting (#244).
 let line = Promise.resolve();
 function inLine(what, job) {
     line = line.then(job).catch(e => {
