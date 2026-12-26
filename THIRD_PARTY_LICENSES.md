@@ -44,9 +44,9 @@ and each component's full license text ships beside it in the file named on its
 ## diff-match-patch (`compose/libs/diff-match-patch.js`)
 
 - **Source:** https://github.com/google/diff-match-patch
-  (`javascript/diff_match_patch_uncompressed.js`)
-- **Version:** upstream `master` (the project has no tagged releases); re-indented, otherwise
-  unmodified
+  (`javascript/diff_match_patch_uncompressed.js`), unmodified.
+- **Version:** commit `62f2e689f498f9c92dbc588c58750addec9b1654` (the project has no tagged releases)
+- **SHA-256:** `9a79cf031ac7c2e366416181051acb3e6d2cacf79c5354148f4c71ea20c7e4a3`
 - **License:** Apache License 2.0 (`compose/libs/LICENSE-diff-match-patch`)
 - **Copyright:** Copyright 2018 The diff-match-patch Authors
 - **Usage:** Character-level diffing for the compose / inline-edit UX.

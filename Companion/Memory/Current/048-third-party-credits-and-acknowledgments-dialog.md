@@ -15,8 +15,9 @@ license and copyright line, each name linked to its upstream. Same intro line as
    file a section heading names exists.
 3. Each section's **Version** is the one the shipped files carry (`VERSION_EVIDENCE`): the pdf.js version
    string in both pdf files, the embedded `core-js/blob/v<version>/LICENSE`, and the pinned SHA-256 of
-   jsdiff's `diff.min.js`, which carries no version string. CMaps follow pdf.js; diff-match-patch has no
-   tagged release. Each section's **Copyright** line is read in the shipped files too
+   jsdiff's `diff.min.js`, which carries no version string. CMaps follow pdf.js. diff-match-patch has no
+   tagged release: its version is upstream's commit, with the SHA-256 of that commit's file. Never reformat
+   the shipped file: addons.thunderbird.net knows a library by its checksum. Each section's **Copyright** line is read in the shipped files too
    (`COPYRIGHT_EVIDENCE`), one "Copyright ..." statement at a time.
 4. The dialog's entries are exactly the third-party sections: same name (the dialog may add how it
    ships, e.g. "core-js (bundled inside PDF.js)"), upstream URL, license and copyright.
@@ -34,7 +35,7 @@ it with its pin, a section in `THIRD_PARTY_LICENSES.md` with a version check, an
 | PDF.js | 6.3.289 | `chat/libs/pdfjs/LICENSE` |
 | Adobe CMap resources | as in pdfjs-dist 6.3.289 | `chat/libs/pdfjs/cmaps/LICENSE` |
 | core-js | 3.50.0 | `chat/libs/pdfjs/LICENSE-core-js` |
-| diff-match-patch | upstream master (untagged), re-indented | `compose/libs/LICENSE-diff-match-patch` |
+| diff-match-patch | upstream commit 62f2e689 (untagged) | `compose/libs/LICENSE-diff-match-patch` |
 | jsdiff | 5.2.0 | `compose/libs/LICENSE-jsdiff` |
 
 - **core-js hides inside pdf.js.** The pdfjs-dist **legacy** build compiles core-js polyfills into both

@@ -82,11 +82,14 @@ const LICENSE_SHA256 = {
 };
 
 const PDFJS_FILES = ["chat/libs/pdfjs/pdf.min.mjs", "chat/libs/pdfjs/pdf.worker.min.mjs"];
+// diff-match-patch has no tagged releases: its version is upstream's commit, and its bytes are that commit's file. Never
+// reformat the shipped file: addons.thunderbird.net knows a library by its checksum.
+const DIFF_MATCH_PATCH_SHA256 = {
+  "62f2e689f498f9c92dbc588c58750addec9b1654": "9a79cf031ac7c2e366416181051acb3e6d2cacf79c5354148f4c71ea20c7e4a3",
+};
 // diff 5.2.0's dist/diff.min.js carries no version string, so its bytes are pinned.
 const JSDIFF_MIN_SHA256 = { "5.2.0": "c9bd9f7442db093c796b51b62ae199b619c158fd761a4ca9ac85da58a8024b8c" };
 
-// How each section's recorded version is read back from the shipped files.
-// diff-match-patch has no tagged releases, so it records no version number.
 // Where each section's copyright line can be read in the shipped files. A line
 // holding several statements ("Copyright ..., Copyright ...") is checked one
 // statement at a time.
@@ -98,12 +101,16 @@ const COPYRIGHT_EVIDENCE = {
   jsdiff: ["compose/libs/LICENSE-jsdiff"],
 };
 
+// How each section's recorded version is read back from the shipped files.
 const VERSION_EVIDENCE = {
   "PDF.js": (version) => PDFJS_FILES.every((f) => read(f).includes(`"${version}"`)),
   "Adobe CMap resources": (version, pdfjsVersion) => version === `as in \`pdfjs-dist\` ${pdfjsVersion}`,
   "core-js": (version) =>
     PDFJS_FILES.every((f) => read(f).includes(`core-js/blob/v${version}/LICENSE`)),
-  "diff-match-patch": (version) => version.startsWith("upstream `master`"),
+  "diff-match-patch": (version) => {
+    const pinned = DIFF_MATCH_PATCH_SHA256[backticked(version)[0]];
+    return sha256("compose/libs/diff-match-patch.js") === pinned && LICENSES_DOC.includes(`- **SHA-256:** \`${pinned}\``);
+  },
   jsdiff: (version) => sha256("compose/libs/jsdiff.min.js") === JSDIFF_MIN_SHA256[version],
 };
 
