@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/config.js', () => ({ SETTINGS: {
   agentQueues: { ftsRemovedAccountPurge: { pageKeys: 2 } },
-  memoryManagement: { nativeRpcTimeoutMs: 60000,
+  memoryManagement: { nativeRpcTimeoutMs: 60000, embeddingRowsPerRequest: 25,
     memorySizeLimitDefaultBytes: 1024 ** 3, memorySizeLimitChoicesBytes: [1024 ** 3] },
 } }));
 
