@@ -120,16 +120,17 @@ it.each(['America/Vancouver', 'UTC', 'Pacific/Auckland'])('asked for no dates, t
   expect((await rows('calendar_read', [allDay('c', -7, -7), allDay('n', -6, -6)], {})).map(([, row]) => row)).toEqual(['All day: Trip c']);
 });
 
-// The computer is on UTC; the zones named have no clock changes. The events and the range, one day there, are given in UTC.
+// The computer is on UTC; the zones named have no clock changes. The events and the range, one day there, are given in UTC;
+// the range is worked out in the test, as the events are: in the evening the computer's own day is not UTC's.
 describe.each([
-  ['Asia/Tokyo', { early: [-1, 16, -1, 17], late: [0, 13, 0, 14], over: [-1, 13, -1, 14], next: [0, 16, 0, 17], underWay: [-3, 10, 0, 2] }, '19:00 (7 p.m.)', { from_date: `${day(-1)}T15:00:00Z`, to_date: `${day(0)}T15:00:00Z` }],
-  ['America/Phoenix', { early: [0, 8, 0, 9], late: [1, 5, 1, 6], over: [0, 5, 0, 6], next: [1, 8, 1, 9], underWay: [-3, 10, 0, 18] }, '03:00 (3 a.m.)', { from_date: `${day(0)}T07:00:00Z`, to_date: `${day(1)}T07:00:00Z` }],
+  ['Asia/Tokyo', { early: [-1, 16, -1, 17], late: [0, 13, 0, 14], over: [-1, 13, -1, 14], next: [0, 16, 0, 17], underWay: [-3, 10, 0, 2] }, '19:00 (7 p.m.)', () => ({ from_date: `${day(-1)}T15:00:00Z`, to_date: `${day(0)}T15:00:00Z` })],
+  ['America/Phoenix', { early: [0, 8, 0, 9], late: [1, 5, 1, 6], over: [0, 5, 0, 6], next: [1, 8, 1, 9], underWay: [-3, 10, 0, 18] }, '03:00 (3 a.m.)', () => ({ from_date: `${day(0)}T07:00:00Z`, to_date: `${day(1)}T07:00:00Z` })],
 ])('one day asked for in %s', (timezone, at, began, range) => {
   it.each(Object.keys(TOOLS))('%s takes the day in that zone, from its first hour to its last', async (tool) => {
     process.env.TZ = 'UTC';
     calendarSearch.resetPaginationSessions();
     const items = Object.entries(at).map(([id, times]) => timed(id, ...times));
-    expect(await rows(tool, items, { ...range, timezone })).toEqual([
+    expect(await rows(tool, items, { ...range(), timezone })).toEqual([
       [0, `${day(-3)} ${began} - ${day(0)} 11:00 (11 a.m.): Trip underWay`],
       [0, '01:00 (1 a.m.) - 02:00 (2 a.m.): Trip early'],
       [0, '22:00 (10 p.m.) - 23:00 (11 p.m.): Trip late'],

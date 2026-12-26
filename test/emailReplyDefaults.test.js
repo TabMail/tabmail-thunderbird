@@ -30,6 +30,13 @@ vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 
 import { sendChat } from '../agent/modules/llm.js';
 
+// The tool, and what it loads while it runs, loaded once with the file: their first load takes far longer than any
+// later one, too much for the first test's wait on a busy machine.
+const tool = await import('../chat/tools/email_reply.js');
+await import('../chat/fsm/core.js');
+await import('../compose/modules/edit.js');
+await import('../agent/modules/senderFilter.js');
+
 let repliedHeader;
 let messages;
 beforeEach(() => {
@@ -58,7 +65,6 @@ async function replyDefaults(rawFrom, rawTo, rawCc) {
 
 async function runReply() {
   sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
-  const tool = await import('../chat/tools/email_reply.js');
   await tool.run({ unique_id: 'synthetic-message', request: 'Write a synthetic note' }, { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } });
   await vi.waitFor(() => expect(shared.calls).toHaveLength(1));
   const { recipients, cc } = shared.calls[0].draft;
@@ -82,7 +88,6 @@ it('reads each entry\'s own name and address: a name holding brackets, quotes or
 it('keeps whom the reply goes to before the assistant adds or removes anyone', async () => {
   repliedHeader = messages.add({ from: 'Boss <boss@example.com>', to: 'me@example.com', cc: 'peer@example.net' }, { subject: 'Synthetic subject' });
   sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
-  const tool = await import('../chat/tools/email_reply.js');
   await tool.run(
     { unique_id: 'synthetic-message', request: 'Write a synthetic note', add_cc: [{ email: 'records@example.net' }], remove_cc: [{ email: 'peer@example.net' }] },
     { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
@@ -137,7 +142,6 @@ it('logs no recipient, subject or request of the reply it writes', async () => {
     { subject: 'quillfeather subject' },
   );
   sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
-  const tool = await import('../chat/tools/email_reply.js');
   await tool.run(
     { unique_id: 'synthetic-message', request: 'quillfeather request', add_bcc: [{ name: 'Quill Hidden', email: 'quillhidden@example.com' }] },
     { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
@@ -163,7 +167,6 @@ it('sends the reply writer the draft Cc and Bcc as well as To', async () => {
     { subject: 'Synthetic subject' },
   );
   sendChat.mockResolvedValueOnce({ assistant: JSON.stringify({ subject: 'Generated subject', body: 'Generated body.' }) });
-  const tool = await import('../chat/tools/email_reply.js');
   await tool.run(
     { unique_id: 'synthetic-message', request: 'Write a synthetic note', add_bcc: [{ name: 'Sam Hidden', email: 'samhidden@example.com' }] },
     { callId: 'synthetic-call', agentBubble: { classList: { remove: vi.fn() }, textContent: '' } },
