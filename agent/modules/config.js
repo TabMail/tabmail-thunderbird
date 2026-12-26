@@ -19,11 +19,9 @@ export const SETTINGS = {
     // Sent as X-Client-Protocol: the version the backend picks this add-on's prompts and chat tools at.
     // It is a protocol version, not this add-on's release number. Raise it, in the change that needs it,
     // to the version of the prompt or tool text that change needs, once that text is deployed.
+    // Never below 2.0.0: from there the backend sends the summary, the precache reply and every compose edit as
+    // one JSON object, the only form this add-on reads.
     protocolVersion: "2.0.2",
-    // From this protocol on, the backend sends the summary, the precache reply and every compose edit as
-    // one JSON object instead of labelled text (its structured_reply_json marker file is numbered 2.0.0).
-    // The readers in llm.js pick the format by comparing protocolVersion with this.
-    structuredJsonProtocolVersion: "2.0.0",
     // Status page URL for server health issues
     statusPageUrl: "https://tabmail.ai/status.html",
     // Health check configuration

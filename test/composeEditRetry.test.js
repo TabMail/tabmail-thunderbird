@@ -3,16 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import {beforeEach,it,expect,vi} from 'vitest';
 vi.mock('../agent/modules/config.js',()=>({SETTINGS:{},getBackendUrl:()=> 'https://example.com'}));
-// The edit is read with the labelled reader here (takesStructuredJson is false, readEditAnswer delegates to processEditResponse); the retry does not depend on the format.
-vi.mock('../agent/modules/llm.js',()=>{const processEditResponse=vi.fn();return {sendChat:vi.fn(),processEditResponse,readEditAnswer:(...a)=>processEditResponse(...a),takesStructuredJson:()=>false};});
+vi.mock('../agent/modules/llm.js',()=>({sendChat:vi.fn(),STRUCTURED_JSON_READER:{},processEditJson:vi.fn()}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserCompositionPrompt:async()=>'',getUserKBPrompt:async()=>''}));
 vi.mock('../agent/modules/utils.js',()=>({extractBodyFromParts:vi.fn(),safeGetFull:vi.fn(),saveChatLog:vi.fn(),stripHtml:vi.fn(),log:vi.fn()}));
 vi.mock('../chat/modules/helpers.js',()=>({getSenderName:async()=>'Example',formatTimestampForAgent:()=> '2026-09-13'}));
 vi.mock('../chat/tools/core.js',()=>({executeToolsHeadless:vi.fn()}));
 vi.mock('../chat/modules/persistentChatStore.js',()=>({loadIdMap:vi.fn(),saveIdMap:vi.fn(),saveIdMapImmediate:vi.fn()}));
-import {sendChat,processEditResponse} from '../agent/modules/llm.js';
+import {sendChat,processEditJson} from '../agent/modules/llm.js';
 import {runComposeEdit} from '../compose/modules/edit.js';
-beforeEach(()=>{vi.clearAllMocks();processEditResponse.mockImplementation(raw=>raw==='valid'?{body:'Expanded draft.'}:{body:raw==='whitespace'?'   ':undefined,subject:'Update'});});
+beforeEach(()=>{vi.clearAllMocks();processEditJson.mockImplementation(raw=>raw==='valid'?{body:'Expanded draft.'}:{body:raw==='whitespace'?'   ':undefined,subject:'Update'});});
 it.each(['missing','whitespace'])('retries a %s body once without retaining the failed response',async invalid=>{
  sendChat.mockResolvedValueOnce({assistant:invalid}).mockResolvedValueOnce({assistant:'valid'});
  const result=await runComposeEdit({body:'Draft.',request:'Make it longer'});
@@ -20,7 +19,7 @@ it.each(['missing','whitespace'])('retries a %s body once without retaining the 
  expect(result.chatHistory).toHaveLength(1);expect(result.chatHistory[0].assistantResponse).toBe('valid');
  expect(sendChat.mock.calls[1][0][0].current_body).toBe('Draft.');
  expect(sendChat.mock.calls[1][0][0].edit_conversation_history).toBe('');
- // Worded for either answer format: a 2.0.0 edit is JSON, so the retry names no Body: label.
+ // The edit is JSON, so the retry names no Body: label.
  expect(sendChat.mock.calls[1][0][0].user_request).toBe('Make it longer\n\nReturn the complete edited draft. The body must not be empty.');
  expect(sendChat.mock.calls[1][1].disableTools).toBe(true);
 });
@@ -41,11 +40,11 @@ it('does not retain a failed retry or attempt a third request',async()=>{
  expect(sendChat).toHaveBeenCalledTimes(2);expect(result.body).toBe('');expect(result.chatHistory).toEqual([]);expect(result.error).toBe('empty_edit_body');
 });
 
-it.each([true, false])('real missing-Body parser response recovers safely: retry succeeds=%s', async succeeds => {
- const {processEditResponse: parse} = await vi.importActual('../agent/modules/llm.js');
- processEditResponse.mockImplementation(parse);
- const malformed = 'Response: Expanded the draft.\n\nSubject: Test update\n\nHello team,\n\nHere is a longer update with additional details.';
- const valid = 'Subject: Test update\n\nBody:\nHello team,\n\nHere is a longer update with additional details.';
+it.each([true, false])('a real reader\'s answer without a body recovers safely: retry succeeds=%s', async succeeds => {
+ const {processEditJson: parse} = await vi.importActual('../agent/modules/llm.js');
+ processEditJson.mockImplementation(parse);
+ const malformed = JSON.stringify({response:'Expanded the draft.',subject:'Test update'});
+ const valid = JSON.stringify({response:'Expanded the draft.',add_to:[],remove_to:[],add_cc:[],remove_cc:[],add_bcc:[],remove_bcc:[],subject:'Test update',body:'Hello team,\n\nHere is a longer update with additional details.'});
  expect(parse(malformed).body).toBeUndefined();
  sendChat.mockResolvedValueOnce({assistant:malformed}).mockResolvedValueOnce({assistant:succeeds?valid:malformed});
  const result = await runComposeEdit({body:'Hello team,\n\nBrief update.', request:'Make it longer'});

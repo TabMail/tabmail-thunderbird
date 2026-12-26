@@ -6,7 +6,7 @@ import { formatTimestampForAgent, getSenderName } from "../../chat/modules/helpe
 import { executeToolsHeadless } from "../../chat/tools/core.js";
 import { SETTINGS } from "./config.js";
 import * as idb from "./idbStorage.js";
-import { processEditResponse, processReplyJson, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
+import { processReplyJson, sendChat, STRUCTURED_JSON_READER } from "./llm.js";
 import { readValues } from "./privacyFilter/encoded.js";
 import { PRIVACY_REFUSED, PrivacyLoopScope, privacyRefusedJobs } from "./privacyLoop.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "./promptGenerator.js";
@@ -224,7 +224,7 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
         job,
         onToolExecution: scopedExecutor,
         privacyScope: (engine) => PrivacyLoopScope.job(engine),
-        privacyReader: takesStructuredJson() ? STRUCTURED_JSON_READER : null,
+        privacyReader: STRUCTURED_JSON_READER,
     });
     if (response?.[PRIVACY_REFUSED]) privacyRefusedJobs.add("reply", uniqueMessageKey);
 
@@ -241,11 +241,9 @@ export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, 
         return;
     }
 
-    // From protocol 2.0.0 the backend sends the precache reply as JSON; below it, the labelled
-    // text, parsed with the same parser as edit_reply. The stored form (`assistant_encoded`) is read: its ids in place,
-    // with the entries of those ids, which the record keeps.
+    // The stored form (`assistant_encoded`) is read: its ids in place, with the entries of those ids, which the record keeps.
     const answer = response.assistant_encoded;
-    const replyBody = takesStructuredJson() ? processReplyJson(answer.text) : processEditResponse(answer.text).body;
+    const replyBody = processReplyJson(answer.text);
     if (!replyBody) {
         // Not a reply with a body: store nothing, never the raw answer.
         log(`${PFX}LLM reply for key ${uniqueMessageKey} is not a readable reply`, "error");

@@ -55,7 +55,6 @@ vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: vi.fn() }));
 vi.mock('../chat/modules/persistentChatStore.js', () => ({ loadIdMap: vi.fn(), saveIdMap: vi.fn(), saveIdMapImmediate: vi.fn() }));
 
-const { SETTINGS } = await import('../agent/modules/config.js');
 const { generateSummary } = await import('../agent/modules/summaryGenerator.js');
 const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { decodedSummary, decodedText } = await import('../agent/modules/storedText.js');
@@ -64,7 +63,6 @@ const CODE = { kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' };
 const VECTOR_SUMMARY = JSON.parse(readFileSync(new URL('./device-sync-vectors.json', import.meta.url), 'utf8'))
   .probe.cases.find((c) => c.id === 'summary-with-entries');
 const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
-const SHIPPED_PROTOCOL = SETTINGS.protocolVersion;
 
 /** A flagged answer as the send step gives it: restored for immediate use, and its stored form with its entries. */
 const flagged = (restored, stored, values) => ({ assistant: restored, assistant_encoded: { text: stored, values } });
@@ -82,41 +80,34 @@ beforeEach(() => {
   h.peer = null;
 });
 
-describe.each(['2.0.0', '1.0.0'])('at protocol %s', (protocol) => {
-  beforeEach(() => { SETTINGS.protocolVersion = protocol; return () => { SETTINGS.protocolVersion = SHIPPED_PROTOCOL; }; });
-  const structured = protocol === '2.0.0';
-  const summaryAnswer = (code) => (structured ? summaryJson(code) : `Todos:\n- Confirm code ${code}\n\nTwo-line summary:\nYour code is ${code}.\n\nReminder due date: 2030-01-04\nReminder content: Use ${code}`);
-  const replyAnswer = (code) => (structured ? replyJson(code) : `Subject: Re: Code\nBody: Thanks, I used ${code}.`);
+it('a summary is stored with its ids and their entries, returned so, and decodes to the values', async () => {
+  h.send.mockResolvedValueOnce(flagged(summaryJson('482193'), summaryJson('[CODE_a1b2c3d4e5]'), [CODE]));
+  const result = await generateSummary(header);
+  const stored = h.store['summary:synthetic@example.com'];
+  const { values, ...texts } = stored;
+  expect(JSON.stringify(texts)).not.toContain('482193');
+  expect(stored.blurb).toContain('[CODE_a1b2c3d4e5]');
+  expect(stored.reminder.content).toContain('[CODE_a1b2c3d4e5]');
+  // The reminder is stored in the shape the shared vectors' probe records use (`summary-with-entries`).
+  expect(stored.reminder.dueDate).toBe('2030-01-04');
+  expect(Object.keys(stored.reminder).sort()).toEqual(Object.keys(VECTOR_SUMMARY.stored.summary.reminder).sort());
+  expect(stored.values).toEqual([CODE]);
+  // The caller gets the stored form, as a cache hit gives it.
+  expect(result.blurb).toBe(stored.blurb);
+  expect(result.values).toEqual([CODE]);
+  const shown = await decodedSummary(result);
+  expect(shown.blurb).toContain('482193');
+  expect(shown.todos).toContain('482193');
+  expect(shown.reminder.content).toContain('482193');
+});
 
-  it('a summary is stored with its ids and their entries, returned so, and decodes to the values', async () => {
-    h.send.mockResolvedValueOnce(flagged(summaryAnswer('482193'), summaryAnswer('[CODE_a1b2c3d4e5]'), [CODE]));
-    const result = await generateSummary(header);
-    const stored = h.store['summary:synthetic@example.com'];
-    const { values, ...texts } = stored;
-    expect(JSON.stringify(texts)).not.toContain('482193');
-    expect(stored.blurb).toContain('[CODE_a1b2c3d4e5]');
-    expect(stored.reminder.content).toContain('[CODE_a1b2c3d4e5]');
-    // The reminder is stored in the shape the shared vectors' probe records use (`summary-with-entries`).
-    expect(stored.reminder.dueDate).toBe('2030-01-04');
-    expect(Object.keys(stored.reminder).sort()).toEqual(Object.keys(VECTOR_SUMMARY.stored.summary.reminder).sort());
-    expect(stored.values).toEqual([CODE]);
-    // The caller gets the stored form, as a cache hit gives it.
-    expect(result.blurb).toBe(stored.blurb);
-    expect(result.values).toEqual([CODE]);
-    const shown = await decodedSummary(result);
-    expect(shown.blurb).toContain('482193');
-    expect(shown.todos).toContain('482193');
-    expect(shown.reminder.content).toContain('482193');
-  });
-
-  it('a cached reply is stored with its ids and their entries, and decodes to the values', async () => {
-    h.send.mockResolvedValueOnce(flagged(replyAnswer('482193'), replyAnswer('[CODE_a1b2c3d4e5]'), [CODE]));
-    await cacheReply('synthetic:key', header, {});
-    const stored = h.store['reply:synthetic:key'];
-    expect(stored.reply).toBe('Thanks, I used [CODE_a1b2c3d4e5].');
-    expect(stored.values).toEqual([CODE]);
-    expect(await decodedText(stored.reply, stored.values)).toBe('Thanks, I used 482193.');
-  });
+it('a cached reply is stored with its ids and their entries, and decodes to the values', async () => {
+  h.send.mockResolvedValueOnce(flagged(replyJson('482193'), replyJson('[CODE_a1b2c3d4e5]'), [CODE]));
+  await cacheReply('synthetic:key', header, {});
+  const stored = h.store['reply:synthetic:key'];
+  expect(stored.reply).toBe('Thanks, I used [CODE_a1b2c3d4e5].');
+  expect(stored.values).toEqual([CODE]);
+  expect(await decodedText(stored.reply, stored.values)).toBe('Thanks, I used 482193.');
 });
 
 describe('a peer\'s answer', () => {

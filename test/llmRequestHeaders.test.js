@@ -43,7 +43,7 @@ globalThis.browser = {
 
 const { SETTINGS } = await import("../agent/modules/config.js");
 const { getAccessToken, handleAuthError } = await import("../agent/modules/supabaseAuth.js");
-const { sendChatCompletions, takesStructuredJson, _testExports } = await import("../agent/modules/llm.js");
+const { sendChatCompletions, _testExports } = await import("../agent/modules/llm.js");
 
 function json(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -155,7 +155,6 @@ describe("completions request headers", () => {
         : minor !== minMinor ? minor > minMinor
           : patch >= minPatch;
     expect(atLeast, `protocol ${SETTINGS.protocolVersion}`).toBe(true);
-    expect(takesStructuredJson()).toBe(true);
   });
 
   // The calendar edit and delete tools say which occurrences the user means (which_ones) from protocol 2.0.2. Below it

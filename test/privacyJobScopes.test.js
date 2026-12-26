@@ -8,7 +8,7 @@
 // scopes it is given are built on the real engine, and test/privacyLoop.test.js runs `privacyScope` through the real
 // `sendChat`.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivacyEngine } from '../agent/modules/privacyFilter/exchange.js';
 import { config } from './helpers/privacyFilter.js';
 import { TEST_KEY } from "./helpers/privacyFilter.js";
@@ -55,7 +55,6 @@ vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: vi.fn() }));
 vi.mock('../chat/modules/persistentChatStore.js', () => ({ loadIdMap: vi.fn(), saveIdMap: vi.fn(), saveIdMapImmediate: vi.fn() }));
 
-const { SETTINGS } = await import('../agent/modules/config.js');
 const { STRUCTURED_JSON_READER } = await import('../agent/modules/llm.js');
 const { PRIVACY_REFUSED, PrivacyLoopScope, PrivacyToolLoop, _resetPrivacyRefusedJobs, privacyRefusal, privacyRefusedJobs } = await import('../agent/modules/privacyLoop.js');
 const { TEXT_READER } = await import('../agent/modules/privacyFilter/exchange.js');
@@ -63,7 +62,6 @@ const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { runComposeEdit } = await import('../compose/modules/edit.js');
 
 const engine = new PrivacyEngine(config, TEST_KEY);
-const SHIPPED_PROTOCOL = SETTINGS.protocolVersion;
 const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 /** The scope each recorded send was given, built as sendChat builds it. */
 const scopes = () => h.send.mock.calls.map(([, options]) => options.privacyScope(engine));
@@ -73,19 +71,17 @@ beforeEach(() => {
   for (const k of Object.keys(h.store)) delete h.store[k];
   _resetPrivacyRefusedJobs();
 });
-afterEach(() => { SETTINGS.protocolVersion = SHIPPED_PROTOCOL; });
 
 describe('a reply precompute', () => {
-  it.each([['2.0.0', STRUCTURED_JSON_READER], ['1.11.6', null]])('at protocol %s is a job of its own, read as its reader reads it', async (protocol, reader) => {
-    SETTINGS.protocolVersion = protocol;
-    h.send.mockResolvedValue(textAnswer(protocol === '2.0.0' ? JSON.stringify({ body: 'Thanks.' }) : 'Body:\nThanks.'));
+  it('is a job of its own, read as its reader reads it', async () => {
+    h.send.mockResolvedValue(textAnswer(JSON.stringify({ body: 'Thanks.' })));
     await cacheReply('synthetic:one', header, {});
     await cacheReply('synthetic:two', header, {});
     const [one, two] = scopes();
     expect(one.flagsEveryRequest).toBe(true);
     expect(one.outer).toEqual([]);
     expect(one.context).not.toBe(two.context);
-    expect(h.send.mock.calls.map(([, options]) => options.privacyReader)).toEqual([reader, reader]);
+    expect(h.send.mock.calls.map(([, options]) => options.privacyReader)).toEqual([STRUCTURED_JSON_READER, STRUCTURED_JSON_READER]);
     expect(h.send.mock.calls[0][1].privacyLoop).toBeUndefined();
   });
 
@@ -112,8 +108,7 @@ describe('a reply precompute', () => {
     await cacheReply('synthetic:keyless', header, {});
     expect(h.send).toHaveBeenCalledTimes(2);
     expect(privacyRefusedJobs.has('reply', 'synthetic:keyless')).toBe(false);
-    h.send.mockResolvedValue(textAnswer('Body:\nThanks.'));
-    SETTINGS.protocolVersion = '1.11.6';
+    h.send.mockResolvedValue(textAnswer(JSON.stringify({ body: 'Thanks.' })));
     await cacheReply('synthetic:keyless', header, {});
     expect(h.send).toHaveBeenCalledTimes(3);
     expect(Object.keys(h.store).some((key) => key.endsWith('synthetic:keyless'))).toBe(true);
@@ -135,17 +130,18 @@ describe('a reply precompute', () => {
 });
 
 describe('a compose edit', () => {
+  const editAnswer = (body) => JSON.stringify({
+    response: 'Done.', add_to: [], remove_to: [], add_cc: [], remove_cc: [], add_bcc: [], remove_bcc: [], subject: 'Plan', body,
+  });
   const emptyThenBody = () => {
-    // The labelled reader finds no body in the first answer, so the edit retries once.
-    h.send.mockResolvedValueOnce(textAnswer('Response: Expanded the draft.\n\nSubject: Plan\n\nHello team.'))
-      .mockResolvedValueOnce(textAnswer('Subject: Plan\n\nBody:\nEdited draft.'));
+    // The first answer has no body, so the edit retries once.
+    h.send.mockResolvedValueOnce(textAnswer(editAnswer(''))).mockResolvedValueOnce(textAnswer(editAnswer('Edited draft.')));
   };
 
   it('a chat tool started sends on the calling round\'s scope, its body retry a new chain on the same scope', async () => {
     const outer = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.job(engine));
     outer.prepare({ messages: [{ role: 'user', content: 'Your verification code is 482193.' }] });
     const round = outer.roundScope(outer.recorder());
-    SETTINGS.protocolVersion = '1.11.6';
     emptyThenBody();
     const result = await runComposeEdit({ body: 'Draft.', request: 'Expand', privacyRound: round });
     expect(result.body).toBe('Edited draft.');
@@ -158,10 +154,9 @@ describe('a compose edit', () => {
   });
 
   it('with no round is one job: its body retry keeps the job\'s context, and the next edit gets a fresh one', async () => {
-    SETTINGS.protocolVersion = '1.11.6';
     emptyThenBody();
     await runComposeEdit({ body: 'Draft.', request: 'Expand' });
-    h.send.mockResolvedValueOnce(textAnswer('Subject: Plan\n\nBody:\nEdited draft.'));
+    h.send.mockResolvedValueOnce(textAnswer(editAnswer('Edited draft.')));
     await runComposeEdit({ body: 'Draft.', request: 'Again' });
     const [first, retry, next] = scopes();
     expect(first.outer).toEqual([]);
@@ -170,10 +165,9 @@ describe('a compose edit', () => {
     expect(next.context).not.toBe(first.context);
   });
 
-  it.each([['2.0.0', STRUCTURED_JSON_READER], ['1.11.6', null]])('at protocol %s reads both requests as readEditAnswer does', async (protocol, reader) => {
-    SETTINGS.protocolVersion = protocol;
+  it('reads both requests as processEditJson does', async () => {
     h.send.mockResolvedValue({ assistant: '' });
     await runComposeEdit({ body: 'Draft.', request: 'Expand' });
-    expect(h.send.mock.calls.map(([, options]) => options.privacyReader)).toEqual([reader, reader]);
+    expect(h.send.mock.calls.map(([, options]) => options.privacyReader)).toEqual([STRUCTURED_JSON_READER, STRUCTURED_JSON_READER]);
   });
 });
