@@ -46,7 +46,7 @@ function makeStorageMock() {
 }
 
 // A throwing storage.sync so any accidental Firefox-Sync write of a BYOK key
-// (which would carry it off-device, violating the "never leaves the device"
+// (which would carry it off-device, violating the "never synced"
 // invariant) is caught loudly by the test below.
 function makeSyncSpy() {
   return {
