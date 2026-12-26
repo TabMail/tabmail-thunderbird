@@ -19,7 +19,6 @@ FTS Database (per Thunderbird profile)
 - **engine.js** - Main orchestrator (RPC to native host, commands, keepalive, hot-reload)
 - **indexer.js** - Throttled crawler with backpressure and checkpoints  
 - **bodyExtract.js** - MIME to plaintext extractor
-- **worker.js** - Legacy WASM worker (deprecated, kept for reference)
 
 ## Native FTS Helper
 

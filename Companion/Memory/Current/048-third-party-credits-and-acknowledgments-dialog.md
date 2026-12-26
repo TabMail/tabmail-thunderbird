@@ -41,7 +41,9 @@ it with its pin, a section in `THIRD_PARTY_LICENSES.md` with a version check, an
   `pdf.min.mjs` and `pdf.worker.min.mjs`, and pdfjs-dist ships no core-js license. Check the embedded
   `core-js/blob/v<version>/LICENSE` string when bumping pdf.js, and update the version and text.
 - **pdf.js's wasm decoders (OpenJPEG, QCMS, JBIG2) are not shipped.** Only their JS glue is in the worker.
-  If `wasm/` is ever bundled, its `LICENSE_*` files must ship with it and be credited.
+  If `wasm/` is ever bundled, its `LICENSE_*` files must ship with it and be credited, and the page policy must
+  allow WebAssembly again: `script-src 'self'` refuses it, and pdf.js then computes a PDF's PostScript functions in
+  JavaScript (checked in Thunderbird 140 and 162: the same text).
 - `compose/libs/undo-manager.js` was deleted (2026-11-06). It was never loaded (not in the compose
   injection list; `TabMail.undoManager` is never assigned), and it was an independent implementation, not
   the MIT library it credited. `compose/modules/undo.js`, its only caller and never loaded either, went too.
