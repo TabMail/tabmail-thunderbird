@@ -4,7 +4,7 @@
 
 import { readValues } from "./privacyFilter/encoded.js";
 import * as idb from "./idbStorage.js";
-import { processSummaryJson, processSummaryResponse, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "./llm.js";
+import { processSummaryJson, sendChat, STRUCTURED_JSON_READER } from "./llm.js";
 import { PRIVACY_REFUSED, privacyRefusedJobs } from "./privacyLoop.js";
 // We'll build placeholder messages directly
 import { formatTimestampForAgent, getUserName } from "../../chat/modules/helpers.js";
@@ -383,12 +383,11 @@ export async function generateSummary(messageHeader, highPriority = false, job =
     log(`${PFX}Summary for ${uniqueKey} was stopped by the privacy filter earlier in this process; not sent again`, "debug");
     return null;
   }
-  const structured = takesStructuredJson();
   const resp = await sendChat([systemMsg], {
     ignoreSemaphore: highPriority,
     disableTools: false,
     job,
-    ...(structured && { privacyReader: STRUCTURED_JSON_READER }),
+    privacyReader: STRUCTURED_JSON_READER,
   });
   if (resp?.[PRIVACY_REFUSED]) privacyRefusedJobs.add("summary", uniqueKey);
   if (!resp?.assistant) {
@@ -396,10 +395,9 @@ export async function generateSummary(messageHeader, highPriority = false, job =
     return null;
   }
 
-  // From protocol 2.0.0 the backend sends the summary as JSON; below it, the labelled text. The stored form
-  // (`assistant_encoded`) is read: its ids in place, with the entries of those ids, which the record keeps.
+  // The stored form (`assistant_encoded`) is read: its ids in place, with the entries of those ids, which the record keeps.
   const answer = resp.assistant_encoded;
-  const parsed = structured ? processSummaryJson(answer.text) : processSummaryResponse(answer.text);
+  const parsed = processSummaryJson(answer.text);
   const result = parsed && { ...parsed, values: readValues(answer.values) };
   if (!result) {
     // Not the summary object: cache nothing, so the summary is asked for again later.

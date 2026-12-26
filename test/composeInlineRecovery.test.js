@@ -516,14 +516,15 @@ it.each(['first@example.com','First Person <first@example.com>'])('accepts nativ
  expect(api.compose.setComposeDetails).toHaveBeenCalledTimes(1);
 });
 
-async function actualDeltaProducer(raw) {
- const {processEditResponse}=await vi.importActual('../agent/modules/llm.js');
- return processEditResponse(raw);
+async function actualDeltaProducer(fields) {
+ const {processEditJson}=await vi.importActual('../agent/modules/llm.js');
+ return processEditJson(JSON.stringify({response:'Done.',add_to:[],remove_to:[],add_cc:[],remove_cc:[],add_bcc:[],remove_bcc:[],subject:'',body:'Expanded draft.',text_message:'Done.',change_command:'',...fields}));
 }
+const add=(...emails)=>emails.map(email=>({name:'',email}));
 it.each(['to','cc','bcc'])('removes mixed-case committed %s mailboxes from real parsed deltas',async field=>{
  const {w,tm,body}=setup('<p>Draft.</p>');const {api,current}=await wireBackground(w);
  current[field]=['KEEP@example.com','REMOVE@Example.COM'];
- const parsed=await actualDeltaProducer('-'+field+': remove@example.com\nBody: Expanded draft.');
+ const parsed=await actualDeltaProducer({['remove_'+field]:['remove@example.com']});
  expect(parsed[field+'Delta']).toEqual({adds:[],removes:['remove@example.com']});
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Remove address'}]});
  tm.showInlineEditDropdown();await tm._runInlineEditInstruction({instruction:'Remove address',wrapper:w.document.getElementById('tm-inline-edit')});
@@ -535,7 +536,7 @@ it.each(['to','cc','bcc'])('removes mixed-case committed %s mailboxes from real 
 it.each(['to','cc','bcc'])('deduplicates newly added %s addresses from the real parser',async field=>{
  const {w,tm,body}=setup('<p>Draft.</p>');const {api,current}=await wireBackground(w);
  const before=[...current[field]];
- const parsed=await actualDeltaProducer('+'+field+': added@example.com, ADDED@example.com\nBody: Expanded draft.');
+ const parsed=await actualDeltaProducer({['add_'+field]:add('added@example.com','ADDED@example.com')});
  expect(parsed[field+'Delta'].adds).toHaveLength(2);
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Add address'}]});
  tm.showInlineEditDropdown();await tm._runInlineEditInstruction({instruction:'Add address',wrapper:w.document.getElementById('tm-inline-edit')});
@@ -547,7 +548,7 @@ it.each(['to','cc','bcc'])('deduplicates newly added %s addresses from the real 
 it.each(['reply','forward'].flatMap(mode=>['html','plain'].map(format=>[mode,format])))('commits accepted recipients in %s %s mode',async(mode,format)=>{
  const {w,tm,body}=setup(format==='html'?'<p>Draft.</p>':'Draft.');const {api,current}=await wireBackground(w);
  current.type=mode;current.relatedMessageId=123;current.isPlainText=format==='plain';
- const parsed=await actualDeltaProducer('+To: added@example.com\nBody: Expanded draft.');
+ const parsed=await actualDeltaProducer({add_to:add('added@example.com')});
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Add address'}]});
  tm.showInlineEditDropdown();await tm._runInlineEditInstruction({instruction:'Add address',wrapper:w.document.getElementById('tm-inline-edit')});
  expect(runComposeEdit).toHaveBeenCalledWith(expect.objectContaining({mode,relatedEmailId:'123'}));
@@ -561,8 +562,8 @@ it.each(['to','cc','bcc'].flatMap(field=>['clear-all','remove-last','replace'].m
  const {w,tm,body}=setup('<p>Draft.</p>');const {api,current}=await wireBackground(w);
  current.to=['to@example.com'];current.cc=['cc@example.com'];current.bcc=['bcc@example.com'];
  const before=structuredClone(current);
- const raw=`-${field}: ${kind==='remove-last'?field+'@example.com':'*'}\n${kind==='replace'?`+${field}: replacement@example.com\n`:''}Body: Expanded draft.`;
- const result=await actualDeltaProducer(raw);
+ const fields={['remove_'+field]:[kind==='remove-last'?field+'@example.com':'*'],...(kind==='replace'&&{['add_'+field]:add('replacement@example.com')})};
+ const result=await actualDeltaProducer(fields);
  expect(result[field+'Delta'].removes).toEqual([kind==='remove-last'?field+'@example.com':'*']);
  expect(result[field+'Delta'].adds.length).toBe(kind==='replace'?1:0);
  runComposeEdit.mockResolvedValue({...result,chatHistory:[{userRequest:'Update'}]});
@@ -576,7 +577,7 @@ it.each(['to','cc','bcc'].flatMap(field=>['clear-all','remove-last','replace'].m
 it.each(['keyboard','click'])('routes a valid recipient edit to its own second compose window through %s',async action=>{
  const {w,tm,body}=setup('<p>Second draft.</p>');const {api,current,otherCurrent}=await wireBackground(w,2);
  const beforeFirst=structuredClone(current),beforeSecond=structuredClone(otherCurrent);
- const result=await actualDeltaProducer('+To: added@example.com\nBody: Expanded second draft.');
+ const result=await actualDeltaProducer({add_to:add('added@example.com'),body:'Expanded second draft.'});
  runComposeEdit.mockResolvedValue({...result,chatHistory:[{userRequest:'Add recipient'}]});
  tm.showInlineEditDropdown();const wrapper=w.document.getElementById('tm-inline-edit');
  wrapper._tm_iinput.value='Add recipient';
@@ -596,7 +597,7 @@ it.each(['to','cc','bcc'])('a remove and readd applies the requested recipient n
  const {w,tm,body}=setup('<p>Draft.</p>');const {api,current}=await wireBackground(w);
  current[field]=['Old Name <same@example.com>','keep@example.com'];
  const before=structuredClone(current);
- const parsed=await actualDeltaProducer(`-${field}: same@example.com\n+${field}: New Name <same@example.com>\nBody: Expanded draft.`);
+ const parsed=await actualDeltaProducer({['remove_'+field]:['same@example.com'],['add_'+field]:[{name:'New Name',email:'same@example.com'}]});
  expect(parsed[field+'Delta']).toEqual({removes:['same@example.com'],adds:[{name:'New Name',email:'same@example.com'}]});
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Update recipient'}]});
  tm.showInlineEditDropdown();await tm._runInlineEditInstruction({instruction:'Update recipient',wrapper:w.document.getElementById('tm-inline-edit')});
@@ -617,7 +618,7 @@ it.each(['to','cc','bcc'])('updates committed native rows while preserving unrel
   const pills=Array.from(row(f).querySelectorAll('mail-address-pill'));
   expect(pills.map(pill=>pill.fullAddress)).toEqual(before[f]);expect(pills.every(pill=>!pill.isEditing)).toBe(true);
  }
- const parsed=await actualDeltaProducer(`+${field}: added@example.com\nBody: Expanded draft.`);
+ const parsed=await actualDeltaProducer({['add_'+field]:add('added@example.com')});
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Add recipient'}]});
  tm.showInlineEditDropdown();await tm._runInlineEditInstruction({instruction:'Add recipient',wrapper:w.document.getElementById('tm-inline-edit')});
  expect(current).toEqual({...before,[field]:[...before[field],'added@example.com']});
@@ -633,7 +634,7 @@ it.each(['to','cc','bcc'])('deduplicates an addition against committed mixed-cas
  expect(current[field]).toEqual(['Existing Person <EXISTING@Example.COM>']);
  api.compose.setComposeDetails.mockClear();
  const before=structuredClone(current),otherBefore=structuredClone(otherCurrent);
- const parsed=await actualDeltaProducer('+'+field+': existing@example.com, new@example.com\nBody: Expanded draft.');
+ const parsed=await actualDeltaProducer({['add_'+field]:add('existing@example.com','new@example.com')});
  expect(parsed[field+'Delta'].adds.map(x=>x.email)).toEqual(['existing@example.com','new@example.com']);
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Add addresses'}]});
  tm.showInlineEditDropdown();await tm._runInlineEditInstruction({instruction:'Add addresses',wrapper:w.document.getElementById('tm-inline-edit')});
@@ -652,7 +653,7 @@ it.each([false,true])('commits simultaneous recipient rows (include Bcc: %s)',as
  expect([current.to,current.cc,current.bcc]).toEqual([['old-to@example.com'],['old-copy@example.com'],['old-blind@example.com']]);
  api.compose.setComposeDetails.mockClear();
  const before=structuredClone(current),otherBefore=structuredClone(otherCurrent);
- const parsed=await actualDeltaProducer('-To: *\n+To: New To <new-to@example.com>\n-Cc: *\n'+(includeBcc?'+Bcc: New Blind <new-blind@example.com>\n':'')+'Body: Expanded draft.');
+ const parsed=await actualDeltaProducer({remove_to:['*'],add_to:[{name:'New To',email:'new-to@example.com'}],remove_cc:['*'],...(includeBcc&&{add_bcc:[{name:'New Blind',email:'new-blind@example.com'}]})});
  expect(['to','cc'].every(field=>parsed[field+'Delta']!==undefined)).toBe(true);
  expect(parsed.bccDelta!==undefined).toBe(includeBcc);
  let release;runComposeEdit.mockImplementation(()=>new Promise(resolve=>release=resolve));
@@ -674,7 +675,7 @@ it.each([false,true])('commits simultaneous recipient rows (include Bcc: %s)',as
 it.each(['to','cc','bcc'].flatMap(deltaField=>['to','cc','bcc'].filter(field=>field!==deltaField).map(manualField=>[deltaField,manualField])))('%s proposal respects a newer committed %s edit',async(deltaField,manualField)=>{
  const {w,tm,body}=setup('<p>Draft.</p>');const {api,current,otherCurrent}=await wireBackground(w);
  const before=structuredClone(current),otherBefore=structuredClone(otherCurrent);
- const parsed=await actualDeltaProducer('+'+deltaField+': proposed@example.com\nBody: Expanded draft.');
+ const parsed=await actualDeltaProducer({['add_'+deltaField]:add('proposed@example.com')});
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Add a recipient'}]});
  let release;const nativeCommit=api.tmComposeRecipients.commit.getMockImplementation();
  api.tmComposeRecipients.commit.mockImplementationOnce((...args)=>new Promise((resolve,reject)=>{release=()=>nativeCommit(...args).then(resolve,reject)}));
@@ -699,7 +700,7 @@ it.each(['to','cc','bcc'])('preserves a newer manual %s recipient order',async f
  api._nativeWindow.SetComposeDetails({[field]:'alpha@example.com,beta@example.com'});
  expect(current[field]).toEqual(['alpha@example.com','beta@example.com']);
  api.compose.setComposeDetails.mockClear();const before=structuredClone(current),otherBefore=structuredClone(otherCurrent);
- const parsed=await actualDeltaProducer('+'+field+': proposed@example.com\nBody: Expanded draft.');
+ const parsed=await actualDeltaProducer({['add_'+field]:add('proposed@example.com')});
  runComposeEdit.mockResolvedValue({...parsed,chatHistory:[{userRequest:'Add a recipient'}]});
  let release;const nativeCommit=api.tmComposeRecipients.commit.getMockImplementation();
  api.tmComposeRecipients.commit.mockImplementationOnce((...args)=>new Promise((resolve,reject)=>{release=()=>nativeCommit(...args).then(resolve,reject)}));

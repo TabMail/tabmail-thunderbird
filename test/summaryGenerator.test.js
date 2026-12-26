@@ -65,10 +65,9 @@ const mockGetRealSubject = vi.fn(async (header) => header?.subject || "");
 
 // ─── Mock llm.js ────────────────────────────────────────────────────────────
 vi.mock("../agent/modules/llm.js", () => ({
-  // Protocol below 2.0.0: the labelled summary (the 2.0.0 JSON summary is in structuredJsonAnswers.test.js).
-  takesStructuredJson: vi.fn(() => false),
-  processSummaryJson: vi.fn(),
-  processSummaryResponse: vi.fn((text) => ({
+  STRUCTURED_JSON_READER: {},
+  // The real reader is in structuredJsonAnswers.test.js.
+  processSummaryJson: vi.fn((text) => ({
     blurb: "Test summary blurb",
     detailed: "Detailed summary",
     todos: "• Do something",
@@ -76,7 +75,7 @@ vi.mock("../agent/modules/llm.js", () => ({
   })),
   // An unflagged answer as the send step gives it: the answer and its stored form, with no entries.
   sendChat: vi.fn(async () => {
-    const text = "Todos:\n- Do something\n\nTwo-line summary:\nTest summary blurb\n\nReminder due date: none\nReminder content: none";
+    const text = JSON.stringify({ todos: ["Do something"], summary: "Test summary blurb", reminder: { due_date: null, due_time: null, content: null } });
     return { assistant: text, assistant_encoded: { text, values: [] } };
   }),
 }));
@@ -136,7 +135,7 @@ const {
 
 // ─── Re-import mocked modules for assertions ───────────────────────────────
 const idb = await import("../agent/modules/idbStorage.js");
-const { sendChat, processSummaryResponse } = await import(
+const { sendChat, processSummaryJson } = await import(
   "../agent/modules/llm.js"
 );
 const { getUniqueMessageKey, safeGetFull, extractBodyFromParts, indexHeader, saveChatLog } =
@@ -416,7 +415,7 @@ describe("generateSummary", () => {
 
     // Verify LLM was called
     expect(sendChat).toHaveBeenCalled();
-    expect(processSummaryResponse).toHaveBeenCalled();
+    expect(processSummaryJson).toHaveBeenCalled();
 
     // Verify result was cached
     expect(idb.set).toHaveBeenCalled();
@@ -638,7 +637,7 @@ describe("generateSummary", () => {
   });
 
   it("ensures reminder field is null when LLM result has no reminder", async () => {
-    processSummaryResponse.mockReturnValueOnce({
+    processSummaryJson.mockReturnValueOnce({
       blurb: "No reminder blurb",
       detailed: "",
       todos: "",

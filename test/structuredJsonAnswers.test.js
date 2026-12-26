@@ -2,15 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// structuredJsonAnswers.test.js — from protocol 2.0.0 the backend sends the summary, the precache
-// reply and every compose edit as one JSON object instead of labelled text. The add-on reads the
-// format its protocol gets: JSON at 2.0.0 and later, labelled text below. Every case here sets
-// SETTINGS.protocolVersion for the test (and restores it), so both forms are read whatever it ships at.
+// structuredJsonAnswers.test.js — the backend sends the summary, the precache reply and every
+// compose edit as one JSON object, the only form the add-on reads.
 //
 // The JSON answers below are the strings the backend's post-processor writes (JSON.stringify of
 // the summary, precache reply and compose edit objects).
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { textAnswer } from './helpers/storedFields.js';
 
 const h = vi.hoisted(() => {
@@ -54,19 +52,15 @@ vi.mock('../chat/tools/core.js', () => ({ executeToolsHeadless: vi.fn() }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ createIsolatedContext: vi.fn() }));
 vi.mock('../chat/modules/persistentChatStore.js', () => ({ loadIdMap: vi.fn(), saveIdMap: vi.fn(), saveIdMapImmediate: vi.fn() }));
 
-const { SETTINGS } = await import('../agent/modules/config.js');
-const { takesStructuredJson, processSummaryJson, processSummaryResponse, processReplyJson, processEditJson } = await import('../agent/modules/llm.js');
+const { processSummaryJson, processReplyJson, processEditJson } = await import('../agent/modules/llm.js');
 const { generateSummary } = await import('../agent/modules/summaryGenerator.js');
 const { cacheReply } = await import('../agent/modules/replyGenerator.js');
 const { runComposeEdit } = await import('../compose/modules/edit.js');
 
-const SHIPPED_PROTOCOL = SETTINGS.protocolVersion;
 beforeEach(() => {
   vi.clearAllMocks();
   for (const k of Object.keys(h.store)) delete h.store[k];
-  SETTINGS.protocolVersion = '2.0.0';
 });
-afterEach(() => { SETTINGS.protocolVersion = SHIPPED_PROTOCOL; });
 
 const summaryAnswer = (fields = {}) => JSON.stringify({
   todos: ['Reply to the invite', 'Book the room'],
@@ -81,24 +75,8 @@ const editAnswer = (fields = {}) => JSON.stringify({
   subject: '', body: 'Edited draft.', text_message: 'Edited.', change_command: '', ...fields,
 });
 
-describe('takesStructuredJson', () => {
-  it.each([
-    ['1.11.6', false], ['1.99.99', false], ['1.11', false], ['2.0.0', true], ['2.0.1', true], ['2.1.0', true], ['10.0.0', true],
-    ['2', true], ['2.0', true],
-  ])('protocol %s takes JSON: %s', (version, expected) => {
-    expect(takesStructuredJson(version)).toBe(expected);
-  });
-
-  it('reads the add-on protocol by default', () => {
-    SETTINGS.protocolVersion = '1.11.6';
-    expect(takesStructuredJson()).toBe(false);
-    SETTINGS.protocolVersion = '2.0.0';
-    expect(takesStructuredJson()).toBe(true);
-  });
-});
-
 describe('processSummaryJson', () => {
-  it('reads the summary into the same object the labelled reader returns', () => {
+  it('reads the summary into the object the cache holds', () => {
     expect(processSummaryJson(summaryAnswer())).toEqual({
       todos: '• Reply to the invite • Book the room',
       blurb: 'The team meets on Friday. Bring the draft.',
@@ -124,24 +102,8 @@ describe('processSummaryJson', () => {
     expect(processSummaryJson(summaryAnswer({ todos: ['None', ' ', 'Sign\nthe form'] })).todos).toBe('• Sign the form');
   });
 
-  // The labelled text the backend rebuilds from the same summary for a client below 2.0.0
-  // (labelledSummaryText in its response post-processor).
-  const labelledRebuild = ({ todos, summary, reminder }) => [
-    `Todos:\n${todos.length > 0 ? todos.map(todo => `• ${todo}`).join('\n') : '• None'}`,
-    `Two-line summary:\n${summary}`,
-    `Reminder due date:\n${reminder.due_date ?? 'None'}`,
-    `Reminder due time:\n${reminder.due_time ?? 'None'}`,
-    `Reminder content:\n${reminder.content ?? 'None'}`,
-  ].join('\n\n');
-
-  it.each([
-    ['no todos', { todos: [] }],
-    ['todos', {}],
-    ['no reminder', { reminder: { due_date: null, due_time: null, content: null } }],
-    ['a reminder with no date or time', { reminder: { due_date: null, due_time: null, content: 'Call back' } }],
-  ])('reads %s into the object the labelled reader makes of the same summary', (_name, fields) => {
-    const summary = JSON.parse(summaryAnswer(fields));
-    expect(processSummaryJson(JSON.stringify(summary))).toEqual(processSummaryResponse(labelledRebuild(summary)));
+  it('has "• None" for no todos', () => {
+    expect(processSummaryJson(summaryAnswer({ todos: [] })).todos).toBe('• None');
   });
 
   it('ignores keys it does not know', () => {
@@ -184,7 +146,7 @@ describe('processEditJson', () => {
     expect(processEditJson(editAnswer({ subject: ' ' })).subject).toBeUndefined();
   });
 
-  it('maps each recipient change to the delta the labelled reader returns', () => {
+  it('maps each recipient change to its delta', () => {
     const result = processEditJson(editAnswer({
       add_to: [{ name: 'Ann Example', email: 'ann@example.com' }, { name: '', email: 'Bo <bo@example.com>' }],
       remove_cc: ['Cy@Example.com'],
@@ -206,18 +168,18 @@ describe('processEditJson', () => {
     ['"*" beside another removal', { remove_to: ['*', 'a@example.com'] }],
     ['a recipient list that is not a list', { add_to: null }],
   ])('fails the edit (no body) for %s', (_name, fields) => {
-    expect(processEditJson(editAnswer(fields))).toEqual({ message: undefined });
+    expect(processEditJson(editAnswer(fields))).toEqual({});
   });
 
   it.each([['labelled text', 'Subject: Plan\nBody: Edited'], ['not JSON', 'Edited draft.']])('fails the edit for %s', (_name, text) => {
-    expect(processEditJson(text)).toEqual({ message: undefined });
+    expect(processEditJson(text)).toEqual({});
   });
 });
 
-describe('the callers read JSON at protocol 2.0.0', () => {
+describe('the callers read JSON', () => {
   const header = { id: 1, headerMessageId: 'synthetic@example.com', subject: 'Plan', author: 'Ann <ann@example.com>', date: new Date().toISOString() };
 
-  it('a summary is cached as the labelled reader would have cached it', async () => {
+  it('a summary is cached', async () => {
     h.send.mockResolvedValueOnce(textAnswer(summaryAnswer()));
     const result = await generateSummary(header);
     expect(result.blurb).toBe('The team meets on Friday. Bring the draft.');
@@ -273,35 +235,5 @@ describe('the callers read JSON at protocol 2.0.0', () => {
     const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Edit' });
     expect(h.send).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ body: '', error: 'empty_edit_body' });
-  });
-});
-
-describe('the callers read labelled text below 2.0.0', () => {
-  beforeEach(() => { SETTINGS.protocolVersion = '1.11.6'; });
-
-  it('a labelled summary is cached', async () => {
-    h.send.mockResolvedValueOnce(textAnswer('Todos:\n- Reply\n\nTwo-line summary:\nThe team meets.\n\nReminder due date: none\nReminder content: none'));
-    const result = await generateSummary({ id: 1, headerMessageId: 'old@example.com', subject: 'Plan', author: 'Ann', date: new Date().toISOString() });
-    expect(result.blurb).toBe('The team meets.');
-    expect(h.store['summary:old@example.com'].blurb).toBe('The team meets.');
-  });
-
-  it('a labelled precache reply stores its body', async () => {
-    h.send.mockResolvedValueOnce(textAnswer('Subject: Re: Plan\nBody: Thanks.'));
-    await cacheReply('synthetic:key', { id: 1, headerMessageId: 'old@example.com' }, {});
-    expect(h.store['reply:synthetic:key'].reply).toBe('Thanks.');
-  });
-
-  it.each([['no Body: line', 'Subject: Re: Plan\n\nThanks.'], ['no label at all', 'Thanks.'], ['nothing after Body:', 'Subject: Re: Plan\nBody:  ']])('a precache reply with %s stores nothing, never the raw text', async (_name, text) => {
-    h.send.mockResolvedValueOnce(textAnswer(text));
-    await cacheReply('synthetic:key', { id: 1, headerMessageId: 'old@example.com' }, {});
-    expect(h.send).toHaveBeenCalledTimes(1);
-    expect(Object.keys(h.store)).toEqual([]);
-  });
-
-  it('a labelled compose edit is applied', async () => {
-    h.send.mockResolvedValueOnce(textAnswer('Subject: New plan\n+To: ann@example.com\nBody: Edited draft.'));
-    const result = await runComposeEdit({ subject: 'Plan', body: 'Draft.', request: 'Add Ann' });
-    expect(result).toMatchObject({ subject: 'New plan', body: 'Edited draft.', toDelta: { adds: [{ name: '', email: 'ann@example.com' }], removes: [] } });
   });
 });

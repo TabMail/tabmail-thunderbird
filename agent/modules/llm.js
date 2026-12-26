@@ -1318,123 +1318,6 @@ export const FENCED_JSON_READER = jsonReader((text) => {
   }
 });
 
-/**
- * Helper – parse assistant response for email_edit workflow (v1.5.16+).
- *
- * Recognises the delta format:
- *   Response: ...
- *   +To: Name <email>, Name <email>        // recipients to ADD to To
- *   -To: email, email                      // recipients to REMOVE from To (or `*` = clear)
- *   +Cc: ... / -Cc: ... / +Bcc: ... / -Bcc: ... (analogous)
- *   Subject: ...
- *   Body: ...
- *
- * The six delta lines are optional. When NEITHER `+X:` nor `-X:` is present for
- * a field, its delta comes back as `undefined` — client keeps the existing
- * recipients untouched. When either is present, the field's delta is
- * `{ adds: [{name,email}], removes: [email|"*"] }`.
- *
- * @param {string} rawText - Raw response text
- * @returns {Object} - { subject?, body?, toDelta?, ccDelta?, bccDelta?, message? }
- */
-export function processEditResponse(rawText) {
-  let txt = (rawText || "").trim();
-
-  // Parse plain text lines for "Subject:" and "Body:"
-  const subjectMatch = txt.match(/^Subject:\s*(.*)$/im);
-  const bodyMatch = txt.match(/^Body:\s*([\s\S]*)$/im);
-
-  const toDelta = parseDeltaForField(txt, "To");
-  const ccDelta = parseDeltaForField(txt, "Cc");
-  const bccDelta = parseDeltaForField(txt, "Bcc");
-
-  if (subjectMatch || bodyMatch || toDelta !== undefined || ccDelta !== undefined || bccDelta !== undefined) {
-    return {
-      subject: subjectMatch ? subjectMatch[1].trim() : undefined,
-      body: bodyMatch ? bodyMatch[1].trim() : undefined,
-      toDelta,
-      ccDelta,
-      bccDelta,
-    };
-  }
-
-  return { message: rawText };
-}
-
-/**
- * Build a delta object for one recipient field by looking for both `+<field>:`
- * and `-<field>:` lines in the response. Returns `undefined` when neither line
- * is present (meaning: field should be untouched). Otherwise returns
- * `{ adds, removes }` where `adds` is `[{name,email}]` and `removes` is a list
- * of lowercased emails (with `"*"` preserved as a literal clear-all sentinel).
- */
-export function parseDeltaForField(rawText, field) {
-  const addRaw = extractLabelLine(rawText, "+", field);
-  const removeRaw = extractLabelLine(rawText, "-", field);
-  if (addRaw === undefined && removeRaw === undefined) return undefined;
-
-  const adds = [];
-  if (addRaw !== undefined) {
-    for (const entry of splitCommaRespectingQuotes(addRaw)) {
-      const parsed = splitNameAndEmail(entry);
-      if (parsed.email) adds.push(parsed);
-    }
-  }
-  const removes = [];
-  if (removeRaw !== undefined) {
-    for (const entry of splitCommaRespectingQuotes(removeRaw)) {
-      const trimmed = entry.trim();
-      if (trimmed === "*") {
-        removes.push("*");
-      } else {
-        const parsed = splitNameAndEmail(trimmed);
-        if (parsed.email) removes.push(parsed.email.toLowerCase());
-      }
-    }
-  }
-  return { adds, removes };
-}
-
-/**
- * Extract the raw content after a `{prefix}{label}:` line (e.g. `+To:` or `-Cc:`).
- * Returns `undefined` if that line is absent, otherwise a trimmed string (possibly empty).
- */
-export function extractLabelLine(rawText, prefix, label) {
-  const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp("^" + escapeRe(prefix) + escapeRe(label) + ":[ \\t]*(.*)$", "im");
-  const m = (rawText || "").match(re);
-  if (!m) return undefined;
-  return (m[1] || "").trim();
-}
-
-/**
- * Split a comma-separated recipient list into entries, ignoring commas that
- * appear inside quoted display names or inside angle-bracket email parts.
- */
-export function splitCommaRespectingQuotes(raw) {
-  const s = String(raw || "");
-  if (!s) return [];
-  const items = [];
-  let current = "";
-  let inQuotes = false;
-  let inAngles = false;
-  for (const ch of s) {
-    if (ch === '"') { inQuotes = !inQuotes; current += ch; continue; }
-    if (ch === "<") { inAngles = true; current += ch; continue; }
-    if (ch === ">") { inAngles = false; current += ch; continue; }
-    if (ch === "," && !inQuotes && !inAngles) {
-      const t = current.trim();
-      if (t) items.push(t);
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  const tail = current.trim();
-  if (tail) items.push(tail);
-  return items;
-}
-
 /** Split `Name <email>` / `<email>` / `email` into `{ name, email }`. */
 export function splitNameAndEmail(entry) {
   const trimmed = String(entry || "").trim();
@@ -1449,22 +1332,6 @@ export function splitNameAndEmail(entry) {
   return { name: "", email: trimmed };
 }
 
-/**
- * Whether the backend sends this add-on the summary, the precache reply and compose edits as JSON:
- * its protocol is at or above `SETTINGS.structuredJsonProtocolVersion`. The backend applies the same
- * rule (the marker file that switches it is numbered at that version), so each reader picks its
- * format from this, never by guessing from the answer.
- */
-export function takesStructuredJson(version = SETTINGS.protocolVersion) {
-  const parts = (v) => String(v).split(".").map(Number);
-  const have = parts(version);
-  const need = parts(SETTINGS.structuredJsonProtocolVersion);
-  for (let i = 0; i < need.length; i++) {
-    if ((have[i] || 0) !== need[i]) return (have[i] || 0) > need[i];
-  }
-  return true;
-}
-
 /** The JSON object `text` holds, else null. The backend sends the bare object, never fenced. */
 function jsonObject(text) {
   try {
@@ -1475,7 +1342,7 @@ function jsonObject(text) {
   }
 }
 
-/** The privacy reader of the 2.0.0 answers (`processSummaryJson`, `processReplyJson`, `readEditAnswer`): their decode
+/** The privacy reader of the answers read as JSON (`processSummaryJson`, `processReplyJson`, `processEditJson`): their decode
  * step alone. */
 export const STRUCTURED_JSON_READER = jsonReader(jsonObject);
 
@@ -1491,13 +1358,11 @@ function oneLineField(value) {
 }
 
 /**
- * Read a summary the backend sends as JSON (protocol 2.0.0 and later):
+ * Read a summary, which the backend sends as JSON:
  * `{"todos": [..], "summary": "..", "reminder": {"due_date", "due_time", "content"}, "text_message": ".."}`,
- * the reminder fields null for none. Returns the same object `processSummaryResponse` returns, so the
- * cache and everything that reads it are unchanged: todos as one bullet-joined line ("• a • b", and
- * "• None" for none, as the backend writes an empty list in labelled text), the
- * blurb on one line, a reminder only with content, its time only as HH:MM. `text_message` is for the
- * iOS chat view and is not read here. Null when `text` is not that object: the caller then caches
+ * the reminder fields null for none. Returns the summary as the cache holds it: todos as one bullet-joined
+ * line ("• a • b", and "• None" for none), the blurb on one line, a reminder only with content, its
+ * time only as HH:MM. `text_message` is for the iOS chat view and is not read here. Null when `text` is not that object: the caller then caches
  * nothing, and the summary is asked for again later.
  */
 export function processSummaryJson(text) {
@@ -1523,7 +1388,7 @@ export function processSummaryJson(text) {
 }
 
 /**
- * Read a precache reply the backend sends as JSON (protocol 2.0.0 and later):
+ * Read a precache reply, which the backend sends as JSON:
  * `{"subject": "..", "body": "..", "text_message": "..", "change_command": ".."}`. Returns the body,
  * or null when `text` is not that object or its body is blank: the caller then stores no reply.
  */
@@ -1539,9 +1404,9 @@ const SINGLE_ADDRESS_RE = /^[^\s@,<>]+@[^\s@,<>]+$/;
 
 /**
  * One recipient field's change from a JSON compose edit: `undefined` when both lists are empty (the
- * field is untouched), else `{ adds: [{name,email}], removes: [email|"*"] }` as `parseDeltaForField`
- * returns it. Null when an item is malformed: not a list, an add or removal that is not one
- * address, or `"*"` beside other removals. Each item may be written `Name <address>`.
+ * field is untouched), else `{ adds: [{name,email}], removes: [email|"*"] }`. Null when an item is
+ * malformed: not a list, an add or removal that is not one address, or `"*"` beside other removals.
+ * Each item may be written `Name <address>`.
  */
 function jsonRecipientDelta(addList, removeList) {
   if (!Array.isArray(addList) || !Array.isArray(removeList)) return null;
@@ -1569,23 +1434,23 @@ function jsonRecipientDelta(addList, removeList) {
 }
 
 /**
- * Read a compose edit the backend sends as JSON (protocol 2.0.0 and later): `response`, the six
+ * Read a compose edit, which the backend sends as JSON: `response`, the six
  * recipient changes (`add_to` items `{name, email}`, `remove_to` items an email or `"*"` to clear the
- * field, likewise cc and bcc), `subject`, `body`, `text_message` and `change_command`. Returns the same
- * object `processEditResponse` returns. A blank subject keeps the draft's subject (undefined). An
+ * field, likewise cc and bcc), `subject`, `body`, `text_message` and `change_command`. Returns
+ * `{ subject, body, toDelta, ccDelta, bccDelta }`. A blank subject keeps the draft's subject (undefined). An
  * answer that is not that object, has a blank body or a malformed recipient item gives
- * `{ message: undefined }`, which the caller treats as an edit with no body (it retries once, then
+ * `{}`, which the caller treats as an edit with no body (it retries once, then
  * fails visibly). `response`, `text_message` and `change_command` are for the iOS chat view and are
  * not read here.
  */
 export function processEditJson(rawText) {
   const object = jsonObject(rawText);
   const body = object && typeof object.body === "string" ? object.body : "";
-  if (!object || !body.trim()) return { message: undefined };
+  if (!object || !body.trim()) return {};
   const toDelta = jsonRecipientDelta(object.add_to, object.remove_to);
   const ccDelta = jsonRecipientDelta(object.add_cc, object.remove_cc);
   const bccDelta = jsonRecipientDelta(object.add_bcc, object.remove_bcc);
-  if (toDelta === null || ccDelta === null || bccDelta === null) return { message: undefined };
+  if (toDelta === null || ccDelta === null || bccDelta === null) return {};
   const subject = trimmedString(object.subject);
   return {
     subject: subject ? subject : undefined,
@@ -1594,138 +1459,6 @@ export function processEditJson(rawText) {
     ccDelta,
     bccDelta,
   };
-}
-
-/** Read a compose edit in the format this add-on's protocol gets: JSON from 2.0.0, labelled text below. */
-export function readEditAnswer(rawText) {
-  return takesStructuredJson() ? processEditJson(rawText) : processEditResponse(rawText);
-}
-
-/**
- * Parse summary response into structured format.
- * Extracts todos, blurb, and reminder from LLM response.
- * 
- * @param {string} text - Raw summary response
- * @returns {Object} - {todos: string, blurb: string, reminder: {dueDate: string|null, content: string}|null}
- */
-export function processSummaryResponse(text) {
-  // 1. Pre-clean: strip markdown heading markers like "##" or "###" that the LLM might insert.
-  //    We remove only the leading hash symbols so the actual section headers ("Todos:") remain.
-  const preCleaned = text.replace(/^#+\s*/gm, "");
-
-  let todosSection = "";
-  let twoLineSection = "";
-  let reminderDueDateSection = "";
-  let reminderDueTimeSection = "";
-  let reminderContentSection = "";
-
-  const regexTodos = /Todos:\s*([\s\S]*?)(?:Two-line summary:|$)/i;
-  const regexTwoLine = /Two-line summary:\s*([\s\S]*?)(?:Reminder due date:|$)/i;
-  // Due date stops at "Reminder due time:" or "Reminder content:" (backward compat if time field absent)
-  const regexReminderDueDate = /Reminder due date:\s*([\s\S]*?)(?:Reminder due time:|Reminder content:|$)/i;
-  const regexReminderDueTime = /Reminder due time:\s*([\s\S]*?)(?:Reminder content:|$)/i;
-  const regexReminderContent = /Reminder content:\s*([\s\S]*?)$/i;
-
-  const todosMatch = preCleaned.match(regexTodos);
-  if (todosMatch) {
-    todosSection = todosMatch[1].trim();
-  }
-
-  const twoLineMatch = preCleaned.match(regexTwoLine);
-  if (twoLineMatch) {
-    twoLineSection = twoLineMatch[1].trim();
-  }
-
-  const reminderDueDateMatch = preCleaned.match(regexReminderDueDate);
-  if (reminderDueDateMatch) {
-    reminderDueDateSection = reminderDueDateMatch[1].trim();
-  }
-
-  const reminderDueTimeMatch = preCleaned.match(regexReminderDueTime);
-  if (reminderDueTimeMatch) {
-    reminderDueTimeSection = reminderDueTimeMatch[1].trim();
-  }
-
-  const reminderContentMatch = preCleaned.match(regexReminderContent);
-  if (reminderContentMatch) {
-    reminderContentSection = reminderContentMatch[1].trim();
-  }
-
-  // 2. Normalise the Todos list into the bullet-delimited format expected by the banner UI.
-  let todosClean = "";
-  if (todosSection) {
-    // Split on newlines, discard empties, strip common list prefixes ("1.", "-", etc.).
-    const rawItems = todosSection
-      .split(/\n+/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const cleanedItems = rawItems.map((line) =>
-      line.replace(/^(\d+[\.)]|[-*•])\s*/, "").trim()
-    );
-    if (cleanedItems.length) {
-      todosClean = cleanedItems
-        .map((it) => `• ${it}`)
-        .join(" ")
-        .trim();
-    }
-  }
-
-  // Fallback if we didn't manage to parse any list items.
-  if (!todosClean) {
-    todosClean = todosSection.replace(/\n/g, " ").trim();
-  }
-
-  const blurbClean = twoLineSection.replace(/\n/g, " ").trim();
-  
-  // 3. Parse reminder due date, due time, and content
-  let reminderObj = null;
-
-  const dueDateClean = reminderDueDateSection.replace(/\n/g, " ").trim();
-  const dueTimeClean = reminderDueTimeSection.replace(/\n/g, " ").trim();
-  const contentClean = reminderContentSection.replace(/\n/g, " ").trim();
-
-  log(`[LLM] Parsing reminder - dueDate len=${dueDateClean.length}, dueTime len=${dueTimeClean.length}, content len=${contentClean.length}`);
-
-  // Check if we have valid reminder content
-  if (contentClean && contentClean.toLowerCase() !== "none" && contentClean !== "") {
-    // Parse due date - backend post-processor converts relative dates to YYYY-MM-DD
-    // We accept YYYY-MM-DD format here; if format is invalid, set to null
-    let dueDate = null;
-
-    if (dueDateClean && dueDateClean.toLowerCase() !== "none" && dueDateClean !== "") {
-      // Check for full YYYY-MM-DD format (backend should have converted relative dates)
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dueDateClean)) {
-        dueDate = dueDateClean;
-        log(`[LLM] ✓ Valid reminder parsed (content len=${contentClean.length})`);
-      } else {
-        // Backend should have converted this - log warning if it didn't
-        log(`[LLM] ⚠️ Unexpected date format from backend (len=${dueDateClean.length}), expected YYYY-MM-DD`, "warn");
-        // Still store it - might be a relative date that wasn't converted
-        dueDate = dueDateClean;
-      }
-    }
-
-    // Parse due time - HH:MM format (24-hour)
-    let dueTime = null;
-    if (dueTimeClean && dueTimeClean.toLowerCase() !== "none" && dueTimeClean !== "") {
-      if (/^\d{2}:\d{2}$/.test(dueTimeClean)) {
-        dueTime = dueTimeClean;
-        log(`[LLM] ✓ Valid reminder time parsed`);
-      } else {
-        log(`[LLM] ⚠️ Unexpected time format (len=${dueTimeClean.length}), expected HH:MM`, "warn");
-      }
-    }
-
-    reminderObj = {
-      dueDate: dueDate,
-      dueTime: dueTime,
-      content: contentClean
-    };
-  } else {
-    log(`[LLM] No valid reminder content found (content len=${contentClean.length})`);
-  }
-
-  return { todos: todosClean, blurb: blurbClean, reminder: reminderObj };
 }
 
 /**

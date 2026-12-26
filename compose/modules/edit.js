@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readEditAnswer, sendChat, STRUCTURED_JSON_READER, takesStructuredJson } from "../../agent/modules/llm.js";
+import { processEditJson, sendChat, STRUCTURED_JSON_READER } from "../../agent/modules/llm.js";
 import { PrivacyLoopScope } from "../../agent/modules/privacyLoop.js";
 import { getUserCompositionPrompt, getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
 import { extractBodyFromParts, safeGetFull, saveChatLog, splitConvertedTextForQuote } from "../../agent/modules/utils.js";
@@ -178,12 +178,12 @@ export async function runComposeEdit({
 } = {}) {
   const startTime = performance.now();
   // Each request is a chain of its own on the edit's one scope, made at its first request: the round of the chat tool
-  // that started it (a value keeps its placeholder), or a job's fresh context. The answer is read as `readEditAnswer`
+  // that started it (a value keeps its placeholder), or a job's fresh context. The answer is read as `processEditJson`
   // reads it.
   let scope = null;
   const privacy = {
     privacyScope: (engine) => (scope ??= PrivacyLoopScope.nested(privacyRound, engine)),
-    privacyReader: takesStructuredJson() ? STRUCTURED_JSON_READER : null,
+    privacyReader: STRUCTURED_JSON_READER,
   };
   try {
     // Get user composition prompt
@@ -253,22 +253,21 @@ export async function runComposeEdit({
 
     let assistantResp = response?.assistant || "";
     let wasThrottled = response?.wasThrottled || false;
-    // JSON from protocol 2.0.0, labelled text below it (`readEditAnswer`).
-    let parsed = readEditAnswer(assistantResp);
+    let parsed = processEditJson(assistantResp);
     const hasBody = value => typeof value === "string" && value.trim().length > 0;
-    if (!hasBody(parsed.body || parsed.message)) {
+    if (!hasBody(parsed.body)) {
       // The server already asks again for an answer without a body. This also covers one whose recipient changes
       // `processEditJson` refuses (an address it can't read), which the server lets through.
       // Retry the original task once, without replaying malformed output as
       // conversation history or repeating tool side effects.
-      // Worded for either answer format: the prompt itself says how to label or structure the body.
+      // The prompt itself says how the answer is structured.
       const retryMessage = {...systemMsg, user_request: `${request}\n\nReturn the complete edited draft. The body must not be empty.`};
       // A new chain on the same scope, since its request differs.
       response = await sendChat([retryMessage], {disableTools: true, ignoreSemaphore, ...privacy});
       assistantResp = response?.assistant || "";
       wasThrottled ||= response?.wasThrottled || false;
-      parsed = readEditAnswer(assistantResp);
-      if (response?.err || !hasBody(parsed.body || parsed.message)) {
+      parsed = processEditJson(assistantResp);
+      if (response?.err || !hasBody(parsed.body)) {
         return {body: "", error: "empty_edit_body", raw: "", messages: [systemMsg], chatHistory, wasThrottled};
       }
     }
@@ -305,7 +304,7 @@ export async function runComposeEdit({
 
     return {
       subject: parsed.subject,
-      body: parsed.body || parsed.message || "",
+      body: parsed.body || "",
       // Recipient deltas from the LLM response (v1.5.16+). `undefined` = field
       // was not touched → client keeps current recipients. Otherwise a
       // `{ adds: [{name,email}], removes: [email|"*"] }` object.

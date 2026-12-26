@@ -4,18 +4,16 @@
 
 // A summary the privacy filter stopped (a filter failure, or an answer holding a placeholder the request did not carry)
 // costs one send per process: the queue asks for it again at every pass, and each pass would pay a model call for the
-// same refusal. A summary that failed for any other reason is asked for again, as before. At 2.0.0 the
-// summary's JSON is restored after its own parse (STRUCTURED_JSON_READER); below it, the answer is text.
+// same refusal. A summary that failed for any other reason is asked for again, as before. The
+// summary's JSON is restored after its own parse (STRUCTURED_JSON_READER).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const h = vi.hoisted(() => ({ sendChat: vi.fn(), structured: false }));
+const h = vi.hoisted(() => ({ sendChat: vi.fn() }));
 
 vi.mock("../agent/modules/llm.js", () => ({
   sendChat: (...args) => h.sendChat(...args),
   processSummaryJson: () => null,
-  processSummaryResponse: () => null,
-  takesStructuredJson: () => h.structured,
   STRUCTURED_JSON_READER: { kind: "json", read: () => null },
 }));
 vi.mock("../agent/modules/idbStorage.js", () => ({ get: async () => ({}), set: async () => {}, getAllKeys: async () => [] }));
@@ -48,7 +46,6 @@ const header = { id: 1, headerMessageId: "synthetic@example.com", subject: "Synt
 beforeEach(() => {
   _resetPrivacyRefusedJobs();
   h.sendChat.mockReset();
-  h.structured = false;
 });
 
 describe("a summary the privacy filter stopped", () => {
@@ -64,12 +61,9 @@ describe("a summary the privacy filter stopped", () => {
     expect(h.sendChat).toHaveBeenCalledTimes(3);
   });
 
-  it("declares the JSON reader only at 2.0.0", async () => {
+  it("declares the JSON reader", async () => {
     h.sendChat.mockResolvedValue(null);
     await generateSummary(header);
-    expect("privacyReader" in h.sendChat.mock.calls[0][1]).toBe(false);
-    h.structured = true;
-    await generateSummary(header);
-    expect(h.sendChat.mock.calls[1][1].privacyReader).toEqual({ kind: "json", read: expect.any(Function) });
+    expect(h.sendChat.mock.calls[0][1].privacyReader).toEqual({ kind: "json", read: expect.any(Function) });
   });
 });
