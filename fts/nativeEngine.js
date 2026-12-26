@@ -761,11 +761,28 @@ async function ensureConnected() {
 /**
  * Send RPC to native helper (auto-reconnects if needed)
  */
-async function nativeRPC(
+function nativeRPC(
   method,
   paramsOrFactory,
   { bootstrapPhase = null, expectedState = null } = {},
 ) {
+  const RPC_TIMEOUT_MS = SETTINGS?.memoryManagement?.nativeRpcTimeoutMs || 60_000;
+  const id = `rpc-${++messageId}`;
+  // One deadline for the wait until the helper is ready and for its answer: a
+  // request whose deadline ends while it waits is never sent.
+  let expire;
+  const expired = new Promise((_, reject) => { expire = reject; });
+  const timer = setTimeout(() => {
+    pendingRPCs.delete(id);
+    expire(new Error(`Native RPC '${method}' timed out after ${RPC_TIMEOUT_MS}ms`));
+  }, RPC_TIMEOUT_MS);
+  const clear = () => clearTimeout(timer);
+  const answer = _sendNativeRPC(id, method, paramsOrFactory, { bootstrapPhase, expectedState, expired });
+  answer.then(clear, clear);
+  return answer;
+}
+
+async function _sendNativeRPC(id, method, paramsOrFactory, { bootstrapPhase, expectedState, expired }) {
   let ready = null;
   // Bootstrap has two ordered readiness phases on the same port generation:
   // hello publishes capabilities, then init earns operational readiness.
@@ -780,7 +797,7 @@ async function nativeRPC(
     if (!expectedState) throw new Error("Native FTS bootstrap generation missing");
     ready = await _awaitNativeHello(expectedState);
   } else {
-    const reconnected = await ensureConnected();
+    const reconnected = await Promise.race([ensureConnected(), expired]);
     if (!reconnected || !nativePort) {
       throw new Error("Native FTS helper not connected");
     }
@@ -797,29 +814,15 @@ async function nativeRPC(
     ? paramsOrFactory(ready?.info || null)
     : paramsOrFactory;
   
-  const id = `rpc-${++messageId}`;
-  const RPC_TIMEOUT_MS = SETTINGS?.memoryManagement?.nativeRpcTimeoutMs || 60_000;
-
   let result;
   try {
     result = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (pendingRPCs.has(id)) {
-          pendingRPCs.delete(id);
-          reject(new Error(`Native RPC '${method}' timed out after ${RPC_TIMEOUT_MS}ms`));
-        }
-      }, RPC_TIMEOUT_MS);
-
-      pendingRPCs.set(id, {
-        method,
-        resolve: (val) => { clearTimeout(timer); resolve(val); },
-        reject: (err) => { clearTimeout(timer); reject(err); },
-      });
+      pendingRPCs.set(id, { method, resolve, reject });
+      expired.catch(reject);
 
       try {
         rpcPort.postMessage({ id, method, params });
       } catch (error) {
-        clearTimeout(timer);
         pendingRPCs.delete(id);
         reject(error);
       }
