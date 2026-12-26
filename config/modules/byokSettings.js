@@ -58,16 +58,16 @@ export const PROVIDER_KEY_URLS = {
 // ZDR disclaimers — copied verbatim from iOS BYOKProviderInfo.zdrDisclaimer.
 export const PROVIDER_ZDR = {
   openai:
-    "Your key and prompts go directly to OpenAI. By default OpenAI doesn't train on API data but keeps 30-day abuse-monitoring logs. True zero retention requires an enterprise agreement.",
+    "Your key and prompts go to OpenAI through TabMail's servers, which don't store them. By default OpenAI doesn't train on API data but keeps 30-day abuse-monitoring logs. True zero retention requires an enterprise agreement.",
   anthropic:
-    "Your key and prompts go directly to Anthropic. API traffic is not used for training. Logs are retained ~30 days.",
+    "Your key and prompts go to Anthropic through TabMail's servers, which don't store them. API traffic is not used for training. Logs are retained ~30 days.",
   google:
-    "Your key and prompts go directly to Google. Only the paid Gemini API tier guarantees no training — free-tier keys may be used to improve Google's models.",
+    "Your key and prompts go to Google through TabMail's servers, which don't store them. Only the paid Gemini API tier guarantees no training — free-tier keys may be used to improve Google's models.",
 };
 
 // Shown whenever any tier uses a non-TabMail provider (matches iOS cost footer).
 export const COST_WARNING =
-  "Choosing a provider other than TabMail sends requests directly to that provider on your own API key and can incur significant API costs. We strongly recommend TabMail's built-in models unless you have a special pricing agreement with the provider.";
+  "Choosing a provider other than TabMail runs your requests on your own API key with that provider and can incur significant API costs. We strongly recommend TabMail's built-in models unless you have a special pricing agreement with the provider.";
 
 // ---------------------------------------------------------------------------
 // Backend model endpoints (no backend changes — same routes iOS uses)
