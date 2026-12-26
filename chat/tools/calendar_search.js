@@ -10,7 +10,7 @@ import { readEachCalendar, withUnreadNote } from "../modules/calendarUnread.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { toIsoNoMs } from "../modules/helpers.js";
 import { recurrenceMark } from "../modules/recurrence.js";
-import { repeatedHourOffset } from "../modules/repeatedHour.js";
+import { momentsInZone, repeatedHourOffset, unknownZoneError, wallClockAt } from "../modules/repeatedHour.js";
 import { createToolSessions } from "../modules/toolSessions.js";
 
 // ====================================================================
@@ -110,6 +110,7 @@ function normalizeArgs(args = {}) {
     from_date: args?.from_date || "",
     to_date: args?.to_date || "",
     query: typeof args?.query === "string" ? args.query : "",
+    timezone: typeof args?.timezone === "string" ? args.timezone : "",
   };
 }
 
@@ -225,11 +226,10 @@ async function buildCalendarSummary(args) {
   // The model's `timezone` is free text. A zone Intl rejects would make every
   // instant below fall back to "now" and give an empty or wrong listing, so it
   // is an error the model can correct, returned before the session is cached.
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: userTz });
-  } catch (e) {
-    log(`[TMDBG CalendarSummary] Unknown time zone ${userTz}: ${e}`, "error");
-    return { error: `Unknown time zone "${userTz}". Use an IANA zone such as "Pacific/Auckland".` };
+  const zoneError = unknownZoneError(userTz);
+  if (zoneError) {
+    log(`[TMDBG CalendarSummary] ${zoneError}`, "error");
+    return { error: zoneError };
   }
 
   // Step 2: Normalize date range inputs
@@ -250,7 +250,8 @@ async function buildCalendarSummary(args) {
 
   // The requested days. An all-day event covers the days from its start to the one before its end, or its start alone.
   const firstDayKey = makeDayKeyFromNormalized(normalizedFromDate);
-  const endDayKey = makeDayKeyFromNormalized(new Date(normalizedToDate.getTime() - 1));
+  // Before the end is a moment before it, not an earlier clock time: a day whose midnight the clocks skip begins at 01:00.
+  const endDayKey = makeDayKeyFromNormalized(normalizeTimeInput(Date.parse(toIso) - 1, userTz));
   const { items, unread } = await readEachCalendar(targetCalendars, fromIso, toIso,
     ({ startDay, endDay }) => startDay <= endDayKey && (startDay >= firstDayKey || endDay > firstDayKey));
 
@@ -382,7 +383,7 @@ async function buildCalendarSummary(args) {
   if (!hasQueryFilter) {
     for (let d = new Date(normalizedFromDate); d < normalizedToDate; d.setDate(d.getDate() + 1)) {
       const dayKey = makeDayKeyFromNormalized(new Date(d));
-      if (dayKey) {
+      if (dayKey && dayKey <= endDayKey) {
         allDayKeys.add(dayKey);
       }
     }
@@ -541,16 +542,31 @@ function formatHour(d, offsetLabel) {
 
 // enumerateDayKeys function removed - replaced by direct date iteration with normalized dates
 
+/**
+ * The end of the day that begins at the moment `ms` in a named `timezone`: the
+ * next day's first moment, not 24 hours on, for the days the clocks change.
+ * Null when no day begins then, or no zone is named.
+ */
+function endOfDayFrom(ms, timezone) {
+  const day = wallClockAt(ms, timezone).digits.slice(0, 10);
+  if (momentsInZone(day, timezone)?.[0] !== ms) return null;
+  const next = new Date(Date.parse(day) + (Number(CHAT_SETTINGS.msPerDay) || 86400000));
+  return momentsInZone(next.toISOString().slice(0, 10), timezone)[0];
+}
+
 function resolveDateRange(args) {
   let fromIso;
   let toIso;
   
-  // Get user timezone for proper date handling
-  const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  
+  // Dates and times without an offset are on the clock of the zone named, else on the computer's (#635).
+  const { timezone } = normalizeArgs(args);
+
   if (typeof args.from_date === "string" || typeof args.to_date === "string") {
     // Handle from_date
-    if (typeof args.from_date === "string" && args.from_date) {
+    const fromInZone = momentsInZone(args.from_date, timezone);
+    if (fromInZone) {
+      fromIso = toIsoNoMs(new Date(fromInZone[0]));
+    } else if (typeof args.from_date === "string" && args.from_date) {
       // If no time component provided (only date), parse directly to avoid UTC midnight issues
       if (args.from_date.match(/^\d{4}-\d{2}-\d{2}$/)) {
         // Date-only format: parse year-month-day directly to create local date
@@ -568,7 +584,11 @@ function resolveDateRange(args) {
     }
     
     // Handle to_date
-    if (typeof args.to_date === "string" && args.to_date) {
+    const isDay = /^\d{4}-\d{2}-\d{2}$/.test(args.to_date);
+    const toInZone = momentsInZone(args.to_date, timezone);
+    if (toInZone) {
+      toIso = toIsoNoMs(new Date(isDay ? endOfDayFrom(toInZone[0], timezone) : toInZone.at(-1)));
+    } else if (typeof args.to_date === "string" && args.to_date) {
       // If no time component provided (only date), parse directly to avoid UTC midnight issues
       if (args.to_date.match(/^\d{4}-\d{2}-\d{2}$/)) {
         // Date-only format: parse year-month-day directly to create local date at end of day
@@ -583,7 +603,8 @@ function resolveDateRange(args) {
       }
     } else {
       const step = Number(CHAT_SETTINGS.msPerDay) || 86400000;
-      const fallbackEnd = toIsoNoMs(new Date(new Date(fromIso).getTime() + step));
+      const dayEnd = fromInZone && endOfDayFrom(fromInZone[0], timezone);
+      const fallbackEnd = toIsoNoMs(new Date(dayEnd ?? new Date(fromIso).getTime() + step));
       toIso = fallbackEnd;
     }
   } else {
@@ -600,6 +621,7 @@ function resolveDateRange(args) {
     const now = new Date();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
+    if (timezone) start.setTime(momentsInZone(wallClockAt(now.getTime(), timezone).digits.slice(0, 10), timezone)[0]);
     const step = Number(CHAT_SETTINGS.msPerDay) || 86400000;
     const hasQuery = typeof args?.query === "string" && args.query.trim().length > 0;
     if (hasQuery) {
@@ -610,7 +632,7 @@ function resolveDateRange(args) {
       fromIso = toIsoNoMs(rangeStart);
       toIso = toIsoNoMs(rangeEnd);
     } else {
-      const end = new Date(start.getTime() + step);
+      const end = new Date((timezone && endOfDayFrom(start.getTime(), timezone)) || start.getTime() + step);
       fromIso = toIsoNoMs(start);
       toIso = toIsoNoMs(end);
     }

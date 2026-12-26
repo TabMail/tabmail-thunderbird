@@ -29,6 +29,8 @@ const pad2 = (n) => String(n).padStart(2, "0");
 // reading the digits as UTC and back), followed by "(UTC±H[:MM])".
 const SHOWN_ISO = /^\s*(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?\s*\(UTC([+-])(0|[1-9]|1[0-4])(?::([0-5]\d))?\)\s*$/;
 const NAIVE_ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
+// A date, or a date and time without an offset, as the model gives one.
+const DATE_OR_NAIVE_ISO = /^\s*(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*$/;
 
 /**
  * A moment's wall-clock digits ("YYYY-MM-DDTHH:MM:SS") and UTC offset
@@ -73,6 +75,42 @@ export function instantsOnClock(digits, timeZone) {
     if (wallClockAt(ms, timeZone).digits === digits) found.add(ms);
   }
   return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * The moments (epoch ms, ascending) a date or a time without an offset names
+ * on the clock of a named `timeZone`, or null when no zone is named or
+ * `value` is anything else, a time with its own offset included: the caller
+ * then reads it as it does without a zone (#635). A date is its midnight. A
+ * time the clocks repeat is two moments; one they skip is read with the
+ * offset before the change, as JavaScript reads it on the computer's clock.
+ * @param {string} value
+ * @param {string} [timeZone] - IANA zone
+ * @returns {number[]|null}
+ */
+export function momentsInZone(value, timeZone) {
+  const m = timeZone ? DATE_OR_NAIVE_ISO.exec(String(value ?? "")) : null;
+  if (!m) return null;
+  const digits = `${m[1]}T${m[2] || "00:00"}:${m[3] || "00"}`;
+  const wallAsUtc = Date.parse(`${digits}Z`);
+  if (isNaN(wallAsUtc)) return null;
+  const named = instantsOnClock(digits, timeZone);
+  return named.length ? named : [wallAsUtc - wallClockAt(wallAsUtc - PROBE_MS, timeZone).offsetMinutes * MINUTE_MS];
+}
+
+/**
+ * What to answer a call that names a `timeZone` Intl doesn't know (the model's
+ * is free text), so it can be corrected; null for a zone it knows.
+ * @param {string} timeZone
+ * @returns {string|null}
+ */
+export function unknownZoneError(timeZone) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return null;
+  } catch (_) {
+    return `Unknown time zone "${timeZone}". Use an IANA zone such as "Pacific/Auckland".`;
+  }
 }
 
 /**

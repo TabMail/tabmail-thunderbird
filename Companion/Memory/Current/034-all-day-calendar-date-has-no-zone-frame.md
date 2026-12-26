@@ -237,3 +237,19 @@ UTC answered "No entries matched." Thunderbird 159, measured headless, finds it:
 `calculateDates` searches from the range's start moved back by the series' length. The harness now does
 both; method and detail in
 [052-measure-calendar-behaviour-in-real-thunderbird-headless.md](052-measure-calendar-behaviour-in-real-thunderbird-headless.md).
+
+## Dates given with a named zone (#635)
+
+`calendar_read`, `calendar_search` and `calendar_event_read` take a `timezone`, and their descriptions say that every date and
+time without an offset is read in it. Until #635 the range and the `start_iso` were read on the
+computer's clock, so "Friday in Tokyo" on a computer in Vancouver left out Friday morning and listed Saturday morning, and the
+same dates asked for in a second zone in one turn got the first zone's saved list. Now `momentsInZone` (`repeatedHour.js`)
+turns such a value into its moments, and returns null for anything else (no zone named, a time with its own offset), which is
+then read as before. A range begins at the first of two moments and ends at the last; a zone without dates means that zone's
+today; an all-day event starts at midnight in the zone named. A day asked for without its
+end ends when the next one begins there (`endOfDayFrom`), not 24 hours on: the day the clocks go back has 25. The last day listed
+(`endDayKey`) is the day of the moment before the end, not of its clock digits less a millisecond: where the clocks skip
+midnight, the next day begins at 01:00, and Saturday's list had Sunday's all-day events. The zone is part
+of the saved list's key (`normalizeArgs`). `calendar_event_read` refuses a zone Intl doesn't know (`unknownZoneError`) before it
+reads a calendar: thrown inside `readEachCalendar`, it would count as that calendar not being readable (064).
+Measured in Thunderbird 162 with topic 052's method.
