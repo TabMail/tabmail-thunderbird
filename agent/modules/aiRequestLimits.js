@@ -66,7 +66,7 @@ export async function noteAnswer(answer, byok, sentAt) {
     log("[AILimits] The user's own key was rejected: automatic AI requests are held");
   } else if (answer?.error_code === KEY_LIMITED) {
     for (const tier of named ? [named] : tiersOf(byok)) await noteKeyLimited(await limitedKeyName(tier), answer.retry_after_seconds);
-  } else if (named && !answer.error_code) {
+  } else if (named && !answer.error && !answer.error_code) {
     await browser.storage.session.remove(await rejectedKeyName(named));
     const name = await limitedKeyName(named);
     if ((await stored(name))?.since <= sentAt) await browser.storage.session.remove(name);

@@ -120,8 +120,9 @@ const toolRound = () => json({ tool_calls: [{ id: "c1", type: "function", functi
 const onlyReplyMissing = (id) => Object.assign(h.idb, { [`summary:${keyOf(id)}`]: { blurb: "A synthetic summary.", values: [] }, [`action:${keyOf(id)}`]: "archive" });
 const answered = ({ prompt, byok }) => json({ assistant: answers[prompt] ?? "Hello.", ...(byok && { byok_tier: TIER_OF[prompt] ?? "interactive" }) });
 const rejected = (tier) => json({ assistant: null, error: null, error_code: "byok_key_rejected", byok_tier: tier });
-/** The provider of the user's own key limits it, or it is out of credit; `seconds` only when the provider named a time. */
-const keyLimited = (tier, seconds) => json({ assistant: null, error: null, error_code: "byok_rate_limited", byok_tier: tier, ...(seconds !== undefined && { retry_after_seconds: seconds }) });
+/** The provider of the user's own key limits it, or it is out of credit; `seconds` only when the provider named a time.
+ * The backend names an error beside the code when the model's own call was refused, and none otherwise. */
+const keyLimited = (tier, seconds, error = "internal_error") => json({ assistant: null, error, error_code: "byok_rate_limited", byok_tier: tier, ...(seconds !== undefined && { retry_after_seconds: seconds }) });
 const limited = (retry_after_seconds) => json({ error: "rate_limited", retry_after_seconds }, 429);
 /** Every key but the good one is rejected. */
 const onlyKey = (good) => (request) => {
@@ -411,7 +412,7 @@ describe("a key its provider limits holds the automatic requests that run on it"
   const tierOf = ({ prompt }) => TIER_OF[prompt] ?? "interactive";
   const limitedFor = (seconds) => (request) => keyLimited(tierOf(request), seconds);
   /** Only requests on `tier` are limited. */
-  const onlyLimited = (tier, seconds) => (request) => (tierOf(request) === tier ? keyLimited(tier, seconds) : answered(request));
+  const onlyLimited = (tier, seconds, error) => (request) => (tierOf(request) === tier ? keyLimited(tier, seconds, error) : answered(request));
   const since = (before) => asked.slice(before).map((r) => r.prompt);
   const SHARED = { "byok.heavy.provider": "openai", "byok.heavy.openai.model": "small-model" };
   const held = { err: "Automatic AI requests are held." };
@@ -472,6 +473,8 @@ describe("a key its provider limits holds the automatic requests that run on it"
   it.each([
     ["the server can't be reached", () => { throw new TypeError("Failed to fetch"); }],
     ["the provider is down", () => json({ assistant: null, error: null, error_code: "byok_provider_down", byok_tier: "background" })],
+    ["the server gets no answer from the provider", () => json({ assistant: null, error: "internal_error", byok_routed: true, byok_tier: "background" })],
+    ["no key was used for it", () => json({ assistant: null, byok_routed: false })],
   ])("when the one that goes first fails because %s, the next one takes its place, one at a time", async (_name, fails) => {
     saveKeys();
     respond = limitedFor(20);
@@ -492,9 +495,9 @@ describe("a key its provider limits holds the automatic requests that run on it"
     await next;
   });
 
-  it("a limited chat key holds the replies alone: summaries and actions are still made", async () => {
+  it.each([["beside an error", undefined], ["alone", null]])("a limited chat key, its code %s, holds the replies alone: summaries and actions are still made", async (_name, error) => {
     saveKeys();
-    respond = onlyLimited("interactive", 600);
+    respond = onlyLimited("interactive", 600, error);
     await deliver(1);
     await deliver(2);
     expect([1, 2].map(finished)).toEqual(Array(2).fill([true, true, false]));
@@ -507,6 +510,29 @@ describe("a key its provider limits holds the automatic requests that run on it"
     await pass(9 * MINUTE);
     expect([1, 2].map(finished)).toEqual(Array(2).fill([true, true, true]));
     expect(pending()).toBe(0);
+  });
+
+  it.each([
+    ["the background one", "byok.heavy.provider", "background", [false, false, true]],
+    ["the chat one", "byok.light.provider", "interactive", [true, true, false]],
+  ])("with a key for one tier only, %s, its limit holds what runs on it, and TabMail's models do the rest", async (_name, other, tier, made) => {
+    saveKeys();
+    local[other] = "tabmail";
+    respond = onlyLimited(tier, 600);
+    await deliver(1);
+    await deliver(2);
+    await pass(2 * MINUTE);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill(made));
+    expect(pending()).toBe(2);
+  });
+
+  it("a recompute the user asks for keeps an email whose reply alone was limited", async () => {
+    saveKeys();
+    respond = onlyLimited("interactive", 600);
+    await queue.enqueueProcessMessage(email(1), { isPriority: true, forceRecompute: true });
+    await pass(WORK);
+    expect(finished(1)).toEqual([true, true, false]);
+    expect(pending()).toBe(1);
   });
 
   it("a job whose request met one key's limit still sends what runs on the other key", async () => {
@@ -609,7 +635,8 @@ describe("a key its provider limits holds the automatic requests that run on it"
     expect(await automatic("system_prompt_compose")).toEqual(held);
   });
 
-  it("the user's own request is sent during the wait and gets its refusal; its good answer ends the wait", async () => {
+  it.each(FORMS)("the user's own request is sent during the wait and gets its refusal; its good answer ends the wait: %s", async (_name, form) => {
+    streamed = form;
     saveKeys();
     respond = limitedFor(600);
     await userRequest();

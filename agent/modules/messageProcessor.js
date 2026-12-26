@@ -29,7 +29,7 @@ import { getUniqueMessageKey, log } from "./utils.js";
  * @param {object} opts
  *   @property {boolean} [isPriority=false] – set true for user-driven flows (e.g. compose-reply) to bypass semaphore limits
  *   @property {boolean} [forceRecompute=false] – set true to bypass "first compute wins" IMAP tag check (e.g. debug recompute)
- *   @property {{automatic: boolean, held: boolean}} [job] – the queue job this work is for (`sendChat`'s `job`); one
+ *   @property {{automatic: boolean, held: boolean, ended: boolean}} [job] – the queue job this work is for (`sendChat`'s `job`); one
  *     whose requests were held or refused by a limit is not ok, so the queue keeps it
  */
 export async function processMessage(
