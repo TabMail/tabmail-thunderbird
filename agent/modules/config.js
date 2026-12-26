@@ -75,6 +75,9 @@ export const SETTINGS = {
     aiRequestLimits: {
         rateLimitFallbackSeconds: 5, // For a 429 that names no time; the iPhone app's value.
         rateLimitMaxWaitSeconds: 120, // All waits of one round together: two of the longest, then the request ends.
+        // The user's own key is limited and its provider names no time: the first wait, doubled each time up to the longest.
+        ownKeyFirstWaitSeconds: 5, // The iPhone app's values.
+        ownKeyMaxWaitSeconds: 300,
     },
     // Cache cleanup debounce delay (ms) - triggered after message processing events
     // Replaces the old periodic scan cleanup; runs after a batch of messages is processed

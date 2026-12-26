@@ -8,45 +8,104 @@
 //
 // - The user's own key was rejected by its provider: automatic requests that would carry it are not sent, until the key
 //   or the model changes, a good answer comes with them, or a connectivity test passes.
+// - The user's own key is limited by its provider, or out of credit: no automatic request is sent with it before the wait
+//   the provider named has passed, or, when it named none, a wait that doubles. Then one goes first; the others follow
+//   once the provider has answered with that key. The wait belongs to the provider, model and key, so another one is
+//   never held. The backend picks the tier, and so the key, by the prompt.
 // - The backend answered 429: no automatic request is sent before the time it asked for has passed.
 //
 // Kept in storage.session: in memory only, shared by the add-on's pages, and kept while the background sleeps. A
-// rejected key is kept as a digest, never as the key.
+// key is kept as a digest, never as the key.
 
 import { TIERS } from "./byokStorage.js";
+import { SETTINGS } from "./config.js";
 import { log } from "./utils.js";
 
 /** The backend's code for a key its provider refused. */
 export const KEY_REJECTED = "byok_key_rejected";
+/** The backend's code for a key its provider limits, or that is out of credit. */
+export const KEY_LIMITED = "byok_rate_limited";
 
 const REJECTED_PREFIX = "aiRequestLimits.rejected.";
+/** `{ until, since, unnamedWaits }` per key: when its wait ends, when the newest one began, how many in a row had no time. */
+const LIMITED_PREFIX = "aiRequestLimits.limited.";
 const RATE_LIMITED_UNTIL = "aiRequestLimits.rateLimitedUntil";
+
+/** The tier the backend runs an automatic prompt on (`byok_tier` in its systemPromptTiers.json): this one, else background. */
+const INTERACTIVE_PROMPT = "system_prompt_compose";
+
+/** The keys whose one request that goes first after a wait is out. Only the background page sends automatic requests, and
+ * with that page both the request and its mark end. */
+const trying = new Set();
 
 /** Whether a `storage.session` change touches the rejected keys. */
 export const touchesRejectedKeys = (changes) => Object.keys(changes).some((k) => k.startsWith(REJECTED_PREFIX));
 
-/** One storage key per tier's provider, model and key, so two pages never overwrite each other's. */
-async function rejectedKeyName({ provider, model, api_key }) {
+/** A tier's provider, model and key as a digest: one storage key each, so two pages never overwrite each other's. */
+async function digestOf({ provider, model, api_key }) {
   const bytes = new TextEncoder().encode([provider, model, api_key].join("\0"));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return REJECTED_PREFIX + Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
+const rejectedKeyName = async (tier) => REJECTED_PREFIX + (await digestOf(tier));
+const limitedKeyName = async (tier) => LIMITED_PREFIX + (await digestOf(tier));
+const stored = async (name) => (await browser.storage.session.get(name))[name];
 
 const tiersOf = (byok) => TIERS.map(({ wire }) => byok?.[wire]).filter(Boolean);
 
 /**
- * Records the answer to a request that carried `byok`. A rejection marks the tier the answer names, or every tier
- * carried when it names none; an answer without an error clears the mark of the tier it names.
+ * Records the answer to a request that carried `byok` and was sent at `sentAt`. A rejection or a limit marks the tier the
+ * answer names, or every tier carried when it names none; an answer without an error clears the marks of the tier it
+ * names, a limit's only when it was sent after the wait began.
  */
-export async function noteAnswer(answer, byok) {
+export async function noteAnswer(answer, byok, sentAt) {
   const named = byok?.[answer?.byok_tier];
   if (answer?.error_code === KEY_REJECTED) {
     const names = await Promise.all((named ? [named] : tiersOf(byok)).map(rejectedKeyName));
     await browser.storage.session.set(Object.fromEntries(names.map((name) => [name, true])));
     log("[AILimits] The user's own key was rejected: automatic AI requests are held");
-  } else if (named && !answer.error_code) {
+  } else if (answer?.error_code === KEY_LIMITED) {
+    for (const tier of named ? [named] : tiersOf(byok)) await noteKeyLimited(await limitedKeyName(tier), answer.retry_after_seconds);
+  } else if (named && !answer.error && !answer.error_code) {
     await browser.storage.session.remove(await rejectedKeyName(named));
+    const name = await limitedKeyName(named);
+    if ((await stored(name))?.since <= sentAt) await browser.storage.session.remove(name);
   }
+}
+
+/** The provider limits a key and asked for `seconds`, or named no time. */
+async function noteKeyLimited(name, seconds) {
+  const { ownKeyFirstWaitSeconds, ownKeyMaxWaitSeconds } = SETTINGS.aiRequestLimits;
+  const limit = (await stored(name)) ?? { until: 0, unnamedWaits: 0 };
+  const now = Date.now();
+  if (seconds > 0) {
+    limit.until = Math.max(limit.until, now + seconds * 1000);
+  } else if (limit.until <= now) { // answers that come during a wait belong to requests sent before it: together one refusal
+    limit.until = now + Math.min(ownKeyFirstWaitSeconds * 2 ** limit.unnamedWaits, ownKeyMaxWaitSeconds) * 1000;
+    limit.unnamedWaits++;
+  }
+  await browser.storage.session.set({ [name]: { ...limit, since: now } });
+  log(`[AILimits] The user's own key is limited by its provider: automatic AI requests wait ${Math.round((limit.until - now) / 1000)}s`);
+}
+
+/**
+ * Lets an automatic request for `prompt` go out with `byok`, or returns null while its key waits for the provider. Else
+ * returns what the request calls when it is over, however it ends: it may be the one that goes first.
+ */
+export async function takeKeyTurn(prompt, byok) {
+  const tier = byok?.[prompt === INTERACTIVE_PROMPT ? "interactive" : "background"];
+  const name = tier && (await limitedKeyName(tier));
+  const limit = name && (await stored(name));
+  if (!limit) return () => {};
+  if (limit.until > Date.now() || trying.has(name)) return null;
+  trying.add(name);
+  return () => trying.delete(name);
+}
+
+/** Whether the keys of both tiers wait for their provider: nothing an email needs can be sent with `byok`. */
+export async function everyKeyWaits(byok) {
+  const limits = await Promise.all(TIERS.map(async ({ wire }) => byok?.[wire] && stored(await limitedKeyName(byok[wire]))));
+  return limits.every((limit) => limit?.until > Date.now());
 }
 
 /** Whether `byok` carries a key its provider rejected. */
