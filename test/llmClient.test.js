@@ -8,7 +8,7 @@
 // - processJSONResponse: strips markdown fences, parses JSON
 // - splitNameAndEmail: splits `Name <email>`
 //
-// TB-080 through TB-084 from TESTS.md. SSE stream parsing and retry logic
+// TB-080, TB-081, TB-084 and TB-085 from TESTS.md. SSE stream parsing and retry logic
 // are internal (not exported) and tested indirectly through the parsing functions.
 
 import { describe, it, expect, vi } from 'vitest';
@@ -64,7 +64,7 @@ const {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 // ═══════════════════════════════════════════════════════════════════════════
-// TB-080: Response parsing (JSON, edit, summary)
+// TB-080: JSON answer parsing
 // ═══════════════════════════════════════════════════════════════════════════
 describe('processJSONResponse', () => {
   it('TB-080a: parses plain JSON correctly', () => {

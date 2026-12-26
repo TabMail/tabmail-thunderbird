@@ -518,7 +518,7 @@ it.each(['first@example.com','First Person <first@example.com>'])('accepts nativ
 
 async function actualDeltaProducer(fields) {
  const {processEditJson}=await vi.importActual('../agent/modules/llm.js');
- return processEditJson(JSON.stringify({add_to:[],remove_to:[],add_cc:[],remove_cc:[],add_bcc:[],remove_bcc:[],body:'Expanded draft.',...fields}));
+ return processEditJson(JSON.stringify({response:'Done.',add_to:[],remove_to:[],add_cc:[],remove_cc:[],add_bcc:[],remove_bcc:[],subject:'',body:'Expanded draft.',text_message:'Done.',change_command:'',...fields}));
 }
 const add=(...emails)=>emails.map(email=>({name:'',email}));
 it.each(['to','cc','bcc'])('removes mixed-case committed %s mailboxes from real parsed deltas',async field=>{

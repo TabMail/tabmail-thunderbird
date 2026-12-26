@@ -40,13 +40,15 @@ it('does not retain a failed retry or attempt a third request',async()=>{
  expect(sendChat).toHaveBeenCalledTimes(2);expect(result.body).toBe('');expect(result.chatHistory).toEqual([]);expect(result.error).toBe('empty_edit_body');
 });
 
-it.each([true, false])('a real reader\'s answer without a body recovers safely: retry succeeds=%s', async succeeds => {
+it.each([true, false])('an answer the real reader refuses recovers safely: retry succeeds=%s', async succeeds => {
  const {processEditJson: parse} = await vi.importActual('../agent/modules/llm.js');
  processEditJson.mockImplementation(parse);
- const malformed = JSON.stringify({response:'Expanded the draft.',subject:'Test update'});
- const valid = JSON.stringify({response:'Expanded the draft.',add_to:[],remove_to:[],add_cc:[],remove_cc:[],add_bcc:[],remove_bcc:[],subject:'Test update',body:'Hello team,\n\nHere is a longer update with additional details.'});
- expect(parse(malformed).body).toBeUndefined();
- sendChat.mockResolvedValueOnce({assistant:malformed}).mockResolvedValueOnce({assistant:succeeds?valid:malformed});
+ // The backend never sends an edit without a body; it does send a recipient whose email is no address.
+ const answer = changes => JSON.stringify({response:'Expanded the draft.',add_to:[],remove_to:[],add_cc:[],remove_cc:[],add_bcc:[],remove_bcc:[],subject:'Test update',body:'Hello team,\n\nHere is a longer update with additional details.',text_message:'Expanded the draft.',change_command:'',...changes});
+ const refused = answer({add_cc:[{name:'Ann',email:'Ann from work'}]});
+ const valid = answer();
+ expect(parse(refused)).toEqual({});
+ sendChat.mockResolvedValueOnce({assistant:refused}).mockResolvedValueOnce({assistant:succeeds?valid:refused});
  const result = await runComposeEdit({body:'Hello team,\n\nBrief update.', request:'Make it longer'});
  expect(sendChat).toHaveBeenCalledTimes(2);
  expect(sendChat.mock.calls[1][0][0].current_body).toBe('Hello team,\n\nBrief update.');

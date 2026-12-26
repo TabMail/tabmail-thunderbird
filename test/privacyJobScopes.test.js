@@ -130,19 +130,20 @@ describe('a reply precompute', () => {
 });
 
 describe('a compose edit', () => {
-  const editAnswer = (body) => JSON.stringify({
-    response: 'Done.', add_to: [], remove_to: [], add_cc: [], remove_cc: [], add_bcc: [], remove_bcc: [], subject: 'Plan', body,
+  const editAnswer = (changes) => JSON.stringify({
+    response: 'Done.', add_to: [], remove_to: [], add_cc: [], remove_cc: [], add_bcc: [], remove_bcc: [], subject: 'Plan',
+    body: 'Edited draft.', text_message: 'Done.', change_command: '', ...changes,
   });
-  const emptyThenBody = () => {
-    // The first answer has no body, so the edit retries once.
-    h.send.mockResolvedValueOnce(textAnswer(editAnswer(''))).mockResolvedValueOnce(textAnswer(editAnswer('Edited draft.')));
+  const refusedThenGood = () => {
+    // The first answer adds a recipient whose email is no address, so the edit retries once.
+    h.send.mockResolvedValueOnce(textAnswer(editAnswer({ add_cc: [{ name: 'Ann', email: 'Ann from work' }] }))).mockResolvedValueOnce(textAnswer(editAnswer()));
   };
 
   it('a chat tool started sends on the calling round\'s scope, its body retry a new chain on the same scope', async () => {
     const outer = new PrivacyToolLoop(TEXT_READER, PrivacyLoopScope.job(engine));
     outer.prepare({ messages: [{ role: 'user', content: 'Your verification code is 482193.' }] });
     const round = outer.roundScope(outer.recorder());
-    emptyThenBody();
+    refusedThenGood();
     const result = await runComposeEdit({ body: 'Draft.', request: 'Expand', privacyRound: round });
     expect(result.body).toBe('Edited draft.');
     expect(h.send).toHaveBeenCalledTimes(2);
@@ -154,9 +155,9 @@ describe('a compose edit', () => {
   });
 
   it('with no round is one job: its body retry keeps the job\'s context, and the next edit gets a fresh one', async () => {
-    emptyThenBody();
+    refusedThenGood();
     await runComposeEdit({ body: 'Draft.', request: 'Expand' });
-    h.send.mockResolvedValueOnce(textAnswer(editAnswer('Edited draft.')));
+    h.send.mockResolvedValueOnce(textAnswer(editAnswer()));
     await runComposeEdit({ body: 'Draft.', request: 'Again' });
     const [first, retry, next] = scopes();
     expect(first.outer).toEqual([]);
