@@ -22,8 +22,7 @@ session is kept and the refresh retries (memory 035). Nothing turns a redirect i
 
 ## What stays on plain fetch
 
-- Add-on files loaded with `runtime.getURL` (prompt store, default templates, palette, welcome pages, search
-  diagnostics).
+- Add-on files loaded with `runtime.getURL` (prompt store, default templates, palette, welcome pages).
 - The search helper's update manifest on `cdn.tabmail.ai` (signed, no token).
 - The developer page's local backend.
 - `web_read`, which reads arbitrary pages through the `tmWebFetch` experiment and must keep following
