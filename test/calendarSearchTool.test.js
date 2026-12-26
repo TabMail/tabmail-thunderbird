@@ -353,17 +353,17 @@ describe('formatTwelveHourCue', () => {
 describe('normalizeArgs', () => {
   it('returns default values for empty/no args', () => {
     const result = normalizeArgs();
-    expect(result).toEqual({ from_date: '', to_date: '', query: '' });
+    expect(result).toEqual({ from_date: '', to_date: '', query: '', timezone: '' });
   });
 
   it('returns default values for null args', () => {
     const result = normalizeArgs(null);
-    expect(result).toEqual({ from_date: '', to_date: '', query: '' });
+    expect(result).toEqual({ from_date: '', to_date: '', query: '', timezone: '' });
   });
 
   it('returns default values for undefined args', () => {
     const result = normalizeArgs(undefined);
-    expect(result).toEqual({ from_date: '', to_date: '', query: '' });
+    expect(result).toEqual({ from_date: '', to_date: '', query: '', timezone: '' });
   });
 
   it('passes through valid from_date and to_date', () => {

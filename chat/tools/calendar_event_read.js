@@ -9,7 +9,7 @@ import { log } from "../../agent/modules/utils.js";
 import { readEachCalendar, withUnreadNote } from "../modules/calendarUnread.js";
 import { CHAT_SETTINGS } from "../modules/chatConfig.js";
 import { formatRecurrenceLine } from "../modules/recurrence.js";
-import { instantsOnClock, parseShownIso, toShownIso } from "../modules/repeatedHour.js";
+import { instantsOnClock, momentsInZone, parseShownIso, toShownIso, unknownZoneError } from "../modules/repeatedHour.js";
 
 export function resetPaginationSessions() {}
 
@@ -17,7 +17,8 @@ export function resetPaginationSessions() {}
  * Args:
  * - event_id: optional string; if provided with calendar_id, fetches the event directly
  * - calendar_id: optional string; used with event_id for direct lookup
- * - start_iso: ISO8601 start datetime (user timezone or UTC); only needed when event_id is not available
+ * - start_iso: ISO8601 start datetime (in `timezone`, else the user's); only needed when event_id is not available
+ * - timezone: optional IANA zone start_iso is given in
  * - title: optional string; if provided, used to further filter matching entries (for start_iso search)
  * 
  * When event_id + calendar_id are provided, uses direct lookup.
@@ -58,8 +59,9 @@ export async function run(args = {}, options = {}) {
     
     // Fallback: search by start_iso (original behavior)
     if (!startIso) return { ok: false, error: "missing required argument: provide either 'event_id' or 'start_iso'" };
-
-    const tz = timezoneOverride || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    // Before any calendar is read: thrown while one is, it would count as that calendar not being readable.
+    const zoneError = timezoneOverride && unknownZoneError(timezoneOverride);
+    if (zoneError) return { ok: false, error: zoneError };
 
     // Get all calendars
     let allCalendars = [];
@@ -82,15 +84,16 @@ export async function run(args = {}, options = {}) {
     const shown = parseShownIso(startIso);
     const start = shown ? new Date(shown.ms) : /[()]/.test(startIso) ? new Date(NaN) : new Date(startIso);
     if (isNaN(start.getTime())) return { ok: false, error: `invalid start datetime: ${startIso}` };
-    const named = shown ? [shown.ms] : instantsNamedBy(startIso, start);
+    const named = shown ? [shown.ms] : momentsInZone(startIso, timezoneOverride) ?? instantsNamedBy(startIso, start);
     const tol = Number(CHAT_SETTINGS.calendarEntryMatchToleranceMs) || 60000;
     const windowStart = new Date(Math.min(...named) - tol);
     const windowEnd = new Date(Math.max(...named) + tol);
 
-    // All-day items start on their own calendar date (local midnight),
-    // not on the UTC-midnight epoch the bridge carries for a DATE (#47).
+    // All-day items start on their own calendar date (midnight in the zone
+    // named, else local midnight), not on the UTC-midnight epoch the bridge
+    // carries for a DATE (#47).
     const startsThen = (it) => {
-      const s = it.isAllDay && it.startDay ? new Date(`${it.startDay}T00:00:00`) : normalizeDate(it.startMs);
+      const s = it.isAllDay && it.startDay ? new Date(momentsInZone(it.startDay, timezoneOverride)?.[0] ?? `${it.startDay}T00:00:00`) : normalizeDate(it.startMs);
       return named.some((ms) => isWithinTolerance(s, new Date(ms), tol));
     };
 
