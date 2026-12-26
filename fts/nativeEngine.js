@@ -907,6 +907,14 @@ export const nativeFtsSearch = {
   },
   
   async clear() {
+    // The emails an interrupted rebuild has done go, and new ones get their row ids. The chat memory stays, which the
+    // rebuild's start left without embeddings: the rebuild goes on, from the first row (#659).
+    const { [STORAGE_KEY_EMBEDDING_REBUILD_STATUS]: saved } = await browser.storage.local.get(STORAGE_KEY_EMBEDDING_REBUILD_STATUS);
+    if (saved) {
+      await browser.storage.local.set({
+        [STORAGE_KEY_EMBEDDING_REBUILD_STATUS]: { ...saved, phase: 'email', emailLastRowid: 0, emailProcessed: 0, emailEmbedded: 0 },
+      });
+    }
     return nativeRPC('clear', {});
   },
   
@@ -1033,8 +1041,11 @@ export const nativeFtsSearch = {
   // Non-destructive: rebuild vector embeddings from existing FTS data.
   // Does NOT clear the FTS5 keyword index or re-read emails from Thunderbird.
   // Uses batch-based RPC so FTS search remains accessible between batches.
-  // Supports resumability: saves checkpoints to storage, resumes after interruption.
+  // Supports resumability: a checkpoint is stored once the rebuild has started and after each batch, and the next call
+  // resumes there. One of another schema version is not used: what it calls done has the old embeddings (#659).
   async rebuildEmbeddings(progressCallback) {
+    const schemaVersion = hostInfo?.schemaVersion;
+    const batchSize = SETTINGS.memoryManagement.embeddingRebuildBatchSize;
     // Check for interrupted rebuild to resume from
     let resuming = false;
     let emailTotal = 0;
@@ -1050,7 +1061,7 @@ export const nativeFtsSearch = {
     try {
       const stored = await browser.storage.local.get(STORAGE_KEY_EMBEDDING_REBUILD_STATUS);
       const saved = stored[STORAGE_KEY_EMBEDDING_REBUILD_STATUS];
-      if (saved?.interrupted) {
+      if (saved?.interrupted && saved.schemaVersion === schemaVersion) {
         resuming = true;
         emailTotal = saved.emailTotal || 0;
         memoryTotal = saved.memoryTotal || 0;
@@ -1072,41 +1083,40 @@ export const nativeFtsSearch = {
       log(`[TMDBG FTS] Failed to check for interrupted rebuild: ${e.message}`, "warn");
     }
 
+    const saveCheckpoint = async () => {
+      try {
+        await browser.storage.local.set({
+          [STORAGE_KEY_EMBEDDING_REBUILD_STATUS]: {
+            interrupted: true, schemaVersion, emailTotal, memoryTotal,
+            emailLastRowid: lastRowid, emailProcessed: totalProcessed, emailEmbedded: totalEmbedded,
+            memoryLastRowid: memLastRowid, memoryProcessed: memProcessed, memoryEmbedded: memEmbedded,
+            phase, updatedAt: Date.now(),
+          }
+        });
+      } catch (_) {}
+    };
+
     if (!resuming) {
       const start = await nativeRPC('rebuildEmbeddingsStart', {});
       emailTotal = start.emailTotal;
       memoryTotal = start.memoryTotal;
+      // Only now: the start deletes every embedding, and a resumed rebuild skips it.
+      await saveCheckpoint();
       log(`[TMDBG FTS] Embedding rebuild started: ${emailTotal} emails, ${memoryTotal} memory entries`);
     }
-
-    let batchCount = 0;
 
     // Rebuild email embeddings in batches
     if (phase === 'email') {
       if (progressCallback) progressCallback({ phase: 'email', processed: totalProcessed, embedded: totalEmbedded, total: emailTotal });
 
       while (true) {
-        const batch = await nativeRPC('rebuildEmbeddingsBatch', { target: 'email', lastRowid, batchSize: 500 });
+        const batch = await nativeRPC('rebuildEmbeddingsBatch', { target: 'email', lastRowid, batchSize });
         lastRowid = batch.lastRowid;
         totalProcessed += batch.processed;
         totalEmbedded += batch.embedded;
-        batchCount++;
+        await saveCheckpoint();
 
         if (progressCallback) progressCallback({ phase: 'email', processed: totalProcessed, embedded: totalEmbedded, total: emailTotal });
-
-        // Save checkpoint every 10 batches (5000 rows)
-        if (batchCount % 10 === 0) {
-          try {
-            await browser.storage.local.set({
-              [STORAGE_KEY_EMBEDDING_REBUILD_STATUS]: {
-                interrupted: true, emailTotal, memoryTotal,
-                emailLastRowid: lastRowid, emailProcessed: totalProcessed, emailEmbedded: totalEmbedded,
-                memoryLastRowid: 0, memoryProcessed: 0, memoryEmbedded: 0,
-                phase: 'email', updatedAt: Date.now(),
-              }
-            });
-          } catch (_) {}
-        }
 
         if (batch.done) break;
       }
@@ -1118,26 +1128,13 @@ export const nativeFtsSearch = {
     if (progressCallback) progressCallback({ phase: 'memory', processed: memProcessed, embedded: memEmbedded, total: memoryTotal });
 
     while (true) {
-      const batch = await nativeRPC('rebuildEmbeddingsBatch', { target: 'memory', lastRowid: memLastRowid, batchSize: 500 });
+      const batch = await nativeRPC('rebuildEmbeddingsBatch', { target: 'memory', lastRowid: memLastRowid, batchSize });
       memLastRowid = batch.lastRowid;
       memProcessed += batch.processed;
       memEmbedded += batch.embedded;
-      batchCount++;
+      await saveCheckpoint();
 
       if (progressCallback) progressCallback({ phase: 'memory', processed: memProcessed, embedded: memEmbedded, total: memoryTotal });
-
-      if (batchCount % 10 === 0) {
-        try {
-          await browser.storage.local.set({
-            [STORAGE_KEY_EMBEDDING_REBUILD_STATUS]: {
-              interrupted: true, emailTotal, memoryTotal,
-              emailLastRowid: lastRowid, emailProcessed: totalProcessed, emailEmbedded: totalEmbedded,
-              memoryLastRowid: memLastRowid, memoryProcessed: memProcessed, memoryEmbedded: memEmbedded,
-              phase: 'memory', updatedAt: Date.now(),
-            }
-          });
-        } catch (_) {}
-      }
 
       if (batch.done) break;
     }

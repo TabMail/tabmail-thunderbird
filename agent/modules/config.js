@@ -543,6 +543,9 @@ export const SETTINGS = {
         headerIndexMaxSize: 10000,
         // nativeEngine: RPC timeout (ms) for stuck native helper calls
         nativeRpcTimeoutMs: 60_000,
+        // nativeEngine: rows per request while the search data (embeddings) is refilled. The helper answers once all of
+        // them are done, so a slow computer must manage them well within nativeRpcTimeoutMs, or the refill never ends.
+        embeddingRebuildBatchSize: 25,
         // mentionAutocomplete: max emails to keep in memory cache
         emailCacheMaxSize: 2000,
         // theme/background: max entries in proactive inject URL tracking map
