@@ -55,6 +55,8 @@ const week = () => [
 ];
 const ON_FRIDAY = ['x-off-fri', 'x-fri-first', 'x-fri-nine', 'x-fri-last'];
 const T = { timezone: 'Asia/Tokyo' };
+/** The ways to ask in `timezone`: with it named, and on a computer in it without. */
+const namings = (computer, timezone) => [{ timezone }, ...(computer === timezone ? [{}] : [])];
 
 const systemZone = process.env.TZ;
 beforeEach(() => load(week()));
@@ -124,15 +126,18 @@ describe.each(['America/Los_Angeles', 'UTC', 'Asia/Tokyo', 'Pacific/Kiritimati']
 });
 
 // New York's days of 25 and 23 hours: the clocks went back on Sunday, November 3, 2019, and forward on Sunday, March 10, 2019.
+// The zone is named, or is the computer's (#643).
 describe.each([
+  ['of the zone named', 'UTC', 'America/New_York'],
+  ['of the computer', 'America/New_York', undefined],
+])('with the clocks %s', (_whose, computer, timezone) => describe.each([
   ['go back', '2019-11-03', '2019-11-04', { midnight: '2019-11-03T04:00:00Z', next: '2019-11-04T05:00:00Z' }],
   ['go forward', '2019-03-10', '2019-03-11', { midnight: '2019-03-10T05:00:00Z', next: '2019-03-11T04:00:00Z' }],
-])('a day on which the clocks of the zone named %s', (_change, day, nextDay, { midnight, next }) => {
+])('a day on which they %s', (_change, day, nextDay, { midnight, next }) => {
   const minutesFrom = (iso, minutes) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
-  const timezone = 'America/New_York';
   const WHOLE_DAY = ['x-off-day', 'x-first', 'x-last'];
   beforeEach(() => {
-    process.env.TZ = 'UTC';
+    process.env.TZ = computer;
     load([
       at('x-before', minutesFrom(midnight, -45)), at('x-first', midnight), at('x-last', minutesFrom(next, -45)), at('x-after', next),
       dayOff('x-off-day', day, nextDay), dayOff('x-off-after', nextDay, nextDay.replace(/\d\d$/, (d) => String(Number(d) + 1).padStart(2, '0'))),
@@ -140,7 +145,7 @@ describe.each([
   });
 
   it.each(Object.keys(TOOLS))('%s lists the whole day and nothing of the next, however it is asked for', async (tool) => {
-    for (const range of [{ from_date: day }, { from_date: `${day}T00:00:00` }, { from_date: day, to_date: day }]) {
+    for (const range of [{ from_date: day }, { from_date: `${day}T00:00:00` }, { from_date: midnight }, { from_date: day, to_date: day }]) {
       calendarSearch.resetPaginationSessions();
       expect([range, listed(await TOOLS[tool]({ ...range, timezone }))]).toEqual([range, WHOLE_DAY]);
     }
@@ -151,12 +156,12 @@ describe.each([
     expect(listed(await calendarRead.run({ timezone }))).toEqual(WHOLE_DAY);
   });
 
-  it('from a time of day the range is 24 hours, as without a zone', async () => {
+  it('from a time of day the range is 24 hours', async () => {
     // 24 hours from 01:00 end at midnight, or at 02:00 the next day.
     const answer = listed(await calendarRead.run({ from_date: `${day}T01:00:00`, timezone }));
     expect(answer).toEqual(day === '2019-11-03' ? ['x-off-day', 'x-last'] : ['x-off-day', 'x-last', 'x-off-after', 'x-after']);
   });
-});
+}));
 
 // Santiago skips a midnight: Saturday, September 7, 2019 ended at 23:59:59 and Sunday began at 01:00.
 describe.each(['America/New_York', 'UTC', 'America/Santiago', 'Asia/Tokyo'])('next to a midnight the clocks skip, on a computer in %s', (zone) => {
@@ -180,9 +185,11 @@ describe.each(['America/New_York', 'UTC', 'America/Santiago', 'Asia/Tokyo'])('ne
       [{ from_date: '2019-09-08', to_date: '2019-09-08' }, SUNDAY_THERE, 'date: Monday'],
       [{ from_date: '2019-09-08' }, SUNDAY_THERE, 'date: Monday'],
     ]) {
-      calendarSearch.resetPaginationSessions();
-      const answer = await TOOLS[tool]({ ...range, timezone });
-      expect([range, listed(answer), answer.results.includes(other)]).toEqual([range, events, false]);
+      for (const named of namings(zone, timezone)) {
+        calendarSearch.resetPaginationSessions();
+        const answer = await TOOLS[tool]({ ...range, ...named });
+        expect([range, named, listed(answer), answer.results.includes(other)]).toEqual([range, named, events, false]);
+      }
     }
   });
 
@@ -217,8 +224,10 @@ describe.each(['UTC', 'America/New_York', 'America/Havana'])('next to a midnight
       [{ from_date: '2019-11-03', to_date: '2019-11-03' }, SUNDAY_THERE],
       [{ from_date: '2019-11-03' }, SUNDAY_THERE],
     ]) {
-      calendarSearch.resetPaginationSessions();
-      expect([range, listed(await TOOLS[tool]({ ...range, timezone }))]).toEqual([range, events]);
+      for (const named of namings(zone, timezone)) {
+        calendarSearch.resetPaginationSessions();
+        expect([range, named, listed(await TOOLS[tool]({ ...range, ...named }))]).toEqual([range, named, events]);
+      }
     }
   });
 

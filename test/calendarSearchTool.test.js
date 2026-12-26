@@ -454,7 +454,7 @@ describe('resolveDateRange', () => {
     // Difference should be approximately 1 day (86400000 ms)
     const diff = toMs - fromMs;
     expect(diff).toBeGreaterThan(80000000); // ~22 hours minimum
-    expect(diff).toBeLessThan(90000000);    // ~25 hours maximum
+    expect(diff).toBeLessThanOrEqual(90000000); // 25 hours, the day the clocks go back
   });
 
   it('widens default range when query is supplied (name search should find events at any date)', () => {
