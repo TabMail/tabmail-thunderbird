@@ -5,7 +5,7 @@
 import { $ } from "./dom.js";
 import { getBackendUrl } from "../../agent/modules/config.js";
 import { getAccessToken, noTokenText } from "../../agent/modules/supabaseAuth.js";
-import { carriesRejectedKey, clearRejectedKeys } from "../../agent/modules/aiRequestLimits.js";
+import { clearRejectedKeys, rejectedTiers } from "../../agent/modules/aiRequestLimits.js";
 import {
   TIERS,
   buildByokPayload,
@@ -430,10 +430,22 @@ async function refreshTierKeyHint(tier, provider) {
   hint.textContent = `⚠ Add your ${PROVIDER_LABELS[provider] || provider} key below`;
 }
 
-/** Shows the line saying the key in use was rejected, while automatic AI waits for it. */
+// What a rejected key pauses, by its tier: the automatic requests that run on it (`tierOf` in aiRequestLimits.js).
+const PAUSED_BY_TIER = { background: "Automatic summaries and tags are", interactive: "Prepared replies are" };
+
+function rejectedKeyText(tiers) {
+  const tier = tiers.length === 1 && TIERS.find(({ wire }) => wire === tiers[0]);
+  const [key, paused] = tier ? [`The API key for your ${tier.label} model`, PAUSED_BY_TIER[tier.wire]] : ["Your API key", "Automatic AI is"];
+  return `${key} was rejected by its provider. ${paused} paused until you change the key or the model, or fix it with the provider and run Test API Connectivity below.`;
+}
+
+/** Shows the line saying which key in use was rejected, while the automatic AI that runs on it waits. */
 export async function refreshRejectedKeyLine() {
   const line = $("byok-key-rejected");
-  if (line) line.style.display = (await carriesRejectedKey(await buildByokPayload())) ? "" : "none";
+  if (!line) return;
+  const tiers = await rejectedTiers(await buildByokPayload());
+  if (tiers.length > 0) $("byok-key-rejected-text").textContent = rejectedKeyText(tiers);
+  line.style.display = tiers.length > 0 ? "" : "none";
 }
 
 function updateCostWarningVisibility(providers) {

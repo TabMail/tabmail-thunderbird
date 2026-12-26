@@ -213,6 +213,18 @@ describe("durable retry alarm", () => {
     await vi.waitFor(() => expect(SUT.getProcessMessageQueueStatus().pending).toBe(0));
   });
 
+  it("an email whose reply failed with no key held is tried again", async () => {
+    mockHeaderIDToWeID.mockResolvedValue(123);
+    mockGet.mockResolvedValue({ id: 123, folder: { accountId: "acct1", path: "/INBOX" } });
+    mockProcessMessage.mockResolvedValueOnce({ ok: false, summaryOk: true, actionOk: true }).mockResolvedValue({ ok: true });
+    await enqueueOne();
+    await SUT.drainProcessMessageQueue();
+    expect(SUT.getProcessMessageQueueStatus().pending).toBe(1);
+    await SUT.drainProcessMessageQueue();
+    expect(mockProcessMessage).toHaveBeenCalledTimes(2);
+    expect(SUT.getProcessMessageQueueStatus().pending).toBe(0);
+  });
+
   it("restores and retries durable work on the first alarm after background restart", async () => {
     const disk = {};
     const originalStorage = browser.storage.local;

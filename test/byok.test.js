@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
 
 // byokSmoke imports llm.js (heavy / browser-only) — stub it.
 vi.mock("../agent/modules/llm.js", () => ({
@@ -85,7 +86,7 @@ const {
   refreshRejectedKeyLine,
 } = await import("../config/modules/byokSettings.js");
 const { sendChatCompletions } = await import("../agent/modules/llm.js");
-const { carriesRejectedKey, noteAnswer } = await import("../agent/modules/aiRequestLimits.js");
+const { noteAnswer, rejectedTiers } = await import("../agent/modules/aiRequestLimits.js");
 
 beforeEach(() => {
   globalThis.browser.storage.local = makeStorageMock();
@@ -944,6 +945,7 @@ describe("the rejected-key line (#552)", () => {
     byokSettingsTestExports._setCatalogCache({ openai: { background: ["model-a", "model-b"] } });
     registry = makeDomRegistry();
     line = registry["byok-key-rejected"] = { style: { display: "none" } };
+    registry["byok-key-rejected-text"] = { textContent: "" };
     globalThis.fetch = vi.fn(async () => ({ json: async () => ({ ok: true, models: ["model-a"] }) }));
     await setTierProvider("light", LIGHT.provider);
     await setTierModel("light", LIGHT.provider, LIGHT.model);
@@ -959,6 +961,29 @@ describe("the rejected-key line (#552)", () => {
     browser.storage.session = makeStorageMock();
     await loadByokSettings(vi.fn());
     expect(shown()).toBe(false);
+  });
+
+  // #653: only what runs on the rejected key is paused, so the line names the model and what waits.
+  const ENDING = " paused until you change the key or the model, or fix it with the provider and run Test API Connectivity below.";
+  it.each([
+    ["Light", ["background"], "The API key for your Light model was rejected by its provider. Automatic summaries and tags are"],
+    ["Heavy", ["interactive"], "The API key for your Heavy model was rejected by its provider. Prepared replies are"],
+    ["Light and Heavy", ["background", "interactive"], "Your API key was rejected by its provider. Automatic AI is"],
+  ])("says on the real page what is paused when the key of %s was rejected", async (_name, tiers, text) => {
+    const HEAVY = { provider: "anthropic", model: "model-h", api_key: "synthetic-key-h" };
+    await setTierProvider("heavy", HEAVY.provider);
+    await setTierModel("heavy", HEAVY.provider, HEAVY.model);
+    await setProviderKey(HEAVY.provider, HEAVY.api_key);
+    browser.storage.session = makeStorageMock();
+    const byok = { background: LIGHT, interactive: HEAVY };
+    for (const tier of tiers) await noteAnswer({ error_code: "byok_key_rejected", byok_tier: tier }, byok);
+    const { window } = new JSDOM(readFileSync(new URL("../config/config.html", import.meta.url), "utf8"));
+    globalThis.document = window.document;
+    const element = window.document.getElementById("byok-key-rejected");
+    expect(element.style.display).toBe("none");
+    await refreshRejectedKeyLine();
+    expect(element.style.display).toBe("");
+    expect(element.textContent.trim()).toBe(text + ENDING);
   });
 
   it.each([
@@ -979,12 +1004,12 @@ describe("the rejected-key line (#552)", () => {
     const test = () => handleByokClick({ target: { id: "byok-key-openai-test", closest: () => ({ id: "byok-key-openai-test" }) } }, vi.fn());
     sendChatCompletions.mockResolvedValue({ error_code: "byok_key_rejected" });
     await test();
-    expect(await carriesRejectedKey({ background: LIGHT })).toBe(true);
+    expect(await rejectedTiers({ background: LIGHT })).toEqual(["background"]);
 
     sendChatCompletions.mockResolvedValue({ byok_routed: true, assistant: "Sunday Monday Tuesday Wednesday Thursday Friday Saturday" });
     await test();
     expect(registry["byok-key-openai-test-result"].dataset.state).toBe("ok");
-    expect(await carriesRejectedKey({ background: LIGHT })).toBe(false);
+    expect(await rejectedTiers({ background: LIGHT })).toEqual([]);
     expect(await browser.storage.session.get("synthetic.other")).toEqual({ "synthetic.other": 1 });
   });
 });

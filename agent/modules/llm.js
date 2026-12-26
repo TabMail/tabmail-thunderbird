@@ -8,7 +8,7 @@
 // Thunderbird 142 MV3
 
 import { assertAiBackendAllowed } from "../../chat/modules/privacySettings.js";
-import { carriesRejectedKey, KEY_LIMITED, KEY_REJECTED, noteAnswer, noteRateLimited, rateLimitWaitMs, takeKeyTurn } from "./aiRequestLimits.js";
+import { KEY_LIMITED, KEY_REJECTED, noteAnswer, noteRateLimited, rateLimitWaitMs, takeKeyTurn, tierOf } from "./aiRequestLimits.js";
 import { SETTINGS, getBackendUrl } from "./config.js";
 import { setThink } from "./thinkBuffer.js";
 import { log, normalizeUnicode } from "./utils.js";
@@ -1515,12 +1515,13 @@ export function sendChatLoop(scope, reader) {
  * @param {Function} options.privacyScope - `(engine) => scope` (`PrivacyLoopScope`): this request starts a chain of its
  *   own on that scope, read with `privacyReader`, flagged as a continuing scope is (a reply job, a compose edit, the FSM
  *   planner). A config that cannot be read returns the privacy stop, as for a request with no scope.
- * @param {{automatic: boolean, held: boolean, ended: boolean}} options.job - The queue job this request belongs to. A
- *   request that a limit refuses (its key was rejected or is limited, or it gave up on the rate limit) sets `held`, so
- *   the queue keeps the job. An `automatic` job, one the user did not start, sends nothing with a key its provider
- *   rejected or that waits for its provider; its request waits out the backend's rate limit once, holding no worker
- *   slot, and ends at its own first 429. A rejected key and the 429 set `ended` too, and the job sends nothing more; a
- *   limited key holds only the requests that run on it.
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}} options.job - The queue job this
+ *   request belongs to. A request that a limit refuses (its key was rejected or is limited, or it gave up on the rate
+ *   limit) sets `held`, so the queue keeps the job. An `automatic` job, one the user did not start, sends nothing with a
+ *   key its provider rejected or that waits for its provider; its request waits out the backend's rate limit once,
+ *   holding no worker slot, and ends at its own first 429. The 429 sets `ended` too, and the job sends nothing more; a
+ *   rejected or limited key holds only the requests that run on it. Such a request, sent or not, names its tier in
+ *   `heldOn`.
  * @param {Object} options.settings - The settings of the operation this request is a part of (`requestSettings`)
  * @returns {Promise<Object|null>} - { assistant, token_usage, refined_kb, ... } or null on network error
  */
@@ -1567,7 +1568,7 @@ export async function sendChat(
       }
       if (!job?.automatic) break;
       const wait = await rateLimitWaitMs();
-      if (job.ended || (wait > 0 && waited) || (await carriesRejectedKey(settings.byok))) {
+      if (job.ended || (wait > 0 && waited)) {
         job.held = job.ended = true;
         return { err: "Automatic AI requests are held." };
       }
@@ -1575,6 +1576,7 @@ export async function sendChat(
         endKeyTurn = await takeKeyTurn(messages[0].content, settings.byok);
         if (endKeyTurn) break;
         job.held = true;
+        job.heldOn?.push(tierOf(messages[0].content));
         return { err: "Automatic AI requests are held." };
       }
       if (acquired) _release();
@@ -1603,8 +1605,11 @@ export async function sendChat(
       { settings, automatic: !!job?.automatic }
     );
 
-    if (job && (json.rate_limited || json.error_code === KEY_REJECTED)) job.held = job.ended = true;
-    if (job && json.error_code === KEY_LIMITED) job.held = true;
+    if (job && json.rate_limited) job.held = job.ended = true;
+    if (job && (json.error_code === KEY_REJECTED || json.error_code === KEY_LIMITED)) {
+      job.held = true;
+      job.heldOn?.push(tierOf(messages[0].content));
+    }
     if (json.err) {
       // A privacy stop is logged only with debug logging on.
       log(`sendChat error (len=${String(json.err).length})`, json[PRIVACY_REFUSED] ? "debug" : "error");

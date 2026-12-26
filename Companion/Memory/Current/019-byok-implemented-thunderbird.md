@@ -24,4 +24,4 @@ A provider's refusal comes as a `final` event with `error: null`, no text, and `
 part of the key in it, so it is never logged and never put in the conversation, which goes to the model and into debug
 chat logs (`kept` is the text without it).
 
-A rejected key also holds the automatic requests, and the settings page says so (`refreshRejectedKeyLine`): topic 059.
+A rejected key also holds the automatic requests that run on it, and the settings page says which (`refreshRejectedKeyLine`): topic 059.

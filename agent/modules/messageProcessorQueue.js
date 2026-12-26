@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { carriesRejectedKey, everyKeyWaits } from "./aiRequestLimits.js";
-import { buildByokPayload } from "./byokStorage.js";
+import { heldTiers } from "./aiRequestLimits.js";
+import { buildByokPayload, TIERS } from "./byokStorage.js";
 import { SETTINGS } from "./config.js";
 import { isInboxFolder } from "./folderUtils.js";
-import { beginAutomaticWork, finishAutomaticWork } from "./actionCache.js";
+import { beginAutomaticWork, finishAutomaticWork, getActionForUniqueKey } from "./actionCache.js";
 import { processMessage } from "./messageProcessor.js";
 import {
   getUniqueMessageKey,
@@ -42,7 +42,7 @@ const MIN_RETRY_ALARM_MS = 60_000;
 // (offline, IMAP sync lag, LLM timeout) must not cause data loss. We drop only on POSITIVE
 // confirmation: a broad headerMessageId query that SUCCEEDS and returns empty. A thrown/failed
 // query is treated as transient and retried.
-let _pending = new Map(); // Map<uniqueKey, { uniqueKey, timestamp, opts, metadata, attempts, lastErrorAtMs }>
+let _pending = new Map(); // Map<uniqueKey, { uniqueKey, timestamp, opts, metadata, attempts, lastErrorAtMs, waitsFor }>
 let _persistTimer = null;
 let _kickTimer = null;
 let _alarmSync = Promise.resolve();
@@ -116,6 +116,7 @@ async function _persistNow() {
       metadata: _durableQueueMetadata(it.metadata),
       attempts: it.attempts || 0,
       lastErrorAtMs: it.lastErrorAtMs || 0,
+      waitsFor: it.waitsFor,
     }));
     await browser.storage.local.set({ [QUEUE_STORAGE_KEY]: arr });
     log(`[TMDBG PMQ] Persisted processMessage queue: pending=${arr.length}`);
@@ -175,6 +176,7 @@ async function _restoreFromStorage() {
         metadata,
         attempts: Number(it?.attempts) || 0,
         lastErrorAtMs: Number(it?.lastErrorAtMs) || 0,
+        waitsFor: it.waitsFor,
       });
       restored++;
     }
@@ -288,9 +290,13 @@ export async function enqueueProcessMessage(messageHeader, opts = {}) {
       return { ok: false, error: "uniqueKey-failed" };
     }
 
+    // An email that waits for its reply alone, and whose action is gone since (it was archived and brought back), starts anew.
+    const waits = _pending.get(uniqueKey)?.waitsFor;
+    const actionGone = !!waits && !waits.includes("background") && !(await getActionForUniqueKey(uniqueKey));
+
     const now = Date.now();
     const prev = _pending.get(uniqueKey);
-    const newWork = opts.forceRecompute === true;
+    const newWork = opts.forceRecompute === true || actionGone;
     if (newWork) finishAutomaticWork(prev?.token);
     const merged = {
       uniqueKey,
@@ -306,6 +312,7 @@ export async function enqueueProcessMessage(messageHeader, opts = {}) {
       },
       attempts: newWork ? 0 : Number(prev?.attempts) || 0,
       lastErrorAtMs: newWork ? 0 : Number(prev?.lastErrorAtMs) || 0,
+      waitsFor: newWork ? undefined : prev?.waitsFor,
     };
     _pending.set(uniqueKey, merged);
 
@@ -379,22 +386,25 @@ function _isAutomatic(item) {
   return !(item?.opts?.isPriority && !item.attempts);
 }
 
-/**
- * Whether automatic AI work waits because the user's own key was rejected, or both tiers' keys wait for their provider.
- * With Device Sync connected it goes on, since another device may have the answer; no request is sent for it (`sendChat`).
- */
-async function _automaticAIHeld() {
-  const byok = await buildByokPayload();
-  if (!(await carriesRejectedKey(byok)) && !(await everyKeyWaits(byok))) return false;
-  const { isConnected } = await import("./deviceSync.js");
-  return !isConnected();
+/** Whether held requests are what kept this try from finishing: no summary or action is missing for another reason, such
+ * as an email that could not be read. A reply that failed by itself does not count: without a hold it is asked for once. */
+const _onlyHeld = ({ heldOn, ended }, { summaryOk, actionOk } = {}) =>
+  heldOn.length > 0 && !ended && ((summaryOk && actionOk) || heldOn.includes("background"));
+
+/** Whether this item waits for the user's own keys, `held` being the tiers whose key was rejected or waits for its
+ * provider. `waitsFor`: the tiers whose hold alone kept its last try from finishing; until then it may need both. Such an
+ * item is left alone: a rejection can last for days, and the items it holds would be read again every minute and fill the
+ * batch. With Device Sync connected it goes on, since another device may have the answer, but sends nothing. */
+function _aiHeld(item, held) {
+  if (item.opts?.operationType === "tagCleanupOnLeaveInbox" || !_isAutomatic(item)) return false;
+  return (item.waitsFor ?? TIERS.map(({ wire }) => wire)).every((tier) => held.includes(tier));
 }
 
 /**
  * Process a single queued item. Returns result for aggregation.
  * The result includes `operationType` so the drain loop can gate post-processing hooks.
  */
-async function _processOneItem(it) {
+async function _processOneItem(it, aiHeld) {
   const key = String(it?.uniqueKey || "");
   if (!key) return { status: "skip" };
 
@@ -579,7 +589,7 @@ async function _processOneItem(it) {
   }
 
   // Attempt processing; only remove from queue when processMessage reports ok=true.
-  const job = { automatic: _isAutomatic(it), held: false, ended: false };
+  const job = { automatic: _isAutomatic(it), held: false, ended: aiHeld, heldOn: [] };
   const attemptNo = (Number(it?.attempts) || 0) + 1;
   _updatePendingItem(it, { ...it, attempts: attemptNo });
   try {
@@ -598,12 +608,13 @@ async function _processOneItem(it) {
       _updatePendingItem(it, {
         ..._pending.get(key),
         lastErrorAtMs: Date.now(),
+        ...(_onlyHeld(job, res) && { waitsFor: job.heldOn }),
       });
       log(
         `[TMDBG PMQ] processMessage incomplete: weId=${header.id} key=${key} attempt=${attemptNo} res=${JSON.stringify(res || {})}`,
         "warn"
       );
-      return { status: "retry", operationType };
+      return { status: "retry", operationType, onlyReplyHeld: job.held && res?.summaryOk && res.actionOk };
     }
   } catch (eProc) {
     _updatePendingItem(it, {
@@ -638,15 +649,16 @@ export async function drainProcessMessageQueue() {
     }
 
     const batchSize = _batchSize();
-    const aiHeld = await _automaticAIHeld();
+    const held = await heldTiers(await buildByokPayload());
+    const connected = held.length > 0 && (await import("./deviceSync.js")).isConnected();
     const items = Array.from(_pending.values())
       .filter(it => !_inFlight.has(it.uniqueKey))
-      .filter(it => !(aiHeld && it.opts?.operationType !== "tagCleanupOnLeaveInbox" && _isAutomatic(it)))
+      .filter(it => connected || !_aiHeld(it, held))
       .sort((a, b) => (Number(a?.timestamp) || 0) - (Number(b?.timestamp) || 0))
       .slice(0, batchSize);
 
     if (items.length === 0) {
-      log(`[TMDBG PMQ] All pending items are in-flight (${_inFlight.size}) or held (aiHeld=${aiHeld}), skipping drain cycle`);
+      log(`[TMDBG PMQ] All pending items are in-flight (${_inFlight.size}) or held (heldTiers=${held}), skipping drain cycle`);
       return;
     }
 
@@ -661,7 +673,7 @@ export async function drainProcessMessageQueue() {
     const results = await Promise.all(items.map((it) => {
       const key = String(it?.uniqueKey || "");
       _inFlight.set(key, Date.now());
-      const itemPromise = _processOneItem(it).finally(() => _inFlight.delete(key));
+      const itemPromise = _processOneItem(it, _aiHeld(it, held)).finally(() => _inFlight.delete(key));
       return Promise.race([
         itemPromise,
         new Promise((resolve) =>
@@ -692,8 +704,8 @@ export async function drainProcessMessageQueue() {
 
     log(`[TMDBG PMQ] Drain cycle complete: processed=${processed} dropped=${dropped} remaining=${_pending.size}`);
 
-    const processedAI = results.filter(r => r.status === "processed" && r.operationType !== "tagCleanupOnLeaveInbox").length;
-    if (processedAI > 0) {
+    const processedAI = results.some(r => (r.status === "processed" || r.onlyReplyHeld) && r.operationType !== "tagCleanupOnLeaveInbox");
+    if (processedAI) {
       // Check for reminder changes → may trigger proactive check-in
       try {
         const { onInboxUpdated } = await import("./proactiveCheckin.js");

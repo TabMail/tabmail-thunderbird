@@ -6,8 +6,8 @@
 // AIRequestLimits). An automatic request is one the message queue sends; every other request is one the user started,
 // which is always sent and shows its own error.
 //
-// - The user's own key was rejected by its provider: automatic requests that would carry it are not sent, until the key
-//   or the model changes, a good answer comes with them, or a connectivity test passes.
+// - The user's own key was rejected by its provider: no automatic request that runs on it is sent, until the key or the
+//   model changes, a good answer comes with it, or a connectivity test passes. The other key's requests go on (#653).
 // - The user's own key is limited by its provider, or out of credit: no automatic request is sent with it before the wait
 //   the provider named has passed, or, when it named none, a wait that doubles. Then one goes first; the others follow
 //   once the provider has answered with that key. The wait belongs to the provider, model and key, so another one is
@@ -51,6 +51,9 @@ const rejectedKeyName = async (tier) => REJECTED_PREFIX + (await digestOf(tier))
 const limitedKeyName = async (tier) => LIMITED_PREFIX + (await digestOf(tier));
 const stored = async (name) => (await browser.storage.session.get(name))[name];
 
+/** The tier whose key an automatic request for `prompt` runs on. */
+export const tierOf = (prompt) => (prompt === INTERACTIVE_PROMPT ? "interactive" : "background");
+
 const tiersOf = (byok) => TIERS.map(({ wire }) => byok?.[wire]).filter(Boolean);
 
 /**
@@ -63,7 +66,7 @@ export async function noteAnswer(answer, byok, sentAt) {
   if (answer?.error_code === KEY_REJECTED) {
     const names = await Promise.all((named ? [named] : tiersOf(byok)).map(rejectedKeyName));
     await browser.storage.session.set(Object.fromEntries(names.map((name) => [name, true])));
-    log("[AILimits] The user's own key was rejected: automatic AI requests are held");
+    log("[AILimits] The user's own key was rejected: the automatic AI requests that run on it are held");
   } else if (answer?.error_code === KEY_LIMITED) {
     for (const tier of named ? [named] : tiersOf(byok)) await noteKeyLimited(await limitedKeyName(tier), answer.retry_after_seconds);
   } else if (named && !answer.error && !answer.error_code) {
@@ -89,11 +92,12 @@ async function noteKeyLimited(name, seconds) {
 }
 
 /**
- * Lets an automatic request for `prompt` go out with `byok`, or returns null while its key waits for the provider. Else
- * returns what the request calls when it is over, however it ends: it may be the one that goes first.
+ * Lets an automatic request for `prompt` go out with `byok`, or returns null while its key is a rejected one or waits for
+ * the provider. Else returns what the request calls when it is over, however it ends: it may be the one that goes first.
  */
 export async function takeKeyTurn(prompt, byok) {
-  const tier = byok?.[prompt === INTERACTIVE_PROMPT ? "interactive" : "background"];
+  const tier = byok?.[tierOf(prompt)];
+  if (tier && (await isRejected(tier))) return null;
   const name = tier && (await limitedKeyName(tier));
   const limit = name && (await stored(name));
   if (!limit) return () => {};
@@ -102,16 +106,19 @@ export async function takeKeyTurn(prompt, byok) {
   return () => trying.delete(name);
 }
 
-/** Whether the keys of both tiers wait for their provider: nothing an email needs can be sent with `byok`. */
-export async function everyKeyWaits(byok) {
-  const limits = await Promise.all(TIERS.map(async ({ wire }) => byok?.[wire] && stored(await limitedKeyName(byok[wire]))));
-  return limits.every((limit) => limit?.until > Date.now());
+const isRejected = async (tier) => !!(await stored(await rejectedKeyName(tier)));
+
+/** The tiers whose key in `byok` its provider rejected. */
+export async function rejectedTiers(byok) {
+  const rejected = await Promise.all(TIERS.map(async ({ wire }) => byok?.[wire] && isRejected(byok[wire])));
+  return TIERS.filter((_, i) => rejected[i]).map(({ wire }) => wire);
 }
 
-/** Whether `byok` carries a key its provider rejected. */
-export async function carriesRejectedKey(byok) {
-  const names = await Promise.all(tiersOf(byok).map(rejectedKeyName));
-  return names.length > 0 && Object.keys(await browser.storage.session.get(names)).length > 0;
+/** The tiers no automatic request is sent on with `byok`: their key was rejected, or waits for its provider. */
+export async function heldTiers(byok) {
+  const rejected = await rejectedTiers(byok);
+  const limits = await Promise.all(TIERS.map(async ({ wire }) => byok?.[wire] && stored(await limitedKeyName(byok[wire]))));
+  return TIERS.filter(({ wire }, i) => rejected.includes(wire) || limits[i]?.until > Date.now()).map(({ wire }) => wire);
 }
 
 /** A connectivity test passed: every key is tried again. */
