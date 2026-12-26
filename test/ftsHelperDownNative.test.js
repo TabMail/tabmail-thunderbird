@@ -26,7 +26,7 @@ import vm from 'node:vm';
 
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/config.js', () => ({
-  SETTINGS: { memoryManagement: { nativeRpcTimeoutMs: 60000, memorySizeLimitDefaultBytes: 1024 ** 3, memorySizeLimitChoicesBytes: [1024 ** 3] } },
+  SETTINGS: { memoryManagement: { nativeRpcTimeoutMs: 60000, embeddingRowsPerRequest: 25, memorySizeLimitDefaultBytes: 1024 ** 3, memorySizeLimitChoicesBytes: [1024 ** 3] } },
 }));
 vi.mock('../fts/incrementalIndexer.js', () => ({ initIncrementalIndexer: vi.fn(async () => {}) }));
 vi.mock('../fts/maintenanceScheduler.js', () => ({ initMaintenanceScheduler: vi.fn(async () => {}) }));
@@ -83,7 +83,7 @@ function makeBrowser(h, store) {
             if (msg.method === 'getAttachmentFlags') result = { ok: true, flags: [true] };
             if (msg.method === 'memoryStats') result = { ok: true, docs: h.memory.length };
             if (msg.method === 'memoryRead') result = h.memory;
-            if (msg.method === 'indexBatch') h.mail.push(...msg.params.rows);
+            if (msg.method === 'indexBatch') { h.mail.push(...msg.params.rows); result = { ok: true, count: msg.params.rows.length, skippedDuplicates: 0 }; }
             if (msg.method === 'removeBatch') h.mail = h.mail.filter(r => !msg.params.ids.includes(r.msgId));
             if (msg.method === 'clear') h.mail = [];
             if (msg.method === 'memoryIndexBatch') h.memory.push(...msg.params.rows);
@@ -311,7 +311,7 @@ const COMMANDS = [
   ['stats', {}, 'stats', { ok: true, docs: 1, vecDocs: 1 }],
   ['getMessageByMsgId', { msgId: MAIL_KEY }, 'getMessageByMsgId', MAIL],
   ['getAttachmentFlags', { msgIds: [MAIL_KEY] }, 'getAttachmentFlags', { ok: true, flags: [true] }],
-  ['indexBatch', { rows: [{ ...MAIL, msgId: `${MAIL_KEY}:new` }] }, 'indexBatch', { ok: true }],
+  ['indexBatch', { rows: [{ ...MAIL, msgId: `${MAIL_KEY}:new` }] }, 'indexBatch', { ok: true, count: 1, skippedDuplicates: 0 }],
   ['removeBatch', { ids: [MAIL_KEY] }, 'removeBatch', { ok: true }],
   ['clear', {}, 'clear', { ok: true }],
   ['reindexAll', {}, 'clear', { ok: true, scanned: 0 }],

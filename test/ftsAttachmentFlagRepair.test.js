@@ -10,7 +10,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../agent/modules/config.js', () => ({ SETTINGS: {} }));
+vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { memoryManagement: { embeddingRowsPerRequest: 25 } } }));
 vi.mock('../agent/modules/utils.js', () => ({
   getRealSubject: vi.fn(async (m) => m.subject || ''),
   getUniqueMessageKey: vi.fn(async (m) => `${m.folder.accountId}:${m.folder.path}:${m.headerMessageId}`),

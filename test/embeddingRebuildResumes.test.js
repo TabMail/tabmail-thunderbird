@@ -17,7 +17,7 @@ vi.mock('../fts/memoryIndexer.js', () => ({ migrateExistingChatHistory: vi.fn(as
 const mockIndexMessages = vi.hoisted(() => vi.fn());
 vi.mock('../fts/indexer.js', () => ({ indexMessages: mockIndexMessages }));
 
-const BATCH = SETTINGS.memoryManagement.embeddingRebuildBatchSize;
+const BATCH = SETTINGS.memoryManagement.embeddingRowsPerRequest;
 const REFILL = ['rebuildEmbeddingsStart', 'rebuildEmbeddingsBatch'];
 
 /** What stays on disk between two starts: the add-on's storage and the helper's rows. `data` is the schema version whose

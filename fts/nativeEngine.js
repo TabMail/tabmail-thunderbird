@@ -853,27 +853,35 @@ async function _sendNativeRPC(id, method, paramsOrFactory, { bootstrapPhase, exp
  * FTS API - same interface as before but using native helper
  */
 export const nativeFtsSearch = {
-  // `wire.withFolderIds` reports whether the rows were sent with their
-  // folderIds (the membership ledger's attribution depends on it).
+  // The rows go in small requests, one after the other (#661). One that fails ends the call; what the ones before it
+  // stored stays. `wire.withFolderIds` reports whether every row was sent with its folderId (the membership ledger's
+  // attribution depends on it): after a reconnect the helper can be another one.
   async indexBatch(rows, wire = null) {
     // `folderId` is an additive wire field.  Older helpers did not advertise
     // the contract and must keep receiving the byte-for-byte legacy row shape.
     // New helpers accept only a non-empty opaque app-owned membership id.
-    return nativeRPC('indexBatch', connectionHostInfo => {
-      const includeFolderId = connectionHostInfo?.capabilities?.folderMembershipV1 === true;
-      const wireRows = (rows || []).map(row => {
-        const { folderId, ...legacyRow } = row || {};
-        if (includeFolderId) {
-          if (typeof folderId !== "string" || folderId.length === 0) {
-            throw new Error("Native FTS capable index row is missing opaque folderId");
+    const size = SETTINGS.memoryManagement.embeddingRowsPerRequest;
+    const total = { ok: true, count: 0, skippedDuplicates: 0 };
+    for (let from = 0; from < rows.length; from += size) {
+      const result = await nativeRPC('indexBatch', connectionHostInfo => {
+        const includeFolderId = connectionHostInfo?.capabilities?.folderMembershipV1 === true;
+        const wireRows = rows.slice(from, from + size).map(row => {
+          const { folderId, ...legacyRow } = row || {};
+          if (includeFolderId) {
+            if (typeof folderId !== "string" || folderId.length === 0) {
+              throw new Error("Native FTS capable index row is missing opaque folderId");
+            }
+            return { ...legacyRow, folderId };
           }
-          return { ...legacyRow, folderId };
-        }
-        return legacyRow;
+          return legacyRow;
+        });
+        if (wire) wire.withFolderIds = includeFolderId && (from === 0 || wire.withFolderIds);
+        return { rows: wireRows };
       });
-      if (wire) wire.withFolderIds = includeFolderId;
-      return { rows: wireRows };
-    });
+      total.count += result.count;
+      total.skippedDuplicates += result.skippedDuplicates;
+    }
+    return total;
   },
   
   // `marks` asks for match marks the privacy filter can align (native-fts ADR-NF-028). A helper without
@@ -1045,7 +1053,7 @@ export const nativeFtsSearch = {
   // resumes there. One of another schema version is not used: what it calls done has the old embeddings (#659).
   async rebuildEmbeddings(progressCallback) {
     const schemaVersion = hostInfo?.schemaVersion;
-    const batchSize = SETTINGS.memoryManagement.embeddingRebuildBatchSize;
+    const batchSize = SETTINGS.memoryManagement.embeddingRowsPerRequest;
     // Check for interrupted rebuild to resume from
     let resuming = false;
     let emailTotal = 0;

@@ -6,6 +6,7 @@
 // Throttled indexer with backpressure, checkpoints, and pause/resume capability
 
 import { attachmentNamesText, hasPaperclipAttachment, listAttachmentsFromFull } from "../agent/modules/attachmentParts.js";
+import { SETTINGS } from "../agent/modules/config.js";
 import { getAllFoldersForAccount } from "../agent/modules/folderUtils.js";
 import { getInboxForAccount } from "../agent/modules/inboxContext.js";
 import { sanitizeMessageTags } from "../agent/modules/onMoved.js";
@@ -341,17 +342,23 @@ async function readdRows(ftsSearch, epoch, stale) {
     // The re-add is sent even when the remove call fails: a remove that timed out (the helper's
     // writer can be busy converting a shard) still runs later, and the helper runs writes in
     // order, so the re-add lands after it. A remove that never ran leaves the re-add with
-    // nothing to insert.
-    let removeError = null;
-    try {
-      await ftsSearch.removeBatch(stale.map(row => row.msgId), fenceToken);
-    } catch (e) {
-      removeError = e;
-    }
-    const result = await ftsSearch.indexBatch(stale, fenceToken);
-    if (removeError) throw removeError;
-    if (result?.count !== stale.length) {
-      throw new Error(`re-added ${result?.count} of ${stale.length} rows`);
+    // nothing to insert. That holds for one request, so only the rows of the next one are removed
+    // (#661): `indexBatch` sends no more after one that times out, and rows removed for those would
+    // stay out of the index.
+    const size = SETTINGS.memoryManagement.embeddingRowsPerRequest;
+    for (let from = 0; from < stale.length; from += size) {
+      const rows = stale.slice(from, from + size);
+      let removeError = null;
+      try {
+        await ftsSearch.removeBatch(rows.map(row => row.msgId), fenceToken);
+      } catch (e) {
+        removeError = e;
+      }
+      const result = await ftsSearch.indexBatch(rows, fenceToken);
+      if (removeError) throw removeError;
+      if (result?.count !== rows.length) {
+        throw new Error(`re-added ${result?.count} of ${rows.length} rows`);
+      }
     }
     return stale.length;
   }, { mutation: true });

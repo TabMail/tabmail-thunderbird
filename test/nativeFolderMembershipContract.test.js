@@ -8,7 +8,7 @@ import vm from "node:vm";
 
 vi.mock("../agent/modules/utils.js", () => ({ log: vi.fn() }));
 vi.mock("../agent/modules/config.js", () => ({
-  SETTINGS: { memoryManagement: { nativeRpcTimeoutMs: 1_000 } },
+  SETTINGS: { memoryManagement: { nativeRpcTimeoutMs: 1_000, embeddingRowsPerRequest: 25 } },
 }));
 
 // In-memory stand-in for browser.storage.session: one per browser session.

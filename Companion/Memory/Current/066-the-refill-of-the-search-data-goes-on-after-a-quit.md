@@ -11,8 +11,9 @@ emails were indexed, or after a schema change. `initFtsEngine` (`fts/engine.js`)
   And one request covered 500 emails, while a request to the helper is given up after `nativeRpcTimeoutMs` (60 s): a computer
   that needs more than 0.12 s for an email never got the answer. In real Thunderbird 500 of 3,000 emails had search data, and
   stayed so.
-- **A request is small** (`embeddingRebuildBatchSize`): the helper answers only once every row in it is done. A write, such as
-  new mail being indexed, waits for the request under way; reads and searches have the helper's other thread.
+- **A request is small** (`embeddingRowsPerRequest`): the helper answers only once every row in it is done. During a refill
+  a write, such as new mail being indexed, waits for the request under way; reads and searches have the helper's other
+  thread. While emails are being indexed, new mail waits for the whole call, as for any change of what is indexed.
 - **The checkpoint is stored after the start and after each batch.** Never before `rebuildEmbeddingsStart` has succeeded: it
   deletes all search data, and a resumed refill skips it.
 - **A checkpoint counts only for the rows and the schema it was made for.** It carries `schemaVersion`; one of another version,
@@ -20,6 +21,15 @@ emails were indexed, or after a schema change. `initFtsEngine` (`fts/engine.js`)
 - **A clear puts the checkpoint back to the first email, and never removes it.** `clear` (also the first step of a full
   reindex) takes the emails alone, and new ones get the same rowids. The refill's start has also emptied the chat memory's
   search data, and nothing but the checkpoint says that it is still missing: `vecDocs` counts emails.
+- **Emails being indexed go in requests of the same size** (#661, `nativeFtsSearch.indexBatch`), as the helper makes their search
+  data in the same request. The first scan reads `chat_ftsBatchSize` emails at a time (250, a setting) and sent them as one
+  request: above 0.24 s for an email each request timed out, the helper finished it anyway, and the scan went on only after
+  its 5-minute wait, about 2,500 emails an hour. The split is in the adapter, so every caller has it and a stored setting
+  stays as it is. A request that fails ends the call; the ones before it are stored, and the next scan skips them.
+  `wire.withFolderIds` is true only when every request of the call carried the folder ids.
+- **Rows that are removed and added again go request by request** (`readdRows`): only the rows of the next request are
+  removed. The helper still does a request the add-on gave up on, but the ones after it are never sent, so rows removed
+  for those would stay out of the index.
 - The `rebuildEmbeddings` command resumes too. No button sends it.
 - An email indexed while the refill is stopped gets its search data with it, when the model is there. A refill
   stopped in the emails does such an email again, which costs time and changes nothing.
