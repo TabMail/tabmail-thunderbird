@@ -543,11 +543,16 @@ function formatHour(d, offsetLabel) {
 // enumerateDayKeys function removed - replaced by direct date iteration with normalized dates
 
 /**
- * The end of the day that begins at the moment `ms` in a named `timezone`: the
- * next day's first moment, not 24 hours on, for the days the clocks change.
- * Null when no day begins then, or no zone is named.
+ * The end of the day that begins at the moment `ms` in `timezone`, or on the
+ * computer's clock with none named: the next day's first moment, not 24 hours
+ * on, for the days the clocks change (#643). Null when no day begins then.
  */
 function endOfDayFrom(ms, timezone) {
+  if (!timezone) {
+    const at = new Date(ms);
+    const midnight = (daysOn) => new Date(at.getFullYear(), at.getMonth(), at.getDate() + daysOn).getTime();
+    return midnight(0) === ms ? midnight(1) : null;
+  }
   const day = wallClockAt(ms, timezone).digits.slice(0, 10);
   if (momentsInZone(day, timezone)?.[0] !== ms) return null;
   const next = new Date(Date.parse(day) + (Number(CHAT_SETTINGS.msPerDay) || 86400000));
@@ -603,9 +608,8 @@ function resolveDateRange(args) {
       }
     } else {
       const step = Number(CHAT_SETTINGS.msPerDay) || 86400000;
-      const dayEnd = fromInZone && endOfDayFrom(fromInZone[0], timezone);
-      const fallbackEnd = toIsoNoMs(new Date(dayEnd ?? new Date(fromIso).getTime() + step));
-      toIso = fallbackEnd;
+      const from = new Date(fromIso).getTime();
+      toIso = toIsoNoMs(new Date(endOfDayFrom(from, timezone) ?? from + step));
     }
   } else {
     // Default behavior when no dates provided.
@@ -632,7 +636,7 @@ function resolveDateRange(args) {
       fromIso = toIsoNoMs(rangeStart);
       toIso = toIsoNoMs(rangeEnd);
     } else {
-      const end = new Date((timezone && endOfDayFrom(start.getTime(), timezone)) || start.getTime() + step);
+      const end = new Date(endOfDayFrom(start.getTime(), timezone));
       fromIso = toIsoNoMs(start);
       toIso = toIsoNoMs(end);
     }

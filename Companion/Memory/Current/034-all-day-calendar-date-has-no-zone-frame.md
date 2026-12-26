@@ -247,7 +247,8 @@ same dates asked for in a second zone in one turn got the first zone's saved lis
 turns such a value into its moments, and returns null for anything else (no zone named, a time with its own offset), which is
 then read as before. A range begins at the first of two moments and ends at the last; a zone without dates means that zone's
 today; an all-day event starts at midnight in the zone named. A day asked for without its
-end ends when the next one begins there (`endOfDayFrom`), not 24 hours on: the day the clocks go back has 25. The last day listed
+end ends when the next one begins there (`endOfDayFrom`), not 24 hours on: the day the clocks go back has 25. Since #643 that
+holds with no zone named too, on the computer's clock. The last day listed
 (`endDayKey`) is the day of the moment before the end, not of its clock digits less a millisecond: where the clocks skip
 midnight, the next day begins at 01:00, and Saturday's list had Sunday's all-day events. The zone is part
 of the saved list's key (`normalizeArgs`). `calendar_event_read` refuses a zone Intl doesn't know (`unknownZoneError`) before it
