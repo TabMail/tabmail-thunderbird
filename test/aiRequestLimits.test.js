@@ -51,7 +51,7 @@ vi.mock("../agent/modules/deviceSync.js");
 vi.mock("../agent/modules/folderUtils.js", () => ({ isInboxFolder: (folder) => folder.type === "inbox" }));
 vi.mock("../agent/modules/senderFilter.js", () => ({ isInternalSender: async (m) => m.internal === true, computeRecipientStatus: async () => { if (h.recipientsUnread) throw new Error("synthetic"); return ""; } }));
 vi.mock("../agent/modules/messagePrefilter.js", () => ({ analyzeEmailForReplyFilter: async () => ({ isNoReply: false, hasUnsubscribe: false, skipCachedReply: false }) }));
-vi.mock("../agent/modules/tagHelper.js", () => ({ runThreadAggregation: async () => {} }));
+vi.mock("../agent/modules/tagHelper.js", () => ({ runThreadAggregation: vi.fn() }));
 vi.mock("../agent/modules/actionCache.js", () => ({
   // As the real one: a write or a clearing of an email's action ends the work begun before it, whose own answer is then dropped.
   beginAutomaticWork: (key) => { h.tokens.set(key, { valid: true }); return h.tokens.get(key); }, finishAutomaticWork: (token) => { if (token) token.valid = false; },
@@ -81,12 +81,14 @@ const area = (store) => ({
 const local = {};
 const session = {};
 let onAlarm;
+const onAccountRemoved = [];
+const accountRemoved = (id) => Promise.all(onAccountRemoved.map((listener) => listener(id)));
 globalThis.window = globalThis.window || {};
 globalThis.browser = {
   storage: { local: area(local), session: area(session), onChanged: { addListener: vi.fn() } },
   runtime: { getManifest: () => ({ version: "1.0.0" }) },
   messages: { get: async (id) => headers.get(id), query: async () => ({ messages: [] }) },
-  folders: { query: async () => [inbox] }, accounts: { get: async () => null }, tmHdr: { getRepliedBulk: async () => [false] },
+  folders: { query: async () => [inbox] }, accounts: { get: async () => null, onDeleted: { addListener: (listener) => { onAccountRemoved.push(listener); } } }, tmHdr: { getRepliedBulk: async () => [false] },
   alarms: { create: async () => {}, get: async () => null, clear: async () => {}, onAlarm: { addListener: (listener) => { onAlarm = listener; } } },
 };
 
@@ -471,7 +473,9 @@ describe("a key its provider rejected holds automatic requests", () => {
       respond = answered;
       saveKeys({ light: "the-fixed-key" });
       await pass(NEXT_TRY);
-      expect(finished(1)).toEqual([true, true, true]);
+      expect(finished(1)).toEqual([true, true, false]); // the reply's answer could not be read: it ended (#658)
+      expect(askedOn("interactive")).toBe(1);
+      expect(pending()).toBe(1);
     });
   });
 
@@ -565,15 +569,23 @@ describe("a key its provider rejected holds automatic requests", () => {
     expect(finished(2)).toEqual([true, true, false]);
   });
 
-  it("an email whose summary could not be read is tried again, though its action is there and its reply waits for a rejected key", async () => {
+  it("an email whose summary could not be read waits for its reply's rejected key, and asks for the summary no more", async () => {
     saveKeys();
     const others = onlyRejected("interactive");
     respond = (request) => (request.prompt === "system_prompt_summary" ? json({ assistant: "No summary here.", byok_tier: "background" }) : others(request));
     await deliver(1);
     expect(finished(1)).toEqual([false, true, false]);
-    respond = others;
+    expect(pending()).toBe(1);
+    respond = answered;
+    saveKeys({ heavy: "the-fixed-key" });
     await pass(NEXT_TRY);
-    expect(finished(1)).toEqual([true, true, false]);
+    expect(finished(1)).toEqual([false, true, true]);
+    await pass(MINUTE);
+    const read = h.bodiesRead;
+    await pass(3 * MINUTE);
+    expect(h.bodiesRead).toBe(read);
+    expect(pending()).toBe(1);
+    expect(asked.filter((r) => r.prompt === "system_prompt_summary")).toHaveLength(1);
   });
 
   it.each(EACH_KEY)("emails left with what a rejected %s key holds are done within a minute of a passing connectivity test", async (_name, tier, _other, made) => {
@@ -678,6 +690,351 @@ describe("a key its provider rejected holds automatic requests", () => {
     expect(Object.keys(session)).not.toHaveLength(0);
     expect(JSON.stringify(session)).not.toMatch(/synthetic|small-model|large-model|openai|anthropic/);
     expect(Object.keys(local).filter((k) => k.startsWith("aiRequestLimits"))).toEqual([]);
+  });
+});
+
+describe("an answer that came but can't be read ends that part of the email (#658)", () => {
+  const PARTS = [["summary", "system_prompt_summary", [false, true, true]], ["action", "system_prompt_action", [true, false, true]], ["reply", "system_prompt_compose", [true, true, false]]];
+  const UNREADABLE = [["words", { assistant: "I can't do that." }], ["a list, not an object", { assistant: JSON.stringify(["x"]) }], ["nothing, without an error", { assistant: "" }]];
+  const times = (prompt) => asked.filter((r) => r.prompt === prompt).length;
+  /** `prompt` gets `answer`, every other request its good one. */
+  const only = (prompt, answer) => (request) => (request.prompt === prompt ? answer(request) : answered(request));
+  const unreadable = () => json({ assistant: "I can't do that." });
+  const queueAgain = async (id) => { await queue.enqueueProcessMessage(headers.get(id), { isPriority: false }); await pass(WORK); };
+  const userRecomputes = async (id) => { await queue.enqueueProcessMessage(headers.get(id), { isPriority: true, forceRecompute: true }); await pass(WORK); };
+  /** Thunderbird is started anew: what is stored stays, and nothing queues the email. */
+  const nextStart = async () => {
+    await queue.cleanupProcessMessageQueue();
+    for (const k of Object.keys(session)) delete session[k];
+    await queue.initProcessMessageQueue();
+    await pass(NEXT_TRY);
+  };
+  const EACH = PARTS.flatMap(([part, prompt, made]) => UNREADABLE.flatMap(([what, body]) => FORMS.map(([form, isStream]) => [part, what, form, prompt, made, body, isStream])));
+
+  it.each(EACH)("%s, %s, %s: one request, the rest is made, and the email is left alone", async (_part, _what, _form, prompt, made, body, isStream) => {
+    streamed = isStream;
+    respond = only(prompt, () => json(body));
+    await deliver(1);
+    expect(times(prompt)).toBe(1);
+    expect(finished(1)).toEqual(made);
+    await pass(MINUTE);
+    const read = h.bodiesRead;
+    for (let i = 0; i < 3; i++) await queueAgain(1); // as the scans and each repaint of the inbox do
+    h.connected = true; // nor for another device's sake
+    await pass(3 * MINUTE);
+    expect(times(prompt)).toBe(1);
+    expect(asked).toHaveLength(3);
+    expect(h.bodiesRead).toBe(read);
+    // The other emails go on as ever, however many are left alone.
+    respond = answered;
+    for (let id = 2; id < 30; id++) email(id);
+    await deliver(30);
+    expect(finished(30)).toEqual([true, true, true]);
+  });
+
+  it.each(PARTS)("with the user's own keys too, an email whose %s can't be read is not read again", async (_part, prompt, made) => {
+    saveKeys();
+    respond = only(prompt, unreadable);
+    await deliver(1);
+    await pass(MINUTE);
+    const read = h.bodiesRead;
+    await pass(3 * MINUTE);
+    expect(finished(1)).toEqual(made);
+    expect(h.bodiesRead).toBe(read);
+  });
+
+  it("the thread gets its tag once the action is there, though the summary ended at an earlier try", async () => {
+    const { runThreadAggregation } = await import("../agent/modules/tagHelper.js");
+    vi.mocked(runThreadAggregation).mockClear();
+    respond = ({ prompt, ...rest }) => (prompt === "system_prompt_summary" ? unreadable() : prompt === "system_prompt_action" ? json({ error: "synthetic" }, 500) : answered({ prompt, ...rest }));
+    await deliver(1);
+    expect(finished(1)).toEqual([false, false, true]);
+    expect(runThreadAggregation).not.toHaveBeenCalled();
+    respond = only("system_prompt_summary", unreadable);
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([false, true, true]);
+    expect(runThreadAggregation).toHaveBeenCalledTimes(1);
+    const read = h.bodiesRead;
+    await pass(3 * MINUTE);
+    expect(h.bodiesRead).toBe(read);
+    expect(runThreadAggregation).toHaveBeenCalledTimes(1);
+    expect(times("system_prompt_summary")).toBe(1);
+  });
+
+  it("another device may bring what a held key can't make, but not a part that ended", async () => {
+    saveKeys();
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    respond = () => rejected("interactive");
+    await userRequest(); // the chat key is held; the email's reply is there
+    h.connected = true;
+    await pass(MINUTE);
+    const read = h.bodiesRead;
+    await pass(3 * MINUTE);
+    expect(finished(1)).toEqual([false, true, true]);
+    expect(h.bodiesRead).toBe(read);
+  });
+
+  it("the reminders of a new email are looked at though its reply can't be read", async () => {
+    respond = only("system_prompt_compose", unreadable);
+    const { onInboxUpdated } = await import("../agent/modules/proactiveCheckin.js");
+    vi.mocked(onInboxUpdated).mockClear();
+    await deliver(1);
+    await pass(3 * MINUTE);
+    expect(onInboxUpdated).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(PARTS)("the next start asks for the %s once more, though no scan queues an email that has its action", async (_part, prompt) => {
+    respond = only(prompt, unreadable);
+    await deliver(1);
+    await nextStart();
+    await pass(3 * MINUTE);
+    expect(times(prompt)).toBe(2);
+    respond = answered;
+    await nextStart();
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+  });
+
+  // No answer came: it never counts as one that can't be read, whatever stands beside it.
+  const NO_ANSWER = [
+    ["a lost connection", () => { throw new TypeError("synthetic network failure"); }],
+    ["a stream cut before its end", () => new Response("event: final\ndata: {\"assistant\": \"I ca", { headers: { "Content-Type": "text/event-stream" } })],
+    ["a server error", () => json({ error: "synthetic" }, 500)],
+    ["an error named in the answer", () => json({ assistant: "", error: "internal_error" })],
+    ["the rate limit", () => limited(20)],
+    ["a rejected key", ({ prompt }) => rejected(TIER_OF[prompt])],
+    ["a limited key", ({ prompt }) => keyLimited(TIER_OF[prompt], 20)],
+    ["a limited key named without an error", ({ prompt }) => keyLimited(TIER_OF[prompt], 20, null)],
+  ];
+  it.each(PARTS.flatMap(([part, prompt]) => NO_ANSWER.map(([what, answer]) => [part, what, prompt, answer])))("%s: %s doesn't end it", async (_part, _what, prompt, answer) => {
+    saveKeys();
+    respond = only(prompt, answer);
+    await deliver(1);
+    await pass(MINUTE);
+    expect(Object.keys(session).filter((k) => k.includes("unreadable"))).toEqual([]);
+    respond = answered;
+    await limits.clearRejectedKeys();
+    await queueAgain(1);
+    await pass(2 * MINUTE);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+  });
+
+  it("of several votes on the action, one without an answer keeps the email in the queue", async () => {
+    SETTINGS.actionGenerationParallelCalls = 2;
+    let votes = 0;
+    respond = only("system_prompt_action", () => (votes++ === 0 ? unreadable() : json({ error: "internal_error" })));
+    try {
+      await deliver(1);
+      expect(pending()).toBe(1);
+      respond = answered;
+      await pass(NEXT_TRY);
+      expect(finished(1)).toEqual([true, true, true]);
+    } finally {
+      SETTINGS.actionGenerationParallelCalls = 1;
+    }
+  });
+
+  it("an action the app doesn't know counts as one that can't be read", async () => {
+    respond = only("system_prompt_action", () => json({ assistant: JSON.stringify({ action: "shred" }) }));
+    await deliver(1);
+    await queueAgain(1);
+    expect(times("system_prompt_action")).toBe(1);
+  });
+
+  it("another email, and one that came later, are asked for as ever", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    respond = answered;
+    await deliver(2);
+    expect([finished(1), finished(2)]).toEqual([[false, true, true], [true, true, true]]);
+  });
+
+  it.each(PARTS.flatMap(([part, prompt]) => [
+    ["the key", () => saveKeys({ light: "another-light-key", heavy: "another-heavy-key" })],
+    ["the model", () => Object.assign(local, { "byok.light.openai.model": "other-model", "byok.heavy.anthropic.model": "other-model" })],
+    ["the provider, to TabMail", () => Object.assign(local, { "byok.light.provider": "tabmail", "byok.heavy.provider": "tabmail" })],
+  ].map(([what, change]) => [part, what, prompt, change])))("%s: changing %s asks again", async (_part, _what, prompt, change) => {
+    saveKeys();
+    respond = only(prompt, unreadable);
+    await deliver(1);
+    await queueAgain(1);
+    expect(times(prompt)).toBe(1);
+    respond = answered;
+    change();
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+  });
+
+  it("an answer that comes after the key was changed ends the part for the key it was asked with, not for the new one", async () => {
+    saveKeys();
+    respond = only("system_prompt_summary", () => { saveKeys({ light: "another-light-key" }); respond = answered; return unreadable(); });
+    await deliver(1);
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+  });
+
+  it("turning AI on again asks again; turning it off, or another setting, doesn't", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    respond = answered;
+    const changed = (oldValue, newValue, name = "privacy_opt_out_all_ai", area_ = "local") => limits.forgetUnreadableOnAiReenabled({ [name]: { oldValue, newValue } }, area_);
+    await changed(false, true);
+    await changed(true, false, "another_setting");
+    await changed(true, false, "privacy_opt_out_all_ai", "sync");
+    await queueAgain(1);
+    expect(finished(1)).toEqual([false, true, true]);
+    const others = { "aiRequestLimits.rejected.x": true };
+    Object.assign(session, others);
+    await changed(true, false);
+    expect(session).toEqual(others); // a rejected key stays one
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+  });
+
+  it("the background page listens for AI being turned on again", () => {
+    expect(fs.readFileSync(new URL("../chat/background.js", import.meta.url), "utf8")).toContain("browser.storage.onChanged.addListener(forgetUnreadableOnAiReenabled);");
+  });
+
+  it("opening the email asks for the summary once each time, and the queue asks for none", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    const { getSummary } = await import("../agent/modules/summaryGenerator.js");
+    const opened = async () => { const summary = getSummary(headers.get(1)); await pass(WORK); return summary; };
+    expect(await opened()).toBeNull();
+    await queueAgain(1);
+    expect(times("system_prompt_summary")).toBe(2);
+    respond = answered;
+    expect((await opened()).blurb).toBe("A synthetic summary.");
+    expect(times("system_prompt_summary")).toBe(3);
+    await pass(NEXT_TRY);
+    expect(pending()).toBe(0);
+  });
+
+  it.each(PARTS)("a recompute the user asks for sends one request for the %s, and ends when that can't be read either", async (_part, prompt) => {
+    respond = only(prompt, unreadable);
+    await deliver(1);
+    await userRecomputes(1);
+    await pass(3 * MINUTE);
+    expect(times(prompt)).toBe(2);
+  });
+
+  it("a recompute whose reply can't be read is over: asking for the reply again later leaves the action alone", async () => {
+    saveKeys();
+    respond = only("system_prompt_compose", unreadable);
+    await userRecomputes(email(1).id);
+    const actions = times("system_prompt_action");
+    saveKeys({ heavy: "another-heavy-key" });
+    respond = answered;
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(times("system_prompt_action")).toBe(actions);
+  });
+
+  it.each(PARTS.slice(0, 2))("a recompute the user asks for whose first try fails before its request still sends one: the %s", async (_part, prompt) => {
+    respond = only(prompt, unreadable);
+    await deliver(1);
+    respond = answered;
+    h.recipientsUnread = true;
+    await userRecomputes(1);
+    expect(times(prompt)).toBe(1);
+    h.recipientsUnread = false;
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+  });
+
+  const GONE = [
+    ["it was deleted or left the inbox", () => queue.dropWaitingMessages((key) => key === keyOf(1))],
+    ["its account was removed", () => accountRemoved("acc")],
+  ];
+  it.each(GONE)("an email left alone leaves the stored queue when %s, and none of it comes back", async (_why, happens) => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    headers.delete(1);
+    await happens();
+    await pass(1000);
+    expect(pending()).toBe(0);
+    expect(local.agent_processmessage_pending).toEqual([]);
+    await nextStart();
+    expect(pending()).toBe(0);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("an email left alone leaves the stored queue when its deletion is what wakes the background page", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    await pass(1000);
+    expect(local.agent_processmessage_pending).toHaveLength(1);
+    const asleep = onAlarm;
+    await queue.cleanupProcessMessageQueue();
+    const anew = "../agent/modules/messageProcessorQueue.js?woken-by-a-deletion";
+    const woken = await import(/* @vite-ignore */ anew);
+    try {
+      headers.delete(1);
+      await woken.dropWaitingMessages((key) => key === keyOf(1));
+      await pass(1000);
+      expect(local.agent_processmessage_pending).toEqual([]);
+    } finally {
+      onAlarm = asleep;
+    }
+  });
+
+  it("an email from one of the user's own addresses, of which only a summary is made, is left alone too", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    email(1).internal = true;
+    await queueAgain(1);
+    await pass(MINUTE);
+    const read = h.bodiesRead;
+    for (let i = 0; i < 3; i++) await queueAgain(1);
+    await pass(3 * MINUTE);
+    expect(asked.map((r) => r.prompt)).toEqual(["system_prompt_summary"]);
+    expect(h.bodiesRead).toBe(read);
+    await nextStart();
+    expect(times("system_prompt_summary")).toBe(2);
+
+    await queue.dropWaitingMessages((key) => key === keyOf(1));
+    expect(pending()).toBe(0);
+  });
+
+  it("an email that is still to be tried, another email and another account's stay in the queue", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1);
+    respond = () => json({ error: "server_error" }, 503);
+    await deliver(2);
+    await queue.dropWaitingMessages((key) => key === keyOf(2));
+    await accountRemoved("ac");
+    expect(pending()).toBe(2);
+  });
+
+  it("a recompute of one email leaves another's as they are", async () => {
+    respond = only("system_prompt_summary", unreadable);
+    await deliver(1, 2);
+    await userRecomputes(1);
+    await pass(3 * MINUTE);
+    expect(times("system_prompt_summary")).toBe(3);
+  });
+
+  it.each(PARTS.slice(0, 2))("a recompute the user asks for that gets no answer is tried again until one comes: the %s", async (_part, prompt) => {
+    respond = only(prompt, unreadable);
+    await deliver(1);
+    respond = only(prompt, () => json({ error: "internal_error" }));
+    await userRecomputes(1);
+    expect(pending()).toBe(1);
+    respond = answered;
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+  });
+
+  it("no part of a key is kept with it", async () => {
+    saveKeys();
+    respond = unreadable;
+    await deliver(1);
+    expect(Object.keys(session).filter((k) => k.includes("unreadable"))).toHaveLength(3);
+    for (const key of Object.values(OWN_KEY)) expect(JSON.stringify(session)).not.toContain(key);
   });
 });
 

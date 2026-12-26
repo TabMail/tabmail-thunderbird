@@ -255,6 +255,14 @@ describe("processMessage", () => {
     expect(runThreadAggregation).not.toHaveBeenCalled();
   });
 
+  it("applies action tags when the summary's answer can't be read: no try for it follows (#658)", async () => {
+    getSummary.mockResolvedValue(null);
+
+    await processMessage(makeHeader(), { job: { automatic: true, held: false, ended: false, heldOn: [], unreadable: new Set(["system_prompt_summary"]) } });
+
+    expect(runThreadAggregation).toHaveBeenCalledOnce();
+  });
+
   // MARK: - Message Gone
 
   it("reports message-not-found when message deleted during processing", async () => {

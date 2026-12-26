@@ -39,6 +39,7 @@ vi.mock('../agent/modules/utils.js', () => ({
 // The model, as each runner calls it: a test sets what it does.
 const model = vi.hoisted(() => ({ sendChat: null }));
 vi.mock('../agent/modules/llm.js', async () => ({
+  requestSettings: async () => ({ webSearchEnabled: false, byok: null }),
   ...(await import('./helpers/taskChainStandIn.js')),
   sendChat: vi.fn((...args) => model.sendChat(...args)),
   STRUCTURED_JSON_READER: {},
@@ -126,7 +127,7 @@ const words = q => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
 const matches = (q, text) => words(q).length === 0 || words(q).some(w => text.toLowerCase().includes(w));
 
 globalThis.browser = {
-  storage: { local: { get: vi.fn(async d => ({ ...(d || {}) })), set: vi.fn(async () => {}) } },
+  storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} },  local: { get: vi.fn(async d => ({ ...(d || {}) })), set: vi.fn(async () => {}) } },
   runtime: {
     getURL: vi.fn(() => ''),
     sendMessage: vi.fn(async message => {

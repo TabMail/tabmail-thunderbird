@@ -39,13 +39,13 @@ vi.mock('../agent/modules/replyGenerator.js',()=>({createReply:(...args)=>depend
 vi.mock('../agent/modules/tagHelper.js',()=>({runThreadAggregation:async()=>{}}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:async()=>null}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
+vi.mock('../agent/modules/llm.js',()=>({ requestSettings: async () => ({ webSearchEnabled: false, byok: null }), sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 vi.mock('../agent/modules/proactiveCheckin.js',()=>({onInboxUpdated:async()=>{}}));
 it('recompute merged after a failed reply commits a fresh action',async()=>{
  const {SETTINGS}=await import('../agent/modules/config.js');
  SETTINGS.actionGenerationParallelCalls=1;
  SETTINGS.agentQueues={processMessage:{watchIntervalMs:0,kickDelayMs:-1,persistDebounceMs:0,batchSize:100,retryDelayMs:10000,itemTimeoutMs:120000}};
- browser.storage={local:{get:async()=>({}),set:async()=>{}}};
+ browser.storage={ session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local:{get:async()=>({}),set:async()=>{}}};
  h.resolve.mockResolvedValue({weID:1,weFolder:folder,headerID:header.headerMessageId});
  dependencies.reply.mockRejectedValueOnce(new Error('synthetic transient reply failure')).mockResolvedValue({});
  dependencies.chat.mockResolvedValue({assistant:'{"action":"archive"}'});

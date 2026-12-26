@@ -39,7 +39,7 @@ vi.mock('../agent/modules/replyGenerator.js',()=>({createReply:(...args)=>depend
 vi.mock('../agent/modules/tagHelper.js',()=>({runThreadAggregation:async()=>{}}));
 vi.mock('../agent/modules/promptGenerator.js',()=>({getUserActionPrompt:async()=>''}));
 vi.mock('../agent/modules/deviceSync.js',()=>({probeAICache:(...a)=>dependencies.peer(...a)}));
-vi.mock('../agent/modules/llm.js',()=>({sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
+vi.mock('../agent/modules/llm.js',()=>({ requestSettings: async () => ({ webSearchEnabled: false, byok: null }), sendChat:(...args)=>dependencies.chat(...args),processJSONResponse:JSON.parse,FENCED_JSON_READER:{}}));
 vi.mock('../agent/modules/proactiveCheckin.js',()=>({onInboxUpdated:async()=>{}}));
 
 beforeEach(async()=>{
@@ -51,7 +51,7 @@ beforeEach(async()=>{
  const {SETTINGS}=await import('../agent/modules/config.js');
  SETTINGS.actionGenerationParallelCalls=1;
  SETTINGS.agentQueues={processMessage:{watchIntervalMs:0,kickDelayMs:-1,persistDebounceMs:0,batchSize:100,retryDelayMs:10000,itemTimeoutMs:120000}};
- browser.storage={local:{get:async()=>({}),set:async()=>{}}};
+ browser.storage={ session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local:{get:async()=>({}),set:async()=>{}}};
 });
 const waitStarted=async f=>{for(let n=0;n<250&&!f();n++)await Promise.resolve();expect(f()).toBeTruthy();};
 

@@ -1362,8 +1362,8 @@ function oneLineField(value) {
  * `{"todos": [..], "summary": "..", "reminder": {"due_date", "due_time", "content"}, "text_message": ".."}`,
  * the reminder fields null for none. Returns the summary as the cache holds it: todos as one bullet-joined
  * line ("• a • b", and "• None" for none), the blurb on one line, a reminder only with content, its
- * time only as HH:MM. `text_message` is for the iOS chat view and is not read here. Null when `text` is not that object: the caller then caches
- * nothing, and the summary is asked for again later.
+ * time only as HH:MM. `text_message` is for the iOS chat view and is not read here. Null when `text` is not that object:
+ * the caller then caches nothing.
  */
 export function processSummaryJson(text) {
   const object = jsonObject(text);
@@ -1515,7 +1515,7 @@ export function sendChatLoop(scope, reader) {
  * @param {Function} options.privacyScope - `(engine) => scope` (`PrivacyLoopScope`): this request starts a chain of its
  *   own on that scope, read with `privacyReader`, flagged as a continuing scope is (a reply job, a compose edit, the FSM
  *   planner). A config that cannot be read returns the privacy stop, as for a request with no scope.
- * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}} options.job - The queue job this
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[], unreadable: Set<string>}} options.job - The queue job this
  *   request belongs to. A request that a limit refuses (its key was rejected or is limited, or it gave up on the rate
  *   limit) sets `held`, so the queue keeps the job. An `automatic` job, one the user did not start, sends nothing with a
  *   key its provider rejected or that waits for its provider; its request waits out the backend's rate limit once,

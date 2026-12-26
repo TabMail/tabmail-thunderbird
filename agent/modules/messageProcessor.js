@@ -29,8 +29,9 @@ import { getUniqueMessageKey, log } from "./utils.js";
  * @param {object} opts
  *   @property {boolean} [isPriority=false] – set true for user-driven flows (e.g. compose-reply) to bypass semaphore limits
  *   @property {boolean} [forceRecompute=false] – set true to bypass "first compute wins" IMAP tag check (e.g. debug recompute)
- *   @property {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}} [job] – the queue job this work is for (`sendChat`'s `job`); one
- *     whose requests were held or refused by a limit is not ok, so the queue keeps it
+ *   @property {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[], unreadable: Set<string>}} [job] – the queue job this work is for (`sendChat`'s `job`); one
+ *     whose requests were held or refused by a limit is not ok, so the queue keeps it; a part in `unreadable`, by its prompt,
+ *     was answered with something that can't be read and counts as finished
  */
 export async function processMessage(
   messageHeader,
@@ -61,7 +62,7 @@ export async function processMessage(
 
       // Get summary for internal messages (useful for search/context)
       const summaryObj = await getSummary(messageHeader, isPriority, false, job);
-      const summaryOk = !!summaryObj;
+      const summaryOk = !!summaryObj || !!job?.unreadable.has("system_prompt_summary");
 
       // Apply tm_none tag to mark as processed
       if (await setAction(messageHeader, "none", { token })) {
@@ -178,7 +179,7 @@ async function _processSA(messageHeader, { isPriority, forceRecompute, token, jo
 
   // Summary (cached inside summary.js)
   const summaryObj = await getSummary(messageHeader, isPriority, false, job);
-  summaryOk = !!summaryObj;
+  summaryOk = !!summaryObj || !!job?.unreadable.has("system_prompt_summary");
   log(`[ProcessMessage] Summary result for ${messageHeader.id}: ${summaryObj ? 'SUCCESS' : 'FAILED/NULL'}`);
 
   // Action suggestion + tag application
@@ -186,10 +187,10 @@ async function _processSA(messageHeader, { isPriority, forceRecompute, token, jo
     log(`[ProcessMessage] >>> Calling getAction for message ${messageHeader.id}`);
     action = await getAction(messageHeader, { forceRecompute, token, job });
     log(`[ProcessMessage] <<< Action result for ${messageHeader.id}: ${action || 'FAILED/NULL'}`);
-    actionOk = !!action;
+    actionOk = !!action || !!job?.unreadable.has("system_prompt_action");
 
-    // Only apply tags if we have both a valid summary and action
-    if (summaryObj && action) {
+    // Only once the summary is there, or ended (#658), and there is an action
+    if (summaryOk && action) {
       await runThreadAggregation([messageHeader]);
     } else {
       log(`processMessage: skipping tag application for message ${messageHeader.id} - summaryObj=${!!summaryObj}, action=${action}`);

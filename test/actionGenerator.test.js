@@ -126,6 +126,7 @@ vi.mock('../agent/modules/tagHelper.js', () => ({
 const mockSendChat = vi.fn();
 const mockProcessJSONResponse = vi.fn();
 vi.mock('../agent/modules/llm.js', () => ({
+  requestSettings: async () => ({ webSearchEnabled: false, byok: null }),
   sendChat: (...args) => mockSendChat(...args),
   processJSONResponse: (...args) => mockProcessJSONResponse(...args),
   FENCED_JSON_READER: {},
@@ -147,6 +148,7 @@ globalThis.browser = {
     getHasReBulk: vi.fn(async (ids) => ids.map(() => false)),
   },
   storage: {
+    session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
     local: {
       get: vi.fn(async () => ({})),
       set: vi.fn(async () => {}),
@@ -772,7 +774,7 @@ describe('getAction privacy stops', () => {
     expect(await getAction(makeHeader())).toBeNull();
     const once = mockSendChat.mock.calls.length;
     expect(once).toBeGreaterThan(0);
-    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything(), job: null });
+    for (const call of mockSendChat.mock.calls) expect(call[1]).toEqual({ privacyReader: expect.anything(), job: null, settings: { webSearchEnabled: false, byok: null } });
     expect(await getAction(makeHeader())).toBeNull();
     expect(await getAction(makeHeader())).toBeNull();
     expect(mockSendChat.mock.calls.length).toBe(once);

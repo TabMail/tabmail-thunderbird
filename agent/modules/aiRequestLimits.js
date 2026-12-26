@@ -13,11 +13,14 @@
 //   once the provider has answered with that key. The wait belongs to the provider, model and key, so another one is
 //   never held. The backend picks the tier, and so the key, by the prompt.
 // - The backend answered 429: no automatic request is sent before the time it asked for has passed.
+// - An answer came but could not be read (#658): no automatic request asks for that part of that email again, until the next
+//   start, another provider, model or key for it, AI turned on again, or the user's own request for it.
 //
 // Kept in storage.session: in memory only, shared by the add-on's pages, and kept while the background sleeps. A
 // key is kept as a digest, never as the key.
 
 import { TIERS } from "./byokStorage.js";
+import { PRIVACY_STORAGE_KEYS } from "../../chat/modules/privacySettings.js";
 import { SETTINGS } from "./config.js";
 import { log } from "./utils.js";
 
@@ -29,6 +32,7 @@ export const KEY_LIMITED = "byok_rate_limited";
 const REJECTED_PREFIX = "aiRequestLimits.rejected.";
 /** `{ until, since, unnamedWaits }` per key: when its wait ends, when the newest one began, how many in a row had no time. */
 const LIMITED_PREFIX = "aiRequestLimits.limited.";
+const UNREADABLE_PREFIX = "aiRequestLimits.unreadable.";
 const RATE_LIMITED_UNTIL = "aiRequestLimits.rateLimitedUntil";
 
 /** The tier the backend runs an automatic prompt on (`byok_tier` in its systemPromptTiers.json): this one, else background. */
@@ -123,7 +127,64 @@ export async function heldTiers(byok) {
 
 /** A connectivity test passed: every key is tried again. */
 export async function clearRejectedKeys() {
-  const names = Object.keys(await browser.storage.session.get(null)).filter((k) => k.startsWith(REJECTED_PREFIX));
+  await clearMarks(REJECTED_PREFIX);
+}
+
+/** One part of one email, as asked for by `prompt` with `byok`; `key` is the email's own (`getUniqueMessageKey`), as in the caches. */
+async function unreadableName({ prompt, key, byok }) {
+  const tier = byok?.[tierOf(prompt)];
+  return `${UNREADABLE_PREFIX}${prompt}.${tier ? await digestOf(tier) : ""}.${key}`;
+}
+
+/** The parts that stay ended while `byok` is used, each as `<prompt>.<the email's key>`. */
+export async function endedParts(byok) {
+  const digests = Object.fromEntries(await Promise.all(TIERS.map(async ({ wire }) => [wire, byok?.[wire] ? await digestOf(byok[wire]) : ""])));
+  return Object.keys(await browser.storage.session.get(null)).filter((name) => name.startsWith(UNREADABLE_PREFIX)).flatMap((name) => {
+    const [prompt, digest] = name.slice(UNREADABLE_PREFIX.length).split(".", 2);
+    return digest === digests[tierOf(prompt)] ? [`${prompt}.${name.slice(UNREADABLE_PREFIX.length + prompt.length + digest.length + 2)}`] : [];
+  });
+}
+
+/** The user asks for the email with this key anew: what ended its parts is forgotten. */
+export async function forgetUnreadable(key) {
+  await clearMarks(UNREADABLE_PREFIX, `.${key}`);
+}
+
+/**
+ * Whether an answer that could not be read ended the part `ask` is about, so its `job` sends nothing for it. A request the
+ * user started forgets that, and its job then sends one.
+ * @param {{prompt: string, key: string, byok: Object|null, job: Object|null}} ask
+ */
+export async function endedUnreadable(ask) {
+  const { prompt, job } = ask;
+  if (job?.unreadable.has(prompt)) return true;
+  const name = await unreadableName(ask);
+  if (!job?.automatic) {
+    await browser.storage.session.remove(name);
+    return false;
+  }
+  if (!(await stored(name))) return false;
+  job.unreadable.add(prompt);
+  return true;
+}
+
+/** None of `answers` to `ask` could be read. It ends the part only when they all came: an error, a limit, a rejected key, a
+ * lost connection or a privacy stop is no answer, and keeps its own wait. */
+export async function noteUnreadable(ask, ...answers) {
+  if (!answers.every((answer) => answer && !answer.err && !answer.error_code)) return;
+  ask.job?.unreadable.add(ask.prompt);
+  await browser.storage.session.set({ [await unreadableName(ask)]: true });
+  log(`[AILimits] An answer to ${ask.prompt} could not be read: no automatic request asks for it again`);
+}
+
+/** A `storage.onChanged` listener: turning AI on again forgets every answer that could not be read. */
+export async function forgetUnreadableOnAiReenabled(changes, area) {
+  const change = changes?.[PRIVACY_STORAGE_KEYS.optOutAllAi];
+  if (area === "local" && change?.oldValue === true && change.newValue !== true) await clearMarks(UNREADABLE_PREFIX);
+}
+
+async function clearMarks(prefix, end = "") {
+  const names = Object.keys(await browser.storage.session.get(null)).filter((k) => k.startsWith(prefix) && k.endsWith(end));
   if (names.length > 0) await browser.storage.session.remove(names);
 }
 
