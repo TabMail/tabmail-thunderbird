@@ -143,7 +143,7 @@ export async function getSummaryWithHeaderId(headerId) {
  * @param {Object} messageHeader - The header object of the message.
  * @param {boolean} [highPriority=false] - Whether to prioritize the summary generation.
  * @param {boolean} [cacheOnly=false] - Whether to only return cached data without generating a new summary.
- * @param {{automatic: boolean, held: boolean, ended: boolean}|null} [job=null] - The queue job this summary is for (`sendChat`'s `job`).
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job=null] - The queue job this summary is for (`sendChat`'s `job`).
  * @returns {Promise<Object|null>} The summary object if found or generated, or null if not found and cacheOnly is true.
  */
 export async function getSummary(

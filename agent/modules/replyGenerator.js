@@ -109,7 +109,7 @@ async function _persistReply(key, replyText, values) {
  * @param {string} [windowIdentityId] – The identity an open reply window sends from, when the reply is written for that
  *   window alone: signed as that identity and returned (`{ reply, values }`), never cached or taken from a peer,
  *   since a cached reply is one written for the message's account (#474).
- * @param {{automatic: boolean, held: boolean, ended: boolean}|null} [job] – The queue job this reply is for (`sendChat`'s `job`).
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job] – The queue job this reply is for (`sendChat`'s `job`).
  */
 export async function cacheReply(uniqueMessageKey, messageHeader, details = {}, ignoreSemaphore = false, windowIdentityId = "", job = null) {
 
@@ -294,7 +294,7 @@ const replyRequestsInFlight = new Set();
  * This can be triggered proactively or reactively with priority.
  * @param {number} messageId - The ID of the message to start from.
  * @param {boolean} isPriority - If true, tells the backend to prioritize this job.
- * @param {{automatic: boolean, held: boolean, ended: boolean}|null} [job] - See `cacheReply`.
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job] - See `cacheReply`.
  */
 export async function createReply(messageId, isPriority = false, job = null) {
     if (replyRequestsInFlight.has(messageId)) {
@@ -366,7 +366,7 @@ export async function createReply(messageId, isPriority = false, job = null) {
  * @param {object} messageHeader - The header object of the message to reply to.
  * @param {boolean} isPriority - If true, the backend should prioritize this reply generation.
  * @param {string} [windowIdentityId] - See `cacheReply`.
- * @param {{automatic: boolean, held: boolean, ended: boolean}|null} [job] - See `cacheReply`.
+ * @param {{automatic: boolean, held: boolean, ended: boolean, heldOn: string[]}|null} [job] - See `cacheReply`.
  *
  * This function prepares all necessary metadata and context, then triggers the backend
  * to generate a reply draft using the full message content and relevant user/account info.

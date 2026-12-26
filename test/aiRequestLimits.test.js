@@ -13,7 +13,7 @@ import { backendFile } from "./helpers/backendFile.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 }); // minutes of fake time take real seconds
 
-const h = vi.hoisted(() => ({ idb: {}, connected: false, peer: null, cleaned: [], bodiesRead: 0 }));
+const h = vi.hoisted(() => ({ idb: {}, connected: false, peer: null, cleaned: [], bodiesRead: 0, recipientsUnread: false, tokens: new Map() }));
 vi.mock("../agent/modules/idbStorage.js", () => ({
   get: async (keys) => Object.fromEntries([keys].flat().filter((k) => k in h.idb).map((k) => [k, h.idb[k]])),
   set: async (values) => { Object.assign(h.idb, values); },
@@ -49,13 +49,22 @@ vi.mock("../chat/modules/idTranslator.js");
 vi.mock("../agent/modules/promptGenerator.js");
 vi.mock("../agent/modules/deviceSync.js");
 vi.mock("../agent/modules/folderUtils.js", () => ({ isInboxFolder: (folder) => folder.type === "inbox" }));
-vi.mock("../agent/modules/senderFilter.js", () => ({ isInternalSender: async (m) => m.internal === true, computeRecipientStatus: async () => "" }));
+vi.mock("../agent/modules/senderFilter.js", () => ({ isInternalSender: async (m) => m.internal === true, computeRecipientStatus: async () => { if (h.recipientsUnread) throw new Error("synthetic"); return ""; } }));
 vi.mock("../agent/modules/messagePrefilter.js", () => ({ analyzeEmailForReplyFilter: async () => ({ isNoReply: false, hasUnsubscribe: false, skipCachedReply: false }) }));
 vi.mock("../agent/modules/tagHelper.js", () => ({ runThreadAggregation: async () => {} }));
 vi.mock("../agent/modules/actionCache.js", () => ({
-  beginAutomaticWork: () => ({}), finishAutomaticWork: () => {}, payloadKey: (k) => `action:${k}`, purgeExpired: vi.fn(), purgeMetadataOlderThan: vi.fn(),
+  // As the real one: a write or a clearing of an email's action ends the work begun before it, whose own answer is then dropped.
+  beginAutomaticWork: (key) => { h.tokens.set(key, { valid: true }); return h.tokens.get(key); }, finishAutomaticWork: (token) => { if (token) token.valid = false; },
+  clearActionByUniqueKey: async (key) => { delete h.idb[`action:${key}`]; if (h.tokens.has(key)) h.tokens.get(key).valid = false; },
+  payloadKey: (k) => `action:${k}`, purgeExpired: vi.fn(), purgeMetadataOlderThan: vi.fn(),
   touchAction: async () => {}, getActionForUniqueKey: async (k) => h.idb[`action:${k}`] ?? null,
-  setAction: async (m, action) => { h.idb[`action:${keyOf(m.id)}`] = action; return true; },
+  setAction: async (m, action, { token } = {}) => {
+    const key = keyOf(m.id);
+    if (token && !token.valid) return null;
+    h.idb[`action:${key}`] = action;
+    if (h.tokens.has(key)) h.tokens.get(key).valid = false;
+    return key;
+  },
 }));
 vi.mock("../agent/modules/proactiveCheckin.js", () => ({ onInboxUpdated: vi.fn() }));
 vi.mock("../agent/modules/onMoved.js", () => ({ performLeaveInboxTagCleanup: async (m) => { h.cleaned.push(m.id); return { ok: true }; } }));
@@ -176,7 +185,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   for (const store of [local, session, h.idb]) for (const k of Object.keys(store)) delete store[k];
   signIn();
-  Object.assign(h, { connected: false, peer: null, cleaned: [], bodiesRead: 0 });
+  Object.assign(h, { connected: false, peer: null, cleaned: [], bodiesRead: 0, recipientsUnread: false });
   for (const standIn of [deviceSync.probeAICache, prompts.getUserKBPrompt, idTranslator.createIsolatedContext]) vi.mocked(standIn).mockClear();
   streamed = false;
   headers.clear();
@@ -364,7 +373,271 @@ describe("a key its provider rejected holds automatic requests", () => {
 
     saveKeys({ light: "another-key" }); // the heavy key is still a rejected one
     await pass(NEXT_TRY);
-    expect(asked).toHaveLength(0);
+    expect(asked.map((r) => r.prompt)).toEqual(["system_prompt_summary", "system_prompt_action"]);
+  });
+
+  // #653: the backend picks the key by the prompt, so one rejected key holds nothing that runs on the other.
+  const onlyRejected = (tier) => (request) => (TIER_OF[request.prompt] === tier ? rejected(tier) : answered(request));
+  const askedOn = (tier) => asked.filter((r) => TIER_OF[r.prompt] === tier).length;
+  const EACH_KEY = [
+    ["chat", "interactive", "background", [true, true, false], { heavy: "the-fixed-key" }],
+    ["background", "background", "interactive", [false, false, true], { light: "the-fixed-key" }],
+  ];
+
+  it.each(EACH_KEY)("a rejected %s key holds what runs on it alone, for later emails too, until it is changed", async (_name, tier, other, made, fixed) => {
+    saveKeys();
+    respond = onlyRejected(tier);
+    await deliver(1);
+    await deliver(2, 3);
+    expect([1, 2, 3].map(finished)).toEqual(Array(3).fill(made));
+    expect(askedOn(tier)).toBe(1);
+    expect(pending()).toBe(3);
+
+    // What is left waits for that key: nothing is sent, and the emails are not read again every minute.
+    await pass(NEXT_TRY);
+    const read = h.bodiesRead, sent = asked.length;
+    await pass(8 * MINUTE);
+    expect(h.bodiesRead).toBe(read);
+    expect(asked).toHaveLength(sent);
+    expect(askedOn(other)).toBe(other === "background" ? 6 : 3);
+
+    saveKeys(fixed);
+    respond = answered;
+    await pass(NEXT_TRY);
+    expect([1, 2, 3].map(finished)).toEqual(Array(3).fill([true, true, true]));
+    expect(pending()).toBe(0);
+  });
+
+  it.each([
+    ["chat", "byok.light.provider", "interactive", [true, true, false]],
+    ["background", "byok.heavy.provider", "background", [false, false, true]],
+  ])("with an own key for one tier only, a rejected %s one, TabMail's models do the rest", async (_name, otherProvider, tier, made) => {
+    saveKeys();
+    local[otherProvider] = "tabmail";
+    respond = onlyRejected(tier);
+    await deliver(1);
+    await deliver(2);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill(made));
+    expect(pending()).toBe(2);
+  });
+
+  it("emails that wait for a rejected key do not take the place of new ones, however many they are", async () => {
+    const config = SETTINGS.agentQueues.processMessage;
+    const { batchSize } = config;
+    config.batchSize = 2;
+    try {
+      saveKeys();
+      respond = onlyRejected("interactive");
+      await deliver(1, 2, 3, 4);
+      await pass(4 * MINUTE);
+      expect([1, 2, 3, 4].map(finished)).toEqual(Array(4).fill([true, true, false]));
+      await deliver(5);
+      expect(finished(5)).toEqual([true, true, false]);
+      expect(pending()).toBe(5);
+    } finally {
+      config.batchSize = batchSize;
+    }
+  });
+
+  // The user pays for each of these requests, so the email's later tries, one a minute, send none of them again.
+  describe.each([["", false], [", with Device Sync connected", true]])("one request, not one a minute%s", (_name, connected) => {
+    beforeEach(() => { h.connected = connected; });
+
+    it("for the action the user asks for again while the email's reply waits for a rejected key", async () => {
+      saveKeys();
+      respond = onlyRejected("interactive");
+      await deliver(1);
+      await queue.enqueueProcessMessage(headers.get(1), { isPriority: true, forceRecompute: true });
+      await pass(5 * MINUTE);
+      expect(asked.filter((r) => r.prompt === "system_prompt_action")).toHaveLength(2); // the first one, and the user's
+      expect(askedOn("interactive")).toBe(2); // the same
+      expect(pending()).toBe(1);
+
+      respond = answered;
+      saveKeys({ heavy: "the-fixed-key" });
+      await pass(NEXT_TRY);
+      expect(finished(1)).toEqual([true, true, true]);
+    });
+
+    it("for a reply that fails while the email's summary waits for a rejected key", async () => {
+      saveKeys();
+      respond = (request) => (request.prompt === "system_prompt_compose" ? json({ assistant: "not a reply", byok_tier: "interactive" }) : rejected("background"));
+      await deliver(1);
+      await pass(5 * MINUTE);
+      expect(askedOn("interactive")).toBe(1);
+      expect(finished(1)).toEqual([false, false, false]);
+      expect(pending()).toBe(1);
+
+      respond = answered;
+      saveKeys({ light: "the-fixed-key" });
+      await pass(NEXT_TRY);
+      expect(finished(1)).toEqual([true, true, true]);
+    });
+  });
+
+  it.each(EACH_KEY)("an email that waits for a rejected %s key is not read again because it is queued again, as each repaint of the inbox does", async (_name, tier, _other, made) => {
+    saveKeys();
+    respond = onlyRejected(tier);
+    await deliver(1);
+    await pass(NEXT_TRY);
+    const read = h.bodiesRead;
+    for (let i = 0; i < 3; i++) await deliver(1);
+    expect(h.bodiesRead).toBe(read);
+    expect(finished(1)).toEqual(made);
+    expect(pending()).toBe(1);
+  });
+
+  it("an email that waits for a rejected chat key gets a new action when its own is gone, as after it was archived and brought back", async () => {
+    saveKeys();
+    respond = onlyRejected("interactive");
+    await deliver(1);
+    const { clearActionByUniqueKey } = await import("../agent/modules/actionCache.js");
+    await clearActionByUniqueKey(keyOf(1));
+    await deliver(1);
+    expect(finished(1)).toEqual([true, true, false]);
+    expect(askedOn("interactive")).toBe(1);
+
+    const read = h.bodiesRead, sent = asked.length; // and it waits again
+    await pass(3 * MINUTE);
+    await deliver(1);
+    expect(h.bodiesRead).toBe(read);
+    expect(asked).toHaveLength(sent);
+  });
+
+  it("a recompute of an email that waits for a rejected key is made, though the inbox is repainted before it starts", async () => {
+    saveKeys();
+    respond = onlyRejected("interactive");
+    await deliver(1);
+    await queue.enqueueProcessMessage(headers.get(1), { isPriority: true, forceRecompute: true });
+    await queue.enqueueProcessMessage(headers.get(1), { isPriority: false });
+    await pass(WORK);
+    expect(asked.filter((r) => r.prompt === "system_prompt_action")).toHaveLength(2);
+  });
+
+  it.each(EACH_KEY)("an email that waits for a rejected %s key is not read again after the background page slept", async (_name, tier, _other, made, fixed) => {
+    saveKeys();
+    respond = onlyRejected(tier);
+    await deliver(1);
+    await pass(NEXT_TRY);
+    const read = h.bodiesRead;
+    const asleep = onAlarm;
+    await queue.cleanupProcessMessageQueue();
+    const anew = "../agent/modules/messageProcessorQueue.js?woken-" + tier;
+    const woken = await import(/* @vite-ignore */ anew); // the module of the page that wakes; its alarm is the one that rings
+    try {
+      await pass(3 * MINUTE);
+      expect(woken.getProcessMessageQueueStatus().pending).toBe(1);
+      expect(h.bodiesRead).toBe(read);
+      expect(finished(1)).toEqual(made);
+
+      respond = answered;
+      saveKeys(fixed);
+      await pass(NEXT_TRY);
+      expect(finished(1)).toEqual([true, true, true]);
+      expect(woken.getProcessMessageQueueStatus().pending).toBe(0);
+    } finally {
+      onAlarm = asleep;
+    }
+  });
+
+  it("an email whose action failed before anything was sent is tried again, though its reply waits for a rejected key", async () => {
+    saveKeys();
+    respond = onlyRejected("interactive");
+    await deliver(1); // the chat key is known as rejected
+    h.idb[`summary:${keyOf(2)}`] = { blurb: "A synthetic summary.", values: [] };
+    h.recipientsUnread = true;
+    await deliver(2);
+    expect(finished(2)).toEqual([true, false, false]);
+    h.recipientsUnread = false;
+    await pass(NEXT_TRY);
+    expect(finished(2)).toEqual([true, true, false]);
+  });
+
+  it("an email whose summary failed before anything was sent is tried again, though its reply waits for a rejected key", async () => {
+    saveKeys();
+    respond = onlyRejected("interactive");
+    await deliver(1); // the chat key is known as rejected
+    h.recipientsUnread = true;
+    await deliver(2);
+    expect(finished(2)).toEqual([false, false, false]);
+    h.recipientsUnread = false;
+    await pass(NEXT_TRY);
+    expect(finished(2)).toEqual([true, true, false]);
+  });
+
+  it("an email whose summary could not be read is tried again, though its action is there and its reply waits for a rejected key", async () => {
+    saveKeys();
+    const others = onlyRejected("interactive");
+    respond = (request) => (request.prompt === "system_prompt_summary" ? json({ assistant: "No summary here.", byok_tier: "background" }) : others(request));
+    await deliver(1);
+    expect(finished(1)).toEqual([false, true, false]);
+    respond = others;
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, false]);
+  });
+
+  it.each(EACH_KEY)("emails left with what a rejected %s key holds are done within a minute of a passing connectivity test", async (_name, tier, _other, made) => {
+    saveKeys();
+    respond = onlyRejected(tier);
+    await deliver(1, 2);
+    await pass(3 * MINUTE);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill(made));
+    respond = answered; // fixed at the provider, same key
+    await limits.clearRejectedKeys(); // what the test's button does when it passes (`test/byok.test.js`)
+    await pass(NEXT_TRY);
+    expect([1, 2].map(finished)).toEqual(Array(2).fill([true, true, true]));
+    expect(pending()).toBe(0);
+  });
+
+  it.each([["chat", "interactive", 1], ["background", "background", 0]])("the reminders of a new email are looked at once its summary is there: a rejected %s key", async (_name, tier, times) => {
+    saveKeys();
+    respond = onlyRejected(tier);
+    const { onInboxUpdated } = await import("../agent/modules/proactiveCheckin.js");
+    vi.mocked(onInboxUpdated).mockClear();
+    await deliver(1);
+    expect(onInboxUpdated).toHaveBeenCalledTimes(times);
+  });
+
+  it("a job whose request met a rejected key still sends what runs on the other key", async () => {
+    saveKeys();
+    respond = onlyRejected("background");
+    const job = { automatic: true, held: false, ended: false };
+    const send = (prompt) => llm.sendChat([{ role: "system", content: prompt }], { ignoreSemaphore: true, job });
+    await send("system_prompt_summary");
+    expect((await send("system_prompt_compose")).err).toBeUndefined();
+    expect(asked.map((r) => r.prompt)).toEqual(["system_prompt_summary", "system_prompt_compose"]);
+    expect(job.held).toBe(true);
+  });
+
+  it("a reply the rate limit ended is tried again, though the email's summary waits for a rejected key", async () => {
+    saveKeys();
+    respond = () => rejected("background");
+    await userRequest(); // the background key is known as rejected
+    respond = onlyRejected("background");
+    vi.mocked(prompts.getUserCompositionPrompt).mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(""), 5000)));
+    await queue.enqueueProcessMessage(email(1), { isPriority: false });
+    await pass(3000); // the summary is held; the reply is not asked for yet
+    await limits.noteRateLimited(5);
+    await pass(4000);
+    await limits.noteRateLimited(10); // when its first wait ends, there is another
+    await pass(3000);
+    expect(finished(1)).toEqual([false, false, false]);
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([false, false, true]);
+    expect(pending()).toBe(1);
+  });
+
+  it("with Device Sync connected another device's answer is still taken for what a rejected key holds", async () => {
+    saveKeys();
+    respond = onlyRejected("interactive");
+    await deliver(1);
+    await pass(2 * MINUTE);
+    h.connected = true;
+    h.peer = { reply: { reply: "From another device.", replyValues: [] } };
+    await pass(NEXT_TRY);
+    expect(finished(1)).toEqual([true, true, true]);
+    expect(pending()).toBe(0);
+    expect(askedOn("interactive")).toBe(1);
   });
 
   it("with Device Sync connected an email still takes another device's answers, and nothing is sent", async () => {
@@ -389,13 +662,13 @@ describe("a key its provider rejected holds automatic requests", () => {
 
   it("an email that left the inbox is still cleaned up while AI is held", async () => {
     saveKeys();
-    respond = () => rejected("background");
-    await userRequest();
+    respond = onlyKey("the-fixed-key");
+    await deliver(1); // both keys are known as rejected
     email(7).folder = { ...inbox, id: "archive", path: "/Archive", type: "archives" };
     await queue.enqueueProcessMessage(headers.get(7), { operationType: "tagCleanupOnLeaveInbox" });
     await pass(1000);
     expect(h.cleaned).toEqual([7]);
-    expect(pending()).toBe(0);
+    expect(pending()).toBe(1); // the email that waits for the keys
   });
 
   it("no part of a key is kept: only a digest, and only in memory", async () => {
@@ -504,7 +777,9 @@ describe("a key its provider limits holds the automatic requests that run on it"
     expect(since(0).filter((p) => p === "system_prompt_compose")).toHaveLength(1);
     expect(pending()).toBe(2);
 
+    const read = h.bodiesRead;
     await pass(3 * MINUTE); // the reply alone is missing, and stays unsent
+    expect(h.bodiesRead).toBe(read); // and neither email is read again
     expect(since(0).filter((p) => p === "system_prompt_compose")).toHaveLength(1);
     respond = answered;
     await pass(9 * MINUTE);
@@ -532,6 +807,18 @@ describe("a key its provider limits holds the automatic requests that run on it"
     await queue.enqueueProcessMessage(email(1), { isPriority: true, forceRecompute: true });
     await pass(WORK);
     expect(finished(1)).toEqual([true, true, false]);
+    expect(pending()).toBe(1);
+  });
+
+  it("an email whose request met the limit is not read again before the wait is over", async () => {
+    saveKeys();
+    respond = onlyLimited("interactive", 600);
+    onlyReplyMissing(1);
+    await deliver(1);
+    const read = h.bodiesRead;
+    await pass(5 * MINUTE);
+    expect(since(0)).toEqual(["system_prompt_compose"]);
+    expect(h.bodiesRead).toBe(read);
     expect(pending()).toBe(1);
   });
 
