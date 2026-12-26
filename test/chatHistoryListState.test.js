@@ -266,7 +266,7 @@ describe('Chat History says none is kept or found only when an answer said so', 
     const listings = sent(helper, isListing);
     removals.open();
     await vi.waitFor(() => expect(sent(helper, msg => msg.cmd === 'memoryRemoveBatch')).toBe(100));
-    await vi.waitFor(() => expect(page.stats()).toContain('Searchable entries: 1'));
+    await vi.waitFor(() => expect(page.stats()).toMatch(/Searchable entries: 1$/));
     await settle();
     expect(helper.stored.map(e => e.memId)).toEqual(['planning100']);
     expect(page.shown()).toEqual([]);
@@ -382,7 +382,7 @@ describe('Chat History says none is kept or found only when an answer said so', 
     expect([...page.d.querySelectorAll('#history-list .history-remove-btn')].map(b => b.textContent)).toEqual(Array(20).fill('Removing…'));
     removals.open();
     await vi.waitFor(() => expect(sent(helper, msg => msg.cmd === 'memoryRemoveBatch')).toBe(100));
-    await vi.waitFor(() => expect(page.stats()).toContain('Searchable entries: 1'));
+    await vi.waitFor(() => expect(page.stats()).toContain('Searchable entries: 1 Search: "budget" (0 results)'));
     await settle();
     helper.holdWith(() => null);
     expect(helper.stored.map(e => e.memId)).toEqual(['budget100']);

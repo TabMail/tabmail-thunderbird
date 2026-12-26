@@ -8,8 +8,8 @@
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { backendFile } from "./helpers/backendFile.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 }); // minutes of fake time take real seconds
 
@@ -701,7 +701,7 @@ describe("a key its provider limits holds the automatic requests that run on it"
   });
 
   it("the backend runs these prompts on the tiers the add-on counts with", () => {
-    const file = path.resolve(import.meta.dirname, "../../tabmail-backend/src/config/systemPromptTiers.json");
+    const file = backendFile("src/config/systemPromptTiers.json");
     const { systemPromptConfigs: configs } = JSON.parse(fs.readFileSync(file, "utf8"));
     const served = { ...configs, system_prompt_action: configs.system_prompt_action_llm }; // what answers with a user's key
     expect(Object.fromEntries(Object.keys(TIER_OF).map((prompt) => [prompt, served[prompt].byok_tier]))).toEqual(TIER_OF);
