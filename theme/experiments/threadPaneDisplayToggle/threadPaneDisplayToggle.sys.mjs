@@ -295,6 +295,18 @@ function applyButtonIcon(button, context, listViewValue) {
   }
 }
 
+/** Shows the current list view on every button we took over, also in a tab behind another one. */
+function showListView(context) {
+  const listViewValue = readListViewPref();
+  forEach3Pane((win) => {
+    // The open tabs, not __tmDisplayToggleContentWindows: that also keeps the dead window of a closed PDF tab.
+    for (const tab of win.document.getElementById("tabmail")?.tabInfo || []) {
+      const btn = tab.chromeBrowser?.contentWindow?.document?.getElementById(TPDT_CONFIG.displayButtonId);
+      if (btn?.__tmDisplayToggleClickHandler) applyButtonIcon(btn, context, listViewValue);
+    }
+  });
+}
+
 function applySortDirectionButtonIcon(button, context, sortOrderValue) {
   try {
     // Per user request: up arrow = newest on top, down arrow = newest on bottom.
@@ -627,14 +639,13 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
         // Remove prefs observer (avoid leaks on hot reload)
         try {
           if (ServicesTPDT?.prefs && ServicesTPDT.prefs.removeObserver && ServicesTPDT.__tmDisplayToggleSortOrderObserver) {
-            try {
-              ServicesTPDT.prefs.removeObserver(
-                TPDT_CONFIG.sortOrderPref,
-                ServicesTPDT.__tmDisplayToggleSortOrderObserver
-              );
-              tpdtLog(`Removed prefs observer for ${TPDT_CONFIG.sortOrderPref}`);
-            } catch (e) {
-              tpdtWarn("Failed removing prefs observer:", e);
+            for (const pref of [TPDT_CONFIG.sortOrderPref, TPDT_CONFIG.listViewPref]) {
+              try {
+                ServicesTPDT.prefs.removeObserver(pref, ServicesTPDT.__tmDisplayToggleSortOrderObserver);
+                tpdtLog(`Removed prefs observer for ${pref}`);
+              } catch (e) {
+                tpdtWarn(`Failed removing prefs observer for ${pref}:`, e);
+              }
             }
             ServicesTPDT.__tmDisplayToggleSortOrderObserver = null;
           }
@@ -721,13 +732,18 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
           _didShutdown = false;
           if (previousStopThreadPaneLoadWatchers !== stopThreadPaneLoadWatchers) previousStopThreadPaneLoadWatchers?.();
 
-          // Observe sort order pref changes so the header icon stays in sync even if changed elsewhere.
+          // Observe sort order and list view pref changes so the header icons stay in sync even if changed elsewhere
+          // (the welcome page sets the list view). One observer serves both prefs.
           try {
             if (ServicesTPDT?.prefs?.addObserver && !ServicesTPDT.__tmDisplayToggleSortOrderObserver) {
               ServicesTPDT.__tmDisplayToggleSortOrderObserver = {
                 observe(subject, topic, data) {
                   try {
                     if (topic !== "nsPref:changed") return;
+                    if (data === TPDT_CONFIG.listViewPref) {
+                      showListView(context);
+                      return;
+                    }
                     if (data !== TPDT_CONFIG.sortOrderPref) return;
                     const v = readSortOrderPref();
                     tpdtLog(`pref changed: ${TPDT_CONFIG.sortOrderPref}=${v} (${sortOrderObserverId})`);
@@ -744,14 +760,13 @@ var threadPaneDisplayToggle = class extends ExtensionCommonTPDT.ExtensionAPI {
                   }
                 },
               };
-              ServicesTPDT.prefs.addObserver(
-                TPDT_CONFIG.sortOrderPref,
-                ServicesTPDT.__tmDisplayToggleSortOrderObserver
-              );
-              tpdtLog(`Added prefs observer for ${TPDT_CONFIG.sortOrderPref}`);
+              for (const pref of [TPDT_CONFIG.sortOrderPref, TPDT_CONFIG.listViewPref]) {
+                ServicesTPDT.prefs.addObserver(pref, ServicesTPDT.__tmDisplayToggleSortOrderObserver);
+                tpdtLog(`Added prefs observer for ${pref}`);
+              }
             }
           } catch (e) {
-            tpdtWarn("Failed to add prefs observer for sortOrderPref:", e);
+            tpdtWarn("Failed to add prefs observers for sortOrderPref and listViewPref:", e);
           }
 
           // Apply to already-open windows
