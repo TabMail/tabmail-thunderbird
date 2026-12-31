@@ -90,13 +90,16 @@ function isLineTerminatorCode(v) {
  * a label is a run of `\x` escape pairs (`x` not a line terminator) and
  * characters other than `[`, `]`, `\` and line terminators, closed by `]`; `(`
  * follows immediately; an address is a run of escape pairs and characters other
- * than `)`, `\` and whitespace, closed by `)`. Scanning is leftmost, greedy
+ * than `)`, `\` and whitespace, closed by `)`. A web or mail address may hold brackets
+ * in pairs, as CommonMark reads it: `[x](https://a.example/b(1)/c)` ends at the `)` that
+ * matches its `(`. With no such `)` it ends at the first one. Scanning is leftmost, greedy
  * without backtracking, and resumes after a link. Anything else (a bare
  * `[note]`, an unterminated `[label](...`, `[x] (...)`, a dangling `\`) is
  * not a link.
  *
  * Linear in the input: two right-to-left passes record where a label or address
- * scan starting at each position closes, so each `[` is decided in O(1). A regex
+ * scan starting at each position closes, and one left-to-right pass which `)` matches
+ * each `(`, so each `[` is decided in O(1). A regex
  * over the same grammar is quadratic on a run of unclosed `[](`.
  * @param {string[]} s
  * @returns {{source: {start: number, end: number}, label: {start: number, end: number}, destination: {start: number, end: number}}[]}
@@ -121,13 +124,23 @@ export function markdownLinkRanges(s) {
             addressEnd[j] = ch === ")" ? j : WHITE_SPACE_CHAR.test(ch) ? fail : addressEnd[j + 1];
         }
     }
+    // pairEnd[j]: index of the `)` that matches the `(` at j with no white space between them, or fail.
+    const pairEnd = new Int32Array(n + 2).fill(fail);
+    const open = [];
+    for (let j = 0; j < n; j++) {
+        if (s[j] === "\\" && j + 1 < n && !isLineTerminatorCode(s[j + 1].codePointAt(0))) j++;
+        else if (s[j] === "\\" || WHITE_SPACE_CHAR.test(s[j])) open.length = 0;
+        else if (s[j] === "(") open.push(j);
+        else if (s[j] === ")" && open.length > 0) pairEnd[open.pop()] = j;
+    }
     const links = [];
     let c = 0;
     while (c < n) {
         if (s[c] === "[") {
             const k = labelEnd[c + 1];
             if (k !== fail && k + 1 < n && s[k + 1] === "(" && addressEnd[k + 2] !== fail) {
-                const close = addressEnd[k + 2];
+                const paired = pairEnd[k + 1] !== fail && ADDRESS_SCHEMES.some((scheme) => scheme.every((ch, i) => s[k + 2 + i]?.toLowerCase() === ch));
+                const close = paired ? pairEnd[k + 1] : addressEnd[k + 2];
                 links.push({ source: { start: c, end: close + 1 }, label: { start: c + 1, end: k }, destination: { start: k + 2, end: close } });
                 c = close + 1;
                 continue;

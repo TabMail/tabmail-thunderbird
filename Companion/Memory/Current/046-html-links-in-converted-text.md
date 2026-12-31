@@ -32,7 +32,7 @@ Recorded 2026-10-24 (issue #162).
   sender wrote, `[x](https://example.com/x)` included, stays as written. The FTS-cache bubble body and
   card snippets (`cardSnippetProvider` `_normalizeSnippet`) start from text that already has links
   written as Markdown, so they unwrap it with `unwrapMarkdownLinks` (same module), a port of iOS
-  `EmailFilter.unwrapMarkdownLinks`: linear, two right-to-left passes, the same one-line grammar. The
+  `EmailFilter.unwrapMarkdownLinks`: linear, the same one-line grammar. The
   snippet unwraps the WHOLE body (#162 review): a fixed input window cut an image-heavy newsletter's
   run of empty-label tracking links mid-address and showed raw Markdown; the scanner is linear and
   `_normalizeSnippet` already read the whole body before. On those two text surfaces Markdown link
@@ -64,6 +64,15 @@ Recorded 2026-10-24 (issue #162).
   document), the link-body cases in `test/emailReadAttachments.test.js` (tool output) and
   `test/ftsIncrementalAttachmentFlags.test.js` (stored FTS row), the summary prompt case in `test/summaryGenerator.test.js`, and the newsletter cases in
   `test/cardSnippetWakeProvider.test.js`.
+- **A link's address may hold brackets in pairs.** `markdownLinkRanges` ends a web or mail address at the `)`
+  that matches the link's `(`, as CommonMark does; with no such `)` before a white space, at the first `)`. The
+  writer puts a backslash before every bracket, so this is for text a person, a plain-text email or the AI wrote:
+  `[x](https://a.example/b(1)/c)`. Every reader takes it from there: the privacy filter judges the whole address
+  and a cut never splits it, card snippets and thread bubbles show the label with nothing left over, quote
+  detection reads the label, and `exactAddresses` leaves the whole link as written on a screen. The search text
+  and the chat's renderer don't use this reader. Accepted, rare: with an opening bracket that has no partner,
+  text that follows the link without a space up to an outer `)` is read as part of the address. The pairing is
+  one pass with its own list, linear. Tests: `test/linkAddressBrackets.test.js`.
 - **An address the AI copies is read back exact.** The AI reads `Name_\(city\)` for `Name_(city)`, and an
   address it writes on its own keeps those backslashes. `exactAddresses` (`markdownLinks.js`, the same
   rule as iOS `EmailFilter.exactAddresses`) drops them where an AI text is read for a screen or a draft:
