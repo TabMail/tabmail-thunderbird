@@ -30,6 +30,14 @@ emails were indexed, or after a schema change. `initFtsEngine` (`fts/engine.js`)
 - **Rows that are removed and added again go request by request** (`readdRows`): only the rows of the next request are
   removed. The helper still does a request the add-on gave up on, but the ones after it are never sent, so rows removed
   for those would stay out of the index.
+- **Only some emails without search data** (tabmail-native-fts#104): indexed in a session without the model and followed by new
+  mail, or left by a refill of add-on 1.12.7 or older. `docs` is above `vecDocs`, and nothing above starts a refill. The start then asks
+  for those alone (`fillMissingEmbeddings`, `onlyMissing`), with a helper that has `rebuildOnlyMissingV1`; an older one would
+  do every email again. It never sends the clearing start and stores no checkpoint: a stopped one leaves fewer missing. Once
+  per start, also when the engine is set up twice, as an email that can never have search data is asked for each time. A gap in the
+  chat memory's search data is not seen by these counts. It never marks the schema version as done: when the helper updates
+  itself during a start, the version is checked before the new helper is there, and with another schema version the whole
+  refill is due at the next start.
 - The `rebuildEmbeddings` command resumes too. No button sends it.
 - An email indexed while the refill is stopped gets its search data with it, when the model is there. A refill
   stopped in the emails does such an email again, which costs time and changes nothing.

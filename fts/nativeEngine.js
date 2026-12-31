@@ -1162,6 +1162,27 @@ export const nativeFtsSearch = {
     };
   },
 
+  // An older helper does not know the option below and would embed every email again.
+  canFillMissingEmbeddings() {
+    return hostInfo?.capabilities?.rebuildOnlyMissingV1 === true;
+  },
+
+  // Embeds only the emails that have no embedding, without the rebuild's start, which deletes them all.
+  // No checkpoint: when it is stopped, fewer are missing, and the next start asks for those.
+  async fillMissingEmbeddings(total, progressCallback) {
+    const batchSize = SETTINGS.memoryManagement.embeddingRowsPerRequest;
+    let batch = { lastRowid: 0, done: false };
+    let processed = 0;
+    let embedded = 0;
+    while (!batch.done) {
+      batch = await nativeRPC('rebuildEmbeddingsBatch', { target: 'email', lastRowid: batch.lastRowid, batchSize, onlyMissing: true });
+      processed += batch.processed;
+      embedded += batch.embedded;
+      progressCallback({ phase: 'email', processed, embedded, total });
+    }
+    return { ok: true, emailTotal: processed, emailEmbedded: embedded, memoryTotal: 0, memoryEmbedded: 0 };
+  },
+
   // Get host info (version, install path, etc.)
   getHostInfo() {
     return hostInfo;
