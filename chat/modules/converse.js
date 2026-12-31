@@ -35,7 +35,7 @@ import { finalizeToolGroup, isToolCollapseEnabled } from "./toolCollapse.js";
 import { isChatLinkMessage, relayStatusMessage } from "../../chatlink/modules/core.js";
 import { startFsmTimeout, clearFsmTimeout } from "../../chatlink/modules/fsm.js";
 import { providerFailure } from "./providerFailure.js";
-import { storedSnapshot } from "./storedSnapshot.js";
+import { storedSnapshot, withItemNumbers } from "./storedSnapshot.js";
 
 /**
  * Update context usage display for conversation-specific token tracking
@@ -1217,11 +1217,14 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
     // and returns before any streaming steps execute, so the DOM is empty at this point.
     // Generate _rendered directly via renderMarkdown() instead.
     // The stored turn is stored AI text: the encoded answer, with the entries of its ids beside it. The snapshot is
-    // rendered from it too (ids in place), and shown decoded from those entries (storedSnapshot.js).
+    // rendered from it too (ids in place, but for the numbers its item links open), and shown decoded from those
+    // entries (storedSnapshot.js).
     const stored = resp.assistant_encoded;
+    let linked = stored.text;
     let renderedHtml = "";
     try {
-      renderedHtml = await storedSnapshot(stored.text);
+      linked = await withItemNumbers(stored);
+      renderedHtml = await storedSnapshot(linked);
     } catch (e) {
       log(`[CONVERSE] Failed to generate rendered snapshot: ${e}`, "warn");
     }
@@ -1235,7 +1238,7 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       _type: "normal",
       _chars: stored.text.length,
     };
-    assistantTurn._refs = collectTurnRefs(assistantTurn);
+    assistantTurn._refs = collectTurnRefs({ content: linked });
     // The reasoning is stored as the answer is: encoded, with the entries of its ids.
     if (resp?.thinking_encoded) {
       saveThinking(assistantTurn._id, resp.thinking_encoded).catch(e =>

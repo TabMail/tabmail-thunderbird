@@ -129,7 +129,7 @@ async function openWindow({ before, thinks = false } = {}) {
     './persistentChatStore.js': { ...store, indexTurnToFTS: async () => {} }, './idTranslator.js': ids, './context.js': { ctx }, './init.js': init,
     './providerFailure.js': await import('../chat/modules/providerFailure.js'),
     './chatConfig.js': { CHAT_SETTINGS: { llmEmptyResponseMaxRetries: 0, toolBubbleFadeMs: 0 } },
-    './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false }, './storedSnapshot.js': { storedSnapshot: async text => text },
+    './privacySettings.js': { getPrivacyOptOutAllAiEnabled: async () => false }, './storedSnapshot.js': { storedSnapshot: async text => text, withItemNumbers: async stored => stored.text },
     './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
     '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
     '../../agent/modules/privacyFilter/exchange.js': {}, '../../agent/modules/privacyLoop.js': { bundledSessionContext: async () => ({}), PrivacyLoopScope: { session: () => ({}) } },
@@ -294,6 +294,20 @@ it.each([
   // The earlier reasoning's numbers name nothing now; everything else still names its own email.
   expect(next.wrong.filter(w => w.names !== null)).toEqual([]);
   expect([...new Set(next.wrong.map(w => w.tag))]).toEqual(['thought1', 'thought2', 'thought3']);
+});
+
+it('the first opening that counts the numbers of the stored messages keeps the lists that are there', async () => {
+  delete data.chat_refs_migration_v1;
+  data.chat_turns = [
+    { _id: 'listed', _ts: 1, _type: 'normal', _chars: 5, role: 'user', content: 'chat_converse', user_message: 'Hello', _refs: [4] },
+    { _id: 'unlisted', _ts: 2, _type: 'normal', _chars: 5, role: 'user', content: 'chat_converse', user_message: 'See [Email](5)' },
+  ];
+  data.chat_id_map = { entries: [4, 5, 6].map(n => [n, email(`item-${n}`)]), nextNumericId: 7 };
+  const chat = await openWindow();
+
+  expect(data.chat_refs_migration_v1).toBeDefined();
+  expect(data.chat_turns.filter(t => ['listed', 'unlisted'].includes(t._id)).map(t => t._refs)).toEqual([[4], [5]]);
+  expect([...chat.ctx.idTranslation.idMap.keys()]).toEqual([4, 5]);
 });
 
 it('a number an earlier version had set aside for the next item is not given again', async () => {

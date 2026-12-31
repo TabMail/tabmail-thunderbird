@@ -747,7 +747,7 @@ export function processLLMResponseLLMtoTB(response, overrideCtx) {
   }
 }
 
-// Get the current ID map for debugging
+// A copy of the current ID map: the numbers this chat holds now and what each names
 export function getIdMap() {
   return new Map(ctx.idTranslation.idMap);
 }

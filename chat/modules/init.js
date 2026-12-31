@@ -78,13 +78,13 @@ export async function initAndGreetUser() {
     log(`[TMDBG Init] Failed to init idTranslation: ${e}`, "warn");
   }
 
-  // Step 3b: One-time migration — compute _refs for existing turns
+  // Step 3b: One-time migration — compute _refs for the turns that have none
   try {
     const refsMigFlag = await browser.storage.local.get("chat_refs_migration_v1");
     if (!refsMigFlag["chat_refs_migration_v1"] && persistedTurns.length > 0) {
       log(`[TMDBG Init] Running refs migration for ${persistedTurns.length} turns`);
       for (const turn of persistedTurns) {
-        turn._refs = collectTurnRefs(turn);
+        turn._refs ??= collectTurnRefs(turn);
       }
       await changeTurns({ update: persistedTurns });
       await browser.storage.local.set({ "chat_refs_migration_v1": Date.now() });
