@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { parse } from 'acorn';
 import { createHash } from 'node:crypto';
-import { setImmediate as realImmediate } from 'node:timers/promises';
+import './helpers/digestInTurn.js';
 
 vi.mock('../agent/modules/config.js', () => ({
   SETTINGS: { agentQueues: { ftsIncremental: {} }, eventLogger: { enabled: false } },
@@ -331,7 +331,6 @@ it('startup recovery removes a deletion replayed before FTS readiness and preser
   expect([...engine._keys].sort()).toEqual([live, deleted].sort());
   for (let tick = 0; tick < 100 && (engine._keys.has(deleted) || indexer._testExports._getPendingUpdates().size > 0); tick++) {
     await vi.advanceTimersByTimeAsync(1000);
-    await realImmediate();
   }
   expect([...engine._keys]).toEqual([live]);
   expect(engine.removeBatch.mock.calls.flatMap(([keys]) => keys)).toEqual([deleted]);
@@ -432,11 +431,9 @@ it('a deletion burst queued at shutdown is reconciled after restart', async () =
 
   const settled = () => engine._keys.size === 1
     && indexer._testExports._getPendingUpdates().size === 0;
-  // Ten virtual minutes in one-second steps, yielding to the real event loop
-  // after each so real-latency work (membership digests) settles under load.
+  // Ten virtual minutes in one-second steps.
   for (let second = 0; second < 600 && !settled(); second++) {
     await vi.advanceTimersByTimeAsync(1000);
-    await realImmediate();
   }
   expect([...engine._keys]).toEqual([live]);
   expect(indexer._testExports._getPendingUpdates().size).toBe(0);

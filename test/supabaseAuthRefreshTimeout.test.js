@@ -515,6 +515,9 @@ describe("token refresh timeout (issue #55)", () => {
     });
     const settled = [];
     const first = llm.sendChat([{role:'system',content:'synthetic'}]).then(x=>{settled.push('first');return x;});
+    // Not in the same moment: Vitest gives the second of two simultaneous imports of a mocked module the real file,
+    // loaded in real time, and on a busy machine the clock below runs ahead of it (#673).
+    await vi.advanceTimersByTimeAsync(0);
     const second = llm.sendChat([{role:'system',content:'synthetic'}]).then(x=>{settled.push('second');return x;});
     await vi.advanceTimersByTimeAsync(0);
     expect(backendCalls).toBe(1);
