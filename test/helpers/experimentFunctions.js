@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
 import { runInNewContext } from 'node:vm';
 
-/** Execute selected real experiment functions without importing privileged APIs. */
+/** Execute selected real experiment functions without importing privileged APIs. `globals.__import`, when given, answers
+ * their dynamic imports. */
 export function experimentFunctions(url, names, globals = {}, imports = {}) {
   const source = readFileSync(url, 'utf8');
   const found = new Map();
@@ -29,7 +30,8 @@ export function experimentFunctions(url, names, globals = {}, imports = {}) {
   visit(ast);
   for (const name of names) if (!found.has(name)) throw new Error(`Missing production function: ${name}`);
   // Extracted scripts are behavioral probes, not original-file coverage evidence.
-  return runInNewContext(`${[...found.values()].join('\n')}\n({${names.join(',')}})`, globals, {
+  const code = [...found.values()].join('\n');
+  return runInNewContext(`${globals.__import ? code.replace(/\bimport\(/g, '__import(') : code}\n({${names.join(',')}})`, globals, {
     filename: `tabmail-extracted-${names.join('-')}.js`,
   });
 }

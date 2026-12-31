@@ -10,6 +10,7 @@
 import { assertAiBackendAllowed } from "../../chat/modules/privacySettings.js";
 import { KEY_LIMITED, KEY_REJECTED, noteAnswer, noteRateLimited, rateLimitWaitMs, takeKeyTurn, tierOf } from "./aiRequestLimits.js";
 import { SETTINGS, getBackendUrl } from "./config.js";
+import { exactAddresses } from "./markdownLinks.js";
 import { setThink } from "./thinkBuffer.js";
 import { log, normalizeUnicode } from "./utils.js";
 import { ownServerFetch } from "./ownServerFetch.js";
@@ -1454,7 +1455,8 @@ export function processEditJson(rawText) {
   const subject = trimmedString(object.subject);
   return {
     subject: subject ? subject : undefined,
-    body: body.trim(),
+    // Goes into a draft, which leaves as raw characters: its addresses exact.
+    body: exactAddresses(body.trim(), { inMarkdownLinks: true }),
     toDelta,
     ccDelta,
     bccDelta,

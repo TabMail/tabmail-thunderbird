@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { exactAddresses } from '../agent/modules/markdownLinks.js';
 
 const windows = [];
 function setup(html = '') {
@@ -70,7 +71,7 @@ async function producerSystem(rows, generatedReply = null, decodedText = async t
  const tracker=createContext({...common,createReply:async()=>{ if (!generatedReply) throw Error('unexpected generator'); await idb.set({'reply:synthetic-account:synthetic-message': generatedReply}); },cachedReplyFitsIdentity:async()=>true,createReplyForWindow:async()=>{throw Error('unexpected generator');},STORAGE_PREFIX:'reply:',applyPriorityTag:async()=>{},ACTIONS:{},getActionForWeId:async()=>null,getSentFoldersForAccount:async()=>[]});
  loadScript('agent/modules/composeTracker.js',tracker);tracker.initComposeHandlers();
  const created=events.created,removed=events.removed;
- const bg=createContext({...common,decodedText,encodedText:t=>t,generateCorrection:async()=>{throw Error('unexpected LLM call');},draftRecipients:{},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;
+ const bg=createContext({...common,decodedText,exactAddresses,encodedText:t=>t,generateCorrection:async()=>{throw Error('unexpected LLM call');},draftRecipients:{},runComposeEdit:async()=>{throw Error('unexpected inline call');}});bg.window=bg;
  loadScript('compose/background.js',bg);
  return {idb,read:async key=>(await idb.get(key))[key],created,removed,request:(tabId,message)=>events.message(message,{tab:{id:tabId}})};
 }
