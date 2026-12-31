@@ -73,6 +73,30 @@ describe('a stored turn\'s snapshot', () => {
     expect(link.textContent).toBe('Pay here');
   });
 
+  it.each([
+    ['brackets', 'https://example.com/Name_\\(city\\)', 'https://example.com/Name_(city)'],
+    ['an underscore', 'https://example.com/a\\_b', 'https://example.com/a_b'],
+    ['an ampersand', 'https://example.com/o?id=1&amp;t=2', 'https://example.com/o?id=1&t=2'],
+  ])('shows an address with %s as the chat did before it was closed', async (_, value, address) => {
+    const values = [{ ...LINK, value }];
+    const live = parsed(await renderMarkdown(`${value} or [Pay here](${value})`));
+    const shown = parsed(await shownSnapshot(await renderMarkdown('[LINK_b2c3d4e5f6 example.com] or [Pay here]([LINK_b2c3d4e5f6 example.com])'), values));
+    for (const drawn of [live, shown]) {
+      expect(drawn.textContent.trim()).toBe(`${address} or Pay here`);
+      expect(drawn.querySelector('a').getAttribute('href')).toBe(address);
+    }
+    // The turn's own entries stay as they are stored and sent.
+    expect(values).toEqual([{ ...LINK, value }]);
+  });
+
+  it('shows a value that is no address as it is, and markup in an address as text', async () => {
+    const code = parsed(await shownSnapshot(await renderMarkdown('It is [CODE_a1b2c3d4e5].'), [{ ...CODE, value: 'a\\_b\\(1\\)&amp;c' }]));
+    expect(code.textContent.trim()).toBe('It is a\\_b\\(1\\)&amp;c.');
+    const link = parsed(await shownSnapshot(await renderMarkdown('[LINK_b2c3d4e5f6 example.com]'), [{ ...LINK, value: 'https://example.com/\\<b\\>x' }]));
+    expect(link.querySelector('b')).toBeNull();
+    expect(link.textContent.trim()).toBe('https://example.com/<b>x');
+  });
+
   it('keeps a link inert when its decoded address is not http, https or mailto, or its id has no entry', async () => {
     const stored = await renderMarkdown('[Pay here]([LINK_b2c3d4e5f6 example.com])');
     const script = parsed(await shownSnapshot(stored, [{ ...LINK, value: 'javascript:alert(1)' }])).querySelector('a');

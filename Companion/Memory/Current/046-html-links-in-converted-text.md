@@ -70,7 +70,7 @@ Recorded 2026-10-24 (issue #162).
   `[x](https://a.example/b(1)/c)`. Every reader takes it from there: the privacy filter judges the whole address
   and a cut never splits it, card snippets and thread bubbles show the label with nothing left over, quote
   detection reads the label, the chat draws it as one link, and `exactAddresses` leaves the whole link as written
-  on a screen. The search text doesn't use this reader. Accepted, rare: with an opening bracket that has no partner,
+  on a screen. The email search text doesn't use this reader. Accepted, rare: with an opening bracket that has no partner,
   text that follows the link without a space up to an outer `)` is read as part of the address. The pairing is
   one pass with its own list, linear. Tests: `test/linkAddressBrackets.test.js`.
 - **An address the AI copies is read back exact.** The AI reads `Name_\(city\)` for `Name_(city)`, or
@@ -93,11 +93,13 @@ Recorded 2026-10-24 (issue #162).
   suggestion while typing, whose answer is the person's own text. Tests: `test/exactAddresses.test.js`,
   `test/reminderBuilder.test.js`, `test/emailSelectionTooltipCallers.test.js`.
 - **The chat draws links with the same reader (#669).** `renderMarkdown` (`chat/modules/markdown.js`) finds
-  `[words](address)` with `markdownLinkRanges`, shows the words (`markdownLinkWords`) and opens the address without
-  the writer's marks, and passes the text beside the links through `exactAddresses`, so an address on its own shows
+  `[words](address)` with `markdownLinkRanges`, shows its words and opens its address, both read by `markdownLinkText`
+  (`&amp;` is `&` in each, `&amp\;` a real `&amp;`, so a copied address shows what it opens), and passes the text beside the links through `exactAddresses`, so an address on its own shows
   as the email has it. The reader reads one line and ends an address at a space, while a link's words in the chat
   may run over two lines and a bracketed address (`data-tm-href`) may hold a space: it is given a copy of the text
   with stand-ins of the same length for those, and the words and the address are cut from the text itself. A link
   with no words, or with code in its address, stays text. Code is set aside before and stays as written. The chat
-  draws a person's own message the same way, on the screen only: the message sent is what they typed. Tests:
-  `test/chatLinkBrackets.test.js`.
+  draws a person's own message the same way: the message sent is what they typed, while the chat's search text and
+  the knowledge base update read the drawn form (`renderToPlainText`). A stored turn is shown with each address read
+  once by `exactAddresses` (`shownSnapshot`), so a reopened chat shows it as before it was closed. Tests:
+  `test/chatLinkBrackets.test.js`, `test/chatStoredSnapshot.test.js`.

@@ -20,6 +20,8 @@ vi.mock('../chat/modules/helpers.js', () => ({ getGenericTimezoneAbbr: () => 'PT
 vi.mock('../chat/modules/idTranslator.js', () => ({ processLLMResponseLLMtoTB: (text) => text }));
 
 const { renderMarkdown, attachSpecialLinkListeners } = await import('../chat/modules/markdown.js');
+// The chat's own text for its search and the knowledge base, drawn by the same renderer.
+const { renderToPlainText } = await vi.importActual('../chat/modules/helpers.js');
 const { window } = new JSDOM('');
 
 async function show(markdown) {
@@ -88,6 +90,25 @@ describe('a link with its own words', () => {
     }
   });
 
+  it('opens the address it shows when the assistant copied the address from an email\'s words', async () => {
+    const shop = 'https://shop.example.com/o?id=1&t=2&name=a_b';
+    const copied = 'https://shop.example.com/o?id=1&amp;t=2&amp;name=a\\_b';
+    const body = await show(`[${copied}](${copied}) or [the shop](${copied})`);
+    expect(body.textContent).toBe(`${shop} or the shop`);
+    expect(await opened(body)).toEqual([shop, shop]);
+  });
+
+  it.each([
+    ['a marked &amp;', 'https://example.com/?a=1&amp\\;b', 'https://example.com/?a=1&amp;b'],
+    ['a twice written &amp;', 'https://example.com/?a=1&amp;amp;b', 'https://example.com/?a=1&amp;b'],
+    ['other names and numbers', 'https://example.com/?a=1&lt;b&#38;c&quot;d&AMP;e', 'https://example.com/?a=1&lt;b&#38;c&quot;d&AMP;e'],
+    ['a backslash pair before it', 'https://example.com/a\\\\&amp;b', 'https://example.com/a\\&b'],
+  ])('an address written as both parts of a link shows what it opens, with %s', async (_, written, address) => {
+    const body = await show(`[${written}](${written})`);
+    expect(body.textContent).toBe(address);
+    expect(await opened(body)).toEqual([address]);
+  });
+
   it('shows words with square brackets', async () => {
     const body = await show(`See ${markdownLink('[A] New_plan', 'https://example.com/a')} now`);
     expect(body.textContent).toBe('See [A] New_plan now');
@@ -130,10 +151,15 @@ describe('an address on its own', () => {
   });
 });
 
+it('the chat\'s search text holds a link\'s words and the email\'s own address', async () => {
+  const marked = 'https://en.example.org/wiki/Name_\\(city\\)';
+  expect(await renderToPlainText(`See [the page](${marked}) or ${marked} now`)).toBe(`See the page or ${CITY} now`);
+});
+
 describe('as before', () => {
-  it('a link\'s words may run over two lines', async () => {
-    const body = await show('See [the\npage](https://example.com/a) now');
-    expect(body.querySelector('a').innerHTML).toBe('the<br>page');
+  it.each([['a line feed', '\n'], ['a carriage return and a line feed', '\r\n']])('a link\'s words may run over two lines, with %s', async (_, end) => {
+    const body = await show(`See [the${end}page](https://example.com/a) now`);
+    expect(body.querySelector('a').innerHTML.replace('\r', '')).toBe('the<br>page');
     expect(await opened(body)).toEqual(['https://example.com/a']);
   });
 
@@ -141,14 +167,15 @@ describe('as before', () => {
     const body = await show('See [](https://example.com/a) now');
     expect(body.querySelector('a')).toBeNull();
     expect(body.textContent).toBe('See [](https://example.com/a) now');
+    expect((await show('See [](https://example.com/a\\(1\\)) now')).textContent).toBe('See [](https://example.com/a\\(1\\)) now');
   });
 
   it('a hidden address stays an id beside a link that opens nothing, also after a link', async () => {
-    const body = await show('[one](https://example.com/a) and [Pay here]([LINK_b2c3d4e5f6 example.com]) or [two]([LINK_b2c3d4e5f6])');
+    const body = await show('[one](https://example.com/a) and [Pay here]([LINK_b2c3d4e5f6 example.com]) or [two]([LINK_c3d4e5f6a7 example.org]) or [three]([LINK_b2c3d4e5f6])');
     const [one, ...hidden] = body.querySelectorAll('a');
     expect(one.getAttribute('href')).toBe('https://example.com/a');
     expect(hidden.map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('data-tm-href')])).toEqual([
-      ['Pay here', '#', '[LINK_b2c3d4e5f6 example.com]'], ['two', '#', '[LINK_b2c3d4e5f6]'],
+      ['Pay here', '#', '[LINK_b2c3d4e5f6 example.com]'], ['two', '#', '[LINK_c3d4e5f6a7 example.org]'], ['three', '#', '[LINK_b2c3d4e5f6]'],
     ]);
   });
 

@@ -11,7 +11,7 @@
 // No external deps; outputs minimal, sanitized HTML.
 
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
-import { exactAddresses, markdownLinkRanges, markdownLinkWords, markdownUnescaped } from "../../agent/modules/markdownLinks.js";
+import { exactAddresses, markdownLinkRanges, markdownLinkText } from "../../agent/modules/markdownLinks.js";
 import { resolveContactDetails, resolveEventDetails } from "./entityResolver.js";
 import { formatGregorianDay } from "../../agent/modules/gregorianDate.js";
 import { allDayLastDay, getGenericTimezoneAbbr } from "./helpers.js";
@@ -685,8 +685,8 @@ export async function renderMarkdown(mdText) {
     const linked = [];
     let copied = 0;
     for (const link of markdownLinkRanges(Array.from(forReader))) {
-      const words = markdownLinkWords(points, link);
-      const url = markdownUnescaped(points, link.destination);
+      const words = markdownLinkText(points, link.label);
+      const url = markdownLinkText(points, link.destination);
       // An address never holds a part already set aside; with no words there is nothing to click.
       if (!words || !url || url.includes("\uE000")) continue;
       linked.push(besideLinks(copied, link.source.start), setLinkAside(words, url));
