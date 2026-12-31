@@ -64,3 +64,16 @@ Recorded 2026-10-24 (issue #162).
   document), the link-body cases in `test/emailReadAttachments.test.js` (tool output) and
   `test/ftsIncrementalAttachmentFlags.test.js` (stored FTS row), the summary prompt case in `test/summaryGenerator.test.js`, and the newsletter cases in
   `test/cardSnippetWakeProvider.test.js`.
+- **An address the AI copies is read back exact.** The AI reads `Name_\(city\)` for `Name_(city)`, and an
+  address it writes on its own keeps those backslashes. `exactAddresses` (`markdownLinks.js`, the same
+  rule as iOS `EmailFilter.exactAddresses`) drops them where an AI text is read for a screen or a draft:
+  `decodedSummary`, `shownReminders` (the Reminders tab; `reminder_del` matches the model's words with
+  `decodedReminders`), the precomposed reply in `compose/background.js` and `processEditJson`. A draft leaves
+  as raw characters, so a Markdown link's address is exact there too; on a screen the link stays as
+  written. The writer keeps its escapes (Markdown needs them, the semicolon included). A stored summary or
+  prepared reply stays as the AI wrote it; a draft written in the chat is stored exact. A text only a person
+  typed never goes through it; an edit's answer, which repeats the draft, does. Not covered: what
+  the chat draws (its answers, the reminders in its greeting and notices), a task's system notification,
+  knowledge base reminders and tasks, and the Tab suggestion while typing, whose answer is the person's own
+  text. The chat's renderer (`chat/modules/markdown.js`) shows those backslashes. Tests: `test/exactAddresses.test.js`,
+  `test/reminderBuilder.test.js`, `test/emailSelectionTooltipCallers.test.js`.

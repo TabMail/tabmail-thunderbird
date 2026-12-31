@@ -9,7 +9,7 @@ import { ctx } from "../modules/context.js";
 import { renderEmailSelectionList, streamText } from "../modules/helpers.js";
 
 import { buildInboxContext } from "../../agent/modules/inboxContext.js";
-import { decodedText } from "../../agent/modules/storedText.js";
+import { decodedSummary } from "../../agent/modules/storedText.js";
 import { getTrashFolderForHeader, log } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
@@ -122,15 +122,14 @@ export async function runStateDeleteListEmails() {
     streamText(agentBubble, assistantText);
 
     try {
-      // Shown: the stored blurb and todos decoded from the summary's own entries.
+      // Shown: the stored blurb and todos, as every screen shows a summary.
       const uiArray = await Promise.all(deleteContextArray.map(async (itm) => ({
         uniqueId: itm.uniqueId,
         messageId: itm.internalId,
         subject: itm.subject,
         from: itm.from,
         dateMs: itm.dateMs,
-        blurb: await decodedText(itm.blurb || "", itm.values),
-        todos: await decodedText(itm.todos || "", itm.values),
+        ...await decodedSummary({ blurb: itm.blurb || "", todos: itm.todos || "", values: itm.values }),
       })));
 
       ctx.selectedEmailList = uiArray.map((e) => ({

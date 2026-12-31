@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { experimentFunctions } from './helpers/experimentFunctions.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -88,7 +89,7 @@ globalThis.browser = {
 // ---------------------------------------------------------------------------
 
 const { formatRemindersForDisplay, getDisplayedReminderHashes, buildReminderList, getFilteredReminders, getRandomReminders,
-  decodedReminders, reminderValues, remindersForRequest } = await import('../agent/modules/reminderBuilder.js');
+  decodedReminders, shownReminders, reminderValues, remindersForRequest } = await import('../agent/modules/reminderBuilder.js');
 const { hashReminder } = await import('../agent/modules/reminderStateStore.js');
 const { EncodedText } = await import('../agent/modules/privacyFilter/encoded.js');
 const { keyedId } = await import('../agent/modules/privacyFilter/keyedId.js');
@@ -665,6 +666,32 @@ describe('reminder entries', () => {
     expect(sent.content.values).toEqual(VALUES);
     expect(JSON.stringify([sent])).toContain(STORED);
     expect(JSON.stringify([sent])).not.toContain('482193');
+  });
+
+  // The AI wrote it with an address it read in the email; the whole address was hidden from it.
+  it('the Reminders tab shows an email\'s reminder with the email\'s own address, an action matches the words the model read', async () => {
+    const given = 'https://en.example.org/wiki/Name_\\(city\\)';
+    getSummaryWithHeaderId.mockResolvedValue({ reminder: { content: STORED, dueDate: null }, values: [{ ...VALUES[0], value: given }] });
+    const module = await import('../agent/modules/reminderBuilder.js');
+    let listener;
+    const { setupRuntimeMessageListener } = experimentFunctions(new URL('../agent/background.js', import.meta.url), ['setupRuntimeMessageListener'], {
+      agentRuntimeMessageListener: null, cleanupRuntimeListeners() {}, log() {}, __import: async () => module,
+      browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+    });
+    setupRuntimeMessageListener();
+    const answer = await listener({ command: 'get-all-reminders' }, {}, () => {});
+    expect(answer.reminders.map((r) => r.content)).toEqual([PLAIN.replace('482193', 'https://en.example.org/wiki/Name_(city)')]);
+    // A link with words stays as written, as on every screen.
+    const worded = [{ source: 'message', content: `See [the page](${given}) or ${given}` }];
+    expect((await shownReminders(worded))[0].content).toBe(`See [the page](${given}) or https://en.example.org/wiki/Name_(city)`);
+    const [matched] = await decodedReminders((await buildReminderList()).reminders);
+    expect(matched.content).toBe(PLAIN.replace('482193', given));
+  });
+
+  it('a reminder or task in the knowledge base is shown as it is written there', async () => {
+    const written = 'See https://en.example.org/wiki/Name_\\(city\\)';
+    const list = [{ source: 'kb', type: 'reminder', content: written }, { source: 'kb', type: 'task', content: written, instruction: written }];
+    expect(await shownReminders(list)).toEqual(list);
   });
 
   it('keys a KB reminder on its decoded text, so it keeps its key when its bullet is rewritten encoded', async () => {

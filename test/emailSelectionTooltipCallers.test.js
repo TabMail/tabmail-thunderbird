@@ -46,10 +46,10 @@ beforeEach(() => {
     { id: 2, subject: 'Second &amp; subject', author: 'two@example.com', date: new Date(), blurb: 'Second row summary', todos: '• other task • next task' },
   ];
   globalThis.browser = { messages: { get: vi.fn(async id => h.headers.find(header => header.id === id)) } };
-  h.summary.mockImplementation(async header => ({ blurb: header.blurb, todos: header.todos }));
+  h.summary.mockImplementation(async header => ({ blurb: header.blurb, todos: header.todos, values: header.values }));
   h.inbox.mockImplementation(async () => JSON.stringify(h.headers.map(header => ({
     uniqueId: 'u' + header.id, internalId: header.id, subject: header.subject, from: header.author,
-    date: header.date, dateMs: header.date.getTime(), action: ctx.reviewAction, blurb: header.blurb, todos: header.todos,
+    date: header.date, dateMs: header.date.getTime(), action: ctx.reviewAction, blurb: header.blurb, todos: header.todos, values: header.values,
   }))));
   Object.assign(ctx, { activePid: 'review', fsmSessions: { review: {} }, selectedEmailList: [], reviewAction: '' });
   window.selectedEmailList = ctx.selectedEmailList;
@@ -79,8 +79,8 @@ function hoverEachRow() {
     row.getBoundingClientRect = () => ({ top: index ? 600 : 20, bottom: index ? 620 : 40, height: 20, right: 300 });
     row.dispatchEvent(new window.MouseEvent('mouseenter'));
     expect(document.querySelectorAll('.email-item-tooltip')).toHaveLength(1);
-    expect(tooltip.querySelector('.tooltip-summary').textContent).toBe(expected.blurb);
-    expect([...tooltip.querySelectorAll('li')].map(li => li.textContent)).toEqual(expected.todos.split('•').map(s => s.trim()).filter(Boolean));
+    expect(tooltip.querySelector('.tooltip-summary').textContent).toBe(expected.shownBlurb ?? expected.blurb);
+    expect([...tooltip.querySelectorAll('li')].map(li => li.textContent)).toEqual((expected.shownTodos ?? expected.todos).split('•').map(s => s.trim()).filter(Boolean));
     expect([...tooltip.querySelectorAll('*')].map(el => el.tagName)).toEqual(['STRONG', 'UL', 'LI', 'LI', 'STRONG', 'DIV']);
     expect(row.querySelector('.subject-col').textContent).toBe(expected.subject);
     expect(row.querySelector('.from-col').textContent).toBe(expected.author);
@@ -126,6 +126,22 @@ describe('the email selection tooltip in the lists its callers show', () => {
       expect(ctx.selectedEmailList.map(item => item.uniqueId)).toEqual(['u1', 'u2']);
       document.querySelector('.email-item-row').click();
       expect(ctx.selectedEmailList.map(item => item.uniqueId)).toEqual(['u2']);
+    }
+  });
+
+  // As the message list's own tooltip shows the same summary. A code hidden from the AI is shown again.
+  it.each([
+    ['archive', runStateArchiveListEmails],
+    ['delete', runStateDeleteListEmails],
+  ])('the %s list shows an address the AI took from the email as the email has it', async (action, run) => {
+    const given = 'https://en.example.org/wiki/Name_\\(city\\)', exact = 'https://en.example.org/wiki/Name_(city)';
+    Object.assign(h.headers[0], { values: [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }], blurb: `Use [CODE_a1b2c3d4e5] at ${given}`, shownBlurb: `Use 482193 at ${exact}`, todos: `• open ${given} • reply`, shownTodos: `• open ${exact} • reply` });
+    ctx.reviewAction = action;
+    for (const ids of [[], [1, 2]]) {
+      document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'chat-container' }));
+      ctx.fsmSessions.review.overrideInternalIds = ids;
+      await run();
+      hoverEachRow();
     }
   });
 });

@@ -9,6 +9,7 @@ console.log(
 console.log("[TabMail BG] background.js LOADED (unified addon)");
 
 import * as idb from "../agent/modules/idbStorage.js";
+import { exactAddresses } from "../agent/modules/markdownLinks.js";
 import { decodedText, encodedText } from "../agent/modules/storedText.js";
 import { getUniqueMessageKey } from "../agent/modules/utils.js";
 import { getSenderName } from "../chat/modules/helpers.js";
@@ -131,8 +132,8 @@ async function handleRuntimeMessage(message, sender) {
       if (!userDraft && cachedPrecompose) {
         // Don't trim for direct replacement mode - preserve trailing newlines
         // For normal suggestion mode, trimStart to remove leading whitespace only
-        // Put in the draft: decoded from the record's own entries.
-        const shown = await decodedText(cachedPrecompose, cachedPrecomposeData.values);
+        // Put in the draft: decoded from the record's own entries, its addresses exact.
+        const shown = exactAddresses(await decodedText(cachedPrecompose, cachedPrecomposeData.values), { inMarkdownLinks: true });
         suggestion = shouldDirectReplace ? shown : shown.trimStart();
         
         // Clear the directReplace flag after first use, but keep content in cache

@@ -113,7 +113,8 @@ const ACCESSORS = {
 };
 
 /** How each file reads stored AI text, by kind; a file that decodes, encodes or records calls that helper:
- * - decode: a screen or an action, decoded from the record's own `values` (decodedText, decodedSummary, decodedReminders);
+ * - decode: a screen or an action, decoded from the record's own `values` (decodedText, decodedSummary, decodedReminders,
+ *   shownReminders);
  * - encode: a request, sent as encoded texts with their entries (encodedText, remindersForRequest);
  * - record: a tool's result, through the round's recorder (storedPiece; a search excerpt with its row's entries,
  *   recordedExcerpt);
@@ -121,7 +122,7 @@ const ACCESSORS = {
  * - none: no text read (a store's own cache, existence checks, key moves, purges, recomputes);
  * The getters `getUserKBPrompt` and `getUserActionPrompt` return encoded texts: a request that sends one encodes. */
 const HELPERS = {
-  decode: /\b(decodedText|decodedLines|decodedSummary|decodedReminders|shownSnapshot|shownSnapshots)\(/,
+  decode: /\b(decodedText|decodedLines|decodedSummary|decodedReminders|shownReminders|shownSnapshot|shownSnapshots)\(/,
   encode: /\b(encodedText|remindersForRequest|getUserKBPrompt|getUserActionPrompt)\(/,
   record: /\b(storedPiece|recordedExcerpt)\(/,
 };

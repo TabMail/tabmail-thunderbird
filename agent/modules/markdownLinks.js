@@ -154,6 +154,52 @@ export function markdownUnescaped(s, range) {
     return out;
 }
 
+// Where a web or mail address starts, lowercase.
+const ADDRESS_SCHEMES = ["http://", "https://", "mailto:"].map((scheme) => Array.from(scheme));
+
+/**
+ * `text`, written by the AI, with each web and mail address as the email has it, as iOS
+ * `EmailFilter.exactAddresses` does. The AI reads an email's links in `markdownLink`'s form,
+ * `Name_\(city\)` for `Name_(city)`, and an address it writes on its own keeps those
+ * backslashes. From `http://`, `https://` or `mailto:` to the next white space, the backslash
+ * of each pair that form writes is dropped. A Markdown link stays as written unless
+ * `inMarkdownLinks`: a text that leaves as raw characters (an email) needs the exact address
+ * there too.
+ *
+ * For text the AI wrote, as it is read for a screen or an email; never for a text only a person
+ * typed. A real backslash comes doubled and is kept. Accepted, rare: one right before one of
+ * those signs is lost when the email's plain text itself holds such a pair, when the AI takes it
+ * over from a typed draft, or when a text passes here twice (a draft written in the chat).
+ * @param {*} text - A non-string is returned as it is.
+ * @param {{inMarkdownLinks: boolean}} where
+ */
+export function exactAddresses(text, { inMarkdownLinks }) {
+    if (typeof text !== "string" || !text.includes("\\")) return text;
+    const s = Array.from(text);
+    const links = inMarkdownLinks ? [] : markdownLinkRanges(s);
+    let next = 0;
+    let inAddress = false;
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+        if (links[next]?.source.start === i) {
+            const { end } = links[next++].source;
+            out += s.slice(i, end).join("");
+            inAddress = false;
+            i = end - 1;
+            continue;
+        }
+        if (WHITE_SPACE_CHAR.test(s[i])) {
+            inAddress = false;
+        } else if (!inAddress) {
+            inAddress = ADDRESS_SCHEMES.some((scheme) => scheme.every((ch, k) => s[i + k]?.toLowerCase() === ch));
+        } else if (s[i] === "\\" && LINK_ADDRESS_ESCAPED.has(s[i + 1])) {
+            i++;
+        }
+        out += s[i];
+    }
+    return out;
+}
+
 /**
  * Renders Markdown links as their bare label, for DISPLAY only (card snippets,
  * thread bubbles): `[label](address)` becomes `label`, with the escapes

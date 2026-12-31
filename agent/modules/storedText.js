@@ -15,6 +15,7 @@ import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
 import { idKey, placeholderText } from "./privacyFilter/placeholder.js";
+import { exactAddresses } from "./markdownLinks.js";
 
 /** A stored text, with the record's `values`, as a request sends it: its own ids carried. */
 export function encodedText(text, values) {
@@ -77,13 +78,14 @@ export async function decodedText(text, values) {
 }
 
 /** A summary (as `getSummary` returns it, with its `values`) as a screen shows it: blurb, detailed summary, todos and
- * reminder text decoded, and no `values`. Null stays null. */
+ * reminder text decoded, each address as the email has it (`exactAddresses`), and no `values`. Null stays null. */
 export async function decodedSummary(summary) {
   if (!summary) return summary;
   const { values, ...shown } = summary;
-  for (const field of ["blurb", "detailed", "todos"]) shown[field] = await decodedText(summary[field], values);
+  const read = async (text) => exactAddresses(await decodedText(text, values), { inMarkdownLinks: false });
+  for (const field of ["blurb", "detailed", "todos"]) shown[field] = await read(summary[field]);
   if (summary.reminder && typeof summary.reminder === "object") {
-    shown.reminder = { ...summary.reminder, content: await decodedText(summary.reminder.content, values) };
+    shown.reminder = { ...summary.reminder, content: await read(summary.reminder.content) };
   }
   return shown;
 }

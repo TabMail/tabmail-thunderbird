@@ -293,11 +293,11 @@ function setupRuntimeMessageListener() {
         // Return a promise for async handling - gets all reminders including disabled ones
         return (async () => {
             try {
-                const { buildReminderList, decodedReminders } = await import("./modules/reminderBuilder.js");
+                const { buildReminderList, shownReminders } = await import("./modules/reminderBuilder.js");
                 const result = await buildReminderList({ includeDisabled: true });
                 log(`Retrieved ${result.reminders.length} reminders (${result.counts.disabled} disabled)`);
-                // Shown in the Reminders and Tasks tabs: each text decoded from its own entries.
-                return { ok: true, reminders: await decodedReminders(result.reminders), counts: result.counts };
+                // Shown in the Reminders and Tasks tabs.
+                return { ok: true, reminders: await shownReminders(result.reminders), counts: result.counts };
             } catch (e) {
                 log(`Error getting reminders: ${e}`, "error");
                 return { ok: false, error: String(e), reminders: [], counts: {} };

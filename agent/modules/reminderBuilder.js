@@ -23,6 +23,7 @@ import { readValues } from "./privacyFilter/encoded.js";
 import { readView } from "./promptStore.js";
 import { gcStaleEntries, getDisabledHashes, getDisabledMap, hashReminder, migrateEntries } from "./reminderStateStore.js";
 import { formatGregorianDate } from "./gregorianDate.js";
+import { exactAddresses } from "./markdownLinks.js";
 import { decodedText, encodedText } from "./storedText.js";
 import { getSummaryWithHeaderId } from "./summaryGenerator.js";
 import { log, normalizeUnicode } from "./utils.js";
@@ -177,6 +178,13 @@ export async function decodedReminders(reminders) {
     if (typeof item.instruction === "string") shown.instruction = await decodedText(item.instruction, reminderValues(item));
     return shown;
   }));
+}
+
+/** Copies of `reminders` as the Reminders and Tasks tabs show them: decoded, and in an email's reminder, which the AI
+ * wrote, each address as the email has it. An action matches the model's words with `decodedReminders`. */
+export async function shownReminders(reminders) {
+  const decoded = await decodedReminders(reminders);
+  return decoded.map((item) => (item.source === "message" ? { ...item, content: exactAddresses(item.content, { inMarkdownLinks: false }) } : item));
 }
 
 /** The list as a request's `user_reminders_json` tree: `translated` (the items made model-facing, as
