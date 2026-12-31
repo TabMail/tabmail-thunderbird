@@ -8,6 +8,7 @@
 // decoded into a text node cannot change the markup. What the snapshot froze from the mail store (an [Email](N) link's
 // text and tooltip) is not AI text and is kept as it is.
 
+import { exactAddresses } from "../../agent/modules/markdownLinks.js";
 import { decodedText } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { renderMarkdown, sanitizeUrl } from "./markdown.js";
@@ -22,18 +23,20 @@ export function storedSnapshot(storedText) {
 export async function shownSnapshot(html, values) {
   if (!Array.isArray(values) || values.length === 0) return html;
   try {
+    // An address reads as the email has it.
+    const exact = values.map((entry) => ({ ...entry, value: exactAddresses(entry.value, { inMarkdownLinks: false }) }));
     const template = document.createElement("template");
     template.innerHTML = html;
     const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     await Promise.all(nodes.map(async (node) => {
-      node.nodeValue = await decodedText(node.nodeValue, values);
+      node.nodeValue = await decodedText(node.nodeValue, exact);
     }));
     for (const link of template.content.querySelectorAll("a[data-tm-href]")) {
       const kept = link.getAttribute("data-tm-href");
       link.removeAttribute("data-tm-href");
-      const address = await decodedText(kept, values);
+      const address = await decodedText(kept, exact);
       // Only a decoded address is a link; an id with no entry stays an inert "#".
       if (address !== kept) link.setAttribute("href", sanitizeUrl(address));
     }

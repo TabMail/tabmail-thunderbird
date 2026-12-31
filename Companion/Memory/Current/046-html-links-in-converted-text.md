@@ -47,6 +47,7 @@ Recorded 2026-10-24 (issue #162).
   `finishLink`'s escaping on 100,000 random labels and addresses drawn from control, format,
   whitespace and Markdown punctuation code points. The first writer split labels by code point and
   differed on 1,370 of them, all a whitespace grapheme carrying a mark.
+  Since #669 a link's words read `&amp;` before the backslash pairs (`markdownLinkText`), so `&amp\;` in words is `&amp;` here.
 - **Not changed.** Whitespace around a link stays TB's (`see<a>x</a>.` gives `see[x](u).`); iOS adds a
   space around a link in its collapsed mode. Exact text parity is tabmail-ios #251's job (a DOM walk
   modelled on TB). Forward-only, as iOS: FTS rows indexed before this change keep the label-only text
@@ -69,8 +70,8 @@ Recorded 2026-10-24 (issue #162).
   writer puts a backslash before every bracket, so this is for text a person, a plain-text email or the AI wrote:
   `[x](https://a.example/b(1)/c)`. Every reader takes it from there: the privacy filter judges the whole address
   and a cut never splits it, card snippets and thread bubbles show the label with nothing left over, quote
-  detection reads the label, and `exactAddresses` leaves the whole link as written on a screen. The search text
-  and the chat's renderer don't use this reader. Accepted, rare: with an opening bracket that has no partner,
+  detection reads the label, the chat draws it as one link, and `exactAddresses` leaves the whole link as written
+  on a screen. The email search text doesn't use this reader. Accepted, rare: with an opening bracket that has no partner,
   text that follows the link without a space up to an outer `)` is read as part of the address. The pairing is
   one pass with its own list, linear. Tests: `test/linkAddressBrackets.test.js`.
 - **An address the AI copies is read back exact.** The AI reads `Name_\(city\)` for `Name_(city)`, or
@@ -88,8 +89,19 @@ Recorded 2026-10-24 (issue #162).
   before a marked sign, or an `&amp;`, that stands in an email's plain text or in a typed draft the AI takes
   over, or that passes the rule twice, is lost. The writer keeps its escapes (Markdown needs them, the semicolon included). A stored summary or
   prepared reply stays as the AI wrote it; a draft written in the chat is stored exact. A text only a person
-  typed never goes through it; an edit's answer, which repeats the draft, does. Not covered: what
-  the chat draws (its answers, the reminders in its greeting and notices), a task's system notification,
-  knowledge base reminders and tasks, and the Tab suggestion while typing, whose answer is the person's own
-  text. The chat's renderer (`chat/modules/markdown.js`) shows those backslashes. Tests: `test/exactAddresses.test.js`,
+  typed never goes through it, but for the chat's own drawing of it (below); an edit's answer, which repeats the
+  draft, does. Not covered: a task's system notification, knowledge base reminders and tasks, and the Tab
+  suggestion while typing, whose answer is the person's own text. Tests: `test/exactAddresses.test.js`,
   `test/reminderBuilder.test.js`, `test/emailSelectionTooltipCallers.test.js`.
+- **The chat draws links with the same reader (#669).** `renderMarkdown` (`chat/modules/markdown.js`) finds
+  `[words](address)` with `markdownLinkRanges`, shows its words and opens its address, both read by `markdownLinkText`
+  (`&amp;` is `&` in each, `&amp\;` a real `&amp;`, so a copied address shows what it opens), and passes the text beside the links through `exactAddresses`, so an address on its own shows
+  as the email has it. The reader reads one line and ends an address at a space, while a link's words in the chat
+  may run over two lines and a bracketed address (`data-tm-href`) may hold a space: it is given a copy of the text
+  with stand-ins of the same length for those, and the words and the address are cut from the text itself. A link
+  with no words, or with code in its address, stays text. Code is set aside before and stays as written. The chat
+  draws a person's own message the same way: the message sent is what they typed, while the chat's search text and
+  the knowledge base update read the drawn form (`renderToPlainText`). A stored turn is shown with each address read
+  once by `exactAddresses` (`shownSnapshot`), so a reopened chat shows the email's own address too; there also
+  inside code, where the open chat keeps the text as written. Tests:
+  `test/chatLinkBrackets.test.js`, `test/chatStoredSnapshot.test.js`.

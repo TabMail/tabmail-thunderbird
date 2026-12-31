@@ -31,9 +31,12 @@ const parse = html => {
   return body;
 };
 
+// `address` as a link's Markdown holds it: a real `&amp;` in it is marked, since Markdown reads a bare one as `&`.
+const inLink = address => address.replaceAll('&amp;', '&amp\\;');
+
 // The anchors a link renders to, in a paragraph and in a table cell.
 async function anchorsFor(address) {
-  const link = `[docs](${address})`;
+  const link = `[docs](${inLink(address)})`;
   const paragraph = parse(await renderMarkdown(`See ${link} now`));
   const table = parse(await renderMarkdown(`| A | B |\n| --- | --- |\n| See ${link} now | x |`));
   return [paragraph.querySelectorAll('a'), table.querySelectorAll('tbody td a')];
@@ -77,7 +80,15 @@ describe('an ordinary chat link renders and opens as it always has', () => {
 
   it('a link whose address holds an ampersand and a quote opens exactly that address', async () => {
     const address = 'https://example.com/q?a=1&b="2"&amp;c';
-    const html = await renderMarkdown(`Read [the docs](${address}) first`);
+    const html = await renderMarkdown(`Read [the docs](${inLink(address)}) first`);
+    expect(await clickLink(html)).toEqual({ opened: [address], prevented: true });
+  });
+
+  it.each([['a paragraph', 'Read LINK first'], ['a table cell', '| A | B |\n| --- | --- |\n| LINK | x |']])('a bare &amp; in a link\'s address is an ampersand, shown and opened alike, in %s', async (_label, markdown) => {
+    const written = 'https://example.com/q?a=1&amp;b=2&amp;c=3';
+    const address = 'https://example.com/q?a=1&b=2&c=3';
+    const html = await renderMarkdown(markdown.replace('LINK', `[${written}](${written})`));
+    expect(parse(html).querySelector('a').textContent).toBe(address);
     expect(await clickLink(html)).toEqual({ opened: [address], prevented: true });
   });
 
@@ -131,7 +142,7 @@ describe('a chat link is the address written in every block it can sit in', () =
 
   it.each(BLOCKS)('%s', async (_label, markdown, inside) => {
     for (const address of addresses) {
-      const body = parse(await renderMarkdown(markdown.replace('LINK', `[docs](${address})`)));
+      const body = parse(await renderMarkdown(markdown.replace('LINK', `[docs](${inLink(address)})`)));
       const anchors = body.querySelectorAll('a');
       expectOneLink(anchors, address);
       expect(anchors[0].closest(inside), `${address} inside ${inside}`).not.toBeNull();

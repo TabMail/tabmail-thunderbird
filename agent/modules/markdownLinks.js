@@ -168,6 +168,14 @@ export function markdownUnescaped(s, range) {
     return out;
 }
 
+/** The words (`link.label`) or the address (`link.destination`) of a link of `s`, in `range`, as `markdownLink` was
+ *  given them, white space aside. `&amp;` is `&` in both, as Markdown reads it: the AI may copy an address from a link's
+ *  words. A real `&amp;` comes as `&amp;amp;` in the words and `&amp\;` in the address. */
+export function markdownLinkText(s, range) {
+    const written = Array.from(s.slice(range.start, range.end).join("").replaceAll("&amp;", "&"));
+    return markdownUnescaped(written, { start: 0, end: written.length });
+}
+
 // Where a web or mail address starts, lowercase.
 const ADDRESS_SCHEMES = ["http://", "https://", "mailto:"].map((scheme) => Array.from(scheme));
 
@@ -181,7 +189,7 @@ const ADDRESS_SCHEMES = ["http://", "https://", "mailto:"].map((scheme) => Array
  * text that leaves as raw characters (an email) needs the exact address there too (`exactLink`).
  *
  * For text the AI wrote, as it is read for a screen or an email; never for a text only a person
- * typed. A real backslash comes doubled and a real `&amp;` marked (`&amp;amp;`, `&amp\;`), so both
+ * typed (but the chat draws a person's own message with it; the message sent is what they typed). A real backslash comes doubled and a real `&amp;` marked (`&amp;amp;`, `&amp\;`), so both
  * are kept. Accepted, rare: a backslash right before one of those signs, or an `&amp;`, is lost
  * when the email's plain text itself holds it, when the AI takes it over from a typed draft, or
  * when a text passes here twice (a draft written in the chat).
@@ -258,7 +266,7 @@ export function unwrapMarkdownLinks(text) {
     let copied = 0;
     for (const link of markdownLinkRanges(s)) {
         out += s.slice(copied, link.source.start).join("");
-        out += markdownUnescaped(s, link.label).replaceAll("&amp;", "&");
+        out += markdownLinkText(s, link.label);
         copied = link.source.end;
     }
     return out + s.slice(copied).join("");
