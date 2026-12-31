@@ -250,33 +250,31 @@ export async function saveMetaImmediate(meta) {
 
 /**
  * Load persisted idMap.
- * @returns {{ entries: [number, string][], nextNumericId: number, freeIds: number[] }}
+ * @returns {{ entries: [number, string][], nextNumericId: number }}
  */
 export async function loadIdMap() {
   try {
     const result = await browser.storage.local.get(IDMAP_KEY);
     const data = result[IDMAP_KEY];
     if (data && typeof data === "object") {
-      log(`[PersistentChat] Loaded idMap: ${(data.entries || []).length} entries, nextId=${data.nextNumericId}, freeIds=${(data.freeIds || []).length}`, 'debug');
+      log(`[PersistentChat] Loaded idMap: ${(data.entries || []).length} entries, nextId=${data.nextNumericId}`, 'debug');
       return {
         entries: Array.isArray(data.entries) ? data.entries : [],
         nextNumericId: data.nextNumericId || 1,
-        freeIds: Array.isArray(data.freeIds) ? data.freeIds : [],
       };
     }
   } catch (e) {
     log(`[PersistentChat] Failed to load idMap: ${e}`, "error");
   }
-  return { entries: [], nextNumericId: 1, freeIds: [] };
+  return { entries: [], nextNumericId: 1 };
 }
 
 /**
  * Save idMap to storage (debounced).
  * @param {Map} idMap - numericId -> realId
  * @param {number} nextNumericId
- * @param {number[]} freeIds
  */
-export function saveIdMap(idMap, nextNumericId, freeIds) {
+export function saveIdMap(idMap, nextNumericId) {
   if (_saveIdMapTimer) clearTimeout(_saveIdMapTimer);
   _saveIdMapTimer = setTimeout(async () => {
     _saveIdMapTimer = null;
@@ -284,10 +282,9 @@ export function saveIdMap(idMap, nextNumericId, freeIds) {
       const data = {
         entries: Array.from(idMap.entries()),
         nextNumericId,
-        freeIds: Array.isArray(freeIds) ? freeIds : [],
       };
       await browser.storage.local.set({ [IDMAP_KEY]: data });
-      log(`[PersistentChat] Saved idMap: ${data.entries.length} entries, nextId=${nextNumericId}, freeIds=${data.freeIds.length}`, 'debug');
+      log(`[PersistentChat] Saved idMap: ${data.entries.length} entries, nextId=${nextNumericId}`, 'debug');
     } catch (e) {
       log(`[PersistentChat] Failed to save idMap: ${e}`, "error");
     }
@@ -298,9 +295,8 @@ export function saveIdMap(idMap, nextNumericId, freeIds) {
  * Force-save idMap immediately (for beforeunload).
  * @param {Map} idMap
  * @param {number} nextNumericId
- * @param {number[]} freeIds
  */
-export async function saveIdMapImmediate(idMap, nextNumericId, freeIds) {
+export async function saveIdMapImmediate(idMap, nextNumericId) {
   if (_saveIdMapTimer) {
     clearTimeout(_saveIdMapTimer);
     _saveIdMapTimer = null;
@@ -309,7 +305,6 @@ export async function saveIdMapImmediate(idMap, nextNumericId, freeIds) {
     const data = {
       entries: Array.from(idMap.entries()),
       nextNumericId,
-      freeIds: Array.isArray(freeIds) ? freeIds : [],
     };
     await browser.storage.local.set({ [IDMAP_KEY]: data });
     log(`[PersistentChat] Force-saved idMap: ${data.entries.length} entries`, 'debug');

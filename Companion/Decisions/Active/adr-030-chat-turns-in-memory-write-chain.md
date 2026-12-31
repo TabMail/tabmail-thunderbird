@@ -101,3 +101,19 @@ text then named the new email. The same held for a scheduled task's result arriv
 - **Clear All or a session break in an open window** changes no number. The next request is built from
   the stored turns, so it holds no cleared turn; an earlier session's turns keep their numbers for as
   long as requests carry them.
+
+## Amendment 2026-12-31: a dropped number is not given again (#688)
+
+The opening gave the numbers it dropped to the next items. An answer's saved reasoning can name an item by its
+number, stays as long as its turn and is sent again with it, but `_refs` holds only the numbers in the turn's own
+texts. So after a reopening the old reasoning could name a new email.
+
+- **A new item always gets the stored counter's next number** (`nextNumericId`, which only grows). The opening still
+  drops every number no stored turn references, so the map stays as small as before, but `freeIds` is gone: a
+  dropped number names nothing. The list an older version stored is not read, and leaves with the next save.
+- **The same for numbers a background run would bring along** (`mergeIdMapFromHeadless`; no sender brings any today):
+  one this chat already gave, dropped or not, is replaced by a new one.
+- **A number given twice before this change** keeps both meanings until the older turns leave the chat.
+- **Reading the numbers out of the reasoning** and keeping them was not done: it is free text, so it would be a guess.
+- **Clear All** removes the turns with their reasoning, the map and the counter; a chat opened after it starts at 1.
+  A window open meanwhile goes on with its own map and counter and stores them with its next new number and when it closes.

@@ -26,7 +26,7 @@ vi.mock('../agent/modules/thinkBuffer.js', () => ({
 }));
 vi.mock('../agent/modules/quoteAndSignature.js', () => ({}));
 vi.mock('../chat/modules/persistentChatStore.js', () => ({
-  loadIdMap: vi.fn(async () => ({ entries: [], nextNumericId: 1, freeIds: [] })),
+  loadIdMap: vi.fn(async () => ({ entries: [], nextNumericId: 1 })),
   saveIdMap: vi.fn(),
   saveIdMapImmediate: vi.fn(async () => {}),
 }));
@@ -38,7 +38,6 @@ vi.mock('../chat/modules/context.js', () => ({
       idMap: new Map(),
       nextNumericId: 1,
       lastAccessed: 0,
-      freeIds: [],
     },
     entityMap: new Map(),
   },
@@ -74,7 +73,6 @@ function resetCtx() {
   mockCtx.idTranslation.idMap.clear();
   mockCtx.idTranslation.nextNumericId = 1;
   mockCtx.idTranslation.lastAccessed = 0;
-  mockCtx.idTranslation.freeIds = [];
   mockCtx.entityMap.clear();
 }
 
@@ -103,7 +101,6 @@ describe('createIsolatedContext', () => {
     const ctx = createIsolatedContext();
     expect(ctx.idMap).toBeInstanceOf(Map);
     expect(ctx.nextNumericId).toBe(1);
-    expect(ctx.freeIds).toEqual([]);
     expect(ctx.lastAccessed).toBeGreaterThan(0);
   });
 
@@ -148,20 +145,6 @@ describe('toNumericId', () => {
     expect(id).toBe(42);
     // Should NOT create a mapping
     expect(ctx.idMap.size).toBe(0);
-  });
-
-  it('reuses free IDs before allocating new ones', () => {
-    const ctx = createIsolatedContext();
-    ctx.freeIds = [10, 5];
-    const id1 = toNumericId('alpha', ctx);
-    // freeIds is a stack (pop), so last element is used first
-    expect(id1).toBe(5);
-    const id2 = toNumericId('beta', ctx);
-    expect(id2).toBe(10);
-    // Now freeIds is empty, next should use nextNumericId
-    const id3 = toNumericId('gamma', ctx);
-    expect(id3).toBe(1);
-    expect(ctx.nextNumericId).toBe(2);
   });
 
   it('assigns sequential IDs', () => {
@@ -757,17 +740,18 @@ describe('mergeIdMapFromHeadless', () => {
   });
 
   it('rewrites compound IDs with conflict', () => {
-    // Pre-seed: numericId 3 -> 'something-else'
+    // Pre-seed: numericId 3 -> 'something-else'; 4 was given earlier and names nothing now
     mockCtx.idTranslation.idMap.set(3, 'something-else');
     mockCtx.idTranslation.nextNumericId = 5;
 
     const message = 'See [Contact](3:4) for info';
     const entries = [[3, 'headless-ab'], [4, 'headless-contact']];
     const result = mergeIdMapFromHeadless(entries, message);
-    // 3 conflicts -> remapped to 5; 4 is fine
-    expect(result).toBe('See [Contact](5:4) for info');
+    // Both numbers were given in this chat: each part gets a new one
+    expect(result).toBe('See [Contact](5:6) for info');
     expect(mockCtx.idTranslation.idMap.get(5)).toBe('headless-ab');
-    expect(mockCtx.idTranslation.idMap.get(4)).toBe('headless-contact');
+    expect(mockCtx.idTranslation.idMap.get(6)).toBe('headless-contact');
+    expect(mockCtx.idTranslation.idMap.has(4)).toBe(false);
   });
 
   it('returns message unchanged for empty entries', () => {
@@ -889,7 +873,6 @@ describe('freeUnreferencedIds', () => {
     ];
     freeUnreferencedIds(turns);
     expect([...mockCtx.idTranslation.idMap]).toEqual([[1, 'a'], [2, 'b'], [3, 'c']]);
-    expect(mockCtx.idTranslation.freeIds).toEqual([]);
   });
 
   it('sweeps orphan IDs', () => {
@@ -900,8 +883,9 @@ describe('freeUnreferencedIds', () => {
     const turns = [{ _refs: [1] }];
     freeUnreferencedIds(turns);
     expect(mockCtx.idTranslation.idMap.has(5)).toBe(false);
-    expect(mockCtx.idTranslation.freeIds).toContain(5);
     expect(mockCtx.idTranslation.idMap.has(1)).toBe(true);
+    // The next item gets a number of its own, not the dropped one.
+    expect(toNumericId('new-id')).toBe(6);
   });
 
   it('handles empty turns array', () => {
@@ -910,7 +894,7 @@ describe('freeUnreferencedIds', () => {
     freeUnreferencedIds([]);
     // All IDs are orphans when there are no turns
     expect(mockCtx.idTranslation.idMap.has(1)).toBe(false);
-    expect(mockCtx.idTranslation.freeIds).toContain(1);
+    expect(toNumericId('new-id')).toBe(2);
   });
 
   it('handles turns without _refs', () => {
@@ -1050,13 +1034,6 @@ describe('toNumericId — global ctx persistence branch', () => {
     expect(isoCtx.idMap.get(1)).toBe('override-real-id');
   });
 
-  it('handles freeIds being undefined on the context', () => {
-    // Exercises the fallback at line 101: const freeIds = idTranslation.freeIds || []
-    const isoCtx = createIsolatedContext();
-    isoCtx.freeIds = undefined;
-    const id = toNumericId('test-id', isoCtx);
-    expect(id).toBe(1);
-  });
 });
 
 describe('processStringLLMtoTB — unresolvable ID branches', () => {
@@ -1435,17 +1412,6 @@ describe('collectTurnRefs — edge cases', () => {
   });
 });
 
-describe('freeUnreferencedIds — freeIds undefined fallback', () => {
-  it('initializes freeIds when undefined', () => {
-    mockCtx.idTranslation.freeIds = undefined;
-    mockCtx.idTranslation.idMap.set(1, 'orphan');
-    mockCtx.idTranslation.nextNumericId = 2;
-    freeUnreferencedIds([]);
-    expect(Array.isArray(mockCtx.idTranslation.freeIds)).toBe(true);
-    expect(mockCtx.idTranslation.freeIds).toContain(1);
-  });
-});
-
 describe('processLLMResponseLLMtoTB — object with non-string assistant field', () => {
   it('does not process assistant field when it is not a string', () => {
     const result = processLLMResponseLLMtoTB({ assistant: 42 });
@@ -1542,17 +1508,6 @@ describe('getTranslationStats — event type classification', () => {
     mockCtx.idTranslation.idMap.set(1, 'cal_123_event');
     const stats = getTranslationStats();
     expect(stats.mappings[0].type).toBe('unknown');
-  });
-});
-
-describe('persistIdMap — freeIds fallback', () => {
-  it('uses empty array fallback when freeIds is undefined', () => {
-    // Set freeIds to undefined and call a function that triggers persistIdMap
-    mockCtx.idTranslation.freeIds = undefined;
-    // toNumericId with global ctx triggers persistIdMap
-    toNumericId('trigger-persist');
-    // Should not throw — the || [] fallback handles it
-    expect(mockCtx.idTranslation.idMap.get(1)).toBe('trigger-persist');
   });
 });
 
