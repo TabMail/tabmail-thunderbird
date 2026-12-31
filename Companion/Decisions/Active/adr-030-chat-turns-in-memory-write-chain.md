@@ -80,3 +80,24 @@ afterwards (#257).
   first), and by the background unloading between a change's write and its thinking removal.
   Nothing reads it, as no stored turn names it, and Clear All removes it. No start-time sweep of
   thinking no stored turn names is run.
+
+## Amendment 2026-12-31: an open window frees no number (#681)
+
+The amendment above let the open window free the numbers of the turns its budget evicted. A request
+is built from the stored turns before the new message is stored, so the evicted turn's text was still
+in that request while its numbers were free: the next search in the same request took one, and the old
+text then named the new email. The same held for a scheduled task's result arriving during a request.
+
+- **Numbers are freed only when the chat window opens** (`freeUnreferencedIds`, step 3d of
+  `initAndGreetUser`): every id no stored turn references. While a window is open its numbers only
+  grow; after the next open the stored map names no more items than before this change.
+- **The stored turns are trimmed first** (`_trimStoredTurns`, step 3c: trailing greetings, the budget),
+  so the numbers of dropped turns go in the same sweep, before the system prompt or anything else is
+  given a number. Before, the start freed them after the system prompt's reminders had theirs.
+- **The reference counts are gone** (`refCounts`, `registerTurnRefs`, `unregisterTurnRefs`,
+  `cleanupEvictedIds`): only the freeing in an open window read them. A `refCounts` field in an older
+  stored map is ignored and leaves with the next save. The map is saved where it changes: a new number,
+  the freeing at the open, and a moved email's new id (`remapUniqueId`).
+- **Clear All or a session break in an open window** changes no number. The next request is built from
+  the stored turns, so it holds no cleared turn; an earlier session's turns keep their numbers for as
+  long as requests carry them.

@@ -37,7 +37,6 @@ export const ctx = {
     nextNumericId: 1,
     lastAccessed: Date.now(),
     freeIds: [],          // freed numeric IDs available for reuse
-    refCounts: new Map(), // numericId -> count of turns referencing it
   },
   // Entity map for events/contacts with compound IDs
   // Key: compound numeric ID (e.g., "1:2"), Value: { type, compoundNumericId, realIds, ... }

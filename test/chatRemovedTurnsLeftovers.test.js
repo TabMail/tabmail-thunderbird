@@ -206,7 +206,6 @@ it('Clear All with the chat window open: what the window saves back afterwards i
   const n = ids.toNumericId('new-message');
   const turn = { _id: 'new-user', _ts: Date.now(), _type: 'normal', _chars: 5, role: 'user', content: 'chat_converse', user_message: `About [Email](${n})` };
   turn._refs = ids.collectTurnRefs(turn);
-  ids.registerTurnRefs(turn);
   await store.appendTurn(turn, ctx.persistedTurns);
   await vi.advanceTimersByTimeAsync(1000);
   expect(savedReferences()).toEqual({ 1: 'old-message', 2: 'recent-message', [n]: 'new-message' });

@@ -69,9 +69,7 @@ describe('ctx shape', () => {
     expect(ctx.idTranslation).toHaveProperty('nextNumericId');
     expect(ctx.idTranslation).toHaveProperty('lastAccessed');
     expect(ctx.idTranslation).toHaveProperty('freeIds');
-    expect(ctx.idTranslation).toHaveProperty('refCounts');
     expect(ctx.idTranslation.idMap).toBeInstanceOf(Map);
-    expect(ctx.idTranslation.refCounts).toBeInstanceOf(Map);
   });
 });
 

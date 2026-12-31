@@ -91,6 +91,8 @@ const turn = (id, type = 'normal', role = 'user', chars = 1) => ({
   _id: id, _ts: Date.now(), _type: type, _chars: chars, role, content: `${id} text`,
 });
 const storedIds = () => (data.chat_turns || []).map(t => t._id);
+// The line above the first message that says earlier ones were dropped.
+const truncatedShown = () => document.getElementById('history-truncated-indicator').style.display !== 'none';
 
 // Open the chat window; while it opens, after it has read the stored turns,
 // another page stores a scheduled task's result.
@@ -138,6 +140,7 @@ it('removes trailing greetings and extra session breaks by id, keeping a turn st
 
   expect(storedIds()).toEqual(['u1', 'a1', 'break-2', 'task']);
   expect(ctx.persistedTurns.map(t => t._id)).toEqual(['u1', 'a1', 'break-2']);
+  expect(truncatedShown()).toBe(false);
 });
 
 // A removal the background refuses at the window's start leaves the stored
@@ -171,6 +174,7 @@ it('removes the turns over the budget by id, keeping a turn stored meanwhile', a
   expect(storedIds()).toHaveLength(100);
   expect(storedIds().slice(0, 1)).toEqual(['t4']);
   expect(storedIds().slice(-3)).toEqual(['t101', 'task', ctx.persistedTurns.at(-1)._id]);
+  expect(truncatedShown()).toBe(true);
 });
 
 // The turns the window drops over the budget have their message references

@@ -52,10 +52,9 @@ export async function initIdTranslation() {
     }
     idTranslation.nextNumericId = persisted.nextNumericId || 1;
     idTranslation.freeIds = Array.isArray(persisted.freeIds) ? [...persisted.freeIds] : [];
-    idTranslation.refCounts = new Map(persisted.refCounts || []);
     idTranslation.lastAccessed = Date.now();
 
-    log(`[TMDBG IDTranslator] initIdTranslation: restored ${idTranslation.idMap.size} entries, nextId=${idTranslation.nextNumericId}, freeIds=${idTranslation.freeIds.length}, refCounts=${idTranslation.refCounts.size}`);
+    log(`[TMDBG IDTranslator] initIdTranslation: restored ${idTranslation.idMap.size} entries, nextId=${idTranslation.nextNumericId}, freeIds=${idTranslation.freeIds.length}`);
   } catch (e) {
     log(`[TMDBG IDTranslator] initIdTranslation failed: ${e}`, "error");
   }
@@ -66,7 +65,7 @@ export async function initIdTranslation() {
  */
 export function persistIdMap() {
   const idTranslation = ctx.idTranslation;
-  saveIdMap(idTranslation.idMap, idTranslation.nextNumericId, idTranslation.freeIds || [], idTranslation.refCounts);
+  saveIdMap(idTranslation.idMap, idTranslation.nextNumericId, idTranslation.freeIds || []);
 }
 
 /**
@@ -74,7 +73,7 @@ export function persistIdMap() {
  */
 export async function persistIdMapImmediate() {
   const idTranslation = ctx.idTranslation;
-  await saveIdMapImmediate(idTranslation.idMap, idTranslation.nextNumericId, idTranslation.freeIds || [], idTranslation.refCounts);
+  await saveIdMapImmediate(idTranslation.idMap, idTranslation.nextNumericId, idTranslation.freeIds || []);
 }
 
 // Convert real Thunderbird ID to numeric ID for LLM consumption
@@ -900,125 +899,31 @@ export function collectTurnRefs(turn) {
 }
 
 /**
- * Register a turn's refs in the global refCounts map. Call after creating a
- * turn and populating its _refs. Debounced persist.
- *
- * @param {object} turn - Turn with _refs populated
- */
-export function registerTurnRefs(turn) {
-  if (!turn._refs || turn._refs.length === 0) return;
-  const refCounts = ctx.idTranslation.refCounts;
-  for (const id of turn._refs) {
-    refCounts.set(id, (refCounts.get(id) || 0) + 1);
-  }
-  persistIdMap();
-}
-
-/**
- * Internal: decrement refCounts for a turn's refs, freeing IDs that drop to 0.
- * Does NOT persist — caller is responsible for batching and calling persistIdMap().
- *
- * @param {object} turn - Turn with _refs populated
- * @returns {number} Count of IDs freed (removed from idMap, added to freeIds)
- */
-function _unregisterRefsInternal(turn) {
-  if (!turn._refs || turn._refs.length === 0) return 0;
-  const idTranslation = ctx.idTranslation;
-  const refCounts = idTranslation.refCounts;
-  if (!idTranslation.freeIds) idTranslation.freeIds = [];
-  let freedCount = 0;
-  for (const id of turn._refs) {
-    const current = refCounts.get(id) || 0;
-    if (current <= 1) {
-      refCounts.delete(id);
-      // Free this ID: remove from idMap, add to freeIds pool
-      if (idTranslation.idMap.has(id)) {
-        idTranslation.idMap.delete(id);
-        idTranslation.freeIds.push(id);
-        freedCount++;
-      }
-    } else {
-      refCounts.set(id, current - 1);
-    }
-  }
-  return freedCount;
-}
-
-/**
- * Unregister a single turn's refs and persist. Use for one-off removals
- * (e.g. nudge removal).
- *
- * @param {object} turn - Turn with _refs populated
- */
-export function unregisterTurnRefs(turn) {
-  const freedCount = _unregisterRefsInternal(turn);
-  if (freedCount > 0 || (turn._refs && turn._refs.length > 0)) {
-    persistIdMap();
-  }
-}
-
-/**
- * Build refCounts from all turns' _refs arrays, and free every ID no turn
- * references (in idMap but not in any turn's _refs). Run when the chat window
- * opens, with the stored turns, so turns removed elsewhere release their IDs.
+ * Free every ID no turn references (in idMap but not in any turn's _refs). Run
+ * when the chat window opens, with the stored turns, and at no other time: while
+ * a window is open, a request or the window itself can still hold the text of a
+ * turn that is no longer stored, and its IDs must keep naming what they named
+ * (ADR-030, amendment 2026-12-31).
  * Persists the result (debounced).
  *
  * @param {object[]} turns - All persisted turns (must have _refs populated)
  */
-export function buildRefCounts(turns) {
+export function freeUnreferencedIds(turns) {
   const idTranslation = ctx.idTranslation;
-  const refCounts = new Map();
+  const referenced = new Set(turns.flatMap(turn => turn._refs || []));
 
-  // Build counts from all turns
-  for (const turn of turns) {
-    if (!turn._refs) continue;
-    for (const id of turn._refs) {
-      refCounts.set(id, (refCounts.get(id) || 0) + 1);
-    }
-  }
-
-  // Sweep orphan IDs: in idMap but not referenced by any turn
   if (!idTranslation.freeIds) idTranslation.freeIds = [];
-  let orphanCount = 0;
+  let freedCount = 0;
   for (const [numericId] of idTranslation.idMap.entries()) {
-    if (!refCounts.has(numericId)) {
+    if (!referenced.has(numericId)) {
       idTranslation.idMap.delete(numericId);
       idTranslation.freeIds.push(numericId);
-      orphanCount++;
+      freedCount++;
     }
   }
 
-  idTranslation.refCounts = refCounts;
-  log(`[TMDBG IDTranslator] buildRefCounts: ${refCounts.size} IDs referenced, ${orphanCount} orphans freed`);
+  log(`[TMDBG IDTranslator] freeUnreferencedIds: ${referenced.size} IDs referenced, ${freedCount} freed`);
   persistIdMap();
-}
-
-/**
- * Clean up idMap entries for evicted turns.
- * Uses per-turn _refs metadata and refCounts for O(k) cleanup where k = refs in evicted turns.
- *
- * @param {object[]} evictedTurns - Turns that were just evicted (must have _refs)
- */
-export function cleanupEvictedIds(evictedTurns) {
-  try {
-    if (!evictedTurns || evictedTurns.length === 0) return;
-
-    // Batch unregister all evicted turns' refs (no per-turn persist)
-    let totalFreed = 0;
-    for (const turn of evictedTurns) {
-      totalFreed += _unregisterRefsInternal(turn);
-    }
-
-    if (totalFreed > 0) {
-      const idTranslation = ctx.idTranslation;
-      log(`[TMDBG IDTranslator] cleanupEvictedIds: freed ${totalFreed} IDs from ${evictedTurns.length} evicted turns, freeIds pool now ${idTranslation.freeIds.length}`);
-    }
-
-    // Single persist for the whole batch
-    persistIdMap();
-  } catch (e) {
-    log(`[TMDBG IDTranslator] cleanupEvictedIds error: ${e}`, "error");
-  }
 }
 
 // Remap any numeric IDs that currently point to oldRealId so they point to newRealId
@@ -1042,6 +947,7 @@ export function remapUniqueId(oldRealId, newRealId) {
       // log(`[TMDBG IDTranslator remapUniqueId] No mappings found for old='${oldRealId}' (no-op)`);
     } else {
       ctx.idTranslation.lastAccessed = Date.now();
+      persistIdMap();
       // log(`[TMDBG IDTranslator remapUniqueId] Remap complete count=${updatedCount}`);
     }
     return updatedCount;

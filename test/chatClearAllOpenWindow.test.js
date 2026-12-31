@@ -446,7 +446,6 @@ it.each([
   const turn = { _id: 'named', _ts: Date.now(), _type: 'normal', _chars: 5, role: 'user', content: 'chat_converse', user_message: message };
   turn._refs = ids.collectTurnRefs(turn);
   expect(turn._refs).toContain(number);
-  ids.registerTurnRefs(turn);
   await store.appendTurn(turn, ctx.persistedTurns);
   ctx.lastUserMessage = message;
 
