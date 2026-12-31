@@ -73,13 +73,20 @@ Recorded 2026-10-24 (issue #162).
   and the chat's renderer don't use this reader. Accepted, rare: with an opening bracket that has no partner,
   text that follows the link without a space up to an outer `)` is read as part of the address. The pairing is
   one pass with its own list, linear. Tests: `test/linkAddressBrackets.test.js`.
-- **An address the AI copies is read back exact.** The AI reads `Name_\(city\)` for `Name_(city)`, and an
-  address it writes on its own keeps those backslashes. `exactAddresses` (`markdownLinks.js`, the same
-  rule as iOS `EmailFilter.exactAddresses`) drops them where an AI text is read for a screen or a draft:
+- **An address the AI copies is read back exact.** The AI reads `Name_\(city\)` for `Name_(city)`, or
+  `Name\_(city)` and `&amp;` for `&` where the address is the link's own words, and an address it writes on its
+  own keeps those marks. `exactAddresses` (`markdownLinks.js`, the same rule as iOS
+  `EmailFilter.exactAddresses`) undoes both sets, once from left to right, where an AI text is read for a
+  screen or a draft:
   `decodedSummary`, `shownReminders` (the Reminders tab; `reminder_del` matches the model's words with
   `decodedReminders`), the precomposed reply in `compose/background.js` and `processEditJson`. A draft leaves
-  as raw characters, so a Markdown link's address is exact there too; on a screen the link stays as
-  written. The writer keeps its escapes (Markdown needs them, the semicolon included). A stored summary or
+  as raw characters, so a Markdown link's words and address are exact there too, each only where
+  `markdownLinkRanges` reads the link back whole with exactly that text (`exactLink`): the marks stay in an
+  address with only a closing bracket or a real backslash, and in words that hold square brackets. On a screen a
+  whole link stays as written, marks included, which show where its address ends. A real `&amp;` in an address survives (it comes as
+  `&amp;amp;` in a link's words, `&amp\;` in its address). Accepted, rare, and no more than these: a backslash
+  before a marked sign, or an `&amp;`, that stands in an email's plain text or in a typed draft the AI takes
+  over, or that passes the rule twice, is lost. The writer keeps its escapes (Markdown needs them, the semicolon included). A stored summary or
   prepared reply stays as the AI wrote it; a draft written in the chat is stored exact. A text only a person
   typed never goes through it; an edit's answer, which repeats the draft, does. Not covered: what
   the chat draws (its answers, the reminders in its greeting and notices), a task's system notification,
