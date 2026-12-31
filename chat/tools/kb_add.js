@@ -8,7 +8,7 @@ import { SETTINGS } from "../../agent/modules/config.js";
 import { editText } from "../../agent/modules/promptStore.js";
 import { decodedText, entryLine, oneLine, storedArgument } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
-import { withEntry } from "../modules/kbEntry.js";
+import { itemReferenceError, withEntry } from "../modules/kbEntry.js";
 import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
@@ -32,6 +32,11 @@ export async function run(args = {}, options = {}) {
     if (!statement) {
       log(`[TMDBG Tools] kb_add: missing or empty 'statement'`, "error");
       return { error: "missing statement" };
+    }
+    const refusal = itemReferenceError(statement);
+    if (refusal) {
+      log(`[TMDBG Tools] kb_add: rejected, the statement names a specific item`, "error");
+      return { error: refusal };
     }
 
     log(`[TMDBG Tools] kb_add: starting with statement len=${statement.length}`);

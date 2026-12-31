@@ -532,6 +532,11 @@ describe('processLLMResponseLLMtoTB', () => {
       expect(result).toBe('I found [Email](msg-real-jkl) interesting');
     });
 
+    it('links every plain email name in a text', () => {
+      seedGlobalCtx([[5, 'real-5'], [7, 'real-7']]);
+      expect(processLLMResponseLLMtoTB('Email 5 and Email 7')).toBe('[Email](real-5) and [Email](real-7)');
+    });
+
     it('translates [Email](unique_id:numericId) pattern', () => {
       seedGlobalCtx([[2, 'msg-real-mno']]);
       const result = processLLMResponseLLMtoTB('Check [Email](unique_id:2) please');

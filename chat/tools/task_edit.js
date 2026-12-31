@@ -7,11 +7,12 @@
 // Only provided fields are changed; omitted fields keep their current values.
 
 import { SETTINGS } from "../../agent/modules/config.js";
-import { itemReferenceError, taskCardLines } from "../../agent/modules/kbTaskParser.js";
+import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedLines, decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { itemReferenceError } from "../modules/kbEntry.js";
 import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).

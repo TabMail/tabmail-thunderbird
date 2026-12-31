@@ -106,28 +106,6 @@ export function parseTasksFromKB(kbText) {
   return results;
 }
 
-const ITEM_LINK_ERRORS = {
-  email: "Scheduled task instructions must not reference specific emails. Describe what to look for instead (e.g., 'check for unread emails from Alice' rather than referencing a specific email).",
-  event: "Scheduled task instructions must not reference specific events or contacts by ID. Describe what to look for instead (e.g., 'check my calendar for meetings' rather than referencing a specific event).",
-  template: "Scheduled task instructions must not reference a template by ID. Name the template instead (e.g., 'use my template Weekly report').",
-};
-ITEM_LINK_ERRORS.contact = ITEM_LINK_ERRORS.event;
-
-/**
- * Why a task's new instruction can't be saved, or null when it can: it names an item by the chat's number or by its ID,
- * as a link ("[Email](2)") or after the ID's name ("unique_id 2"). The chat's numbers are its own; a task runs later with
- * numbers of its own, where the same number is another item or none. A web address may be a link's target, or hold such
- * a name in its query.
- */
-export function itemReferenceError(text) {
-  const link = text.match(/\[(Email|Event|Contact|Template)\]\((?!https?:)[^)]+\)/i);
-  if (link) return ITEM_LINK_ERRORS[link[1].toLowerCase()];
-  if (/(?<![?&])\b(?:unique|message|event|contact|template|calendar|addressbook)_ids?(?:\s*[:=]\s*\S+|\s+\d)/i.test(text)) {
-    return "Scheduled task instructions must not include item IDs (unique_id, message_id, etc.). Describe the task in general terms so it works every time it runs.";
-  }
-  return null;
-}
-
 /** A task's line (decoded) as a confirmation card shows it: when it runs and the whole instruction. A line in no known
  * format is shown as it stands. */
 export function taskCardLines(line) {

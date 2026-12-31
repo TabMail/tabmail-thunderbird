@@ -5,11 +5,11 @@
 // task_add.js – create a [Task] entry in user_kb.md with automatic formatting (TB 145, MV3)
 
 import { SETTINGS } from "../../agent/modules/config.js";
-import { itemReferenceError, taskCardLines } from "../../agent/modules/kbTaskParser.js";
+import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
-import { withEntry } from "../modules/kbEntry.js";
+import { itemReferenceError, withEntry } from "../modules/kbEntry.js";
 import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
