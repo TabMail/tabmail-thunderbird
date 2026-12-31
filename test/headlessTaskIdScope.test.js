@@ -13,11 +13,13 @@ function declaration(file, name) {
   return source.slice(node.start, node.end);
 }
 
-it('keeps a fresh background task separate from saved chat IDs and resolves its result links', async () => {
+it('keeps a fresh background task separate from saved chat IDs and resolves its reminders, tools and result links', async () => {
   const original = { entries: [[7, 'synthetic-existing-message']], nextNumericId: 8, freeIds: [], refCounts: [[7, 1]] };
   const stored = { chat_id_map: structuredClone(original) }, writes = [], timers = [], executed = [];
+  // An email reminder's number is sent with the request: the task's tools, its answer and the saved chat IDs all depend on it.
+  const reminders = [{ source: 'message', uniqueId: 'synthetic-reminder-message', content: 'Synthetic reminder' }];
   const context = vm.createContext({
-    console, Date, Map, Set, JSON, formatGregorianDate,
+    console, reminders, Date, Map, Set, JSON, formatGregorianDate,
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {},
     log(message) { if (message.includes('failed')) console.log(message); }, TASK_EVAL_SYSTEM_PROMPT: 'synthetic-task-prompt', PRIVACY_REFUSED: 'privacy_refused',
     browser: { messages: { get: async () => ({ subject: 'Synthetic task result', author: 'Synthetic sender', recipients: [] }) }, storage: { local: {
@@ -33,7 +35,7 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
     'agent/modules/idbStorage.js': 'export async function get(){}; export async function set(){}; export async function remove(){}; export async function getAllKeys(){return []}',
     'agent/modules/taskScheduler.js': 'export async function getExecutionState(){return {}}; export async function consumeMissed(){}',
     'agent/modules/promptGenerator.js': 'export async function getUserKBPrompt(){return {text:"",values:[]}}',
-    'agent/modules/reminderBuilder.js': 'export async function buildReminderList(){return {reminders:[]}}; export function remindersForRequest(r, translated){return translated}',
+    'agent/modules/reminderBuilder.js': 'export async function buildReminderList(){return {reminders: globalThis.reminders}}; export function remindersForRequest(r, translated){return translated}',
     // The run's privacy chain stands in as no filter (test/helpers/taskChainStandIn.js); test/scheduledTaskPrivacy.test.js
     // runs the real one.
     'agent/modules/llm.js': 'export const sendChat = globalThis.sendChat; export async function requestSettings() { return { webSearchEnabled: false, byok: null }; } export function sendChatLoop() { return { handBack: (m) => m }; }; export async function executedToolRound(calls, usage, run) { return run(calls, usage, null); }',
@@ -71,13 +73,20 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
     return name === 'email_search' ? { unique_id: 'synthetic-task-message' } : { ok: true };
   };
   let turn = 0;
+  const read = (id, number) => ({ tool_calls: [{ id, function: { name: 'email_read', arguments: JSON.stringify({ unique_id: number }) } }] });
   context.sendChat = async messages => {
-    if (turn++ === 0) return { tool_calls: [{ id: 'search', function: { name: 'email_search', arguments: '{}' } }] };
-    if (turn === 2) {
-      expect(JSON.parse(messages.at(-1).content).unique_id).toBe(1);
-      return { tool_calls: [{ id: 'read', function: { name: 'email_read', arguments: '{"unique_id":1}' } }] };
+    turn++;
+    if (turn === 1) {
+      expect(messages[0].user_reminders_json[0].uniqueId).toBe(1);
+      return read('reminder-first', 1);
     }
-    return { assistant: 'See [Email](1).', assistant_encoded: { text: 'See [Email](1).', values: [] } };
+    if (turn === 2) return { tool_calls: [{ id: 'search', function: { name: 'email_search', arguments: '{}' } }] };
+    if (turn === 3) {
+      expect.soft(JSON.parse(messages.at(-1).content).unique_id).toBe(2);
+      return read('found', 2);
+    }
+    if (turn === 4) return read('reminder-again', 1);
+    return { assistant: 'See [Email](2) and [Email](1).', assistant_encoded: { text: 'See [Email](2) and [Email](1).', values: [] } };
   };
   await ready('chat/modules/idTranslator.js');
   // The names the task run takes from its imports (an instruction is sent as an encoded text).
@@ -90,8 +99,11 @@ it('keeps a fresh background task separate from saved chat IDs and resolves its 
   }).runInContext(context);
   const result = await context.executeTask({ instruction: 'Synthetic task' }, 'synthetic-task');
   for (const timer of timers) await timer();
-  expect(executed[1]).toEqual(['email_read', { unique_id: 'synthetic-task-message' }]);
-  expect.soft(result.content).toBe('See [Email](synthetic-task-message).');
+  expect.soft(executed.map(([name, args]) => [name, args.unique_id])).toEqual([
+    ['email_read', 'synthetic-reminder-message'], ['email_search', undefined],
+    ['email_read', 'synthetic-task-message'], ['email_read', 'synthetic-reminder-message'],
+  ]);
+  expect.soft(result.content).toBe('See [Email](synthetic-task-message) and [Email](synthetic-reminder-message).');
   expect.soft(stored.chat_id_map).toEqual(original);
   expect.soft(writes.filter(w => 'chat_id_map' in w)).toEqual([]);
   // Rendering after task context loss must use durable real IDs, not its numeric map.
