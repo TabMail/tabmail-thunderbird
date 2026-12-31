@@ -21,6 +21,7 @@ import {
 let _inited = false;
 let _initializationPromise = null;
 let _embeddingRebuildPromise = null;
+let _missingEmbeddingsAsked = false; // Once per start: an email that can never have one would be asked for again and again.
 let _runtimeMessageHandler = null;
 
 const FTS_ENGINE_DIAG = {
@@ -436,9 +437,11 @@ async function _initFtsEngineOnce() {
     await normalizeInterruptedFtsScanStatus();
 
     // Check if embeddings need rebuilding AFTER command interface is registered.
-    // Two triggers: (1) schema version bump, (2) missing embeddings (state-based).
+    // Three triggers: (1) schema version bump, (2) missing embeddings (state-based), (3) an interrupted rebuild.
+    // Without one of them, emails that lack an embedding while others have it get theirs, and only those (4).
     try {
       let needsRebuild = false;
+      let missing = 0;
       let rebuildReason = "";
 
       // Trigger 1: schema version change (e.g., DB schema/tokenizer/model updates)
@@ -456,6 +459,8 @@ async function _initFtsEngineOnce() {
         if (stats.docs > 0 && (!stats.vecDocs || stats.vecDocs === 0)) {
           needsRebuild = true;
           rebuildReason = `missing embeddings (${stats.docs} FTS docs, 0 vec docs)`;
+        } else {
+          missing = stats.docs - stats.vecDocs;
         }
       }
 
@@ -469,6 +474,14 @@ async function _initFtsEngineOnce() {
             rebuildReason = `interrupted rebuild (email ${saved.emailProcessed || 0}/${saved.emailTotal || '?'})`;
           }
         } catch (_) {}
+      }
+
+      // Trigger 4: some emails have none (indexed before the model was there, or left by a refill of an older version)
+      const onlyMissing = !needsRebuild && missing > 0 && !_missingEmbeddingsAsked && nativeFtsSearch.canFillMissingEmbeddings();
+      if (onlyMissing) {
+        _missingEmbeddingsAsked = true;
+        needsRebuild = true;
+        rebuildReason = `${missing} emails without an embedding`;
       }
 
       if (needsRebuild && !_embeddingRebuildPromise) {
@@ -488,11 +501,15 @@ async function _initFtsEngineOnce() {
               phase: p.phase, processed: p.processed, embedded: p.embedded, total: p.total,
             }).catch(() => {});
           };
-          return nativeFtsSearch.rebuildEmbeddings(rebuildProgress);
+          return onlyMissing
+            ? nativeFtsSearch.fillMissingEmbeddings(missing, rebuildProgress)
+            : nativeFtsSearch.rebuildEmbeddings(rebuildProgress);
         }).then(async (result) => {
           if (result?.ok) {
             log(`[TMDBG FTS] ✅ Embedding rebuild completed: ${result.emailEmbedded}/${result.emailTotal} emails, ${result.memoryEmbedded}/${result.memoryTotal} memory`);
-            await nativeFtsSearch.markVersionAsIndexed();
+            // Not after only the missing ones: a helper that updated itself in this start to another schema version
+            // needs the whole refill at the next.
+            if (!onlyMissing) await nativeFtsSearch.markVersionAsIndexed();
           } else {
             log(`[TMDBG FTS] ❌ Embedding rebuild failed: ${result?.error || "unknown error"}`, "error");
           }

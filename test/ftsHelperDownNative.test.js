@@ -355,8 +355,8 @@ describe('every helper request a page sends is answered (#175)', () => {
 
 describe('a scan left running by an interrupted session (#175)', () => {
   it('is not shown as running once the engine starts, with incremental indexing off', async () => {
-    // A rebuild that stopped half way, with no resume checkpoint, so nothing
-    // starts a new rebuild; with incremental indexing off no reconcile runs.
+    // A rebuild that stopped half way, with no resume checkpoint and a helper that
+    // cannot fill in only what is missing, so nothing starts a new one; with incremental indexing off no reconcile runs.
     vi.doUnmock('../fts/incrementalIndexer.js');
     try {
       const { JSDOM } = await import('jsdom');

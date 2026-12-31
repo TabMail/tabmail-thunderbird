@@ -5,13 +5,15 @@
 // #659: the refill of the search data (the embeddings) goes on after Thunderbird was closed, whenever that was, and what
 // an earlier refill left behind never makes a later one skip rows. The real engine and native adapter over a stand-in
 // helper that keeps its rows, as the helper's database does, from one start to the next.
+// Below, tabmail-native-fts#104: a start that finds only some emails without search data fills in those alone.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS } from '../agent/modules/config.js';
 
 vi.hoisted(() => { globalThis.browser = { storage: { onChanged: { addListener: () => {} }, local: { get: async () => ({}) } } }; }); // for the config
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
-vi.mock('../fts/incrementalIndexer.js', () => ({ initIncrementalIndexer: vi.fn(async () => {}) }));
+const mockInitIncrementalIndexer = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('../fts/incrementalIndexer.js', () => ({ initIncrementalIndexer: mockInitIncrementalIndexer }));
 vi.mock('../fts/maintenanceScheduler.js', () => ({ initMaintenanceScheduler: vi.fn(async () => {}) }));
 vi.mock('../fts/memoryIndexer.js', () => ({ migrateExistingChatHistory: vi.fn(async () => ({ migrated: false })) }));
 const mockIndexMessages = vi.hoisted(() => vi.fn());
@@ -21,23 +23,28 @@ const BATCH = SETTINGS.memoryManagement.embeddingRowsPerRequest;
 const REFILL = ['rebuildEmbeddingsStart', 'rebuildEmbeddingsBatch'];
 
 /** What stays on disk between two starts: the add-on's storage and the helper's rows. `data` is the schema version whose
- * model made a row's search data, or null. */
-function makeDisk({ emails, memory = 0, data = null, schemaVersion = 1 }) {
+ * model made a row's search data, or null; a row with `never` gets none. `capabilities`: what the helper says it can do.
+ * `update` set later: the schema version of a newer helper, which the next start installs. */
+function makeDisk({ emails, memory = 0, data = null, schemaVersion = 1, capabilities }) {
   const rows = n => Array.from({ length: n }, (_, i) => ({ rowid: i + 1, data }));
-  return { store: { ftsLastIndexedSchemaVersion: 1 }, email: rows(emails), memory: rows(memory), schemaVersion };
+  return { store: { ftsLastIndexedSchemaVersion: 1 }, email: rows(emails), memory: rows(memory), schemaVersion, capabilities };
 }
 
 /** One start of Thunderbird on `disk`. `quit(n, method)` true: Thunderbird is closed as the helper has done its nth refill
  * request, before the add-on has its answer ('unanswered') or as it sends its next refill request ('answered'). A clear
  * counts as one.
  * `perEmail`: the ms the helper needs for one email's search data. `unstored`: the refill's progress can't be stored. */
-async function start(disk, { quit = () => false, refuse = () => false, perEmail = 0, unstored = false } = {}) {
+async function start(disk, { quit = () => false, refuse = () => false, perEmail = 0, unstored = false, setUpFails = false } = {}) {
   vi.resetModules();
-  const s = { calls: [], progress: [], listeners: new Set(), closed: false };
+  const s = { calls: [], made: [], progress: [], listeners: new Set(), closed: false };
   const gone = new Promise(() => {});
   const { store } = disk;
+  const latest = disk.update ? '0.13.0' : disk.hostVersion ?? '0.12.6';
+  const session = {};
   const answer = (method, params) => {
-    if (method === 'hello') return { hostVersion: '0.12.6', schemaVersion: disk.schemaVersion, canSelfUpdate: false };
+    if (method === 'hello') return { hostVersion: disk.hostVersion ?? '0.12.6', schemaVersion: disk.schemaVersion, capabilities: disk.capabilities, canSelfUpdate: !!disk.update };
+    if (method === 'updateCheck') return { needsUpdate: true, canUpdate: true };
+    if (method === 'updateRequest') { Object.assign(disk, { hostVersion: '0.13.0', schemaVersion: disk.update, update: undefined }); return { success: true }; }
     if (method === 'init') return { dbPath: '/test/profile/index.sqlite' };
     if (method === 'stats') return { ok: true, docs: disk.email.length, vecDocs: disk.email.filter(r => r.data).length };
     if (method === 'clear') disk.email = [];
@@ -46,9 +53,13 @@ async function start(disk, { quit = () => false, refuse = () => false, perEmail 
       return { ok: true, emailTotal: disk.email.length, memoryTotal: disk.memory.length };
     }
     if (method === 'rebuildEmbeddingsBatch') {
-      const batch = disk[params.target].filter(r => r.rowid > params.lastRowid).slice(0, params.batchSize);
-      for (const row of batch) row.data = disk.schemaVersion;
-      return { ok: true, target: params.target, lastRowid: batch.at(-1)?.rowid ?? params.lastRowid, processed: batch.length, embedded: batch.length, done: batch.length < params.batchSize };
+      // An older helper does not know onlyMissing and takes every row.
+      const onlyMissing = params.onlyMissing && disk.capabilities?.rebuildOnlyMissingV1;
+      const batch = disk[params.target].filter(r => r.rowid > params.lastRowid && !(onlyMissing && r.data)).slice(0, params.batchSize);
+      const made = batch.filter(r => !r.never);
+      for (const row of made) row.data = disk.schemaVersion;
+      s.made.push(...made.map(r => r.rowid));
+      return { ok: true, target: params.target, lastRowid: batch.at(-1)?.rowid ?? params.lastRowid, processed: batch.length, embedded: made.length, done: batch.length < params.batchSize };
     }
     return { ok: true };
   };
@@ -61,7 +72,7 @@ async function start(disk, { quit = () => false, refuse = () => false, perEmail 
       set: alive(values => { if (unstored && STATUS in values) throw new Error('synthetic full disk'); Object.assign(store, structuredClone(values)); }),
       remove: alive(keys => { for (const k of [keys].flat()) delete store[k]; }),
       getKeys: alive(() => Object.keys(store)),
-    } },
+    }, session: { get: async key => ({ [key]: session[key] }), set: async values => { Object.assign(session, values); } } },
     runtime: {
       getManifest: () => ({ version: '1.12.7' }),
       getPlatformInfo: async () => ({ os: 'mac', arch: 'aarch64' }),
@@ -69,9 +80,10 @@ async function start(disk, { quit = () => false, refuse = () => false, perEmail 
       sendMessage: async ({ type, phase, processed, embedded, total }) => { if (type === 'ftsProgress') s.progress.push({ phase, processed, embedded, total }); },
       connectNative: () => {
         const receives = [];
+        const leaves = [];
         return {
           onMessage: { addListener: fn => receives.push(fn) },
-          onDisconnect: { addListener: () => {} },
+          onDisconnect: { addListener: fn => leaves.push(fn) },
           disconnect: () => {},
           postMessage({ id, method, params }) {
             if (s.closing && REFILL.includes(method)) s.closed = true;
@@ -82,7 +94,10 @@ async function start(disk, { quit = () => false, refuse = () => false, perEmail 
             const when = counted.includes(method) && quit(s.calls.filter(m => counted.includes(m)).length, method);
             if (when === 'unanswered') { s.closed = true; return; }
             s.closing = when === 'answered';
-            const send = () => receives.forEach(fn => fn(structuredClone(reply)));
+            const send = () => {
+              receives.forEach(fn => fn(structuredClone(reply)));
+              if (method === 'updateRequest') leaves.forEach(fn => fn()); // the old helper exits right after its answer
+            };
             if (perEmail && reply.result?.processed) setTimeout(send, reply.result.processed * perEmail);
             else queueMicrotask(send);
           },
@@ -93,12 +108,14 @@ async function start(disk, { quit = () => false, refuse = () => false, perEmail 
     tmUpdates: { showUpdateBar: async () => {} },
     alarms: { create: vi.fn(), clear: vi.fn(), onAlarm: { addListener: vi.fn() } },
   };
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ latest: { version: '0.12.6' } }) })));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ latest: { version: latest } }) })));
   const engine = await import('../fts/engine.js');
   s.send = message => new Promise(resolve => { for (const fn of s.listeners) fn({ type: 'fts', ...message }, {}, resolve); });
+  s.init = engine.initFtsEngine;
   s.count = method => s.calls.filter(m => m === method).length;
   // A start whose Thunderbird is closed never ends by itself.
-  await Promise.race([engine.initFtsEngine(), settle()]);
+  const setUp = engine.initFtsEngine();
+  await Promise.race([setUpFails ? expect(setUp).rejects.toThrow('synthetic') : setUp, settle()]);
   await settle();
   return s;
 }
@@ -274,6 +291,100 @@ describe('what a stopped refill left behind (#659)', () => {
     await start(disk, { quit: nth => nth === 3 && 'answered' });
     const s = await start(disk, { refuse: method => method === 'clear' || REFILL.includes(method) });
     expect(await s.send({ cmd: 'clear' })).toMatchObject({ error: expect.any(String) });
+    await start(disk);
+    expect(without(disk)).toBe(0);
+  });
+});
+
+describe('emails without search data beside others that have it (tabmail-native-fts#104)', () => {
+  const NEW = { rebuildOnlyMissingV1: true };
+  const EMAILS = 4 * BATCH;
+  /** Every email has search data but those `gone` names. */
+  const withGaps = (gone, more = {}) => {
+    const disk = makeDisk({ emails: EMAILS, memory: 5, data: 1, capabilities: NEW, ...more });
+    for (const row of disk.email) if (gone(row.rowid)) row.data = null;
+    return disk;
+  };
+  const refill = s => s.calls.filter(m => REFILL.includes(m));
+
+  it('get theirs at the next start, and no other email is done again', async () => {
+    const disk = withGaps(id => id % 2 === 0);
+    const s = await start(disk);
+    expect(s.made).toEqual(Array.from({ length: EMAILS / 2 }, (_, i) => 2 * (i + 1)));
+    expect(s.count('rebuildEmbeddingsStart')).toBe(0);
+    expect(without(disk)).toBe(0);
+    expect(disk.store).not.toHaveProperty(STATUS);
+    expect(s.progress.at(-1)).toEqual({ phase: 'email', processed: EMAILS / 2, embedded: EMAILS / 2, total: EMAILS / 2 });
+    expect(refill(await start(disk))).toEqual([]);
+  });
+
+  it('stay as they are with an older helper, which would do every email again', async () => {
+    const disk = withGaps(id => id > BATCH, { capabilities: { folderMembershipV1: true } });
+    expect(refill(await start(disk))).toEqual([]);
+    expect(without(disk)).toBe(EMAILS - BATCH);
+  });
+
+  it('are fewer after each start, though each is closed after one request', async () => {
+    const disk = withGaps(id => id > BATCH);
+    const left = [];
+    for (let n = 0; n < 4; n++) {
+      const s = await start(disk, { quit: nth => nth === 1 && 'answered' });
+      left.push(without(disk));
+      expect(s.count('rebuildEmbeddingsStart')).toBe(0);
+      expect(disk.store).not.toHaveProperty(STATUS);
+    }
+    expect(left).toEqual([2 * BATCH, BATCH, 0, 0]);
+  });
+
+  it('cost one walk at a start when more of them than one request takes can never have it', async () => {
+    const NEVER = BATCH + 2;
+    const disk = withGaps(id => id <= NEVER + 3);
+    disk.email.slice(0, NEVER).forEach(r => { r.never = true; });
+    let asked = 0;
+    const refuse = method => REFILL.includes(method) && ++asked > 10; // so that a walk without an end fails here
+    // A later step of the set-up fails, so the add-on sets itself up again in the same session. That is not a new start.
+    mockInitIncrementalIndexer.mockRejectedValueOnce(new Error('synthetic set-up failure'));
+    const first = await start(disk, { setUpFails: true, refuse });
+    expect({ requests: refill(first).length, left: without(disk) }).toEqual({ requests: 2, left: NEVER });
+    expect(first.progress.at(-1)).toEqual({ phase: 'email', processed: NEVER + 3, embedded: 3, total: NEVER + 3 });
+    await first.init();
+    await settle();
+    expect(first.count('stats')).toBe(2);
+    expect(refill(first)).toHaveLength(2);
+    const next = await start(disk);
+    expect({ requests: refill(next).length, made: next.made }).toEqual({ requests: 2, made: [] });
+  });
+
+  it('wait for a refill that was stopped: the start only goes on with that one', async () => {
+    const disk = withGaps(id => id > BATCH || id === 3);
+    disk.store[STATUS] = stoppedAt(BATCH, EMAILS);
+    const s = await start(disk);
+    expect(s.made.slice(0, EMAILS - BATCH)).toEqual(Array.from({ length: EMAILS - BATCH }, (_, i) => BATCH + 1 + i));
+    expect(without(disk)).toBe(1);
+    expect((await start(disk)).made).toEqual([3]);
+    expect(without(disk)).toBe(0);
+  });
+
+  // The start looks at the schema version before the new helper is there, and makes the missing search data once it is.
+  it('do not make the refill that a helper update needs look done', async () => {
+    const disk = withGaps(id => id > BATCH);
+    disk.update = 2;
+    const s = await start(disk);
+    await new Promise(resolve => setTimeout(resolve, 1200)); // past the reconnect the add-on sets for 1 s after an update: it finds the new helper connected
+    await settle();
+    expect(s.count('hello')).toBe(2);
+    expect(disk.email.map(r => r.data)).toEqual(disk.email.map(r => (r.rowid > BATCH ? 2 : 1)));
+    expect(disk.store.ftsLastIndexedSchemaVersion).toBe(1);
+    await start(disk);
+    expect(without(disk)).toBe(0);
+    expect(disk.store.ftsLastIndexedSchemaVersion).toBe(2);
+  });
+
+  it('are tried again at the next start when the helper has no model yet', async () => {
+    const disk = withGaps(id => id > BATCH);
+    const s = await start(disk, { refuse: method => REFILL.includes(method) });
+    expect(refill(s)).toEqual(['rebuildEmbeddingsBatch']);
+    expect(without(disk)).toBe(EMAILS - BATCH);
     await start(disk);
     expect(without(disk)).toBe(0);
   });
