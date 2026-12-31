@@ -19,9 +19,6 @@ import {
 // ----------------------------------------------------------
 const KB_CONFIG = {
     llmTimeoutMs: 120000, // 120 seconds timeout (backend does multiple LLM calls)
-    // Defaults for KB (can be overridden by user config in prompts page)
-    defaultReminderRetentionDays: 14,
-    defaultMaxBullets: 200,
 };
 
 // `[USER]:` or `[AGENT]:` as a reader could take it: any case, with anything between its characters that is no visible ASCII one:
@@ -47,14 +44,14 @@ async function getKbConfig() {
         const obj = await browser.storage.local.get(key);
         const config = obj[key] || {};
         return {
-            reminder_retention_days: config.reminder_retention_days || KB_CONFIG.defaultReminderRetentionDays,
-            max_bullets: config.max_bullets || KB_CONFIG.defaultMaxBullets,
+            reminder_retention_days: config.reminder_retention_days || SETTINGS.knowledgeBase.defaultReminderDays,
+            max_bullets: config.max_bullets || SETTINGS.knowledgeBase.defaultMaxEntries,
         };
     } catch (e) {
         log(`-- KB -- Failed to load KB config, using defaults: ${e}`, "warn");
         return {
-            reminder_retention_days: KB_CONFIG.defaultReminderRetentionDays,
-            max_bullets: KB_CONFIG.defaultMaxBullets,
+            reminder_retention_days: SETTINGS.knowledgeBase.defaultReminderDays,
+            max_bullets: SETTINGS.knowledgeBase.defaultMaxEntries,
         };
     }
 }

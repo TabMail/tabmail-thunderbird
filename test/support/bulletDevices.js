@@ -359,6 +359,7 @@ export class BulletDevice {
           deviceSync: { broadcastDebounceMs: 500, busyReapplyMs: device.options.busyReapplyMs ?? 20, maxWaitingReceives: device.options.maxWaitingReceives ?? 256, historyDebounceMs: HISTORY_QUIET_MS, passRequestTimeoutMs: 15000, get messageMaxBytes() { return device.options.budget ?? DEFAULT_BUDGET; } },
           promptSemaphore: { leaseMs: device.options.leaseMs ?? 15000, acquireWaitMs: device.options.acquireWaitMs ?? 1000 },
           actionCompaction: { defaultRules: 200, minRules: 100, maxRules: 500, stepRules: 10, defaultChars: 32000, minChars: 16000, maxChars: 80000, stepChars: 1000, legacyDefaultRules: 100, legacyDefaultChars: 16000 },
+          knowledgeBase: { defaultReminderDays: 14, defaultMaxEntries: 200 },
           ...device.options.settings,
         },
         getDeviceSyncUrl: async () => 'https://sync.example.com',

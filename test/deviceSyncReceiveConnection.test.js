@@ -212,7 +212,7 @@ describe('a refine whose model answers after a sign-out (DS-DEVICE)', () => {
       files: [...PRIVACY_FILES, 'agent/modules/knowledgebase.js', 'agent/modules/promptStore.js', 'agent/modules/bulletSync.js', 'agent/modules/bullets.js'],
       stubs: {
         'agent/modules/utils.js': { log() {}, saveChatLog() {}, normalizeUnicode: (t) => t },
-        'agent/modules/config.js': { SETTINGS: { promptSemaphore: { acquireWaitMs: 20 }, events: {} } },
+        'agent/modules/config.js': { SETTINGS: { promptSemaphore: { acquireWaitMs: 20 }, events: {}, knowledgeBase: { defaultReminderDays: 14, defaultMaxEntries: 200 } } },
         'agent/modules/llm.js': { sendChat: async () => { await whileAsking(); return kbAnswer('- Refined note'); } },
         'agent/modules/storedText.js': storedTextStub(),
         'chat/modules/persistentChatStore.js': {
