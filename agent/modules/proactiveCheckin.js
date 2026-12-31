@@ -782,7 +782,7 @@ async function _executeTask(task, taskHash) {
       const reminders = (await buildReminderList())?.reminders || [];
       if (reminders.length > 0) {
         const { processToolResultTBtoLLM } = await import("../../chat/modules/idTranslator.js");
-        remindersJson = remindersForRequest(reminders, processToolResultTBtoLLM(reminders));
+        remindersJson = remindersForRequest(reminders, processToolResultTBtoLLM(reminders, idContext));
       }
     } catch (e) {
       log(`[ProActReach] Failed to build reminders for task system prompt: ${e}`, "warn");
