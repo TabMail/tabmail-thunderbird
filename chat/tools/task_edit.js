@@ -7,7 +7,7 @@
 // Only provided fields are changed; omitted fields keep their current values.
 
 import { SETTINGS } from "../../agent/modules/config.js";
-import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
+import { itemReferenceError, taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { applyKBPatch } from "../../agent/modules/patchApplier.js";
 import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedLines, decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
@@ -26,6 +26,12 @@ export async function run(args = {}, options = {}) {
     const findText = normalizeUnicode(typeof args?.find_text === "string" ? args.find_text : "").trim();
     if (!findText) {
       return { error: "missing find_text" };
+    }
+
+    const idRefError = args.text ? itemReferenceError(oneLine(normalizeUnicode(String(args.text)))) : null;
+    if (idRefError) {
+      log(`[TMDBG Tools] task_edit: rejected, the new instruction names a specific item`, "error");
+      return { error: idRefError };
     }
 
     // Stored AI text: a new instruction is the model's own form of the text, its ids in place, with their entries.
