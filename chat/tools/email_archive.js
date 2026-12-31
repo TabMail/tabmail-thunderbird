@@ -11,23 +11,29 @@ export const fsm = true;
 import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx, initFsmSession } from "../modules/context.js";
+import { withNotFound } from "../modules/saveConfirm.js";
 
 async function normalizeArgs(args = {}) {
   const a = args || {};
   const out = {};
 
-  // Optional list of unique_ids to override tag-based listing
-  if (Array.isArray(a.unique_ids)) {
+  // Optional list of unique_ids to override tag-based listing. `internal_ids` stays out only when none are given: an
+  // empty one says that none of the emails named was found.
+  const named = [a.unique_ids || []].flat();
+  if (named.length > 0) {
+    out.internal_ids = [];
     try {
       const { resolveUniqueMessageKey } = await import("../../agent/modules/utils.js");
       const resolvedIds = [];
+      const notFound = new Set(named);
       
-      for (const uniqueId of a.unique_ids) {
+      for (const uniqueId of named) {
         if (uniqueId && typeof uniqueId === 'string') {
           log(`[TMDBG Tools] email_archive: Processing unique_id: '${uniqueId}'`);
           const resolved = await resolveUniqueMessageKey(uniqueId);
           if (resolved) {
             resolvedIds.push(resolved.weID);
+            notFound.delete(uniqueId);
             log(`[TMDBG Tools] email_archive: Resolved unique_id '${uniqueId}' to ${resolved.weID} internal ID`);
           } else {
             log(`[TMDBG Tools] email_archive: Failed to resolve unique_id '${uniqueId}'`, "warn");
@@ -39,7 +45,8 @@ async function normalizeArgs(args = {}) {
       
       if (resolvedIds.length > 0) {
         out.internal_ids = resolvedIds;
-        log(`[TMDBG Tools] email_archive: Resolved ${a.unique_ids.length} unique_ids to ${resolvedIds.length} total internal IDs`);
+        out.not_found = notFound.size;
+        log(`[TMDBG Tools] email_archive: Resolved ${named.length} unique_ids to ${resolvedIds.length} total internal IDs`);
       }
     } catch (e) {
       log(`[TMDBG Tools] email_archive: Error resolving unique_ids: ${e}`, "error");
@@ -110,8 +117,9 @@ async function _runArchiveEmails(args = {}, options = {}) {
       initFsmSession(pid, "email_archive");
 
       // Attach override internal IDs if provided
-      if (Array.isArray(norm.internal_ids) && norm.internal_ids.length > 0) {
+      if (norm.internal_ids) {
         ctx.fsmSessions[pid].overrideInternalIds = norm.internal_ids.slice();
+        ctx.fsmSessions[pid].notFound = norm.not_found;
         log(`[TMDBG Tools] email_archive: Using override internal_ids count=${norm.internal_ids.length}`);
       } else {
         log(`[TMDBG Tools] email_archive: No override internal_ids provided; will use tag-based listing.`);
@@ -144,6 +152,11 @@ async function _runArchiveEmails(args = {}, options = {}) {
 
 // FSM tool completion handler – optional, report simple outcome
 export async function completeExecution(currentState, prevState) {
+  const pid = ctx.activePid || ctx.activeToolCallId || 0;
+  return withNotFound(outcome(prevState), ctx.fsmSessions?.[pid]?.notFound);
+}
+
+function outcome(prevState) {
   const pid = ctx.activePid || ctx.activeToolCallId || 0;
   const sess = pid && ctx.fsmSessions ? ctx.fsmSessions[pid] : null;
   const failReason = (pid && ctx.fsmSessions && ctx.fsmSessions[pid] && ctx.fsmSessions[pid].failReason) || "";

@@ -14,6 +14,7 @@ import { getArchiveFolderForHeader, log } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
 import { awaitUserInput } from "../modules/converse.js";
+import { EMAILS_NOT_FOUND } from "../modules/saveConfirm.js";
 import { relayFsmConfirmation, buildEmailListSummary } from "../../chatlink/modules/fsm.js";
 
 export async function runStateArchiveListEmails() {
@@ -25,11 +26,10 @@ export async function runStateArchiveListEmails() {
   try {
     const pid = ctx.activePid || ctx.activeToolCallId || 0;
     const sess = pid ? (ctx.fsmSessions[pid] ||= {}) : {};
-    const overrideIds = Array.isArray(sess.overrideInternalIds)
-      ? sess.overrideInternalIds
-      : [];
-    log(`[TMDBG ArchiveList] Pre-build diagnostic: overrideIds.length=${overrideIds.length}`);
-    if (overrideIds.length > 0) {
+    // Set, also empty, when the call named emails; the tagged ones are listed only for a call that named none.
+    const overrideIds = sess.overrideInternalIds;
+    log(`[TMDBG ArchiveList] Pre-build diagnostic: overrideIds.length=${overrideIds?.length}`);
+    if (overrideIds) {
       log(
         `[TMDBG ArchiveList] Using override internal_ids (count=${overrideIds.length}) to build archive list.`
       );
@@ -200,7 +200,7 @@ export async function runStateArchiveListEmails() {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
       if (pid) {
         const sess = (ctx.fsmSessions[pid] ||= {});
-        const reason = "The list of emails to archive is empty.";
+        const reason = sess.overrideInternalIds ? EMAILS_NOT_FOUND : "The list of emails to archive is empty.";
         sess.failReason = reason;
       }
     } catch (_) {}

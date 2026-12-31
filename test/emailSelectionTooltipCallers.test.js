@@ -119,7 +119,7 @@ describe('the email selection tooltip in the lists its callers show', () => {
     for (const source of ['inbox', 'given']) {
       document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'chat-container' }));
       ctx.reviewAction = action;
-      ctx.fsmSessions.review.overrideInternalIds = source === 'given' ? [1, 2] : [];
+      ctx.fsmSessions.review.overrideInternalIds = source === 'given' ? [1, 2] : undefined;
       await run();
       hoverEachRow();
       expect(window.selectedEmailList).toBe(ctx.selectedEmailList);
@@ -137,7 +137,7 @@ describe('the email selection tooltip in the lists its callers show', () => {
     const given = 'https://en.example.org/wiki/Name_\\(city\\)', exact = 'https://en.example.org/wiki/Name_(city)';
     Object.assign(h.headers[0], { values: [{ kind: 'CODE', id: 'a1b2c3d4e5', value: '482193' }], blurb: `Use [CODE_a1b2c3d4e5] at ${given}`, shownBlurb: `Use 482193 at ${exact}`, todos: `• open ${given} • reply`, shownTodos: `• open ${exact} • reply` });
     ctx.reviewAction = action;
-    for (const ids of [[], [1, 2]]) {
+    for (const ids of [undefined, [1, 2]]) {
       document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'chat-container' }));
       ctx.fsmSessions.review.overrideInternalIds = ids;
       await run();

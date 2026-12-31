@@ -7,7 +7,7 @@
 import { getInboxForAccount } from "../../agent/modules/inboxContext.js";
 import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
-import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
+import { askBeforeSaving, savedOrDeclined, withNotFound } from "../modules/saveConfirm.js";
 import { createToolSessions } from "../modules/toolSessions.js";
 
 export const completeExecution = savedOrDeclined;
@@ -25,6 +25,7 @@ async function normalizeArgs(args = {}) {
     try {
       const { resolveUniqueMessageKey } = await import("../../agent/modules/utils.js");
       const resolvedIds = [];
+      const notFound = new Set(a.unique_ids);
       
       for (const uniqueId of a.unique_ids) {
         if (uniqueId && typeof uniqueId === 'string') {
@@ -32,6 +33,7 @@ async function normalizeArgs(args = {}) {
           const resolved = await resolveUniqueMessageKey(uniqueId);
           if (resolved) {
             resolvedIds.push(resolved.weID);
+            notFound.delete(uniqueId);
             log(`[TMDBG Tools] email_move_to_inbox: Resolved unique_id '${uniqueId}' to ${resolved.weID} internal ID`);
           } else {
             log(`[TMDBG Tools] email_move_to_inbox: Failed to resolve unique_id '${uniqueId}'`, "warn");
@@ -43,6 +45,7 @@ async function normalizeArgs(args = {}) {
       
       if (resolvedIds.length > 0) {
         out.internalIds = resolvedIds;
+        out.notFound = notFound.size;
         log(`[TMDBG Tools] email_move_to_inbox: Resolved ${a.unique_ids.length} unique_ids to ${resolvedIds.length} total internal IDs`);
       }
     } catch (e) {
@@ -69,7 +72,7 @@ export async function run(args = {}, options = {}) {
     const turn = turns.of(options.headlessRun);
     if (ids.length === 1 && !turn.moved) {
       turn.moved = true;
-      return await moveToInbox(ids);
+      return withNotFound(await moveToInbox(ids), norm.notFound);
     }
     const one = ids.length === 1;
     return askBeforeSaving("email_move_to_inbox", options, {
@@ -77,6 +80,7 @@ export async function run(args = {}, options = {}) {
       lines: [{ text: (await Promise.all(ids.map(emailLine))).join("\n") }],
       question: `Should I go ahead and move ${one ? "it" : "them"}?`,
       done: (moved) => moved,
+      notFound: norm.notFound,
     }, () => moveToInbox(ids));
   } catch (e) {
     log(`[TMDBG Tools] email_move_to_inbox failed: ${e}`, "error");

@@ -85,7 +85,7 @@ describe.each(['en-GB', 'th'])('with the default locale %s', (locale) => {
     for (const source of ['inbox', 'given']) {
       document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'chat-container' }));
       ctx.reviewAction = action;
-      ctx.fsmSessions.review.overrideInternalIds = source === 'given' ? [1, 2] : [];
+      ctx.fsmSessions.review.overrideInternalIds = source === 'given' ? [1, 2] : undefined;
       await run();
       const rows = [...document.querySelectorAll('.email-item-row')];
       expect(rows.map(row => row.querySelector('.subject-col').textContent), source).toEqual(['Newer', 'Older']);
