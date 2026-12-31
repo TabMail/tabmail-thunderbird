@@ -47,6 +47,7 @@ Recorded 2026-10-24 (issue #162).
   `finishLink`'s escaping on 100,000 random labels and addresses drawn from control, format,
   whitespace and Markdown punctuation code points. The first writer split labels by code point and
   differed on 1,370 of them, all a whitespace grapheme carrying a mark.
+  Since #669 a link's words read `&amp;` before the backslash pairs (`markdownLinkText`), so `&amp\;` in words is `&amp;` here.
 - **Not changed.** Whitespace around a link stays TB's (`see<a>x</a>.` gives `see[x](u).`); iOS adds a
   space around a link in its collapsed mode. Exact text parity is tabmail-ios #251's job (a DOM walk
   modelled on TB). Forward-only, as iOS: FTS rows indexed before this change keep the label-only text
@@ -101,5 +102,6 @@ Recorded 2026-10-24 (issue #162).
   with no words, or with code in its address, stays text. Code is set aside before and stays as written. The chat
   draws a person's own message the same way: the message sent is what they typed, while the chat's search text and
   the knowledge base update read the drawn form (`renderToPlainText`). A stored turn is shown with each address read
-  once by `exactAddresses` (`shownSnapshot`), so a reopened chat shows it as before it was closed. Tests:
+  once by `exactAddresses` (`shownSnapshot`), so a reopened chat shows the email's own address too; there also
+  inside code, where the open chat keeps the text as written. Tests:
   `test/chatLinkBrackets.test.js`, `test/chatStoredSnapshot.test.js`.

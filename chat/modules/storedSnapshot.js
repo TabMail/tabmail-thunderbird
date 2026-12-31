@@ -23,7 +23,7 @@ export function storedSnapshot(storedText) {
 export async function shownSnapshot(html, values) {
   if (!Array.isArray(values) || values.length === 0) return html;
   try {
-    // An address reads as the email has it, as in the open chat.
+    // An address reads as the email has it.
     const exact = values.map((entry) => ({ ...entry, value: exactAddresses(entry.value, { inMarkdownLinks: false }) }));
     const template = document.createElement("template");
     template.innerHTML = html;
