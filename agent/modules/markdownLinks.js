@@ -168,6 +168,11 @@ export function markdownUnescaped(s, range) {
     return out;
 }
 
+/** The words of a link of `s` as `markdownLink` was given them, white space aside. */
+export function markdownLinkWords(s, link) {
+    return markdownUnescaped(s, link.label).replaceAll("&amp;", "&");
+}
+
 // Where a web or mail address starts, lowercase.
 const ADDRESS_SCHEMES = ["http://", "https://", "mailto:"].map((scheme) => Array.from(scheme));
 
@@ -181,7 +186,7 @@ const ADDRESS_SCHEMES = ["http://", "https://", "mailto:"].map((scheme) => Array
  * text that leaves as raw characters (an email) needs the exact address there too (`exactLink`).
  *
  * For text the AI wrote, as it is read for a screen or an email; never for a text only a person
- * typed. A real backslash comes doubled and a real `&amp;` marked (`&amp;amp;`, `&amp\;`), so both
+ * typed (the chat also draws a person's own message with it, on the screen only). A real backslash comes doubled and a real `&amp;` marked (`&amp;amp;`, `&amp\;`), so both
  * are kept. Accepted, rare: a backslash right before one of those signs, or an `&amp;`, is lost
  * when the email's plain text itself holds it, when the AI takes it over from a typed draft, or
  * when a text passes here twice (a draft written in the chat).
@@ -258,7 +263,7 @@ export function unwrapMarkdownLinks(text) {
     let copied = 0;
     for (const link of markdownLinkRanges(s)) {
         out += s.slice(copied, link.source.start).join("");
-        out += markdownUnescaped(s, link.label).replaceAll("&amp;", "&");
+        out += markdownLinkWords(s, link);
         copied = link.source.end;
     }
     return out + s.slice(copied).join("");

@@ -11,6 +11,7 @@
 // No external deps; outputs minimal, sanitized HTML.
 
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
+import { exactAddresses, markdownLinkRanges, markdownLinkWords, markdownUnescaped } from "../../agent/modules/markdownLinks.js";
 import { resolveContactDetails, resolveEventDetails } from "./entityResolver.js";
 import { formatGregorianDay } from "../../agent/modules/gregorianDate.js";
 import { allDayLastDay, getGenericTimezoneAbbr } from "./helpers.js";
@@ -662,19 +663,36 @@ export async function renderMarkdown(mdText) {
       specialLinkHtml[idx] = `<a href="#" class="${className}" data-tm-type="${dataType}" data-tm-id="${dataId}"${tooltipDataAttr}>${icon} ${safeDisplayText}</a>`.replace(/[\uE000\uE001]/g, "");
     }
 
-    // Regular links [text](url); an address never holds a part already set aside
     const linkHtml = [];
-    // A bracketed address (a stored text's hidden address, written as its keyed id) is kept beside an inert href:
-    // the display step decodes it and checks its scheme then (storedSnapshot.js).
-    src = src.replace(/\[([^\]]+?)\]\((\[[^\]\)\n\uE000]+\]|[^\)\s\uE000]+?)\)/g, (_, text, url) => {
+    const setLinkAside = (text, url) => {
       const idx = linkHtml.length;
       const safeText = escapeHtml(text);
       // Escaped as attribute text, so the address is exactly the one written.
       const safeUrl = escapeHtml(sanitizeUrl(url));
+      // A bracketed address is kept beside an inert href: the display step decodes it and checks its scheme then
+      // (storedSnapshot.js).
       const kept = url.startsWith("[") ? ` data-tm-href="${escapeHtml(url)}"` : "";
       linkHtml.push(`<a href="${safeUrl}"${kept} target="_blank" rel="noopener noreferrer">${safeText}</a>`);
       return `\uE000LINK_${idx}\uE001`;
-    });
+    };
+    // Regular links [text](url), where the add-on's one link reader finds them. It reads one line and ends an address at
+    // a space. Here a link's words may run over two lines, and a bracketed address (a stored text's hidden address,
+    // written as its keyed id) may hold a space, so the reader is given stand-ins of the same length for both.
+    const points = Array.from(src);
+    const forReader = src.replace(/\]\(\[[^\]\)\n\uE000]+\]\)/g, (address) => address.replace(/\s/g, "_")).replace(/[\r\n]/g, " ");
+    // An address on its own is shown as the email has it.
+    const besideLinks = (start, end) => exactAddresses(points.slice(start, end).join(""), { inMarkdownLinks: false });
+    const linked = [];
+    let copied = 0;
+    for (const link of markdownLinkRanges(Array.from(forReader))) {
+      const words = markdownLinkWords(points, link);
+      const url = markdownUnescaped(points, link.destination);
+      // An address never holds a part already set aside; with no words there is nothing to click.
+      if (!words || !url || url.includes("\uE000")) continue;
+      linked.push(besideLinks(copied, link.source.start), setLinkAside(words, url));
+      copied = link.source.end;
+    }
+    src = linked.join("") + besideLinks(copied, points.length);
 
     // Tables are cut out before HTML escaping, so each cell keeps its <br> and character references
     const tableData = [];
