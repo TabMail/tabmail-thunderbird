@@ -247,14 +247,14 @@ describe('email_delete normalizeArgs', () => {
 
   it('skips non-string unique_ids entries', async () => {
     const result = await deleteNormalizeArgs({ unique_ids: [123, null, undefined] });
-    expect(result.internal_ids).toBeUndefined();
+    expect(result.internal_ids).toEqual([]);
     expect(result.confirm).toBe(false);
   });
 
   it('skips unique_ids that fail to resolve', async () => {
     const result = await deleteNormalizeArgs({ unique_ids: ['unknown-header'] });
     // headerIDToWeID returns null for unknown headers
-    expect(result.internal_ids).toBeUndefined();
+    expect(result.internal_ids).toEqual([]);
   });
 
   it('handles mixed valid and invalid unique_ids', async () => {
@@ -264,9 +264,9 @@ describe('email_delete normalizeArgs', () => {
     expect(result.internal_ids).toEqual([42]);
   });
 
-  it('does not set internal_ids when unique_ids is not an array', async () => {
+  it('finds no email for unique_ids that is no list', async () => {
     const result = await deleteNormalizeArgs({ unique_ids: 'not-an-array' });
-    expect(result.internal_ids).toBeUndefined();
+    expect(result.internal_ids).toEqual([]);
   });
 
   it('handles empty unique_ids array', async () => {
@@ -310,13 +310,13 @@ describe('email_archive normalizeArgs', () => {
 
   it('skips non-string unique_ids entries', async () => {
     const result = await archiveNormalizeArgs({ unique_ids: [123, null, undefined] });
-    expect(result.internal_ids).toBeUndefined();
+    expect(result.internal_ids).toEqual([]);
     expect(result.confirm).toBe(false);
   });
 
   it('skips unique_ids that fail to resolve', async () => {
     const result = await archiveNormalizeArgs({ unique_ids: ['unknown-header'] });
-    expect(result.internal_ids).toBeUndefined();
+    expect(result.internal_ids).toEqual([]);
   });
 
   it('handles mixed valid and invalid unique_ids', async () => {
@@ -326,9 +326,9 @@ describe('email_archive normalizeArgs', () => {
     expect(result.internal_ids).toEqual([42]);
   });
 
-  it('does not set internal_ids when unique_ids is not an array', async () => {
+  it('finds no email for unique_ids that is no list', async () => {
     const result = await archiveNormalizeArgs({ unique_ids: 'not-an-array' });
-    expect(result.internal_ids).toBeUndefined();
+    expect(result.internal_ids).toEqual([]);
   });
 
   it('handles empty unique_ids array', async () => {

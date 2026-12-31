@@ -14,6 +14,7 @@ import { getTrashFolderForHeader, log } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
 import { awaitUserInput } from "../modules/converse.js";
+import { EMAILS_NOT_FOUND } from "../modules/saveConfirm.js";
 import { relayFsmConfirmation, buildEmailListSummary } from "../../chatlink/modules/fsm.js";
 
 export async function runStateDeleteListEmails() {
@@ -23,10 +24,9 @@ export async function runStateDeleteListEmails() {
   try {
     const pid = ctx.activePid || ctx.activeToolCallId || 0;
     const sess = pid ? (ctx.fsmSessions[pid] ||= {}) : {};
-    const overrideIds = Array.isArray(sess.overrideInternalIds)
-      ? sess.overrideInternalIds
-      : [];
-    if (overrideIds.length > 0) {
+    // Set, also empty, when the call named emails; the tagged ones are listed only for a call that named none.
+    const overrideIds = sess.overrideInternalIds;
+    if (overrideIds) {
       log(
         `[TMDBG DeleteList] Using override internal_ids (count=${overrideIds.length}) to build delete list.`
       );
@@ -182,7 +182,7 @@ export async function runStateDeleteListEmails() {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
       if (pid) {
         const sess = (ctx.fsmSessions[pid] ||= {});
-        const reason = "The list of emails to delete is empty.";
+        const reason = sess.overrideInternalIds ? EMAILS_NOT_FOUND : "The list of emails to delete is empty.";
         sess.failReason = reason;
       }
     } catch (_) {}
