@@ -331,21 +331,15 @@ body {
 
 /* ============================================
    MANUAL ADJUSTMENT: View-mode & Sort-order preview heights
-   - Reduce these to crop more from bottom and shorten the page
+   - Reduce the 511 or the 120px to crop more from the bottom and shorten the page
    ============================================ */
 .view-options .option-preview-large {
-  height: 110px;
-  justify-content: flex-start;
+  height: auto;
+  aspect-ratio: 852 / 511; /* the list's header and two whole cards, or ten whole table rows */
 }
 
 .sort-options .option-preview-large {
   height: 120px;
-}
-
-/* Keep the screenshot scale and top edge stable; crop the excess at the bottom. */
-.view-options .view-preview .asset-image {
-  max-height: none;
-  flex-shrink: 0;
 }
 
 /* Special container for view previews to enable proper zoom/crop */
@@ -445,15 +439,19 @@ body {
   border-color: var(--panel-separator-color);
 }
 
-/* Crop/zoom view mode images to show 20%-60% width region, starting 10% from top */
-.view-preview .asset-image {
-  width: 100%;
+/* Show the message list alone, from its left to its right border and from its header down. In the card and table view
+   pictures (2474 x 1762, or smaller in the same shape) the list is 852 wide and starts at 406, 150. New pictures with
+   another window layout need new numbers here. */
+.view-preview .asset-image,
+.step-content .feature-screenshot-large.view-preview .asset-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 290.4%; /* 2474 / 852 */
   height: auto;
-  object-fit: cover; /* Fill container while maintaining aspect ratio */
-  object-position: 34% 13%; /* Position: 40% horizontally (centers 20-60% region), 10% from top */
-  /* Use transform scale to control zoom - this is more predictable than width percentage */
-  transform: scale(2.5); /* zoom - adjust this value to control zoom level */
-  transform-origin: 34% 13%; /* Scale from the crop position point */
+  max-width: none;
+  max-height: none;
+  transform: translate(-16.41%, -8.51%); /* 406 / 2474, 150 / 1762 */
 }
 
 /* Sort preview visual */
@@ -741,14 +739,9 @@ select:focus {
   object-fit: contain;
 }
 
-/* Apply view-preview zoom styles when view-preview class is present */
-.step-content .feature-screenshot-large.view-preview .asset-image {
-  width: 100%;
-  height: auto;
-  object-fit: cover;
-  object-position: 34% 13%;
-  transform: scale(2.5);
-  transform-origin: 34% 13%;
+/* The table view picture: the list's header and all twelve rows */
+.step-content .feature-screenshot-large.view-preview {
+  aspect-ratio: 852 / 608;
 }
 
 /* Ensure placeholder label is visible and centered when no image */
@@ -1173,7 +1166,7 @@ select:focus {
 
 /* View-mode callout: crop bottom to keep page height manageable */
 .welcome-callout-media--toggle-menu {
-  max-height: 70px; /* ← ADJUST: increase to show more, decrease to crop more */
+  max-height: 70px; /* The strip is lower than this (41px); only a taller picture is cropped here */
 }
 
 .welcome-callout-media--toggle-menu .asset-image {
@@ -1183,7 +1176,7 @@ select:focus {
 
 /* Sort-order callout: shorter image */
 .welcome-callout-media--sort-arrow {
-  max-height: 70px; /* ← ADJUST: increase to show more, decrease to crop more */
+  max-height: 70px; /* The strip is lower than this (41px); only a taller picture is cropped here */
 }
 
 .welcome-callout-media--sort-arrow .asset-image {
