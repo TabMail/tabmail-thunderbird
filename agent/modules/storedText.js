@@ -10,7 +10,7 @@
 // The readers fence (test/storedTextReaders.test.js) holds every reader to one of the two. `values` hold real values:
 // a decoded copy never keeps them, and neither is logged.
 
-import { bundledEngine, decodeStored, storedDecoder } from "./privacyLoop.js";
+import { bundledEngine, decodeStored, storedDecoder, storedIdPattern } from "./privacyLoop.js";
 import { keyedId } from "./privacyFilter/keyedId.js";
 import { EncodedText, readValues } from "./privacyFilter/encoded.js";
 import { PrivacyFilterError } from "./privacyFilter/config.js";
@@ -75,6 +75,13 @@ export function storedPiece(recorder, text, values) {
 export async function decodedText(text, values) {
   if (typeof text !== "string" || readValues(values).length === 0) return text;
   return decodeStored(text, values);
+}
+
+/** `text` with the brackets of each stored id as `_`, at the same length: for the link reader, which takes no brackets
+ * in a link's words. An id with `(` right after it is itself a link's words and keeps them. */
+export async function withPlainIds(text) {
+  const pattern = await storedIdPattern();
+  return text.replace(pattern, (id, ...match) => (text[match.at(-2) + id.length] === "(" ? id : `_${id.slice(1, -1)}_`));
 }
 
 /** A summary (as `getSummary` returns it, with its `values`) as a screen shows it: blurb, detailed summary, todos and

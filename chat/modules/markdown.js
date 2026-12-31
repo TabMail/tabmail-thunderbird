@@ -12,6 +12,7 @@
 
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
 import { exactAddresses, markdownLinkRanges, markdownLinkText } from "../../agent/modules/markdownLinks.js";
+import { withPlainIds } from "../../agent/modules/storedText.js";
 import { resolveContactDetails, resolveEventDetails } from "./entityResolver.js";
 import { formatGregorianDay } from "../../agent/modules/gregorianDate.js";
 import { allDayLastDay, getGenericTimezoneAbbr } from "./helpers.js";
@@ -677,9 +678,15 @@ export async function renderMarkdown(mdText) {
     };
     // Regular links [text](url), where the add-on's one link reader finds them. It reads one line and ends an address at
     // a space. Here a link's words may run over two lines, and a bracketed address (a stored text's hidden address,
-    // written as its keyed id) may hold a space, so the reader is given stand-ins of the same length for both.
+    // written as its keyed id) may hold a space, so the reader is given stand-ins of the same length for both, and for
+    // the brackets of an id in a link's words. A filter config that cannot be read leaves only such links as written.
     const points = Array.from(src);
-    const forReader = src.replace(/\]\(\[[^\]\)\n\uE000]+\]\)/g, (address) => address.replace(/\s/g, "_")).replace(/[\r\n]/g, " ");
+    let forReader = src.replace(/\]\(\[[^\]\)\n\uE000]+\]\)/g, (address) => address.replace(/\s/g, "_")).replace(/[\r\n]/g, " ");
+    try {
+      forReader = await withPlainIds(forReader);
+    } catch (e) {
+      log(`[TMDBG Markdown] Ids in link words not read: ${e}`, "warn");
+    }
     // An address on its own is shown as the email has it.
     const besideLinks = (start, end) => exactAddresses(points.slice(start, end).join(""), { inMarkdownLinks: false });
     const linked = [];

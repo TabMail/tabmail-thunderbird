@@ -22,6 +22,7 @@ vi.mock("../../agent/modules/privacyLoop.js", async (importOriginal) => {
   return {
     ...actual,
     bundledEngine,
+    storedIdPattern: vi.fn(async () => engine.patterns.token),
     decodeStored: vi.fn(async (text, values) => engine.decode(text, values)),
     storedDecoder: vi.fn(async (values) => (text) => engine.decode(text, values)),
     // A mock function, so a test can make the loader fail at the send seam.
