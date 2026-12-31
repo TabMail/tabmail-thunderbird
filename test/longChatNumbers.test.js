@@ -5,7 +5,9 @@
 // A number the assistant or the person was given for an item keeps naming that
 // item for as long as the chat window is open (#681), also when the message
 // that holds it leaves the kept chat while a request still carries its text.
-// The next opening gives up the numbers no stored message holds.
+// The next opening gives up the numbers no stored message holds, and none of
+// them is given to another item (#688): the assistant's saved reasoning can
+// still name it, and later requests carry that too.
 //
 // This runs the real start of the chat window (initAndGreetUser), the real
 // send and answer (agentConverse, getAgentResponse), the real store with its
@@ -18,7 +20,12 @@ import { JSDOM } from 'jsdom';
 import { experimentFunctions } from './helpers/experimentFunctions.js';
 import { storedTurnsRoute } from './support/storedTurnsRoute.js';
 
-vi.mock('../agent/modules/idbStorage.js', () => ({ get: async () => ({}), set: async () => {}, remove: async () => {}, getAllKeys: async () => [] }));
+const idb = vi.hoisted(() => new Map());
+vi.mock('../agent/modules/idbStorage.js', () => ({
+  get: async keys => Object.fromEntries([keys].flat().filter(k => idb.has(k)).map(k => [k, structuredClone(idb.get(k))])),
+  set: async values => { for (const [k, v] of Object.entries(values)) idb.set(k, structuredClone(v)); },
+  remove: async keys => { for (const k of [keys].flat()) idb.delete(k); }, getAllKeys: async () => [...idb.keys()],
+}));
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn() }));
 vi.mock('../agent/modules/inboxContext.js', () => ({ buildInboxContext: async () => '[]' }));
 vi.mock('../agent/modules/promptGenerator.js', () => ({ getUserKBPrompt: async () => ({ text: '' }) }));
@@ -55,6 +62,7 @@ beforeEach(() => {
   globalThis.window = {};
   data = { chat_refs_migration_v1: 1, chat_turns_migration_v1: 1, chat_turns_migration_v2: 1, chat_turns_migration_v3: 1 };
   reminders.list = [];
+  idb.clear();
   const pick = keys => {
     if (typeof keys === 'string') keys = [keys];
     if (Array.isArray(keys)) return Object.fromEntries(keys.filter(k => k in data).map(k => [k, copy(data[k])]));
@@ -84,8 +92,9 @@ afterEach(() => {
   delete globalThis.window;
 });
 
-/** Open the chat window: its own copy of the modules, the real start, and a `send` whose requests are looked at. */
-async function openWindow() {
+/** Open the chat window: its own copy of the modules, the real start, and a `send` whose requests are looked at.
+ * `before` is the window that was open last; with `thinks`, each answer comes with reasoning about an email of its own. */
+async function openWindow({ before, thinks = false } = {}) {
   vi.resetModules();
   queue = await import('../chat/modules/storedTurnsQueue.js');
   const store = await import('../chat/modules/persistentChatStore.js');
@@ -94,10 +103,10 @@ async function openWindow() {
   const { ctx } = await import('../chat/modules/context.js');
   await init.initAndGreetUser();
   const found = name => ids.processToolResultTBtoLLM([{ unique_id: email(name) }])[0].unique_id;
-  const named = new Map(); // what each tag in the chat's texts was written about
+  const named = new Map(before?.named); // what each tag in the chat's texts was written about
   const wrong = [];
   const requests = [];
-  let sent = 0;
+  let sent = before?.sent ?? 0;
   // `#7 [Email](12)`: message 7 names the email that has number 12.
   const about = (tag, length) => {
     const name = `named-${tag}`;
@@ -132,7 +141,8 @@ async function openWindow() {
       check(messages);
       requests.push(namedIn(messages).map(([tag]) => tag));
       const text = about(`answer${sent}`, answerLength);
-      return { assistant: text, assistant_encoded: { text, values: [] } };
+      const thought = thinks ? { text: about(`thought${sent}`, 0), values: [] } : null;
+      return { assistant: text, assistant_encoded: { text, values: [] }, ...(thought && { thinking: thought.text, thinking_encoded: thought }) };
     } },
   });
   const send = async (length, answered, during) => {
@@ -144,7 +154,7 @@ async function openWindow() {
     await agentConverse(text);
     return text;
   };
-  return { store, ids, init, ctx, send, found, about, wrong, requests };
+  return { store, ids, init, ctx, send, found, about, wrong, requests, named, get sent() { return sent; } };
 }
 
 // Lengths as people write: many short, some long, the same row in every run.
@@ -266,4 +276,32 @@ it('a start that drops the only stored message, a reach-out nobody answered, wel
   expect(chat.init.consumePendingNudge()?._type).toBe('welcome_back');
   expect(chat.ctx.idTranslation.idMap.size).toBe(0);
   expect(data.chat_id_map.entries).toEqual([]);
+});
+
+it.each([
+  ['closed', chat => chat.ids.persistIdMapImmediate()],
+  // Nothing runs at the end then: what counts is what each new number's own save stored.
+  ['stopped, not closed', () => vi.advanceTimersByTimeAsync(1000)],
+])('saved reasoning that is sent again after the next opening names no other email, the window before it %s', async (_, end) => {
+  const chat = await openWindow({ thinks: true });
+  for (let i = 0; i < 3; i++) await chat.send(40, 40);
+  expect(chat.wrong).toEqual([]);
+  await end(chat);
+  const next = await openWindow({ before: chat, thinks: true });
+  for (let i = 0; i < 3; i++) await next.send(40, 40);
+
+  expect(next.requests.at(-1)).toEqual(expect.arrayContaining(['message1', 'thought1', 'thought3', 'thought4']));
+  // The earlier reasoning's numbers name nothing now; everything else still names its own email.
+  expect(next.wrong.filter(w => w.names !== null)).toEqual([]);
+  expect([...new Set(next.wrong.map(w => w.tag))]).toEqual(['thought1', 'thought2', 'thought3']);
+});
+
+it('a number an earlier version had set aside for the next item is not given again', async () => {
+  data.chat_turns = [{ _id: 'u', _ts: 1, _type: 'normal', _chars: 5, role: 'user', content: 'chat_converse', user_message: 'See [Email](4)', _refs: [4] }];
+  // 6 and 7 went at an earlier opening: only the stored counter tells that they were given.
+  data.chat_id_map = { entries: [[4, email('kept')], [5, email('unnamed')]], nextNumericId: 8, freeIds: [1, 3, 2] };
+  const chat = await openWindow();
+
+  expect([1, 2, 3, 4].map(i => chat.found(`new-${i}`))).toEqual([8, 9, 10, 11]);
+  expect(chat.ids.toRealId(4)).toBe(email('kept'));
 });

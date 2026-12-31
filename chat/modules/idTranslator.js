@@ -30,7 +30,6 @@ export function createIsolatedContext() {
     idMap: new Map(),
     nextNumericId: 1,
     lastAccessed: Date.now(),
-    freeIds: [],
   };
 }
 
@@ -51,10 +50,9 @@ export async function initIdTranslation() {
       }
     }
     idTranslation.nextNumericId = persisted.nextNumericId || 1;
-    idTranslation.freeIds = Array.isArray(persisted.freeIds) ? [...persisted.freeIds] : [];
     idTranslation.lastAccessed = Date.now();
 
-    log(`[TMDBG IDTranslator] initIdTranslation: restored ${idTranslation.idMap.size} entries, nextId=${idTranslation.nextNumericId}, freeIds=${idTranslation.freeIds.length}`);
+    log(`[TMDBG IDTranslator] initIdTranslation: restored ${idTranslation.idMap.size} entries, nextId=${idTranslation.nextNumericId}`);
   } catch (e) {
     log(`[TMDBG IDTranslator] initIdTranslation failed: ${e}`, "error");
   }
@@ -65,7 +63,7 @@ export async function initIdTranslation() {
  */
 export function persistIdMap() {
   const idTranslation = ctx.idTranslation;
-  saveIdMap(idTranslation.idMap, idTranslation.nextNumericId, idTranslation.freeIds || []);
+  saveIdMap(idTranslation.idMap, idTranslation.nextNumericId);
 }
 
 /**
@@ -73,7 +71,7 @@ export function persistIdMap() {
  */
 export async function persistIdMapImmediate() {
   const idTranslation = ctx.idTranslation;
-  await saveIdMapImmediate(idTranslation.idMap, idTranslation.nextNumericId, idTranslation.freeIds || []);
+  await saveIdMapImmediate(idTranslation.idMap, idTranslation.nextNumericId);
 }
 
 // Convert real Thunderbird ID to numeric ID for LLM consumption
@@ -99,15 +97,9 @@ export function toNumericId(realId, overrideCtx) {
     }
   }
 
-  // Create new mapping — check freeIds first, then use nextNumericId
-  let numericId;
-  const freeIds = idTranslation.freeIds || [];
-  if (freeIds.length > 0) {
-    numericId = freeIds.pop();
-    log(`[Translate] Reused free ID ${numericId} for: ${realId}`, 'debug');
-  } else {
-    numericId = idTranslation.nextNumericId++;
-  }
+  // Create new mapping. A number is never given twice, also not one that names nothing any more:
+  // saved reasoning can still hold it, and requests send that again (#688).
+  const numericId = idTranslation.nextNumericId++;
   idTranslation.idMap.set(numericId, realId);
   idTranslation.lastAccessed = Date.now();
   log(`[Translate] Real->Numeric: ${realId} -> ${numericId}`, 'debug');
@@ -776,7 +768,7 @@ export function restoreIdMap(entries) {
 
 /**
  * Merge idMap entries from a headless session into the active chat window's map.
- * Handles conflicts: if a headless numericId is already used for a different realId,
+ * Handles conflicts: if this chat gave a headless numericId to a different realId, now or earlier,
  * assigns a new numericId and rewrites references in the message.
  *
  * @param {Array<[number, string]>} entries - Serialized idMap from headless session
@@ -804,15 +796,13 @@ export function mergeIdMapFromHeadless(entries, message) {
     if (existingNumericId !== null) {
       // realId already mapped — reuse existing numeric ID
       remapTable.set(headlessNumericId, existingNumericId);
-    } else if (!idTranslation.idMap.has(headlessNumericId)) {
-      // No conflict — add directly with same numeric ID
+    } else if (headlessNumericId >= idTranslation.nextNumericId) {
+      // This chat never gave that number — add directly with same numeric ID
       idTranslation.idMap.set(headlessNumericId, realId);
-      if (headlessNumericId >= idTranslation.nextNumericId) {
-        idTranslation.nextNumericId = headlessNumericId + 1;
-      }
+      idTranslation.nextNumericId = headlessNumericId + 1;
       remapTable.set(headlessNumericId, headlessNumericId);
     } else {
-      // Conflict: headlessNumericId already maps to a different realId
+      // This chat gave that number to another item, now or earlier
       const newNumericId = idTranslation.nextNumericId++;
       idTranslation.idMap.set(newNumericId, realId);
       remapTable.set(headlessNumericId, newNumericId);
@@ -899,7 +889,8 @@ export function collectTurnRefs(turn) {
 }
 
 /**
- * Free every ID no turn references (in idMap but not in any turn's _refs). Run
+ * Drop every ID no turn references (in idMap but not in any turn's _refs): it
+ * then names nothing, and no other item gets its number. Run
  * when the chat window opens, with the stored turns, and at no other time: while
  * a window is open, a request or the window itself can still hold the text of a
  * turn that is no longer stored, and its IDs must keep naming what they named
@@ -912,12 +903,10 @@ export function freeUnreferencedIds(turns) {
   const idTranslation = ctx.idTranslation;
   const referenced = new Set(turns.flatMap(turn => turn._refs || []));
 
-  if (!idTranslation.freeIds) idTranslation.freeIds = [];
   let freedCount = 0;
   for (const [numericId] of idTranslation.idMap.entries()) {
     if (!referenced.has(numericId)) {
       idTranslation.idMap.delete(numericId);
-      idTranslation.freeIds.push(numericId);
       freedCount++;
     }
   }

@@ -311,7 +311,6 @@ describe('persistentChatStore', () => {
       expect(idMap).toEqual({
         entries: [],
         nextNumericId: 1,
-        freeIds: [],
       });
     });
 
@@ -319,7 +318,6 @@ describe('persistentChatStore', () => {
       const data = {
         entries: [[1, 'real-id-1']],
         nextNumericId: 2,
-        freeIds: [],
       };
       storageData['chat_id_map'] = data;
       const idMap = await loadIdMap();
@@ -339,7 +337,7 @@ describe('persistentChatStore', () => {
   describe('saveIdMapImmediate', () => {
     it('should save idMap to storage', async () => {
       const idMap = new Map([[1, 'real-id-1']]);
-      await saveIdMapImmediate(idMap, 2, []);
+      await saveIdMapImmediate(idMap, 2);
       const saved = storageData['chat_id_map'];
       expect(saved.entries).toEqual([[1, 'real-id-1']]);
       expect(saved.nextNumericId).toBe(2);
@@ -347,10 +345,9 @@ describe('persistentChatStore', () => {
 
     it('should handle empty maps', async () => {
       const idMap = new Map();
-      await saveIdMapImmediate(idMap, 1, [3, 4]);
+      await saveIdMapImmediate(idMap, 7);
       const saved = storageData['chat_id_map'];
-      expect(saved.entries).toEqual([]);
-      expect(saved.freeIds).toEqual([3, 4]);
+      expect(saved).toEqual({ entries: [], nextNumericId: 7 });
     });
   });
 
