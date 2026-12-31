@@ -26,7 +26,7 @@ import {
   saveThinking,
   saveMeta,
 } from "./persistentChatStore.js";
-import { cleanupEvictedIds, collectTurnRefs, registerTurnRefs, unregisterTurnRefs, processToolResultTBtoLLM } from "./idTranslator.js";
+import { cleanupEvictedIds, collectTurnRefs, registerTurnRefs, processToolResultTBtoLLM } from "./idTranslator.js";
 import { consumePendingNudge } from "./init.js";
 import { getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
 import { buildReminderList, remindersForRequest } from "../../agent/modules/reminderBuilder.js";
@@ -173,7 +173,7 @@ export async function retryLastMessage() {
       if (ctx.persistedTurns?.length > 0) {
         const lastTurn = ctx.persistedTurns[ctx.persistedTurns.length - 1];
         if (lastTurn.role === "user") {
-          unregisterTurnRefs(lastTurn);
+          // Its ids stay counted: the same text is sent again below, with the same numbers. The next opening counts afresh.
           ctx.persistedTurns.pop();
           await changeTurns({ remove: [lastTurn._id] });
           log(`[TMDBG Converse] Removed last persisted user turn for retry`);

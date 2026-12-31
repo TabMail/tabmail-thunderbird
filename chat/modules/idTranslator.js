@@ -327,6 +327,12 @@ function processStringLLMtoTB(str, overrideCtx) {
     return result;
   });
 
+  // [Template](14), written by the model or by the @ menu
+  processed = processed.replace(/\[Template\]\((\d+)\)/g, (match, numericId) => {
+    const realId = toRealId(Number(numericId), overrideCtx);
+    return realId ? `[Template](${realId})` : match;
+  });
+
   // Handle calendar events with compound IDs (numeric_calendar_id:numeric_event_id)
   processed = processed.replace(/\[(Event|event)\]\((\d+:\d+)\)/g, (match, type, compoundId) => {
     const [numericCalendarId, numericEventId] = compoundId.split(':');
@@ -818,7 +824,7 @@ export function mergeIdMapFromHeadless(entries, message) {
 
   // Rewrite entity references in the message using the remap table
   const remappedMessage = message.replace(
-    /\[(Email|Contact|Event)\]\((\d+(?::\d+)?)\)/g,
+    /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/g,
     (match, type, idPart) => {
       if (idPart.includes(":")) {
         // Compound ID (e.g., calendar:event or addressbook:contact)
@@ -940,7 +946,7 @@ function _unregisterRefsInternal(turn) {
 
 /**
  * Unregister a single turn's refs and persist. Use for one-off removals
- * (e.g. retryLastMessage popping a turn, nudge removal).
+ * (e.g. nudge removal).
  *
  * @param {object} turn - Turn with _refs populated
  */

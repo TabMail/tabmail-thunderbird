@@ -432,6 +432,42 @@ it('removes a retried message from the stored turns', async () => {
   expect(storedIds()).toEqual(SEEDED);
 });
 
+// The message is sent again as it was, so each number in it still names what
+// it named: the person's template, not nothing and not the next new item.
+it.each([
+  ['template', n => `Shorten [Template](${n})`],
+  ['email', n => `Shorten [Email](${n})`],
+  ['event', (n, calendar) => `Move [Event](${calendar}:${n})`],
+  ['contact', (n, book) => `Call [Contact](${book}:${n})`],
+])('keeps the number of the %s named in a retried message', async (kind, text) => {
+  const group = ids.toNumericId('made-up-group');
+  const number = ids.toNumericId(`made-up-${kind}`);
+  const message = text(number, group);
+  const turn = { _id: 'named', _ts: Date.now(), _type: 'normal', _chars: 5, role: 'user', content: 'chat_converse', user_message: message };
+  turn._refs = ids.collectTurnRefs(turn);
+  expect(turn._refs).toContain(number);
+  ids.registerTurnRefs(turn);
+  await store.appendTurn(turn, ctx.persistedTurns);
+  ctx.lastUserMessage = message;
+
+  let named, next;
+  const agentConverse = vi.fn(async () => { named = ids.toRealId(number); next = ids.toNumericId('made-up-next-item'); });
+  const { retryLastMessage } = experimentFunctions(resolve('chat/modules/converse.js'), ['retryLastMessage'], {
+    document: { getElementById: () => null }, window: {}, agentConverse,
+  }, {
+    './persistentChatStore.js': store,
+    './idTranslator.js': ids,
+    './context.js': { ctx },
+    '../../agent/modules/utils.js': { log: () => {} },
+  });
+  await retryLastMessage();
+
+  expect(agentConverse).toHaveBeenCalledWith(message);
+  expect(named).toBe(`made-up-${kind}`);
+  expect([number, group]).not.toContain(next);
+  expect(storedIds()).toEqual(SEEDED);
+});
+
 // Delete Old whose write fails says it failed, never that it deleted, and the
 // turns stay.
 it('says Delete Old failed when its write fails, keeping the turns', async () => {
