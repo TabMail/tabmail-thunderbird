@@ -16,7 +16,6 @@ vi.mock('../chat/modules/helpers.js', () => ({ getUserName: async () => 'Reader'
 vi.mock('../chat/chat.js', () => ({ createNewAgentBubble: vi.fn(async () => ({ classList: { remove() {}, add() {} } })) }));
 vi.mock('../chat/modules/converse.js', () => ({ awaitUserInput: vi.fn() }));
 vi.mock('../chat/modules/mentionAutocomplete.js', () => ({ updateEmailCacheForMentions: vi.fn() }));
-vi.mock('../chat/modules/idTranslator.js', async importOriginal => ({ ...await importOriginal(), cleanupEvictedIds: vi.fn() }));
 vi.mock('../chat/modules/chatWindowUtils.js', () => ({ isChatWindowOpen: vi.fn(async () => false), openOrFocusChatWindow: vi.fn(async () => {}) }));
 // The task cache saves in a hold of the prompt semaphore; its contention is covered by taskCacheSemaphore.
 vi.mock('../agent/modules/promptStore.js', () => ({ withPromptStore: async (body) => body({

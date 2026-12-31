@@ -129,7 +129,7 @@ export function requireTaken(reply) {
  *
  * @param {object} turn - Turn object with _id, _ts, _type, _chars, role, content, etc.
  * @param {object[]} turns - The window's turns (mutated in place)
- * @returns {Promise<{ evictedTurns: object[] }>} the turns the window's copy dropped, for the caller's cleanup
+ * @returns {Promise<{ evictedTurns: object[] }>} the turns the window's copy dropped
  */
 export async function appendTurn(turn, turns) {
   turns.push(turn);
@@ -250,25 +250,24 @@ export async function saveMetaImmediate(meta) {
 
 /**
  * Load persisted idMap.
- * @returns {{ entries: [number, string][], nextNumericId: number, freeIds: number[], refCounts: [number, number][] }}
+ * @returns {{ entries: [number, string][], nextNumericId: number, freeIds: number[] }}
  */
 export async function loadIdMap() {
   try {
     const result = await browser.storage.local.get(IDMAP_KEY);
     const data = result[IDMAP_KEY];
     if (data && typeof data === "object") {
-      log(`[PersistentChat] Loaded idMap: ${(data.entries || []).length} entries, nextId=${data.nextNumericId}, freeIds=${(data.freeIds || []).length}, refCounts=${(data.refCounts || []).length}`, 'debug');
+      log(`[PersistentChat] Loaded idMap: ${(data.entries || []).length} entries, nextId=${data.nextNumericId}, freeIds=${(data.freeIds || []).length}`, 'debug');
       return {
         entries: Array.isArray(data.entries) ? data.entries : [],
         nextNumericId: data.nextNumericId || 1,
         freeIds: Array.isArray(data.freeIds) ? data.freeIds : [],
-        refCounts: Array.isArray(data.refCounts) ? data.refCounts : [],
       };
     }
   } catch (e) {
     log(`[PersistentChat] Failed to load idMap: ${e}`, "error");
   }
-  return { entries: [], nextNumericId: 1, freeIds: [], refCounts: [] };
+  return { entries: [], nextNumericId: 1, freeIds: [] };
 }
 
 /**
@@ -276,9 +275,8 @@ export async function loadIdMap() {
  * @param {Map} idMap - numericId -> realId
  * @param {number} nextNumericId
  * @param {number[]} freeIds
- * @param {Map} [refCounts] - numericId -> reference count
  */
-export function saveIdMap(idMap, nextNumericId, freeIds, refCounts) {
+export function saveIdMap(idMap, nextNumericId, freeIds) {
   if (_saveIdMapTimer) clearTimeout(_saveIdMapTimer);
   _saveIdMapTimer = setTimeout(async () => {
     _saveIdMapTimer = null;
@@ -287,10 +285,9 @@ export function saveIdMap(idMap, nextNumericId, freeIds, refCounts) {
         entries: Array.from(idMap.entries()),
         nextNumericId,
         freeIds: Array.isArray(freeIds) ? freeIds : [],
-        refCounts: refCounts instanceof Map ? Array.from(refCounts.entries()) : [],
       };
       await browser.storage.local.set({ [IDMAP_KEY]: data });
-      log(`[PersistentChat] Saved idMap: ${data.entries.length} entries, nextId=${nextNumericId}, freeIds=${data.freeIds.length}, refCounts=${data.refCounts.length}`, 'debug');
+      log(`[PersistentChat] Saved idMap: ${data.entries.length} entries, nextId=${nextNumericId}, freeIds=${data.freeIds.length}`, 'debug');
     } catch (e) {
       log(`[PersistentChat] Failed to save idMap: ${e}`, "error");
     }
@@ -302,9 +299,8 @@ export function saveIdMap(idMap, nextNumericId, freeIds, refCounts) {
  * @param {Map} idMap
  * @param {number} nextNumericId
  * @param {number[]} freeIds
- * @param {Map} [refCounts]
  */
-export async function saveIdMapImmediate(idMap, nextNumericId, freeIds, refCounts) {
+export async function saveIdMapImmediate(idMap, nextNumericId, freeIds) {
   if (_saveIdMapTimer) {
     clearTimeout(_saveIdMapTimer);
     _saveIdMapTimer = null;
@@ -314,10 +310,9 @@ export async function saveIdMapImmediate(idMap, nextNumericId, freeIds, refCount
       entries: Array.from(idMap.entries()),
       nextNumericId,
       freeIds: Array.isArray(freeIds) ? freeIds : [],
-      refCounts: refCounts instanceof Map ? Array.from(refCounts.entries()) : [],
     };
     await browser.storage.local.set({ [IDMAP_KEY]: data });
-    log(`[PersistentChat] Force-saved idMap: ${data.entries.length} entries, refCounts=${data.refCounts.length}`, 'debug');
+    log(`[PersistentChat] Force-saved idMap: ${data.entries.length} entries`, 'debug');
   } catch (e) {
     log(`[PersistentChat] Failed to force-save idMap: ${e}`, "error");
   }

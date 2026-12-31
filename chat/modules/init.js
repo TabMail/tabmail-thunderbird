@@ -43,10 +43,7 @@ import {
   initIdTranslation,
   mergeIdMapFromHeadless,
   collectTurnRefs,
-  registerTurnRefs,
-  unregisterTurnRefs,
-  cleanupEvictedIds,
-  buildRefCounts,
+  freeUnreferencedIds,
 } from "./idTranslator.js";
 
 // ---------------------------------------------------------------------------
@@ -97,12 +94,16 @@ export async function initAndGreetUser() {
     log(`[TMDBG Init] Refs migration failed (non-fatal): ${e}`, "warn");
   }
 
-  // Step 3c: The id map keeps only the stored turns' references. Turns removed
+  // Step 3c: Drop trailing greetings and the turns over the budget
+  const returning = persistedTurns.length > 0;
+  const evictedCount = await _trimStoredTurns(persistedTurns);
+
+  // Step 3d: The id map keeps only the stored turns' references. Turns removed
   // elsewhere (Chat History's Delete Old or Clear All, including one done while
   // a window was open and saved its map afterwards) release theirs here. It runs
   // after step 3b gives older turns their references and before anything hands
   // out an id (step 5's reminders), so it never frees an id still in use.
-  buildRefCounts(persistedTurns);
+  freeUnreferencedIds(persistedTurns);
 
   // Step 4: Build inbox context and user name (needed for both returning and first-time)
   const [inboxContextJson, userName] = await Promise.all([
@@ -150,8 +151,8 @@ export async function initAndGreetUser() {
   const systemMessage = await _buildSystemMessage(userName);
 
   // Step 6: Branch — returning user (has turns) or first time
-  if (persistedTurns.length > 0) {
-    await _initReturningUser(persistedTurns, meta, systemMessage, userName);
+  if (returning) {
+    await _initReturningUser(persistedTurns, meta, systemMessage, userName, evictedCount);
   } else {
     await _initFirstTimeUser(meta, systemMessage, userName, {
       total, countArchive, countDelete, countReply,
@@ -180,9 +181,8 @@ async function _removeStoredTurns(turns) {
   }
 }
 
-async function _initReturningUser(persistedTurns, meta, systemMessage, userName) {
-  log(`[TMDBG Init] Returning user: ${persistedTurns.length} persisted turns, lastActivity=${meta.lastActivityTs}`);
-
+// Bring the stored turns to what the window starts with. Returns how many the budget dropped.
+async function _trimStoredTurns(persistedTurns) {
   // Strip trailing nudges (welcome_back/proactive) and deduplicate session_breaks.
   // Session_break is NEVER fully stripped — exactly one is preserved if any exist.
   // Nudges are always stripped (a fresh one is inserted below).
@@ -200,9 +200,6 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
   const strippedNudges = trailingSpecial.filter(t => t._type !== "session_break");
   const extraBreaks = trailingSpecial.filter(t => t._type === "session_break").slice(1);
   const strippedCount = strippedNudges.length + extraBreaks.length;
-  for (const nudge of strippedNudges) {
-    unregisterTurnRefs(nudge);
-  }
   // Re-add exactly one session_break (the most recent one found)
   if (keptBreak) persistedTurns.push(keptBreak);
   if (strippedCount > 0) {
@@ -214,9 +211,13 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
   const evictedOnLoad = enforceBudget(persistedTurns);
   if (evictedOnLoad.length > 0) {
     log(`[TMDBG Init] Budget enforcement on load evicted ${evictedOnLoad.length} turns`);
-    cleanupEvictedIds(evictedOnLoad);
     await _removeStoredTurns(evictedOnLoad);
   }
+  return evictedOnLoad.length;
+}
+
+async function _initReturningUser(persistedTurns, meta, systemMessage, userName, evictedCount) {
+  log(`[TMDBG Init] Returning user: ${persistedTurns.length} persisted turns, lastActivity=${meta.lastActivityTs}`);
 
   // Build agentConverseMessages: system prompt + all persisted turns
   // (KB filtering happens JIT in converse.js before each send)
@@ -234,7 +235,7 @@ async function _initReturningUser(persistedTurns, meta, systemMessage, userName)
   truncationIndicator.className = "history-truncated";
   truncationIndicator.id = "history-truncated-indicator";
   truncationIndicator.textContent = "Earlier messages truncated";
-  truncationIndicator.style.display = evictedOnLoad.length > 0 ? "" : "none";
+  truncationIndicator.style.display = evictedCount > 0 ? "" : "none";
   if (chatContainer) chatContainer.prepend(truncationIndicator);
 
   // First pass: render visible viewport turns (last N) synchronously to avoid flash.
@@ -443,7 +444,6 @@ async function _initFirstTimeUser(meta, systemMessage, userName, inboxCounts) {
   }
 
   greetingTurn._refs = collectTurnRefs(greetingTurn);
-  registerTurnRefs(greetingTurn);
 
   ctx.persistedTurns.push(greetingTurn);
   meta.lastActivityTs = Date.now();
@@ -754,7 +754,7 @@ async function _insertNudge(meta, text, type, values = []) {
  * Insert a task result bubble into the chat. Unlike nudges, task result bubbles
  * are PERMANENT — they are NOT replaced by subsequent welcome-back or proactive
  * messages. The turns are already stored by proactiveCheckin.js; this adds them
- * to this window's own copy only, for display and its cleanup of evicted turns.
+ * to this window's own copy only.
  */
 export async function insertTaskResultBubble(text, taskTurns) {
   if (!ctx.chatMeta) {
@@ -778,7 +778,7 @@ export async function insertTaskResultBubble(text, taskTurns) {
     ctx.persistedTurns.push(turn);
     knownIds.add(turn._id);
   }
-  cleanupEvictedIds(enforceBudget(ctx.persistedTurns));
+  enforceBudget(ctx.persistedTurns);
 
   log(`[TMDBG Init] Inserting task result bubble`);
 

@@ -26,7 +26,7 @@ import {
   saveThinking,
   saveMeta,
 } from "./persistentChatStore.js";
-import { cleanupEvictedIds, collectTurnRefs, registerTurnRefs, processToolResultTBtoLLM } from "./idTranslator.js";
+import { collectTurnRefs, processToolResultTBtoLLM } from "./idTranslator.js";
 import { consumePendingNudge } from "./init.js";
 import { getUserKBPrompt } from "../../agent/modules/promptGenerator.js";
 import { buildReminderList, remindersForRequest } from "../../agent/modules/reminderBuilder.js";
@@ -173,7 +173,7 @@ export async function retryLastMessage() {
       if (ctx.persistedTurns?.length > 0) {
         const lastTurn = ctx.persistedTurns[ctx.persistedTurns.length - 1];
         if (lastTurn.role === "user") {
-          // Its ids stay counted: the same text is sent again below, with the same numbers. The next opening counts afresh.
+          // Its ids stay: the same text is sent again below, with the same numbers.
           ctx.persistedTurns.pop();
           await changeTurns({ remove: [lastTurn._id] });
           log(`[TMDBG Converse] Removed last persisted user turn for retry`);
@@ -312,10 +312,8 @@ export async function agentConverse(userText) {
       const pendingNudge = consumePendingNudge();
       if (pendingNudge && ctx.persistedTurns && ctx.chatMeta) {
         pendingNudge._refs = collectTurnRefs(pendingNudge);
-        registerTurnRefs(pendingNudge);
         const { evictedTurns: nudgeEvicted } = await appendTurn(pendingNudge, ctx.persistedTurns);
         if (nudgeEvicted?.length) {
-          cleanupEvictedIds(nudgeEvicted);
           log(`[CONVERSE] Evicted ${nudgeEvicted.length} turns after nudge persist`);
         }
         log(`[CONVERSE] Persisted pending ${pendingNudge._type} nudge before user message`);
@@ -424,13 +422,11 @@ export async function agentConverse(userText) {
       _chars: latestUser.length,
     };
     userTurn._refs = collectTurnRefs(userTurn);
-    registerTurnRefs(userTurn);
     ctx._lastPersistedUserTurn = userTurn;
     try {
       if (ctx.persistedTurns && ctx.chatMeta) {
         const { evictedTurns } = await appendTurn(userTurn, ctx.persistedTurns);
         if (evictedTurns?.length) {
-          cleanupEvictedIds(evictedTurns);
           log(`[CONVERSE] Evicted ${evictedTurns.length} turns after user message`);
         }
         ctx.chatMeta.lastActivityTs = Date.now();
@@ -1240,7 +1236,6 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       _chars: stored.text.length,
     };
     assistantTurn._refs = collectTurnRefs(assistantTurn);
-    registerTurnRefs(assistantTurn);
     // The reasoning is stored as the answer is: encoded, with the entries of its ids.
     if (resp?.thinking_encoded) {
       saveThinking(assistantTurn._id, resp.thinking_encoded).catch(e =>
@@ -1251,7 +1246,6 @@ async function getAgentResponse(messages, retryCount = 0, existingBubble = null,
       if (ctx.persistedTurns && ctx.chatMeta) {
         const { evictedTurns } = await appendTurn(assistantTurn, ctx.persistedTurns);
         if (evictedTurns?.length) {
-          cleanupEvictedIds(evictedTurns);
           // Show truncation indicator in DOM
           const indicator = document.getElementById("history-truncated-indicator");
           if (indicator) indicator.style.display = "";

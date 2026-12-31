@@ -122,7 +122,7 @@ const converse = (names = ['getAgentResponse', 'resumeInterruptedTurn', 'retryLa
   './toolCollapse.js': { isToolCollapseEnabled: () => false, finalizeToolGroup: async () => {} },
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
   '../tools/core.js': { executeToolByName, getToolActivityLabel: async () => '', isServerSideTool: () => false },
-  './idTranslator.js': { cleanupEvictedIds: () => {}, collectTurnRefs: () => [], registerTurnRefs: () => {}, unregisterTurnRefs: () => {} },
+  './idTranslator.js': { collectTurnRefs: () => [] },
   './storedSnapshot.js': { storedSnapshot: async (text) => `<p>${text}</p>` },
 });
 
@@ -134,7 +134,7 @@ const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), 
 })._insertSessionBreak;
 
 const taskResultBubble = () => experimentFunctions(resolve('chat/modules/init.js'), ['insertTaskResultBubble'], {
-  cleanupEvictedIds: () => {}, enforceBudget: () => [], streamText,
+  enforceBudget: () => [], streamText,
   createNewAgentBubble: async () => {
     const made = bubble();
     agentBubbles.push(made);

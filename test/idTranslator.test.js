@@ -26,7 +26,7 @@ vi.mock('../agent/modules/thinkBuffer.js', () => ({
 }));
 vi.mock('../agent/modules/quoteAndSignature.js', () => ({}));
 vi.mock('../chat/modules/persistentChatStore.js', () => ({
-  loadIdMap: vi.fn(async () => ({ entries: [], nextNumericId: 1, freeIds: [], refCounts: [] })),
+  loadIdMap: vi.fn(async () => ({ entries: [], nextNumericId: 1, freeIds: [] })),
   saveIdMap: vi.fn(),
   saveIdMapImmediate: vi.fn(async () => {}),
 }));
@@ -39,7 +39,6 @@ vi.mock('../chat/modules/context.js', () => ({
       nextNumericId: 1,
       lastAccessed: 0,
       freeIds: [],
-      refCounts: new Map(),
     },
     entityMap: new Map(),
   },
@@ -60,8 +59,7 @@ const {
   processToolCallLLMtoTB, processToolResultTBtoLLM, processLLMResponseLLMtoTB,
   PRIVACY_HANDLE_OPEN,
   mergeIdMapFromHeadless, restoreIdMap,
-  collectTurnRefs, registerTurnRefs, unregisterTurnRefs,
-  buildRefCounts, cleanupEvictedIds, remapUniqueId,
+  collectTurnRefs, freeUnreferencedIds, remapUniqueId,
   getIdMap, getTranslationStats,
 } = await import('../chat/modules/idTranslator.js');
 
@@ -77,7 +75,6 @@ function resetCtx() {
   mockCtx.idTranslation.nextNumericId = 1;
   mockCtx.idTranslation.lastAccessed = 0;
   mockCtx.idTranslation.freeIds = [];
-  mockCtx.idTranslation.refCounts = new Map();
   mockCtx.entityMap.clear();
 }
 
@@ -859,7 +856,7 @@ describe('collectTurnRefs', () => {
     const turn = { content: 'Use [Template](7)' };
     turn._refs = collectTurnRefs(turn);
     expect(turn._refs).toEqual([7]);
-    buildRefCounts([turn]);
+    freeUnreferencedIds([turn]);
     expect([...mockCtx.idTranslation.idMap]).toEqual([[7, 'template-real-id']]);
   });
 
@@ -880,86 +877,19 @@ describe('collectTurnRefs', () => {
 });
 
 // ---------------------------------------------------------------------------
-// registerTurnRefs / unregisterTurnRefs
+// freeUnreferencedIds
 // ---------------------------------------------------------------------------
 
-describe('registerTurnRefs', () => {
-  it('increments ref counts', () => {
-    const turn = { _refs: [1, 2, 3] };
-    registerTurnRefs(turn);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(1);
-    expect(mockCtx.idTranslation.refCounts.get(2)).toBe(1);
-    expect(mockCtx.idTranslation.refCounts.get(3)).toBe(1);
-  });
-
-  it('increments existing ref counts', () => {
-    mockCtx.idTranslation.refCounts.set(1, 2);
-    const turn = { _refs: [1] };
-    registerTurnRefs(turn);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(3);
-  });
-
-  it('no-ops for empty refs', () => {
-    registerTurnRefs({ _refs: [] });
-    expect(mockCtx.idTranslation.refCounts.size).toBe(0);
-  });
-
-  it('no-ops for undefined refs', () => {
-    registerTurnRefs({});
-    expect(mockCtx.idTranslation.refCounts.size).toBe(0);
-  });
-});
-
-describe('unregisterTurnRefs', () => {
-  it('decrements ref counts', () => {
-    mockCtx.idTranslation.refCounts.set(1, 2);
-    const turn = { _refs: [1] };
-    unregisterTurnRefs(turn);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(1);
-  });
-
-  it('frees IDs when count drops to 0', () => {
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    mockCtx.idTranslation.refCounts.set(1, 1);
-    const turn = { _refs: [1] };
-    unregisterTurnRefs(turn);
-    // ID should be freed
-    expect(mockCtx.idTranslation.idMap.has(1)).toBe(false);
-    expect(mockCtx.idTranslation.freeIds).toContain(1);
-    expect(mockCtx.idTranslation.refCounts.has(1)).toBe(false);
-  });
-
-  it('does NOT free IDs when count > 1', () => {
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    mockCtx.idTranslation.refCounts.set(1, 3);
-    const turn = { _refs: [1] };
-    unregisterTurnRefs(turn);
-    expect(mockCtx.idTranslation.idMap.has(1)).toBe(true);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(2);
-    expect(mockCtx.idTranslation.freeIds).not.toContain(1);
-  });
-
-  it('no-ops for undefined refs', () => {
-    unregisterTurnRefs({});
-    expect(mockCtx.idTranslation.freeIds).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildRefCounts
-// ---------------------------------------------------------------------------
-
-describe('buildRefCounts', () => {
-  it('builds counts from multiple turns', () => {
+describe('freeUnreferencedIds', () => {
+  it('keeps the IDs any of the turns references', () => {
     seedGlobalCtx([[1, 'a'], [2, 'b'], [3, 'c']]);
     const turns = [
       { _refs: [1, 2] },
       { _refs: [2, 3] },
     ];
-    buildRefCounts(turns);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(1);
-    expect(mockCtx.idTranslation.refCounts.get(2)).toBe(2);
-    expect(mockCtx.idTranslation.refCounts.get(3)).toBe(1);
+    freeUnreferencedIds(turns);
+    expect([...mockCtx.idTranslation.idMap]).toEqual([[1, 'a'], [2, 'b'], [3, 'c']]);
+    expect(mockCtx.idTranslation.freeIds).toEqual([]);
   });
 
   it('sweeps orphan IDs', () => {
@@ -968,7 +898,7 @@ describe('buildRefCounts', () => {
     mockCtx.idTranslation.idMap.set(5, 'orphan-id');
     mockCtx.idTranslation.nextNumericId = 6;
     const turns = [{ _refs: [1] }];
-    buildRefCounts(turns);
+    freeUnreferencedIds(turns);
     expect(mockCtx.idTranslation.idMap.has(5)).toBe(false);
     expect(mockCtx.idTranslation.freeIds).toContain(5);
     expect(mockCtx.idTranslation.idMap.has(1)).toBe(true);
@@ -977,7 +907,7 @@ describe('buildRefCounts', () => {
   it('handles empty turns array', () => {
     mockCtx.idTranslation.idMap.set(1, 'will-be-orphaned');
     mockCtx.idTranslation.nextNumericId = 2;
-    buildRefCounts([]);
+    freeUnreferencedIds([]);
     // All IDs are orphans when there are no turns
     expect(mockCtx.idTranslation.idMap.has(1)).toBe(false);
     expect(mockCtx.idTranslation.freeIds).toContain(1);
@@ -986,72 +916,8 @@ describe('buildRefCounts', () => {
   it('handles turns without _refs', () => {
     seedGlobalCtx([[1, 'a']]);
     const turns = [{ content: 'no refs' }, { _refs: [1] }];
-    buildRefCounts(turns);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(1);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// cleanupEvictedIds
-// ---------------------------------------------------------------------------
-
-describe('cleanupEvictedIds', () => {
-  it('frees IDs from evicted turns', () => {
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    mockCtx.idTranslation.idMap.set(2, 'real-b');
-    mockCtx.idTranslation.refCounts.set(1, 1);
-    mockCtx.idTranslation.refCounts.set(2, 1);
-    mockCtx.idTranslation.nextNumericId = 3;
-
-    const evicted = [{ _refs: [1] }];
-    cleanupEvictedIds(evicted);
-
-    expect(mockCtx.idTranslation.idMap.has(1)).toBe(false);
-    expect(mockCtx.idTranslation.freeIds).toContain(1);
-    // ID 2 should be untouched
-    expect(mockCtx.idTranslation.idMap.has(2)).toBe(true);
-  });
-
-  it('does not free IDs with remaining refs from other turns', () => {
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    mockCtx.idTranslation.refCounts.set(1, 2);
-    mockCtx.idTranslation.nextNumericId = 2;
-
-    const evicted = [{ _refs: [1] }];
-    cleanupEvictedIds(evicted);
-
-    // Still referenced by another turn, so not freed
-    expect(mockCtx.idTranslation.idMap.has(1)).toBe(true);
-    expect(mockCtx.idTranslation.refCounts.get(1)).toBe(1);
-  });
-
-  it('handles empty input', () => {
-    cleanupEvictedIds([]);
-    expect(mockCtx.idTranslation.freeIds).toEqual([]);
-  });
-
-  it('handles null input', () => {
-    cleanupEvictedIds(null);
-    expect(mockCtx.idTranslation.freeIds).toEqual([]);
-  });
-
-  it('handles undefined input', () => {
-    cleanupEvictedIds(undefined);
-    expect(mockCtx.idTranslation.freeIds).toEqual([]);
-  });
-
-  it('handles multiple evicted turns', () => {
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    mockCtx.idTranslation.idMap.set(2, 'real-b');
-    mockCtx.idTranslation.idMap.set(3, 'real-c');
-    mockCtx.idTranslation.refCounts.set(1, 1);
-    mockCtx.idTranslation.refCounts.set(2, 1);
-    mockCtx.idTranslation.refCounts.set(3, 1);
-    mockCtx.idTranslation.nextNumericId = 4;
-
-    cleanupEvictedIds([{ _refs: [1, 2] }, { _refs: [3] }]);
-    expect(mockCtx.idTranslation.idMap.size).toBe(0);
-    expect(mockCtx.idTranslation.freeIds).toEqual(expect.arrayContaining([1, 2, 3]));
+    freeUnreferencedIds(turns);
+    expect([...mockCtx.idTranslation.idMap]).toEqual([[1, 'a']]);
   });
 });
 
@@ -1074,6 +940,17 @@ describe('remapUniqueId', () => {
     expect(count).toBe(2);
     expect(mockCtx.idTranslation.idMap.get(1)).toBe('new-real-id');
     expect(mockCtx.idTranslation.idMap.get(5)).toBe('new-real-id');
+  });
+
+  it('saves the map with the new real ID, and only when something changed', async () => {
+    const { saveIdMap } = await import('../chat/modules/persistentChatStore.js');
+    mockCtx.idTranslation.idMap.set(1, 'old-real-id');
+    saveIdMap.mockClear();
+    remapUniqueId('nonexistent-id', 'new-id');
+    expect(saveIdMap).not.toHaveBeenCalled();
+    remapUniqueId('old-real-id', 'new-real-id');
+    expect(saveIdMap).toHaveBeenCalledTimes(1);
+    expect(saveIdMap.mock.calls[0][0].get(1)).toBe('new-real-id');
   });
 
   it('returns 0 for no match', () => {
@@ -1558,44 +1435,12 @@ describe('collectTurnRefs — edge cases', () => {
   });
 });
 
-describe('_unregisterRefsInternal — edge cases via unregisterTurnRefs', () => {
-  it('handles freeIds being undefined on context', () => {
-    mockCtx.idTranslation.freeIds = undefined;
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    mockCtx.idTranslation.refCounts.set(1, 1);
-    const turn = { _refs: [1] };
-    unregisterTurnRefs(turn);
-    // freeIds should have been initialized
-    expect(Array.isArray(mockCtx.idTranslation.freeIds)).toBe(true);
-    expect(mockCtx.idTranslation.freeIds).toContain(1);
-  });
-
-  it('handles ref count at 0 (below 1) — frees the ID', () => {
-    mockCtx.idTranslation.idMap.set(1, 'real-a');
-    // refCount is 0 (not even set) — current = 0, which is <= 1
-    const turn = { _refs: [1] };
-    unregisterTurnRefs(turn);
-    expect(mockCtx.idTranslation.idMap.has(1)).toBe(false);
-    expect(mockCtx.idTranslation.freeIds).toContain(1);
-  });
-
-  it('handles ref to ID not in idMap (refCount drops but no idMap entry)', () => {
-    // refCount exists but no idMap entry
-    mockCtx.idTranslation.refCounts.set(99, 1);
-    const turn = { _refs: [99] };
-    unregisterTurnRefs(turn);
-    // refCount should be deleted, but idMap.has(99) is false so nothing freed
-    expect(mockCtx.idTranslation.refCounts.has(99)).toBe(false);
-    expect(mockCtx.idTranslation.freeIds).not.toContain(99);
-  });
-});
-
-describe('buildRefCounts — freeIds undefined fallback', () => {
+describe('freeUnreferencedIds — freeIds undefined fallback', () => {
   it('initializes freeIds when undefined', () => {
     mockCtx.idTranslation.freeIds = undefined;
     mockCtx.idTranslation.idMap.set(1, 'orphan');
     mockCtx.idTranslation.nextNumericId = 2;
-    buildRefCounts([]);
+    freeUnreferencedIds([]);
     expect(Array.isArray(mockCtx.idTranslation.freeIds)).toBe(true);
     expect(mockCtx.idTranslation.freeIds).toContain(1);
   });
