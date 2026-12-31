@@ -2,26 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// taskTools.test.js — Tests for task_add ID reference validation and formatting
+// taskTools.test.js — Tests for the check of a task's text for item numbers and IDs, and for formatting
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Replicated _checkForIdReferences from task_add.js
-// ---------------------------------------------------------------------------
+vi.mock("../agent/modules/utils.js", () => ({ log: () => {} }));
 
-function _checkForIdReferences(text) {
-	if (/\[Email\]\(\d+\)/i.test(text)) {
-		return "Recurring task instructions must not reference specific emails.";
-	}
-	if (/\[(Event|Contact)\]\(\d+\)/i.test(text)) {
-		return "Recurring task instructions must not reference specific events or contacts by ID.";
-	}
-	if (/\b(?:unique_id|message_id|event_id|contact_id)\s*[:=]\s*\S+/i.test(text)) {
-		return "Recurring task instructions must not include item IDs.";
-	}
-	return null;
-}
+const { itemReferenceError } = await import("../agent/modules/kbTaskParser.js");
 
 // ---------------------------------------------------------------------------
 // Replicated formatTaskEntry from task_add.js
@@ -56,36 +43,36 @@ function validateScheduleDays(raw) {
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("_checkForIdReferences", () => {
+describe("itemReferenceError", () => {
 	it("rejects [Email](N) references", () => {
-		expect(_checkForIdReferences("follow up on [Email](3) from Bob")).not.toBeNull();
+		expect(itemReferenceError("follow up on [Email](3) from Bob")).not.toBeNull();
 	});
 
 	it("rejects [Email](N) case-insensitive", () => {
-		expect(_checkForIdReferences("check [email](5)")).not.toBeNull();
+		expect(itemReferenceError("check [email](5)")).not.toBeNull();
 	});
 
 	it("rejects [Event](N) references", () => {
-		expect(_checkForIdReferences("cancel [Event](12)")).not.toBeNull();
+		expect(itemReferenceError("cancel [Event](12)")).not.toBeNull();
 	});
 
 	it("rejects [Contact](N) references", () => {
-		expect(_checkForIdReferences("update [Contact](7)")).not.toBeNull();
+		expect(itemReferenceError("update [Contact](7)")).not.toBeNull();
 	});
 
 	it("rejects unique_id patterns", () => {
-		expect(_checkForIdReferences("check unique_id: abc123")).not.toBeNull();
-		expect(_checkForIdReferences("read message_id=xyz")).not.toBeNull();
+		expect(itemReferenceError("check unique_id: abc123")).not.toBeNull();
+		expect(itemReferenceError("read message_id=xyz")).not.toBeNull();
 	});
 
 	it("accepts clean instructions", () => {
-		expect(_checkForIdReferences("summarize important unread emails")).toBeNull();
-		expect(_checkForIdReferences("check for urgent emails from Alice")).toBeNull();
-		expect(_checkForIdReferences("give me a daily digest")).toBeNull();
+		expect(itemReferenceError("summarize important unread emails")).toBeNull();
+		expect(itemReferenceError("check for urgent emails from Alice")).toBeNull();
+		expect(itemReferenceError("give me a daily digest")).toBeNull();
 	});
 
 	it("accepts email addresses (not [Email](N))", () => {
-		expect(_checkForIdReferences("check emails from bob@test.com")).toBeNull();
+		expect(itemReferenceError("check emails from bob@example.com")).toBeNull();
 	});
 });
 

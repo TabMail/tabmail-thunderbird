@@ -5,7 +5,7 @@
 // task_add.js – create a [Task] entry in user_kb.md with automatic formatting (TB 145, MV3)
 
 import { SETTINGS } from "../../agent/modules/config.js";
-import { taskCardLines } from "../../agent/modules/kbTaskParser.js";
+import { itemReferenceError, taskCardLines } from "../../agent/modules/kbTaskParser.js";
 import { editText, tryEditText } from "../../agent/modules/promptStore.js";
 import { decodedText, entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
@@ -19,31 +19,6 @@ export const completeExecution = savedOrDeclined;
 const VALID_DAYS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 const VALID_PRESETS = new Set(["daily", "weekdays", "weekends"]);
 const MAX_TASKS = 100;
-
-/**
- * Check if a task instruction references specific items by ID.
- * Scheduled tasks run without access to specific emails/events/contacts,
- * so the instruction must describe a general task, not point to particular items.
- * Returns an error message string if rejected, or null if OK.
- */
-function _checkForIdReferences(text) {
-  // Check for [Email](N) references (LLM's numeric email ID format)
-  if (/\[Email\]\(\d+\)/i.test(text)) {
-    return "Scheduled task instructions must not reference specific emails. Describe what to look for instead (e.g., 'check for unread emails from Alice' rather than referencing a specific email).";
-  }
-
-  // Check for [Event](N) or [Contact](N) references
-  if (/\[(Event|Contact)\]\(\d+\)/i.test(text)) {
-    return "Scheduled task instructions must not reference specific events or contacts by ID. Describe what to look for instead (e.g., 'check my calendar for meetings' rather than referencing a specific event).";
-  }
-
-  // Check for raw unique_id / message_id / event_id patterns that suggest item references
-  if (/\b(?:unique_id|message_id|event_id|contact_id)\s*[:=]\s*\S+/i.test(text)) {
-    return "Scheduled task instructions must not include item IDs (unique_id, message_id, etc.). Describe the task in general terms so it works every time it runs.";
-  }
-
-  return null; // OK
-}
 
 /**
  * Build a formatted KB task entry from structured params.
@@ -108,10 +83,7 @@ export async function run(args = {}, options = {}) {
       return { error: "missing text" };
     }
 
-    // Reject instructions that reference specific emails, events, or contacts by ID.
-    // Scheduled tasks run in the background without access to any specific items —
-    // the instruction must be self-contained and describe WHAT to do, not WHICH item.
-    const idRefError = _checkForIdReferences(text);
+    const idRefError = itemReferenceError(text);
     if (idRefError) {
       log(`[TMDBG Tools] task_add: rejected — instruction references specific items (len=${String(idRefError).length})`, "error");
       return { error: idRefError };

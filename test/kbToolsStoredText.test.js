@@ -280,6 +280,59 @@ describe('an entry is one line', () => {
   });
 });
 
+// The chat's numbers are its own, and a task runs later with numbers of its own (#685).
+describe('a task text that names an item by its number or ID', () => {
+  const OLD = '- [Task] Schedule daily 09:00 [UTC], Send the old words';
+  const at = { schedule_days: 'daily', schedule_time: '09:00' };
+  const run = { task_add: (text) => taskAdd.run({ text, ...at }, {}), task_edit: (text) => taskEdit.run({ find_text: 'old words', text }, {}) };
+  const EMAIL = 'reference specific emails', EVENT = 'reference specific events or contacts', TEMPLATE = 'Name the template instead', IDS = 'include item IDs';
+  const texts = [
+    ['Tell me whether [Email](2) still needs an answer', EMAIL], ['Tell me whether [Email](account1:/Inbox:letter@example.com) still needs an answer', EMAIL],
+    ['Remind me of [Contact](3)', EVENT], ['Remind me of [Contact](book-1:card-7)', EVENT], ['Remind me of [Contact](3:1)', EVENT],
+    ['Prepare me for [Event](4)', EVENT], ['Prepare me for [Event](5:6)', EVENT], ['Prepare me for [Event](calendar-1:event-7)', EVENT],
+    ['Answer new questions with [Template](7)', TEMPLATE], ['Answer new questions with [Template](template-made-up-1)', TEMPLATE],
+    // Checked as it would be saved: full-width brackets become plain ones, unseen characters go.
+    ['Look at \u3010Email\u3011(2)', EMAIL], ['Look at [Email\u202E](2)', EMAIL],
+    ['Read the email with unique_id: 2', IDS], ['Read the email with unique_id 2', IDS], ['Compare the emails (unique_id 2 and 3)', IDS], ['Read unique_ids: [2, 3]', IDS],
+    ['Prepare me for Event_id: 4', IDS], ['Prepare me for event_id 5, 6', IDS], ['Remind me of contact_id = 3', IDS], ['Read message_id=2', IDS],
+    ['Use template_id=7', IDS], ['Look at calendar_id: 3', IDS], ['Look in addressbook_id 1', IDS],
+  ];
+
+  it.each(Object.keys(run).flatMap((tool) => texts.map(([text, advice]) => [tool, text, advice])))('%s reads, asks and saves nothing for "%s"', async (tool, text, advice) => {
+    storeKB(OLD);
+    ctx.fsmSessions = {};
+    host.acquires.length = 0;
+    const { error } = await run[tool](text);
+    expect(error).toMatch(/^Scheduled task instructions must not /);
+    expect(error).toContain(advice);
+    expect(ctx.fsmSessions).toEqual({});
+    expect(host.acquires).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  // What people write: things by their name, brackets, counts, addresses. A web link is one, whatever its label.
+  const ordinary = [
+    'Tell me about new emails from bob@example.com', 'Tell me when I have more than 2 emails (3 on Monday)',
+    'Answer new questions with my template Weekly report', 'Answer with the template "Invoice (2nd reminder)"', 'Use my [Weekly report] template',
+    'Prepare me for the event Team meeting (Room 4)', 'Remind me of the meeting [Budget] (part 2)', 'Email Bob (my contact) at 9',
+    'Read [the news](https://example.com/today) to me', 'See (https://example.com/a?id=2) and [1] for this', 'Look at [Event](https://example.com/meetup/4)',
+    'Check [Contact](http://example.com/contact) for a new number',
+    'Read https://example.com/show?event_id=42 to me', 'Read https://example.com/show?day=1&contact_id=42 to me', 'List each event_id and its title', 'Email 2 people about it',
+    'Read https://example.com/show?my_event_id=42 to me',
+  ];
+  it.each(Object.keys(run).flatMap((tool) => ordinary.map((text) => [tool, text])))('%s saves the ordinary text "%s"', async (tool, text) => {
+    storeKB(OLD);
+    expect((await run[tool](text)).ok).toBe(true);
+    expect(writes.at(-1).content).toContain(text);
+  });
+
+  it('task_edit changes the time of a task that already holds a number, and its text stays', async () => {
+    storeKB('- [Task] Schedule daily 09:00 [UTC], Look at [Email](2)');
+    expect((await taskEdit.run({ find_text: 'look at', schedule_time: '10:00' }, {})).ok).toBe(true);
+    expect(writes.at(-1).content.trim()).toBe('- [Task] Schedule daily 10:00 [UTC], Look at [Email](2).');
+  });
+});
+
 describe('a tool that asks before it saves', () => {
   const TASK = '[Task] Schedule daily 09:00 [UTC], Send [CODE_a1b2c3d4e5]';
   const KB = `- [Pinned] My code is [CODE_a1b2c3d4e5]\n- ${TASK}`;
