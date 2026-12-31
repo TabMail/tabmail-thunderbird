@@ -528,6 +528,12 @@ describe('processLLMResponseLLMtoTB', () => {
       expect(result).toBe('Check [Email](msg-real-abc) for details');
     });
 
+    it('translates [Template](numericId) pattern', () => {
+      seedGlobalCtx([[4, 'template-real-id'], [5, 'message-real-id']]);
+      expect(processLLMResponseLLMtoTB('Use [Template](4) for [Email](5)')).toBe('Use [Template](template-real-id) for [Email](message-real-id)');
+      expect(processLLMResponseLLMtoTB('Use [Template](6)')).toBe('Use [Template](6)');
+    });
+
     it('translates [Email xx] shorthand pattern', () => {
       seedGlobalCtx([[5, 'msg-real-def']]);
       const result = processLLMResponseLLMtoTB('Look at [Email 5] please');
@@ -732,6 +738,13 @@ describe('mergeIdMapFromHeadless', () => {
     expect(mockCtx.idTranslation.idMap.get(1)).toBe('chat-real-id');
   });
 
+  it('rewrites a template link on conflict', () => {
+    mockCtx.idTranslation.idMap.set(1, 'chat-real-id');
+    mockCtx.idTranslation.nextNumericId = 2;
+    expect(mergeIdMapFromHeadless([[1, 'headless-template-id']], 'Use [Template](1) now')).toBe('Use [Template](2) now');
+    expect(mockCtx.idTranslation.idMap.get(2)).toBe('headless-template-id');
+  });
+
   it('rewrites compound IDs in messages', () => {
     // Pre-seed: numericId 1 -> 'existing-cal' (conflict)
     mockCtx.idTranslation.idMap.set(1, 'existing-cal');
@@ -839,6 +852,15 @@ describe('collectTurnRefs', () => {
     const turn = { content: 'chat_converse' };
     const refs = collectTurnRefs(turn);
     expect(refs).toEqual([]);
+  });
+
+  it('collects the number of a template link, so the number stays the template\'s while the turn is kept', () => {
+    seedGlobalCtx([[7, 'template-real-id'], [8, 'unused-real-id']]);
+    const turn = { content: 'Use [Template](7)' };
+    turn._refs = collectTurnRefs(turn);
+    expect(turn._refs).toEqual([7]);
+    buildRefCounts([turn]);
+    expect([...mockCtx.idTranslation.idMap]).toEqual([[7, 'template-real-id']]);
   });
 
   it('returns unique IDs only', () => {
