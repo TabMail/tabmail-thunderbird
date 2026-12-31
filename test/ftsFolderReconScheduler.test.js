@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import './helpers/digestInTurn.js';
 import { makeFolderMembershipId } from '../fts/folderMembershipIdentity.js';
 import { experimentFunctions } from './helpers/experimentFunctions.js';
 
@@ -48,18 +49,6 @@ const RETRY_DIGEST_TURNS = 50;
 function yieldToRealEventLoop() {
   return new Promise(resolve => realSetImmediate(resolve));
 }
-
-// WebCrypto hashes on the thread pool, so a digest lands when that pool gets
-// to it, while these tests advance only the virtual clock: under load the
-// clock ran out first. The same hash, answered in the same turn.
-Object.defineProperty(globalThis.crypto.subtle, 'digest', {
-  configurable: true,
-  writable: true,
-  value: async (algorithm, data) => {
-    if (algorithm !== 'SHA-256') throw new Error(`Unexpected digest ${algorithm}`);
-    return Uint8Array.from(createHash('sha256').update(data).digest()).buffer;
-  },
-});
 
 vi.mock('../agent/modules/config.js', () => ({
   SETTINGS: {

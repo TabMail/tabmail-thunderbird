@@ -926,6 +926,8 @@ describe('Device Sync', () => {
   // Additional: Cleanup
   // ═══════════════════════════════════════════════════════════════════════════
   describe('Cleanup', () => {
+    afterEach(() => vi.useRealTimers());
+
     it('cleanupDeviceSync disconnects and clears listeners', () => {
       const listener = vi.fn();
       deviceSync.addStatusListener(listener);
@@ -943,11 +945,16 @@ describe('Device Sync', () => {
     it('after cleanupDeviceSync (sign-out), a local edit of any prompt_state field is still stamped in its own write (R34)', async () => {
       const fresh = await import('../agent/modules/deviceSync.js?cleanupStampsEdits');
       await fresh.cleanupDeviceSync();
+      vi.useFakeTimers();
       const before = Date.now();
       for (const field of ['templates', 'taskCache', 'disabledReminders', 'actionConfig']) {
         expect(await fresh.writeField(field, field === 'templates' ? [] : {}, () => true, { edit: true }), field).toBe(true);
         expect(Date.parse(storageData[`device_sync_ts:${field}`]), field).toBeGreaterThanOrEqual(before);
       }
+      // The history entry comes after a quiet time: left over, it would land in a later test's history (#675).
+      await vi.advanceTimersByTimeAsync(2000);
+      await vi.waitFor(() => expect(storageData.prompt_history).toHaveLength(1));
+      expect(storageData.prompt_history[0]).toMatchObject({ source: 'local_edit', fields: ['templates', 'taskCache', 'disabledReminders'] });
     });
   });
 
