@@ -5,10 +5,11 @@
 // A stored chat turn's display snapshot (`_rendered`) is rendered from its stored text, which holds each hidden value
 // as its keyed id, so the snapshot holds ids too. It is shown decoded from the turn's own entries: each text node, and
 // each address a link kept as an id (`data-tm-href`, markdown.js), whose scheme is checked after decoding. A value
-// decoded into a text node cannot change the markup. What the snapshot froze from the mail store (an [Email](N) link's
-// text and tooltip) is not AI text and is kept as it is.
+// decoded into a text node cannot change the markup. In a link's words and address a value is read as the open chat
+// reads them (`markdownLinkText`), in code there as beside links. What the snapshot froze from the mail store (an
+// [Email](N) link's text and tooltip) is not AI text and is kept as it is.
 
-import { exactAddresses } from "../../agent/modules/markdownLinks.js";
+import { exactAddresses, markdownLinkText } from "../../agent/modules/markdownLinks.js";
 import { decodedText } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
 import { renderMarkdown, sanitizeUrl } from "./markdown.js";
@@ -25,18 +26,23 @@ export async function shownSnapshot(html, values) {
   try {
     // An address reads as the email has it.
     const exact = values.map((entry) => ({ ...entry, value: exactAddresses(entry.value, { inMarkdownLinks: false }) }));
+    const inLink = values.map((entry) => {
+      const points = Array.from(entry.value);
+      return { ...entry, value: markdownLinkText(points, { start: 0, end: points.length }) };
+    });
     const template = document.createElement("template");
     template.innerHTML = html;
     const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     await Promise.all(nodes.map(async (node) => {
-      node.nodeValue = await decodedText(node.nodeValue, exact);
+      const inWords = node.parentElement?.closest("a") && !node.parentElement.closest("code");
+      node.nodeValue = await decodedText(node.nodeValue, inWords ? inLink : exact);
     }));
     for (const link of template.content.querySelectorAll("a[data-tm-href]")) {
       const kept = link.getAttribute("data-tm-href");
       link.removeAttribute("data-tm-href");
-      const address = await decodedText(kept, exact);
+      const address = await decodedText(kept, inLink);
       // Only a decoded address is a link; an id with no entry stays an inert "#".
       if (address !== kept) link.setAttribute("href", sanitizeUrl(address));
     }

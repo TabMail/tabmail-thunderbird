@@ -103,5 +103,9 @@ Recorded 2026-10-24 (issue #162).
   draws a person's own message the same way: the message sent is what they typed, while the chat's search text and
   the knowledge base update read the drawn form (`renderToPlainText`). A stored turn is shown with each address read
   once by `exactAddresses` (`shownSnapshot`), so a reopened chat shows the email's own address too; there also
-  inside code, where the open chat keeps the text as written. Tests:
-  `test/chatLinkBrackets.test.js`, `test/chatStoredSnapshot.test.js`.
+  inside code, where the open chat keeps the text as written. A stored id in a link's words has brackets of its own,
+  so the reader's copy has `_` for them (`withPlainIds`, the pattern from the filter config; an id with `(` right after
+  it is itself a link's words and keeps them): the stored picture holds the link, with the id in its words, and the
+  search and knowledge base texts hold those words alone. `shownSnapshot` reads a value inside a link with
+  `markdownLinkText`, as the open chat does, and in code as beside links. A picture stored before this keeps such a link as
+  text until its turn leaves the chat. Tests: `test/chatLinkBrackets.test.js`, `test/chatStoredSnapshot.test.js`, `test/chatReopenedLinks.test.js`.

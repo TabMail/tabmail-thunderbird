@@ -16,7 +16,8 @@ vi.mock('../chat/modules/entityResolver.js', () => ({ resolveContactDetails: vi.
 vi.mock('../chat/modules/helpers.js', () => ({ getGenericTimezoneAbbr: vi.fn(() => 'PT') }));
 vi.mock('../chat/modules/idTranslator.js', () => ({ processLLMResponseLLMtoTB: vi.fn((text) => text) }));
 // Decoding as storedText.js does: each id replaced by its entry's value; an id with no entry stays.
-vi.mock('../agent/modules/storedText.js', () => ({
+vi.mock('../agent/modules/storedText.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   decodedText: vi.fn(async (text, values) => values.reduce((out, e) => out.replaceAll(e.site ? `[${e.kind}_${e.id} ${e.site}]` : `[${e.kind}_${e.id}]`, e.value), text)),
 }));
 

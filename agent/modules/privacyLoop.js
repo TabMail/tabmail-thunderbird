@@ -113,6 +113,11 @@ export async function storedDecoder(values) {
   return (text) => engine.decode(text, values);
 }
 
+/** The pattern of an id as a stored AI text holds it, from the bundled config (`PrivacyPlaceholderPatterns.token`). */
+export async function storedIdPattern() {
+  return (await configEngine()).patterns.token;
+}
+
 /** The engine on the bundled config, read once. A config that cannot be read fails every request. */
 function configEngine() {
   bundled ??= (async () => {

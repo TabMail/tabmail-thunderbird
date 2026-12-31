@@ -229,6 +229,9 @@ describe("the bundled config", () => {
       keys = {};
       const shown = await actual.storedDecoder([{ kind: "CODE", id: "a1b2c3d4e5", value: "482193" }]);
       expect(shown("Door code [CODE_a1b2c3d4e5], gate [CODE_b2c3d4e5f6].")).toBe("Door code 482193, gate [CODE_b2c3d4e5f6].");
+      // And the pattern of a stored id.
+      expect("Door code [CODE_a1b2c3d4e5], [CODE_1], [LINK_b2c3d4e5f6 example.com].".match(await actual.storedIdPattern()))
+        .toEqual(["[CODE_a1b2c3d4e5]", "[LINK_b2c3d4e5f6 example.com]"]);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       vi.resetModules();
