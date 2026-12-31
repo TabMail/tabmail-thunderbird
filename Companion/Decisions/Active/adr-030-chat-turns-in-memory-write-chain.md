@@ -117,3 +117,18 @@ texts. So after a reopening the old reasoning could name a new email.
 - **Reading the numbers out of the reasoning** and keeping them was not done: it is free text, so it would be a guess.
 - **Clear All** removes the turns with their reasoning, the map and the counter; a chat opened after it starts at 1.
   A window open meanwhile goes on with its own map and counter and stores them with its next new number and when it closes.
+
+## Amendment 2026-12-31: an item link whose target is stored as an id
+
+A stored answer can hold the target of an item link (`[Email](N)`, `[Template](N)`) as an id with its entry, like any other value. Its
+picture then had no link to the email, or a template's link without its name, and its `_refs` missed the number.
+
+- **`withItemNumbers`** (`chat/modules/storedSnapshot.js`) gives the text both are made from: the number in place of the
+  id, only as the whole target of an `[Email]` or `[Template]` link, only for a plain number,
+  and only while this chat's map holds it. It asks the map itself.
+- **The stored text and its entries stay as they are**, so later requests and the chat's search get what they got before.
+- **Only the chat's own answers.** A task's result has numbers of its own, which the chat's map doesn't know.
+- **Contacts and events** are linked by two numbers (`[Event](1:2)`), which stay as stored; a single number opens neither.
+- **An answer stored before this** keeps its picture and its list.
+- **The one-time count at the start** (step 3b of `initAndGreetUser`) fills in only the lists that are missing: a list
+  made again from the stored text would lose the number.

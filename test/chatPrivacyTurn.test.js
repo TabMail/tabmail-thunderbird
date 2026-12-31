@@ -123,7 +123,7 @@ const converse = (names = ['getAgentResponse', 'resumeInterruptedTurn', 'retryLa
   '../../chatlink/modules/core.js': { isChatLinkMessage: () => false, relayStatusMessage: async () => {} },
   '../tools/core.js': { executeToolByName, getToolActivityLabel: async () => '', isServerSideTool: () => false },
   './idTranslator.js': { collectTurnRefs: () => [] },
-  './storedSnapshot.js': { storedSnapshot: async (text) => `<p>${text}</p>` },
+  './storedSnapshot.js': { storedSnapshot: async (text) => `<p>${text}</p>`, withItemNumbers: async (stored) => stored.text },
 });
 
 const sessionBreak = () => experimentFunctions(resolve('chat/modules/init.js'), ['_insertSessionBreak'], {

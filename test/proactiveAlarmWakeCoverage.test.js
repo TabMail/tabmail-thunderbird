@@ -196,6 +196,20 @@ it('a task result is stored encoded with its values, in the cache and the chat t
  expect(browser.notifications.create).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({message:'Your code is 482193.'}));
  isChatWindowOpen.mockResolvedValue(false);
 });
+it('a task result keeps an item link as it is stored: its numbers are the task\'s own, not the chat\'s',async()=>{
+ data['notifications.proactive_enabled']=false;data['task.enabled']=true;
+ await setDueTaskText();
+ const {ctx}=await import('../chat/modules/context.js');ctx.idTranslation.idMap.set(4823,'made-up-account:Inbox:<other@example.com>');
+ const text='See [Template]([CODE_jeb8351j14]).';const values=[{kind:'CODE',id:'jeb8351j14',value:'4823'}];
+ const {sendChat}=await import('../agent/modules/llm.js');sendChat.mockResolvedValue({assistant:'See [Template](4823).',assistant_encoded:{text,values}});
+ const mod=await import('../agent/modules/proactiveCheckin.js');mod.primeProactiveAlarmListener();
+ await [...listeners][0]({name:'tabmail-task-eval'});
+ await vi.waitFor(()=>expect(data.chat_turns?.some(t=>t._type==='task_result')).toBe(true));
+ const turn=data.chat_turns.find(t=>t._type==='task_result');
+ expect(turn.content).toContain(text);expect(turn.values).toEqual(values);
+ expect(turn._rendered).toContain('[CODE_jeb8351j14]');expect(turn._rendered).not.toContain('other@example.com');expect(JSON.stringify([turn._rendered,turn._refs??[]])).not.toContain('4823');
+ ctx.idTranslation.idMap.delete(4823);
+});
 it('a cached task result is delivered with the values cached beside it',async()=>{
  // Another device's run: the entry arrived through Device Sync with its values, and the turn keeps them.
  data['notifications.proactive_enabled']=false;data['task.enabled']=true;
