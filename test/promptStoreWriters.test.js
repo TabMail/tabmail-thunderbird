@@ -18,7 +18,7 @@ let pairCount = 3;
 const host = promptStoreHost();
 
 vi.mock('../agent/modules/utils.js', () => ({ log: vi.fn(), normalizeUnicode: (text) => text, saveChatLog: vi.fn() }));
-vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { events: {}, promptSemaphore: { leaseMs: 15000, acquireWaitMs: 20 } } }));
+vi.mock('../agent/modules/config.js', () => ({ SETTINGS: { events: {}, knowledgeBase: { defaultReminderDays: 14, defaultMaxEntries: 200 }, promptSemaphore: { leaseMs: 15000, acquireWaitMs: 20 } } }));
 vi.mock('../agent/modules/llm.js', () => ({ sendChat: vi.fn() }));
 vi.mock('../chat/modules/helpers.js', () => ({ formatTimestampForAgent: () => 'now', renderToPlainText: vi.fn(async (text) => text) }));
 const cursor = { advanced: [] };

@@ -393,14 +393,13 @@ function switchTab(promptType) {
 // Update KB entry count display
 function updateKbEntryCount() {
   const countSpan = document.getElementById("kb-entry-count");
-  const maxBulletsSlider = document.getElementById("kb-max-bullets");
   if (!countSpan) return;
 
   const content = shown.kb?.content || "";
   const lines = content.split("\n").filter(l => l.trim());
   // Exclude reminder lines (consistent with backend counting)
   const entryCount = lines.filter(l => !REMINDER_LINE_REGEX.test(l.trim())).length;
-  const maxBullets = maxBulletsSlider ? parseInt(maxBulletsSlider.value, 10) : 200;
+  const maxBullets = parseInt(document.getElementById("kb-max-bullets").value, 10);
 
   countSpan.textContent = `(${entryCount}/${maxBullets})`;
 }

@@ -302,6 +302,13 @@ export const SETTINGS = {
         legacyDefaultRules: 100,
         legacyDefaultChars: 16000,
     },
+    // The knowledge base limits while the user has set none: what an update sends and what the prompts page
+    // shows. The page saves both when either slider moves, so a number of its own there would become the limit.
+    // Must match iOS KBRefinementService and the values in prompts.html.
+    knowledgeBase: {
+        defaultReminderDays: 14,
+        defaultMaxEntries: 200,
+    },
     // Device sync (always-on sync via WebSocket relay)
     deviceSync: {
         broadcastDebounceMs: 500, // Debounce auto-broadcast after local edits (ms)

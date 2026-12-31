@@ -140,12 +140,6 @@ export async function saveActionConfig() {
     }
 }
 
-// KB Config defaults
-const KB_CONFIG_DEFAULTS = {
-    reminder_retention_days: 14,
-    max_bullets: 100,
-};
-
 /**
  * Load KB config from storage and sync UI sliders
  */
@@ -155,8 +149,8 @@ export async function loadKbConfig() {
         const obj = await browser.storage.local.get(key);
         const config = obj[key] || {};
 
-        const retention = config.reminder_retention_days || KB_CONFIG_DEFAULTS.reminder_retention_days;
-        const maxBullets = config.max_bullets || KB_CONFIG_DEFAULTS.max_bullets;
+        const retention = config.reminder_retention_days || SETTINGS.knowledgeBase.defaultReminderDays;
+        const maxBullets = config.max_bullets || SETTINGS.knowledgeBase.defaultMaxEntries;
 
         // Update slider values + displayed numbers
         const setSlider = (sliderId, valId, value) => {
@@ -183,8 +177,8 @@ export async function saveKbConfig() {
         const maxBulletsSlider = document.getElementById("kb-max-bullets");
 
         const config = {
-            reminder_retention_days: parseInt(reminderSlider?.value, 10) || KB_CONFIG_DEFAULTS.reminder_retention_days,
-            max_bullets: parseInt(maxBulletsSlider?.value, 10) || KB_CONFIG_DEFAULTS.max_bullets,
+            reminder_retention_days: parseInt(reminderSlider?.value, 10) || SETTINGS.knowledgeBase.defaultReminderDays,
+            max_bullets: parseInt(maxBulletsSlider?.value, 10) || SETTINGS.knowledgeBase.defaultMaxEntries,
         };
 
         const key = "user_prompts:kb_config";
