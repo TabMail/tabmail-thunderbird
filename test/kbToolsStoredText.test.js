@@ -43,6 +43,7 @@ const { clearExecutionState } = await import('../agent/modules/taskScheduler.js'
 const { hashReminder } = await import('../agent/modules/reminderStateStore.js');
 const { getTaskHash } = await import('../agent/modules/kbTaskParser.js');
 const { decodeStored } = await import('../agent/modules/privacyLoop.js');
+const { createIsolatedContext, processLLMResponseLLMtoTB } = await import('../chat/modules/idTranslator.js');
 
 const entry = (id, value) => ({ kind: 'CODE', id, value });
 const STORED = entry('a1b2c3d4e5', '482193');
@@ -280,17 +281,22 @@ describe('an entry is one line', () => {
   });
 });
 
-// The chat's numbers are its own, and a task runs later with numbers of its own (#685).
-describe('a task text that names an item by its number or ID', () => {
+// The chat's numbers are its own. A saved text is read later, in a chat or a task with numbers of its own (#685, #687).
+describe('a text to save that names an item by its number or ID', () => {
   const OLD = '- [Task] Schedule daily 09:00 [UTC], Send the old words';
   const at = { schedule_days: 'daily', schedule_time: '09:00' };
-  const run = { task_add: (text) => taskAdd.run({ text, ...at }, {}), task_edit: (text) => taskEdit.run({ find_text: 'old words', text }, {}) };
-  const EMAIL = 'reference specific emails', EVENT = 'reference specific events or contacts', TEMPLATE = 'Name the template instead', IDS = 'include item IDs';
+  const run = { task_add: (text, options = {}) => taskAdd.run({ text, ...at }, options), task_edit: (text, options = {}) => taskEdit.run({ find_text: 'old words', text }, options),
+    reminder_add: (text, options = {}) => reminderAdd.run({ text, due_date: '2099/01/02' }, options), kb_add: (statement, options = {}) => kbAdd.run({ statement }, options) };
+  const saved = (answer) => answer.ok === true || answer === 'Added to knowledge base.';
+  const EMAIL = "the email's subject", EVENT = "the event's title", CONTACT = "the person's name instead", TEMPLATE = "the template's name", IN_WORDS = 'with the number in words', IDS = 'include item IDs';
   const texts = [
     ['Tell me whether [Email](2) still needs an answer', EMAIL], ['Tell me whether [Email](account1:/Inbox:letter@example.com) still needs an answer', EMAIL],
-    ['Remind me of [Contact](3)', EVENT], ['Remind me of [Contact](book-1:card-7)', EVENT], ['Remind me of [Contact](3:1)', EVENT],
+    ['Remind me of [Contact](3)', CONTACT], ['Remind me of [Contact](book-1:card-7)', CONTACT], ['Remind me of [Contact](3:1)', CONTACT],
     ['Prepare me for [Event](4)', EVENT], ['Prepare me for [Event](5:6)', EVENT], ['Prepare me for [Event](calendar-1:event-7)', EVENT],
     ['Answer new questions with [Template](7)', TEMPLATE], ['Answer new questions with [Template](template-made-up-1)', TEMPLATE],
+    // The chat makes a link of these too, wherever it shows a text.
+    ['Answer [Email 2] tomorrow', IN_WORDS], ['Answer Bob (Email 12)', IN_WORDS], ['Answer Email 2 tomorrow', IN_WORDS], ['Answer email 2 tomorrow', IN_WORDS],
+    ['Email 2 people about it', IN_WORDS], ['Read the email 3 days before the trip', IN_WORDS], ['Send the Email 2024 report', IN_WORDS],
     // Checked as it would be saved: full-width brackets become plain ones, unseen characters go.
     ['Look at \u3010Email\u3011(2)', EMAIL], ['Look at [Email\u202E](2)', EMAIL],
     ['Read the email with unique_id: 2', IDS], ['Read the email with unique_id 2', IDS], ['Compare the emails (unique_id 2 and 3)', IDS], ['Read unique_ids: [2, 3]', IDS],
@@ -303,7 +309,7 @@ describe('a task text that names an item by its number or ID', () => {
     ctx.fsmSessions = {};
     host.acquires.length = 0;
     const { error } = await run[tool](text);
-    expect(error).toMatch(/^Scheduled task instructions must not /);
+    expect(error).toMatch(/^A saved text must not /);
     expect(error).toContain(advice);
     expect(ctx.fsmSessions).toEqual({});
     expect(host.acquires).toEqual([]);
@@ -316,14 +322,51 @@ describe('a task text that names an item by its number or ID', () => {
     'Answer new questions with my template Weekly report', 'Answer with the template "Invoice (2nd reminder)"', 'Use my [Weekly report] template',
     'Prepare me for the event Team meeting (Room 4)', 'Remind me of the meeting [Budget] (part 2)', 'Email Bob (my contact) at 9',
     'Read [the news](https://example.com/today) to me', 'See (https://example.com/a?id=2) and [1] for this', 'Look at [Event](https://example.com/meetup/4)',
-    'Check [Contact](http://example.com/contact) for a new number',
-    'Read https://example.com/show?event_id=42 to me', 'Read https://example.com/show?day=1&contact_id=42 to me', 'List each event_id and its title', 'Email 2 people about it',
-    'Read https://example.com/show?my_event_id=42 to me',
+    'Check [Contact](http://example.com/contact) for a new number', 'Remind me to [write to Bob](mailto:bob@example.com)',
+    'Read https://example.com/show?event_id=42 to me', 'Read https://example.com/show?day=1&contact_id=42 to me', 'List each event_id and its title', 'Email two people about it', 'Read the emails of the last 2 days', 'Read email from 2 January', 'Write an email to the 2nd person', 'My email #42 is old', 'Check my email 9am every day', 'Check my voicemail 2 times a day',
+    'Read https://example.com/show?my_event_id=42 to me', 'My order at the shop is #42', 'My order number is 42 (unique 7)',
   ];
   it.each(Object.keys(run).flatMap((tool) => ordinary.map((text) => [tool, text])))('%s saves the ordinary text "%s"', async (tool, text) => {
     storeKB(OLD);
-    expect((await run[tool](text)).ok).toBe(true);
+    expect(saved(await run[tool](text))).toBe(true);
     expect(writes.at(-1).content).toContain(text);
+  });
+
+  it('the chat puts no email in an ordinary text, also when it gave every number in it to one', () => {
+    const chat = createIsolatedContext();
+    for (let n = 1; n <= 3000; n++) chat.idMap.set(n, `account1:/Inbox:letter-${n}@example.com`);
+    for (const text of ordinary) expect(processLLMResponseLLMtoTB(text, chat)).toBe(text);
+    // The refused ones it would show as a link to that email.
+    for (const [text] of texts.filter(([, advice]) => advice === IN_WORDS)) expect(processLLMResponseLLMtoTB(text, chat)).toMatch(/\[email\]\(account1:\/Inbox:letter-\d+@example\.com\)/i);
+  });
+
+  it.each(Object.keys(run))('%s gives a refused text the same answer whatever it holds', async (tool) => {
+    storeKB(OLD);
+    const { error } = await run[tool]('Email 2 people about it');
+    const grouped = entry('d4e5f6a7b8', '4821 9302');
+    const options = flagged({ [tool === 'kb_add' ? 'statement' : 'text']: `My code for work email [CODE_${grouped.id}]` }, [grouped]);
+    expect(await run[tool](`My code for work email ${grouped.value}`, options)).toEqual({ error });
+    expect(options.handles).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it.each(Object.keys(run))('%s saves the same wish once it names the email by its subject', async (tool) => {
+    storeKB(OLD);
+    const { error } = await run[tool]('Answer [Email](2) tomorrow');
+    expect(error).toContain('Call the tool again');
+    expect(writes).toEqual([]);
+    expect(saved(await run[tool]('Answer the email "Made-up trip plan" tomorrow'))).toBe(true);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toContain('Answer the email "Made-up trip plan" tomorrow');
+  });
+
+  it('a reminder and a note that already hold a number stay when another is added', async () => {
+    const held = '- [Reminder] Answer [Email](1)\n- [Pinned] The trip plan is in [Email](2).';
+    storeKB(held);
+    expect(saved(await run.reminder_add('Call the club'))).toBe(true);
+    expect(saved(await run.kb_add('I like tea'))).toBe(true);
+    for (const { content } of writes) expect(content.startsWith(held)).toBe(true);
+    expect(writes).toHaveLength(2);
   });
 
   it('task_edit changes the time of a task that already holds a number, and its text stays', async () => {

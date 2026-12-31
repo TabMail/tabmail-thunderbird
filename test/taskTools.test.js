@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../agent/modules/utils.js", () => ({ log: () => {} }));
 
-const { itemReferenceError } = await import("../agent/modules/kbTaskParser.js");
+const { itemReferenceError } = await import("../chat/modules/kbEntry.js");
 
 // ---------------------------------------------------------------------------
 // Replicated formatTaskEntry from task_add.js

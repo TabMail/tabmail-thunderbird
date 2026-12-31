@@ -8,7 +8,7 @@ import { SETTINGS } from "../../agent/modules/config.js";
 import { editText } from "../../agent/modules/promptStore.js";
 import { entryLine, oneLine, storedArgument, storedPiece } from "../../agent/modules/storedText.js";
 import { log, normalizeUnicode } from "../../agent/modules/utils.js";
-import { withEntry } from "../modules/kbEntry.js";
+import { itemReferenceError, withEntry } from "../modules/kbEntry.js";
 
 /**
  * Build a formatted KB reminder entry from structured params.
@@ -45,6 +45,11 @@ export async function run(args = {}, options = {}) {
     if (!text) {
       log(`[TMDBG Tools] reminder_add: missing or empty 'text'`, "error");
       return { error: "missing text" };
+    }
+    const refusal = itemReferenceError(text);
+    if (refusal) {
+      log(`[TMDBG Tools] reminder_add: rejected, the text names a specific item`, "error");
+      return { error: refusal };
     }
 
     // Validate due_date format if provided (YYYY/MM/DD)

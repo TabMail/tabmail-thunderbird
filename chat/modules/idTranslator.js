@@ -11,6 +11,12 @@ import { log } from "../../agent/modules/utils.js";
 import { ctx } from "./context.js";
 import { loadIdMap, saveIdMap, saveIdMapImmediate } from "./persistentChatStore.js";
 
+/**
+ * "Email 2": an email named by its number in plain words, which the chat shows as a link (processStringLLMtoTB).
+ * itemReferenceError (kbEntry.js) refuses the same words in a text to be saved.
+ */
+export const EMAIL_BY_NUMBER = /\b(Email|email)\s+(\d+)\b/;
+
 // Collector for per-turn ref bookkeeping. When non-null, toRealId records every
 // numeric ID it resolves. Only active during collectTurnRefs() calls in the main
 // chat window — headless sessions never set this.
@@ -300,7 +306,7 @@ function processStringLLMtoTB(str, overrideCtx) {
   });
 
   // Handle "Email xx" patterns (no brackets or parentheses) - convert to [Email](realId)
-  processed = processed.replace(/\b(Email|email)\s+(\d+)\b/g, (match, type, numericId) => {
+  processed = processed.replace(new RegExp(EMAIL_BY_NUMBER, "g"), (match, type, numericId) => {
     log(`[TMDBG IDTranslator] Found "Email xx" pattern: ${match} -> type: ${type}, numericId: ${numericId}`);
     const realId = toRealId(Number(numericId), overrideCtx);
     const result = realId ? `[${type}](${realId})` : match;
