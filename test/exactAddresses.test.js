@@ -87,16 +87,24 @@ const ADDRESSES = [
   'https://en.example.org/wiki/Name',
   'https://en.example.org/wiki/Name_(city)',
   'https://docs.example.com/guide;v=2/start',
+  'https://en.example.org/~sam/New_Name_(city)/a*b[1]?page=1&view=2',
 ];
 const CITY = ADDRESSES[4];
 
-/** What stands as the "Trip plan" link's address in `text`. */
-function linkAddress(text) {
-  const line = text.slice(text.indexOf('[Trip plan](') + '[Trip plan]('.length).split('\n')[0];
-  return line.slice(0, line.lastIndexOf(')'));
+const html = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+/** An email's link to `address`, its words "Trip plan" or the address itself. */
+const emailLink = (address, asWords) => `<p><a href="${html(address)}">${asWords ? html(address) : 'Trip plan'}</a></p>`;
+/** What stands as the words and as the address of the link in the line of `text` that starts with one. */
+function linkParts(text) {
+  const [, words, address] = text.match(/^\[((?:\\.|[^\\\n])*?)\]\((.*)\)$/m);
+  return { words, address };
 }
 /** `address` as the AI reads it: what the add-on's own reader writes for a link of an email. */
-const given = (address) => linkAddress(stripHtml(`<p><a href="${address}">Trip plan</a></p>`));
+const given = (address) => linkParts(stripHtml(emailLink(address, false))).address;
+/** The same where the address is the link's own words. */
+const givenAsWords = (address) => linkParts(stripHtml(emailLink(address, true))).words;
+/** `address` as an email's own link words stand in a draft: exact, but with its marks where square brackets in them would end the words. */
+const shownAsWords = (address) => (address.includes('[') ? givenAsWords(address) : address);
 /** What getSuggestion answers the compose window for its empty or typed draft. */
 const suggestion = (userMessage) => h.message({ type: 'getSuggestion', context: { userMessage } }, { tab: { id: 41 } });
 
@@ -108,18 +116,57 @@ beforeEach(() => {
 describe('exactAddresses', () => {
   it.each(ADDRESSES)('reads %s exact again, on its own and in a link', (address) => {
     for (const inMarkdownLinks of [true, false]) {
-      expect(exactAddresses(`Here it is: ${given(address)} (see you)`, { inMarkdownLinks })).toBe(`Here it is: ${address} (see you)`);
+      for (const copied of [given(address), givenAsWords(address)]) {
+        expect(exactAddresses(`Here it is: ${copied} (see you)`, { inMarkdownLinks })).toBe(`Here it is: ${address} (see you)`);
+      }
       expect(exactAddresses(address, { inMarkdownLinks })).toBe(address);
     }
     const link = `Here is [the plan](${given(address)}).`;
     expect(exactAddresses(link, { inMarkdownLinks: false })).toBe(link);
     expect(exactAddresses(link, { inMarkdownLinks: true })).toBe(`Here is [the plan](${address}).`);
+    expect(exactAddresses(`[${givenAsWords(address)}](${given(address)})`, { inMarkdownLinks: true })).toBe(`[${shownAsWords(address)}](${address})`);
   });
 
-  it.each([['\\', '\\'], ['(', '('], [')', ')'], ['&lt;', '<'], ['&gt;', '>'], [';', ';']])('reads the sign %s back', (sign, plain) => {
-    const marked = given(`https://files.example.com/a${sign}b`);
-    expect(marked, 'control: the reader marks it').toBe(`https://files.example.com/a\\${plain}b`);
-    expect(exactAddresses(marked, { inMarkdownLinks: false })).toBe(`https://files.example.com/a${plain}b`);
+  // In a link of a draft the marks go only where the link reads back whole with the exact text.
+  it.each([
+    ['only an opening bracket', 'https://files.example.com/a(1/b', 'https://files.example.com/a(1/b'],
+    ['a pair, one inside another', 'https://files.example.com/a(b(1))/c', 'https://files.example.com/a(b(1))/c'],
+    ['a semicolon', 'https://files.example.com/a;b', 'https://files.example.com/a;b'],
+    ['only a closing bracket', 'https://files.example.com/a)1/b', 'https://files.example.com/a\\)1/b'],
+    ['a closing and an opening bracket', 'https://files.example.com/a)(1/b', 'https://files.example.com/a\\)\\(1/b'],
+    ['one closing bracket more', 'https://files.example.com/a(1))/b', 'https://files.example.com/a\\(1\\)\\)/b'],
+    ['a real backslash before a bracket', 'https://files.example.com/a\\(1)/b', 'https://files.example.com/a\\\\\\(1\\)/b'],
+    ['a real backslash', 'https://files.example.com/a\\b', 'https://files.example.com/a\\\\b'],
+  ])('in a link of a draft, an address with %s', (_, address, inLink) => {
+    const link = `[the plan](${given(address)})`;
+    expect(exactAddresses(`See ${link}, (${link})`, { inMarkdownLinks: true })).toBe(`See [the plan](${inLink}), ([the plan](${inLink}))`);
+    expect(exactAddresses(`See ${link}`, { inMarkdownLinks: false }), 'on a screen: as written').toBe(`See ${link}`);
+    expect(exactAddresses(`See ${given(address)}`, { inMarkdownLinks: true }), 'on its own: exact').toBe(`See ${address}`);
+  });
+
+  it('keeps the marks of a link only in the part that needs them', () => {
+    const at = (words, address) => exactAddresses(`[${words}](${address})`, { inMarkdownLinks: true });
+    expect(at('https://a.example/x\\_y', 'https://a.example/x\\)y')).toBe('[https://a.example/x_y](https://a.example/x\\)y)');
+    expect(at('https://a.example/x\\[1\\]', 'https://a.example/x\\(1\\)')).toBe('[https://a.example/x\\[1\\]](https://a.example/x(1))');
+    expect(at('https://a.example/x\\[1', 'https://a.example/y\\;1'), 'only an opening square bracket').toBe('[https://a.example/x\\[1](https://a.example/y;1)');
+    expect(at('https://a.example/x\\\\\\_y', 'https://a.example/y\\;1'), 'a real backslash').toBe('[https://a.example/x\\\\\\_y](https://a.example/y;1)');
+    expect(at('a \\[note\\]', 'notes\\(1\\)'), 'no address: as written').toBe('[a \\[note\\]](notes\\(1\\))');
+  });
+
+  it.each([
+    ...['\\', '(', ')', '<', '>', ';'].map((sign) => [sign, "a link's address", given]),
+    ...['\\', '[', ']', '`', '*', '_', '<', '>', '~'].map((sign) => [sign, "a link's words", givenAsWords]),
+  ])('reads the sign %s back from %s', (sign, _, read) => {
+    const marked = read(`https://files.example.com/a${sign}b`);
+    expect(marked, 'control: the reader marks it').toBe(`https://files.example.com/a\\${sign}b`);
+    expect(exactAddresses(marked, { inMarkdownLinks: false })).toBe(`https://files.example.com/a${sign}b`);
+  });
+
+  it.each(['https://files.example.com/r?a=1&b=2', 'https://files.example.com/r?a=1&amp;b=2'])('reads the ampersand of %s back, once', (address) => {
+    expect(givenAsWords(address), 'control: the reader marks each one').toBe(address.replaceAll('&', '&amp;'));
+    expect(given(address), 'control: the reader marks the semicolon').toBe(address.replaceAll(';', '\\;'));
+    for (const copied of [given(address), givenAsWords(address)]) expect(exactAddresses(copied, { inMarkdownLinks: false })).toBe(address);
+    expect(exactAddresses('Q&amp;A', { inMarkdownLinks: false }), 'no address: as written').toBe('Q&amp;A');
   });
 
   it.each([
@@ -129,6 +176,7 @@ describe('exactAddresses', () => {
     // The address ends at a space or a new line.
     ['https://a.example.com/x\\(1\\) and \\(this\\)', 'https://a.example.com/x(1) and \\(this\\)'],
     ['https://a.example.com/x\n\\(this\\)', 'https://a.example.com/x\n\\(this\\)'],
+    ['https://a.example.com/x\u00A0\\(this\\)', 'https://a.example.com/x\u00A0\\(this\\)'],
     // Another backslash in an address, and one at the end.
     ['https://a.example.com/x\\y\\', 'https://a.example.com/x\\y\\'],
     // Capital letters, a mail address, two addresses.
@@ -160,14 +208,16 @@ describe('exactAddresses', () => {
 });
 
 describe('a text the AI wrote', () => {
-  it.each(ADDRESSES)('a prepared reply puts %s in the draft', async (address) => {
-    h.html = `<p>Can you send me the trip plan again?</p><p><a href="${address}">Trip plan</a></p>`;
+  // The second time the email shows the address itself as the link's words, and the model copies those.
+  it.each(ADDRESSES.flatMap((address) => [[address, false], [address, true]]))('a prepared reply puts %s in the draft (copied from the words: %s)', async (address, asWords) => {
+    h.html = `<p>Can you send me the trip plan again?</p>${emailLink(address, asWords)}`;
     let sent;
     h.send.mockImplementation(async (messages, options) => {
       const loop = new PrivacyToolLoop(options.privacyReader, options.privacyScope(engine));
       sent = loop.prepare({ messages }).messages.map((m) => Object.values(m).join('\n')).join('\n');
-      const link = linkAddress(sent);
-      const answer = JSON.stringify({ subject: 'Re: Plan', body: `Here it is: ${link} or [the plan](${link})`, text_message: '', change_command: '' });
+      const link = linkParts(sent);
+      const copied = asWords ? link.words : link.address;
+      const answer = JSON.stringify({ subject: 'Re: Plan', body: `Here it is: ${copied} or [${asWords ? copied : 'the plan'}](${link.address})`, text_message: '', change_command: '' });
       return { assistant: loop.restoredAnswer(answer), assistant_encoded: loop.encodedAnswer(answer) };
     });
     await cacheReply('synthetic:key', header, {});
@@ -175,7 +225,7 @@ describe('a text the AI wrote', () => {
     // As composeTracker copies it for the window.
     const { reply, values } = h.store['reply:synthetic:key'];
     h.store['activePrecompose:41'] = { content: reply, values, directReplace: false };
-    expect((await suggestion('')).suggestion).toBe(`Here it is: ${address} or [the plan](${address})`);
+    expect((await suggestion('')).suggestion).toBe(`Here it is: ${address} or [${asWords ? shownAsWords(address) : 'the plan'}](${address})`);
   });
 
   it('a compose edit gives the draft the exact address', () => {
@@ -191,6 +241,10 @@ describe('a text the AI wrote', () => {
     const text = `See ${given(CITY)}`;
     const shown = await decodedSummary({ blurb: text, detailed: `${text} ${link}`, todos: text, reminder: { content: text }, values: [] });
     expect(shown).toEqual({ blurb: `See ${CITY}`, detailed: `See ${CITY} ${link}`, todos: `See ${CITY}`, reminder: { content: `See ${CITY}` } });
+    const words = givenAsWords(CITY);
+    expect((await decodedSummary({ blurb: `See ${words}`, values: [] })).blurb).toBe(`See ${CITY}`);
+    const whole = `See [${words}](${given(CITY)})`;
+    expect((await decodedSummary({ blurb: whole, values: [] })).blurb, "a whole link stands with its marks").toBe(whole);
     // An address that was hidden from the model as a whole: exact once its value is back.
     const values = [{ kind: 'CODE', id: 'a1b2c3d4e5', value: given(CITY) }];
     expect((await decodedSummary({ blurb: 'See [CODE_a1b2c3d4e5]', values })).blurb).toBe(`See ${CITY}`);

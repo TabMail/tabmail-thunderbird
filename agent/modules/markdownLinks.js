@@ -18,6 +18,7 @@ const LINK_LABEL_WHITESPACE_CLUSTER = /^\p{White_Space}/u;
 const LINK_LABEL_ESCAPED = new Set(["\\", "[", "]", "`", "*", "_", "<", ">", "~"]);
 const LINK_ADDRESS_ENCODED = /^[\p{Cc}\p{Cf}\p{White_Space}]$/u;
 const LINK_ADDRESS_ESCAPED = new Set(["\\", "(", ")", "<", ">", ";"]);
+const LINK_ESCAPED = LINK_LABEL_ESCAPED.union(LINK_ADDRESS_ESCAPED);
 
 /** `text` without the Unicode white space at its ends (`trim` differs: it keeps U+0085 and drops U+FEFF). */
 function trimmedWhiteSpace(text) {
@@ -173,44 +174,73 @@ const ADDRESS_SCHEMES = ["http://", "https://", "mailto:"].map((scheme) => Array
 /**
  * `text`, written by the AI, with each web and mail address as the email has it, as iOS
  * `EmailFilter.exactAddresses` does. The AI reads an email's links in `markdownLink`'s form,
- * `Name_\(city\)` for `Name_(city)`, and an address it writes on its own keeps those
- * backslashes. From `http://`, `https://` or `mailto:` to the next white space, the backslash
- * of each pair that form writes is dropped. A Markdown link stays as written unless
- * `inMarkdownLinks`: a text that leaves as raw characters (an email) needs the exact address
- * there too.
+ * `Name_\(city\)` for `Name_(city)`, or `Name\_(city)` and `&amp;` where the address is the
+ * link's own words, and an address it writes on its own keeps those marks. From `http://`,
+ * `https://` or `mailto:` to the next white space, the backslash of each pair that form writes
+ * is dropped and `&amp;` is `&`. A Markdown link stays as written unless `inMarkdownLinks`: a
+ * text that leaves as raw characters (an email) needs the exact address there too (`exactLink`).
  *
  * For text the AI wrote, as it is read for a screen or an email; never for a text only a person
- * typed. A real backslash comes doubled and is kept. Accepted, rare: one right before one of
- * those signs is lost when the email's plain text itself holds such a pair, when the AI takes it
- * over from a typed draft, or when a text passes here twice (a draft written in the chat).
+ * typed. A real backslash comes doubled and a real `&amp;` marked (`&amp;amp;`, `&amp\;`), so both
+ * are kept. Accepted, rare: a backslash right before one of those signs, or an `&amp;`, is lost
+ * when the email's plain text itself holds it, when the AI takes it over from a typed draft, or
+ * when a text passes here twice (a draft written in the chat).
  * @param {*} text - A non-string is returned as it is.
  * @param {{inMarkdownLinks: boolean}} where
  */
 export function exactAddresses(text, { inMarkdownLinks }) {
-    if (typeof text !== "string" || !text.includes("\\")) return text;
+    if (typeof text !== "string" || !/\\|&amp;/.test(text)) return text;
     const s = Array.from(text);
-    const links = inMarkdownLinks ? [] : markdownLinkRanges(s);
-    let next = 0;
+    let out = "";
+    let copied = 0;
+    for (const link of markdownLinkRanges(s)) {
+        out += withoutMarks(s.slice(copied, link.source.start));
+        out += inMarkdownLinks ? exactLink(s, link) : s.slice(link.source.start, link.source.end).join("");
+        copied = link.source.end;
+    }
+    return out + withoutMarks(s.slice(copied));
+}
+
+/** The code points `s`, no Markdown link among them, with the addresses in them exact. */
+function withoutMarks(s) {
     let inAddress = false;
     let out = "";
     for (let i = 0; i < s.length; i++) {
-        if (links[next]?.source.start === i) {
-            const { end } = links[next++].source;
-            out += s.slice(i, end).join("");
-            inAddress = false;
-            i = end - 1;
-            continue;
-        }
         if (WHITE_SPACE_CHAR.test(s[i])) {
             inAddress = false;
         } else if (!inAddress) {
             inAddress = ADDRESS_SCHEMES.some((scheme) => scheme.every((ch, k) => s[i + k]?.toLowerCase() === ch));
-        } else if (s[i] === "\\" && LINK_ADDRESS_ESCAPED.has(s[i + 1])) {
+        } else if (s[i] === "\\" && LINK_ESCAPED.has(s[i + 1])) {
             i++;
+        } else if (s[i] === "&" && s.slice(i, i + 5).join("") === "&amp;") {
+            out += "&";
+            i += 4;
+            continue;
         }
         out += s[i];
     }
     return out;
+}
+
+/**
+ * A link of `s` with an exact address in its words and in its address, each only where
+ * `markdownLinkRanges` reads the link back whole with exactly that text. Elsewhere, as with
+ * `a)b`, the marks are what shows where the link ends, and stay.
+ */
+function exactLink(s, { label, destination }) {
+    const exact = (range, readsBack) => {
+        const text = withoutMarks(s.slice(range.start, range.end));
+        return readsBack(text) ? text : s.slice(range.start, range.end).join("");
+    };
+    const words = exact(label, (text) => isWholeLink(text, "x"));
+    return `[${words}](${exact(destination, (text) => isWholeLink("x", text))})`;
+}
+
+/** Whether `[label](destination)` reads as a link with exactly these two, and so as nothing but that link. */
+function isWholeLink(label, destination) {
+    const s = Array.from(`[${label}](${destination})`);
+    const [link] = markdownLinkRanges(s);
+    return link !== undefined && markdownUnescaped(s, link.label) === label && markdownUnescaped(s, link.destination) === destination;
 }
 
 /**
