@@ -5,7 +5,7 @@
 // calendarSearchTool.test.js — Tests for pure-logic internal functions from
 // chat/tools/calendar_search.js, exported via _testExports.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -417,28 +417,33 @@ describe('resolveDateRange', () => {
     const now = new Date();
     const year = now.getFullYear();
     const result = resolveDateRange({ from_date: `${year}-06-15` });
-    // The fromIso should represent June 15 start of day
-    expect(result.fromIso).toContain(`${year}`);
-    expect(result.fromIso).toContain('06');
-    expect(result.fromIso).toContain('15');
+    expect(new Date(result.fromIso).getTime()).toBe(new Date(year, 5, 15).getTime());
   });
 
   it('handles date-only to_date (YYYY-MM-DD) by parsing at end of day', () => {
     const now = new Date();
     const year = now.getFullYear();
     const result = resolveDateRange({ to_date: `${year}-06-20`, from_date: `${year}-06-15` });
-    // to_date should include 23:59:59
-    expect(result.toIso).toContain(`${year}`);
-    expect(result.toIso).toContain('06');
-    expect(result.toIso).toContain('20');
+    expect(new Date(result.toIso).getTime()).toBe(new Date(year, 5, 20, 23, 59, 59).getTime());
   });
 
-  it('defaults to today when no from_date or to_date provided', () => {
-    const result = resolveDateRange({});
-    const now = new Date();
-    const year = String(now.getFullYear());
-    expect(result.fromIso).toContain(year);
-    expect(result.toIso).toContain(year);
+  describe('with no from_date or to_date', () => {
+    const year = new Date().getFullYear();
+    const leapYear = [0, 1, 2, 3, 4, 5, 6, 7].map(n => year + n).find(y => new Date(y, 1, 29).getMonth() === 1);
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ['the real date', new Date()],
+      ['an ordinary day', new Date(year, 5, 15, 10, 30)],
+      ['a leap day', new Date(leapYear, 1, 29, 10, 30)],
+      ['the last day of the year', new Date(year, 11, 31, 10, 30)],
+    ])('is today, from its midnight to the next: %s', (_day, now) => {
+      vi.useFakeTimers({ now, toFake: ['Date'] });
+      const result = resolveDateRange({});
+      const midnight = (days) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).getTime();
+      expect(new Date(result.fromIso).getTime()).toBe(midnight(0));
+      expect(new Date(result.toIso).getTime()).toBe(midnight(1));
+    });
   });
 
   it('defaults to from_date + 1 day when to_date not provided but from_date is', () => {
