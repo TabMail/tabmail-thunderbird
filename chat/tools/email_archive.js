@@ -103,6 +103,8 @@ export async function run(args = {}, options = {}) {
 
 async function _runArchiveEmails(args = {}, options = {}) {
   const norm = await normalizeArgs(args);
+  // Stopped while they were looked up: no card, the next message is a new one.
+  if (options.stopped?.aborted) return;
 
   // Mark FSM context and enter initial state (FSM state name stays email_archive_list)
   try { ctx.activeToolCallId = options?.callId || ctx.activeToolCallId || null; } catch (_) {}

@@ -18,11 +18,13 @@ import { emailLines, EMAILS_NOT_FOUND } from "../modules/saveConfirm.js";
 import { relayFsmConfirmation, buildEmailListSummary } from "../../chatlink/modules/fsm.js";
 
 export async function runStateDeleteListEmails() {
+  const pid = ctx.activePid || ctx.activeToolCallId || 0;
+  // Stop can end the call while its emails are looked up or listed; it then shows and asks nothing more.
+  const ended = () => (ctx.activePid || ctx.activeToolCallId || 0) !== pid;
   const agentBubble = await createNewAgentBubble("Finding emails to delete...");
 
   let deleteContextArray = [];
   try {
-    const pid = ctx.activePid || ctx.activeToolCallId || 0;
     const sess = pid ? (ctx.fsmSessions[pid] ||= {}) : {};
     // Set, also empty, when the call named emails; the tagged ones are listed only for a call that named none.
     const overrideIds = sess.overrideInternalIds;
@@ -96,6 +98,8 @@ export async function runStateDeleteListEmails() {
     );
   }
 
+  if (ended()) return;
+
   // One entry per message: a repeated id (e.g. the same unique_id sent twice)
   // would otherwise be moved once and then reported as not moved.
   {
@@ -132,18 +136,20 @@ export async function runStateDeleteListEmails() {
         ...await decodedSummary({ blurb: itm.blurb || "", todos: itm.todos || "", values: itm.values }),
       })));
 
-      ctx.selectedEmailList = uiArray.map((e) => ({
+      if (ended()) return;
+      // Each call keeps its own list: its card shows it, and the confirmed step works through it.
+      const emails = ((ctx.fsmSessions[pid] ||= {}).emails = uiArray.map((e) => ({
         uniqueId: e.uniqueId,
         messageId: e.messageId, // Keep for backward compatibility
-      }));
-      window.selectedEmailList = ctx.selectedEmailList;
+      })));
 
       const container = document.getElementById("chat-container");
-      await renderEmailSelectionList(container, uiArray, { delay: 45 });
+      await renderEmailSelectionList(container, uiArray, { delay: 45, selection: emails });
     } catch (uiErr) {
       log(`[TMDBG DeleteList] Failed to render UI: ${uiErr}`, "error");
     }
 
+    if (ended()) return;
     assistantText += "[Interactive list of emails to delete]\n\n";
 
     const confirmBubble = await createNewAgentBubble("Thinking...");
@@ -179,7 +185,6 @@ export async function runStateDeleteListEmails() {
     streamText(agentBubble, assistantText);
 
     try {
-      const pid = ctx.activePid || ctx.activeToolCallId || 0;
       if (pid) {
         const sess = (ctx.fsmSessions[pid] ||= {});
         const reason = sess.overrideInternalIds ? EMAILS_NOT_FOUND : "The list of emails to delete is empty.";
@@ -197,16 +202,17 @@ export async function runStateDeleteListEmails() {
 }
 
 export async function runStateDeleteExecute() {
+  const emails = ctx.fsmSessions[ctx.activePid || ctx.activeToolCallId || 0]?.emails || [];
   const agentBubble = await createNewAgentBubble("Deleting emails...");
   log(
-    `[DeleteExecute] Starting deletion of ${ctx.selectedEmailList.length} email(s).`
+    `[DeleteExecute] Starting deletion of ${emails.length} email(s).`
   );
 
   let deletedCount = 0;
   const trashCache = new Map();
 
   const notMoved = [];
-  for (const email of ctx.selectedEmailList) {
+  for (const email of emails) {
     const countBefore = deletedCount;
     try {
       try {
@@ -276,7 +282,7 @@ export async function runStateDeleteExecute() {
 
   // Record what actually moved so completeExecution reports it truthfully;
   // a run where nothing moved is a failure, not a success.
-  const requestedCount = ctx.selectedEmailList.length;
+  const requestedCount = emails.length;
   const execPid = ctx.activePid || ctx.activeToolCallId || 0;
   const execSess = execPid ? ctx.fsmSessions[execPid] : null;
   if (execSess) execSess.deleteResult = { requested: requestedCount, deleted: deletedCount, notMoved };

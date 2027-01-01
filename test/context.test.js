@@ -33,7 +33,6 @@ describe('ctx shape', () => {
     expect(ctx).toHaveProperty('state');
     expect(ctx).toHaveProperty('activePid');
     expect(ctx).toHaveProperty('awaitingPid');
-    expect(ctx).toHaveProperty('selectedEmailList');
     expect(ctx).toHaveProperty('selectedRecipientList');
     expect(ctx).toHaveProperty('selectedMessageIds');
     expect(ctx).toHaveProperty('greetedUser');

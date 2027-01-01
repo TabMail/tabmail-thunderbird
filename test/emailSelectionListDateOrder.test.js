@@ -62,8 +62,7 @@ beforeEach(() => {
     uniqueId: 'u' + header.id, internalId: header.id, subject: header.subject, from: header.author,
     date: formatTimestampForAgent(header.date), dateMs: header.date.getTime(), action: ctx.reviewAction, blurb: '', todos: '',
   }))));
-  Object.assign(ctx, { activePid: 'review', fsmSessions: { review: {} }, selectedEmailList: [], reviewAction: '' });
-  window.selectedEmailList = ctx.selectedEmailList;
+  Object.assign(ctx, { activePid: 'review', fsmSessions: { review: {} }, reviewAction: '' });
 });
 
 afterEach(() => {

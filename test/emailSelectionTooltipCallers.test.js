@@ -51,8 +51,7 @@ beforeEach(() => {
     uniqueId: 'u' + header.id, internalId: header.id, subject: header.subject, from: header.author,
     date: header.date, dateMs: header.date.getTime(), action: ctx.reviewAction, blurb: header.blurb, todos: header.todos, values: header.values,
   }))));
-  Object.assign(ctx, { activePid: 'review', fsmSessions: { review: {} }, selectedEmailList: [], reviewAction: '' });
-  window.selectedEmailList = ctx.selectedEmailList;
+  Object.assign(ctx, { activePid: 'review', fsmSessions: { review: {} }, reviewAction: '' });
 });
 
 afterEach(() => {
@@ -102,13 +101,14 @@ describe('the email selection tooltip in the lists its callers show', () => {
     ['a list only shown', true],
   ])('%s shows each row its own tooltip text', async (_label, displayOnly) => {
     const items = h.headers.map(header => ({ ...header, uniqueId: 'u' + header.id, messageId: header.id, from: header.author }));
-    await renderEmailSelectionList(document.getElementById('chat-container'), items, { delay: 0, displayOnly });
+    const selection = [];
+    await renderEmailSelectionList(document.getElementById('chat-container'), items, { delay: 0, displayOnly, selection });
     hoverEachRow();
     if (!displayOnly) {
       const inputs = [...document.querySelectorAll('input')];
       expect(inputs.every(input => input.checked)).toBe(true);
       inputs[0].closest('.email-item-row').click();
-      expect(window.selectedEmailList.map(item => item.uniqueId)).toEqual(['u2']);
+      expect(selection.map(item => item.uniqueId)).toEqual(['u2']);
     }
   });
 
@@ -122,10 +122,9 @@ describe('the email selection tooltip in the lists its callers show', () => {
       ctx.fsmSessions.review.overrideInternalIds = source === 'given' ? [1, 2] : undefined;
       await run();
       hoverEachRow();
-      expect(window.selectedEmailList).toBe(ctx.selectedEmailList);
-      expect(ctx.selectedEmailList.map(item => item.uniqueId)).toEqual(['u1', 'u2']);
+      expect(ctx.fsmSessions.review.emails.map(item => item.uniqueId)).toEqual(['u1', 'u2']);
       document.querySelector('.email-item-row').click();
-      expect(ctx.selectedEmailList.map(item => item.uniqueId)).toEqual(['u2']);
+      expect(ctx.fsmSessions.review.emails.map(item => item.uniqueId)).toEqual(['u2']);
     }
   });
 
