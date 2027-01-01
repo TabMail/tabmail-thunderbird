@@ -14,7 +14,7 @@ import { getTrashFolderForHeader, log } from "../../agent/modules/utils.js";
 
 import { createNewAgentBubble } from "../chat.js";
 import { awaitUserInput } from "../modules/converse.js";
-import { EMAILS_NOT_FOUND } from "../modules/saveConfirm.js";
+import { emailLines, EMAILS_NOT_FOUND } from "../modules/saveConfirm.js";
 import { relayFsmConfirmation, buildEmailListSummary } from "../../chatlink/modules/fsm.js";
 
 export async function runStateDeleteListEmails() {
@@ -261,7 +261,7 @@ export async function runStateDeleteExecute() {
         );
       }
     } finally {
-      if (deletedCount === countBefore) notMoved.push(email.uniqueId || email.messageId || "unknown");
+      if (deletedCount === countBefore) notMoved.push(email.uniqueId);
     }
   }
 
@@ -284,7 +284,7 @@ export async function runStateDeleteExecute() {
     if (execSess) {
       execSess.failReason = requestedCount === 0
         ? "No emails were selected."
-        : `None of the ${requestedCount} selected email(s) could be deleted: ${notMoved.join(", ")}.`;
+        : `None of the ${requestedCount} selected email(s) could be deleted:\n${emailLines(notMoved)}`;
     }
     ctx.state = "exec_fail";
   } else {

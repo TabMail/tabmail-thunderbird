@@ -8,6 +8,7 @@ import { oneLine } from "../../agent/modules/storedText.js";
 import { markSavedByAssistant } from "../../agent/modules/userContacts.js";
 import { log } from "../../agent/modules/utils.js";
 import { changedContact } from "../modules/contacts.js";
+import { idLine } from "../modules/idTranslator.js";
 import { askBeforeSaving, CHANGED_MEANWHILE, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
@@ -75,7 +76,7 @@ async function ensureContactInDefaultBook(contactId, defaultParentId) {
     return { ok: true, contact: c };
   } catch (e) {
     log(`[TMDBG Tools] contacts_edit: failed to load contact '${contactId}': ${e}`, "error");
-    return { ok: false, error: String(e) };
+    return { ok: false, error: `The address book could not be read.\n${idLine("addressbook_id", defaultParentId)}` };
   }
 }
 
@@ -107,6 +108,7 @@ export async function run(args = {}, options = {}) {
     const { before, after } = changed;
     const labels = Object.keys(after).filter((label) => before[label] !== after[label]);
     if (labels.length === 0) return `No change (the contact already reads like that).`;
+    let shown;
     return askBeforeSaving("contacts_edit", options, {
       title: "I'm ready to change this contact:",
       lines: [
@@ -118,29 +120,37 @@ export async function run(args = {}, options = {}) {
       ],
       question: "Should I go ahead and change it?",
       done: "Contact changed.",
-    }, () => save(targetId, parentId, vCard, changed.vCard));
+      failed: () => shown,
+    }, async () => {
+      const saved = await save(targetId, parentId, vCard, changed.vCard);
+      shown = saved.shown;
+      return saved.answer;
+    });
   } catch (e) {
     log(`[TMDBG Tools] contacts_edit failed: ${e}`, "error");
-    return { error: String(e || "unknown error in contacts_edit") };
+    return { error: "The contact could not be changed." };
   }
 }
 
+/** Saves the change: the `answer` for the assistant, which names the contact by its ID, and, when it failed, what is `shown` to the user. */
 async function save(targetId, parentId, shownVCard, updatedVCard) {
+  let could = "found";
   try {
     // The change was made from the contact the card showed. contacts.get is current here only because run() has listed the
     // book (ensureContactInDefaultBook); a second list would freeze Thunderbird 140 once more with a large book.
     const contact = await browser.addressBooks.contacts.get(targetId);
-    if (contact.parentId !== parentId || vCardOf(contact) !== shownVCard) return { error: CHANGED_MEANWHILE };
+    if (contact.parentId !== parentId || vCardOf(contact) !== shownVCard) return { answer: { error: CHANGED_MEANWHILE }, shown: CHANGED_MEANWHILE };
+    could = "changed";
 
     log(`[TMDBG Tools] contacts_edit: updating contact '${targetId}' in address book '${parentId}' (vCard length=${updatedVCard.length})`);
     // Thunderbird WebExtension API expects a string vCard as the second arg
     await browser.addressBooks.contacts.update(targetId, updatedVCard);
     await markSavedByAssistant(targetId);
     log(`[TMDBG Tools] contacts_edit: updated contact '${targetId}'`);
-    return `Contact updated.`;
+    return { answer: `Contact updated.` };
   } catch (e) {
     log(`[TMDBG Tools] contacts_edit failed: ${e}`, "error");
-    return { error: String(e || "unknown error in contacts_edit") };
+    return { answer: { error: `The contact could not be ${could}.\n${idLine("contact_id", targetId)}` }, shown: String(e || "unknown error in contacts_edit") };
   }
 }
 

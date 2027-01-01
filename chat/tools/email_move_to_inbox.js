@@ -7,6 +7,7 @@
 import { getInboxForAccount } from "../../agent/modules/inboxContext.js";
 import { oneLine } from "../../agent/modules/storedText.js";
 import { log } from "../../agent/modules/utils.js";
+import { idLine } from "../modules/idTranslator.js";
 import { askBeforeSaving, savedOrDeclined, withNotFound } from "../modules/saveConfirm.js";
 import { createToolSessions } from "../modules/toolSessions.js";
 
@@ -18,13 +19,13 @@ const turns = createToolSessions();
 
 async function normalizeArgs(args = {}) {
   const a = args || {};
-  const out = { internalIds: [] };
+  const out = { emails: [] };
 
   // Required list of unique_ids to move to inbox
   if (Array.isArray(a.unique_ids) && a.unique_ids.length > 0) {
     try {
       const { resolveUniqueMessageKey } = await import("../../agent/modules/utils.js");
-      const resolvedIds = [];
+      const found = [];
       const notFound = new Set(a.unique_ids);
       
       for (const uniqueId of a.unique_ids) {
@@ -32,7 +33,7 @@ async function normalizeArgs(args = {}) {
           log(`[TMDBG Tools] email_move_to_inbox: Processing unique_id: '${uniqueId}'`);
           const resolved = await resolveUniqueMessageKey(uniqueId);
           if (resolved) {
-            resolvedIds.push(resolved.weID);
+            found.push({ internalId: resolved.weID, uniqueId });
             notFound.delete(uniqueId);
             log(`[TMDBG Tools] email_move_to_inbox: Resolved unique_id '${uniqueId}' to ${resolved.weID} internal ID`);
           } else {
@@ -43,10 +44,10 @@ async function normalizeArgs(args = {}) {
         }
       }
       
-      if (resolvedIds.length > 0) {
-        out.internalIds = resolvedIds;
+      if (found.length > 0) {
+        out.emails = found;
         out.notFound = notFound.size;
-        log(`[TMDBG Tools] email_move_to_inbox: Resolved ${a.unique_ids.length} unique_ids to ${resolvedIds.length} total internal IDs`);
+        log(`[TMDBG Tools] email_move_to_inbox: Resolved ${a.unique_ids.length} unique_ids to ${found.length} total internal IDs`);
       }
     } catch (e) {
       log(`[TMDBG Tools] email_move_to_inbox: Error resolving unique_ids: ${e}`, "error");
@@ -63,54 +64,66 @@ export async function run(args = {}, options = {}) {
     // Normalize and resolve internal IDs
     const norm = await normalizeArgs(args);
     
-    if (!Array.isArray(norm.internalIds) || norm.internalIds.length === 0) {
+    if (norm.emails.length === 0) {
       log(`[TMDBG Tools] email_move_to_inbox: No valid unique_ids provided`, "error");
       return { error: "No valid unique_ids provided" };
     }
 
-    const ids = [...new Set(norm.internalIds)];
+    const emails = [...new Map(norm.emails.map((email) => [email.internalId, email])).values()];
     const turn = turns.of(options.headlessRun);
-    if (ids.length === 1 && !turn.moved) {
+    if (emails.length === 1 && !turn.moved) {
       turn.moved = true;
-      return withNotFound(await moveToInbox(ids), norm.notFound);
+      return withNotFound((await moveToInbox(emails)).answer, norm.notFound);
     }
-    const one = ids.length === 1;
+    const one = emails.length === 1;
+    let shown;
     return askBeforeSaving("email_move_to_inbox", options, {
-      title: `I'm ready to move ${one ? "this email" : `these ${ids.length} emails`} to the inbox:`,
-      lines: [{ text: (await Promise.all(ids.map(emailLine))).join("\n") }],
+      title: `I'm ready to move ${one ? "this email" : `these ${emails.length} emails`} to the inbox:`,
+      lines: [{ text: (await Promise.all(emails.map(emailLine))).join("\n") }],
       question: `Should I go ahead and move ${one ? "it" : "them"}?`,
-      done: (moved) => moved,
+      done: () => shown,
+      failed: () => shown,
       notFound: norm.notFound,
-    }, () => moveToInbox(ids));
+    }, async () => {
+      const moved = await moveToInbox(emails);
+      shown = moved.shown;
+      return moved.answer;
+    });
   } catch (e) {
     log(`[TMDBG Tools] email_move_to_inbox failed: ${e}`, "error");
-    return { error: String(e || "unknown error in email_move_to_inbox") };
+    return { error: "The emails could not be moved." };
   }
 }
 
 /** One email of the card: its subject and sender. */
-async function emailLine(internalId) {
+async function emailLine({ internalId }) {
   const header = await browser.messages.get(internalId);
   return `- ${oneLine(header?.subject || "(No subject)")}, from ${oneLine(header?.author || "(unknown)")}`;
 }
 
-async function moveToInbox(internalIds) {
+/** Moves `emails`: the `answer` for the assistant, which names them by their IDs, and what is `shown` to the user. */
+async function moveToInbox(emails) {
   try {
-    log(`[TMDBG Tools] email_move_to_inbox: Processing ${internalIds.length} messages`);
+    log(`[TMDBG Tools] email_move_to_inbox: Processing ${emails.length} messages`);
 
     // Move each message to its account's inbox
     let movedCount = 0;
     let errorCount = 0;
     const errors = [];
+    const shownErrors = [];
+    const failed = (reason, uniqueId, shown) => {
+      errorCount++;
+      errors.push(`${reason}:\n${idLine("unique_id", uniqueId)}`);
+      shownErrors.push(shown);
+    };
 
-    for (const internalId of internalIds) {
+    for (const { internalId, uniqueId } of emails) {
       try {
         // Get the message header
         const header = await browser.messages.get(internalId);
         if (!header) {
           log(`[TMDBG Tools] email_move_to_inbox: Could not find message with id ${internalId}`, "warn");
-          errorCount++;
-          errors.push(`Message ${internalId} not found`);
+          failed("Not found", uniqueId, `Message ${internalId} not found`);
           continue;
         }
 
@@ -118,8 +131,7 @@ async function moveToInbox(internalIds) {
         const currentFolder = header.folder;
         if (!currentFolder || !currentFolder.accountId) {
           log(`[TMDBG Tools] email_move_to_inbox: Message ${internalId} has no folder or accountId`, "warn");
-          errorCount++;
-          errors.push(`Message ${internalId} has no folder`);
+          failed("In no folder", uniqueId, `Message ${internalId} has no folder`);
           continue;
         }
 
@@ -134,8 +146,7 @@ async function moveToInbox(internalIds) {
         const inboxFolder = await getInboxForAccount(currentFolder.accountId);
         if (!inboxFolder) {
           log(`[TMDBG Tools] email_move_to_inbox: Could not find inbox for account ${currentFolder.accountId}`, "error");
-          errorCount++;
-          errors.push(`No inbox found for account ${currentFolder.accountId}`);
+          failed("No inbox in its account", uniqueId, `No inbox found for account ${currentFolder.accountId}`);
           continue;
         }
 
@@ -150,8 +161,7 @@ async function moveToInbox(internalIds) {
         movedCount++;
       } catch (e) {
         log(`[TMDBG Tools] email_move_to_inbox: Error moving message ${internalId}: ${e}`, "error");
-        errorCount++;
-        errors.push(`Message ${internalId}: ${String(e)}`);
+        failed("Could not be moved", uniqueId, `Message ${internalId}: ${String(e)}`);
       }
     }
 
@@ -159,19 +169,18 @@ async function moveToInbox(internalIds) {
     log(`[TMDBG Tools] email_move_to_inbox: Completed - moved ${movedCount}, errors ${errorCount}`);
     
     if (errorCount === 0) {
-      if (movedCount === 1) {
-        return `Moved 1 email to inbox.`;
-      } else {
-        return `Moved ${movedCount} emails to inbox.`;
-      }
+      const answer = movedCount === 1 ? "Moved 1 email to inbox." : `Moved ${movedCount} emails to inbox.`;
+      return { answer, shown: answer };
     } else if (movedCount > 0) {
-      return `Moved ${movedCount} email(s) to inbox with ${errorCount} error(s): ${errors.join('; ')}`;
+      const moved = `Moved ${movedCount} email(s) to inbox with ${errorCount} error(s):`;
+      return { answer: `${moved}\n${errors.join("\n")}`, shown: `${moved} ${shownErrors.join("; ")}` };
     } else {
-      return { error: `Failed to move emails: ${errors.join('; ')}` };
+      const failure = "Failed to move emails:";
+      return { answer: { error: `${failure}\n${errors.join("\n")}` }, shown: `${failure} ${shownErrors.join("; ")}` };
     }
   } catch (e) {
     log(`[TMDBG Tools] email_move_to_inbox failed: ${e}`, "error");
-    return { error: String(e || "unknown error in email_move_to_inbox") };
+    return { answer: { error: "The emails could not be moved." }, shown: String(e || "unknown error in email_move_to_inbox") };
   }
 }
 

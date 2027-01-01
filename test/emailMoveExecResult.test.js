@@ -94,7 +94,7 @@ describe.each(cases)('%s exec result', (tool, execState, runner, past, Past, lis
     browser.messages.move.mockRejectedValue(new Error('move refused'));
     const r = await run(tool, execState, runner, ['msg-1', 'msg-2']);
     expect(r.ok).toBe(false);
-    expect(r.output).toBe(`Failed: None of the 2 selected email(s) could be ${past}: msg-1, msg-2.`);
+    expect(r.output).toBe(`Failed: None of the 2 selected email(s) could be ${past}:\nunique_id: msg-1\nunique_id: msg-2`);
   });
 
   it('some moves fail -> reports moved N of M and names the rest', async () => {
@@ -103,7 +103,7 @@ describe.each(cases)('%s exec result', (tool, execState, runner, past, Past, lis
     });
     const r = await run(tool, execState, runner, ['msg-1', 'msg-2', 'msg-3']);
     expect(r.ok).toBe(true);
-    expect(r.output).toBe(`${Past} 2 of 3 selected emails. Not ${past} (unchanged): msg-2.`);
+    expect(r.output).toBe(`${Past} 2 of 3 selected emails. Not ${past} (unchanged):\nunique_id: msg-2`);
   });
 
   it('all moves succeed -> success', async () => {
@@ -122,10 +122,10 @@ describe.each(cases)('%s exec result', (tool, execState, runner, past, Past, lis
       'msg-9', // no message
       'msg-8', // no Trash/Archive folder
       'msg-2', // moves
-      { messageId: 7 }, // no uniqueId; move throws; labelled by internal id
+      { messageId: 7 }, // no uniqueId; move throws; Thunderbird's running number is not named
     ]);
     expect(r.ok).toBe(true);
-    expect(r.output).toBe(`${Past} 1 of 5 selected emails. Not ${past} (unchanged): gone-1, msg-9, msg-8, 7.`);
+    expect(r.output).toBe(`${Past} 1 of 5 selected emails. Not ${past} (unchanged):\nunique_id: gone-1\nunique_id: msg-9\nunique_id: msg-8\n(an email without a number)`);
   });
 
   it('confirming with nothing selected fails as "no emails were selected"', async () => {

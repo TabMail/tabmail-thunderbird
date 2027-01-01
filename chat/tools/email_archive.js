@@ -11,7 +11,7 @@ export const fsm = true;
 import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx, initFsmSession } from "../modules/context.js";
-import { withNotFound } from "../modules/saveConfirm.js";
+import { emailLines, withNotFound } from "../modules/saveConfirm.js";
 
 async function normalizeArgs(args = {}) {
   const a = args || {};
@@ -171,7 +171,7 @@ function outcome(prevState) {
     if (archived === requested) {
       return archived === 1 ? "Selected email archived." : `All ${requested} selected emails archived.`;
     }
-    return `Archived ${archived} of ${requested} selected emails. Not archived (unchanged): ${notMoved.join(", ")}.`;
+    return `Archived ${archived} of ${requested} selected emails. Not archived (unchanged):\n${emailLines(notMoved)}`;
   }
   log(`[TMDBG Tools] email_archive.completeExecution: completed`);
   return "Archive workflow completed.";

@@ -188,7 +188,7 @@ describe('email_move_to_inbox run', () => {
 
     const result = await run({ unique_ids: ['folder:valid'] });
     expect(typeof result).toBe('object');
-    expect(result.error).toContain('not found');
+    expect(result.error).toBe('Failed to move emails:\nNot found:\nunique_id: folder:valid');
   });
 
   it('returns error when message has no folder', async () => {
@@ -202,7 +202,7 @@ describe('email_move_to_inbox run', () => {
 
     const result = await run({ unique_ids: ['folder:valid'] });
     expect(typeof result).toBe('object');
-    expect(result.error).toContain('has no folder');
+    expect(result.error).toBe('Failed to move emails:\nIn no folder:\nunique_id: folder:valid');
   });
 
   it('returns error when inbox not found for account', async () => {
@@ -216,7 +216,7 @@ describe('email_move_to_inbox run', () => {
 
     const result = await run({ unique_ids: ['folder:valid'] });
     expect(typeof result).toBe('object');
-    expect(result.error).toContain('No inbox found');
+    expect(result.error).toBe('Failed to move emails:\nNo inbox in its account:\nunique_id: folder:valid');
   });
 
   it('handles multiple messages with mixed results', async () => {
@@ -232,8 +232,7 @@ describe('email_move_to_inbox run', () => {
 
     const result = await run({ unique_ids: ['folder:msg1', 'folder:msg2'] });
     expect(typeof result).toBe('string');
-    expect(result).toContain('1 email(s) to inbox');
-    expect(result).toContain('1 error(s)');
+    expect(result).toBe('Moved 1 email(s) to inbox with 1 error(s):\nNot found:\nunique_id: folder:msg2');
   });
 
   it('handles move API throwing error', async () => {
@@ -248,7 +247,7 @@ describe('email_move_to_inbox run', () => {
 
     const result = await run({ unique_ids: ['folder:valid'] });
     expect(typeof result).toBe('object');
-    expect(result.error).toContain('IMAP error');
+    expect(result.error).toBe('Failed to move emails:\nCould not be moved:\nunique_id: folder:valid');
   });
 
   it('returns singular message for single moved email', async () => {

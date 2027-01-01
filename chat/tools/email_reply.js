@@ -13,6 +13,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx, initFsmSession } from "../modules/context.js";
 import { initialiseEmailCompose } from "../modules/helpers.js";
+import { emailNotFound } from "../modules/saveConfirm.js";
 
 export async function run(args = {}, options = {}) {
   try {
@@ -216,7 +217,7 @@ async function _runEmailReply(args = {}, options = {}) {
   try {
     const header = await browser.messages.get(internalId);
     if (!header) {
-      const errorMsg = `ERROR: Email with ID ${internalId} not found`;
+      const errorMsg = emailNotFound(uniqueId, "opened");
       log(`[TMDBG Tools] email_reply: failed (len=${String(errorMsg).length})`, "error");
 
       try {
@@ -236,8 +237,9 @@ async function _runEmailReply(args = {}, options = {}) {
     repliedHeader = header;
     log(`[TMDBG Tools] email_reply: Successfully fetched email directly by ID`);
   } catch (e) {
-    const errorMsg = `ERROR: Failed to access email with ID ${internalId}: ${e}`;
+    const errorMsg = emailNotFound(uniqueId, "opened");
     log(`[TMDBG Tools] email_reply: failed (len=${String(errorMsg).length})`, "error");
+    log(`[TMDBG Tools] email_reply: could not read email ${internalId}: ${e}`, "debug");
 
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;

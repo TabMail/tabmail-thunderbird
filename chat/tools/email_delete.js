@@ -11,7 +11,7 @@ export const fsm = true;
 import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx, initFsmSession } from "../modules/context.js";
-import { withNotFound } from "../modules/saveConfirm.js";
+import { emailLines, withNotFound } from "../modules/saveConfirm.js";
 
 async function normalizeArgs(args = {}) {
   const a = args || {};
@@ -221,7 +221,7 @@ function outcome(prevState) {
     if (deleted === requested) {
       return deleted === 1 ? "Selected email deleted." : `All ${requested} selected emails deleted.`;
     }
-    return `Deleted ${deleted} of ${requested} selected emails. Not deleted (unchanged): ${notMoved.join(", ")}.`;
+    return `Deleted ${deleted} of ${requested} selected emails. Not deleted (unchanged):\n${emailLines(notMoved)}`;
   }
   log(`[TMDBG Tools] email_delete.completeExecution: completed`);
   return "Delete workflow completed.";

@@ -61,7 +61,7 @@ async function _runDeleteTemplate(args = {}, options = {}) {
 
   const template = await getTemplate(templateId);
   if (!template || template.deleted) {
-    try { ctx.fsmSessions[pid].failReason = `Template not found with ID: ${templateId}`; } catch (_) {}
+    try { Object.assign(ctx.fsmSessions[pid], { failReason: "Template not found.", failTemplateId: templateId }); } catch (_) {}
     ctx.state = "exec_fail";
     const core = await import("../fsm/core.js");
     await core.executeAgentAction();
@@ -102,7 +102,7 @@ export async function completeExecution(currentState, prevState) {
 
   if (failReason) {
     log(`[TMDBG Tools] template_delete.completeExecution: failed (len=${String(failReason).length})`);
-    return { error: failReason };
+    return { error: failReason, template_id: sess.failTemplateId };
   }
 
   if (prevState === "template_delete_exec" && sess?.deleteResult) {

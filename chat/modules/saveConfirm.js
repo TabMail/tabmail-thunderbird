@@ -8,12 +8,20 @@
 
 import { log } from "../../agent/modules/utils.js";
 import { ctx, initFsmSession } from "./context.js";
+import { idLine } from "./idTranslator.js";
 
 /** What a card shows can have changed while it was open: nothing is saved then. */
 export const CHANGED_MEANWHILE = "It changed while the confirmation was open, so nothing was saved. Look it up again.";
 
 /** The answer to a call that names emails, none of which can be found. */
 export const EMAILS_NOT_FOUND = "None of these emails could be found. Use inbox_read or email_search to look them up again, then retry.";
+
+/** The answer to a call about one email that can't be found, or can't be opened. */
+export const emailNotFound = (uniqueId, could = "found") =>
+  `The email could not be ${could}. Use inbox_read or email_search to look it up again, then retry.\n${idLine("unique_id", uniqueId)}`;
+
+/** The emails an action left as they were, one line each. */
+export const emailLines = (uniqueIds) => uniqueIds.map((id) => (id ? idLine("unique_id", id) : "(an email without a number)")).join("\n");
 
 /** A tool's result, with how many of the emails its call named could not be found. */
 export function withNotFound(result, count) {
@@ -28,8 +36,9 @@ export function withNotFound(result, count) {
  * @param {Object} options - The tool's options. Without a chat (`headlessRun`, no `callId`) nobody can confirm: refused.
  *   So is a call whose turn was stopped while the tool looked things up (`stopped`): the chat no longer waits for it.
  * @param {{ title: string, lines: Array<{label?: string, value?: string, text?: string}>, question: string,
- *   done: string | ((saved: any) => string), notFound?: number }} card - `value`: a short value in the label's line; `text`: shown whole,
+ *   done: string | ((saved: any) => string), failed?: () => string, notFound?: number }} card - `value`: a short value in the label's line; `text`: shown whole,
  *   exactly as written; `done`: said after a save that worked, or made from its result;
+ *   `failed`: what is said instead of the result's `error` after one that didn't;
  *   `notFound`: not shown, how many emails the call named that could not be found (`withNotFound`)
  * @param {() => Promise<any>} save - Saves exactly what the card shows; returns the tool's result
  */

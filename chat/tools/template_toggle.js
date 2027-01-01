@@ -25,7 +25,7 @@ export async function run(args = {}, options = {}) {
 
     const template = await getTemplate(templateId);
     if (!template || template.deleted) {
-      return { error: `Template not found with ID: ${templateId}` };
+      return { error: "Template not found.", template_id: templateId };
     }
 
     if (template.enabled === enabled) {

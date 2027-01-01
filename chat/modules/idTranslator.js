@@ -441,6 +441,15 @@ function processStringLLMtoTB(str, overrideCtx) {
 // handle is left as written.
 export const PRIVACY_HANDLE_OPEN = "\uE000";
 const ID_LINE = new RegExp(`(unique_id|contact_id|event_id|calendar_id|addressbook_id|template_id):\\s+([^\\n${PRIVACY_HANDLE_OPEN}]+?)(?=\\n|$)`, "g");
+
+// Stands for a line break inside an ID on such a line (a folder's name can hold one).
+const ID_LINE_BREAK = "\uE002";
+
+/** The line of a tool's answer that names an item: `processToolResultTBtoLLM` puts its number there. */
+export function idLine(fieldName, realId) {
+  return `${fieldName}: ${realId.replaceAll("\n", ID_LINE_BREAK)}`;
+}
+
 const markdownLink = (types) => new RegExp(`\\[(${types})\\]\\(([^\\)${PRIVACY_HANDLE_OPEN}]+?)\\)`, "g");
 const EMAIL_LINK = markdownLink("Email|email");
 const CONTACT_LINK = markdownLink("Contact|contact");
@@ -465,7 +474,7 @@ function processStringTBtoLLM(str, overrideCtx) {
   // Use greedy match to capture full folder paths with spaces
   processed = processed.replace(ID_LINE, (match, fieldName, realId) => {
     log(`[TMDBG IDTranslator] Found pattern: ${match} -> fieldName: ${fieldName}, realId: ${realId}`);
-    const numericId = toNumericId(realId, overrideCtx);
+    const numericId = toNumericId(realId.replaceAll(ID_LINE_BREAK, "\n"), overrideCtx);
     const result = numericId ? `${fieldName}: ${numericId}` : match;
     log(`[TMDBG IDTranslator] Translation result: ${result}`);
     return result;

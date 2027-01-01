@@ -10,6 +10,7 @@ import { readContacts } from "../modules/contacts.js";
 import { ctx } from "../modules/context.js";
 import { awaitUserInput } from "../modules/converse.js";
 import { streamText } from "../modules/helpers.js";
+import { idLine } from "../modules/idTranslator.js";
 import { relayFsmConfirmation } from "../../chatlink/modules/fsm.js";
 
 async function resolveAddressBookName(parentId) {
@@ -159,7 +160,7 @@ export async function runStateDeleteContactsList() {
     streamText(agentBubble, failMsg);
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
-      if (pid) ctx.fsmSessions[pid].failReason = failMsg;
+      if (pid) ctx.fsmSessions[pid].failReason = `The contact could not be found.\n${idLine("contact_id", contactId)}`;
     } catch (_) {}
     ctx.state = "exec_fail";
     const core = await import("./core.js");
@@ -214,11 +215,12 @@ export async function runStateDeleteContactsExecute() {
     await browser.addressBooks.contacts.delete(contactId);
   } catch (e) {
     agentBubble.classList.remove("loading");
+    log(`[ContactsDelete] delete(${contactId}) failed: ${e}`, "debug");
     const msg = `Failed to delete the contact: ${e}`;
     streamText(agentBubble, msg);
     try {
       const pid = ctx.activePid || ctx.activeToolCallId || 0;
-      if (pid) ctx.fsmSessions[pid].failReason = String(e);
+      if (pid) ctx.fsmSessions[pid].failReason = `The contact could not be deleted.\n${idLine("contact_id", contactId)}`;
     } catch (_) {}
     ctx.state = "exec_fail";
     const core = await import("./core.js");

@@ -132,3 +132,14 @@ picture then had no link to the email, or a template's link without its name, an
 - **An answer stored before this** keeps its picture and its list.
 - **The one-time count at the start** (step 3b of `initAndGreetUser`) fills in only the lists that are missing: a list
   made again from the stored text would lose the number.
+
+## Amendment 2026-12-31: a tool's answer names an item by its number or not at all
+
+Archive, delete, move to inbox, forward, reply, contact add, edit and delete and the template tools name an item (a
+contact's address book too) they can't do something to by the number the chat gave it, or say only that it didn't work.
+The tool writes the item's ID on a line of its own (`idLine` in `chat/modules/idTranslator.js`) or in a field
+(`template_id`), and the number swap puts the number there, a new one for an item that had none. `idLine` also carries
+an ID with a line break. Thunderbird's running number of a message is not in these answers: it can be the chat's number
+of another email. What the error says when an email can't be opened or moved, or a contact can't be saved, changed or
+deleted, goes to the log; the assistant gets a fixed sentence. What the user sees is written apart from that
+(`askBeforeSaving`'s `done` and `failed`).
