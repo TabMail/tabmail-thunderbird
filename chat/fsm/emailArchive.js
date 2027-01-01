@@ -18,13 +18,15 @@ import { emailLines, EMAILS_NOT_FOUND } from "../modules/saveConfirm.js";
 import { relayFsmConfirmation, buildEmailListSummary } from "../../chatlink/modules/fsm.js";
 
 export async function runStateArchiveListEmails() {
+  const pid = ctx.activePid || ctx.activeToolCallId || 0;
+  // Stop can end the call while its emails are looked up or listed; it then shows and asks nothing more.
+  const ended = () => (ctx.activePid || ctx.activeToolCallId || 0) !== pid;
   const agentBubble = await createNewAgentBubble(
     "Finding emails to archive..."
   );
 
   let archiveContextArray = [];
   try {
-    const pid = ctx.activePid || ctx.activeToolCallId || 0;
     const sess = pid ? (ctx.fsmSessions[pid] ||= {}) : {};
     // Set, also empty, when the call named emails; the tagged ones are listed only for a call that named none.
     const overrideIds = sess.overrideInternalIds;
@@ -108,6 +110,8 @@ export async function runStateArchiveListEmails() {
     );
   }
 
+  if (ended()) return;
+
   // One entry per message: a repeated id (e.g. the same unique_id sent twice)
   // would otherwise be moved once and then reported as not moved.
   {
@@ -150,18 +154,20 @@ export async function runStateArchiveListEmails() {
         log(`[TMDBG ArchiveList] uniqueId=${uiArray[0].uniqueId} blurbLength=${uiArray[0].blurb?.length || 0} todosLength=${uiArray[0].todos?.length || 0}`, "info");
       }
       
-      ctx.selectedEmailList = uiArray.map((e) => ({
+      if (ended()) return;
+      // Each call keeps its own list: its card shows it, and the confirmed step works through it.
+      const emails = ((ctx.fsmSessions[pid] ||= {}).emails = uiArray.map((e) => ({
         uniqueId: e.uniqueId,
         messageId: e.messageId, // Keep for backward compatibility
-      }));
-      window.selectedEmailList = ctx.selectedEmailList;
+      })));
 
       const container = document.getElementById("chat-container");
-      await renderEmailSelectionList(container, uiArray, { delay: 45 });
+      await renderEmailSelectionList(container, uiArray, { delay: 45, selection: emails });
     } catch (uiErr) {
       log(`[TMDBG ArchiveList] Failed to render UI: ${uiErr}`, "error");
     }
 
+    if (ended()) return;
     assistantText += "[Interactive list of emails to archive]\n\n";
     const confirmBubble = await createNewAgentBubble("Thinking...");
     confirmBubble.classList.remove("loading");
@@ -197,7 +203,6 @@ export async function runStateArchiveListEmails() {
     streamText(agentBubble, assistantText);
 
     try {
-      const pid = ctx.activePid || ctx.activeToolCallId || 0;
       if (pid) {
         const sess = (ctx.fsmSessions[pid] ||= {});
         const reason = sess.overrideInternalIds ? EMAILS_NOT_FOUND : "The list of emails to archive is empty.";
@@ -215,16 +220,17 @@ export async function runStateArchiveListEmails() {
 }
 
 export async function runStateArchiveExecute() {
+  const emails = ctx.fsmSessions[ctx.activePid || ctx.activeToolCallId || 0]?.emails || [];
   const agentBubble = await createNewAgentBubble("Archiving emails...");
   log(
-    `[ArchiveExecute] Starting archiving of ${ctx.selectedEmailList.length} email(s).`
+    `[ArchiveExecute] Starting archiving of ${emails.length} email(s).`
   );
 
   let archivedCount = 0;
   const archiveCache = new Map();
 
   const notMoved = [];
-  for (const email of ctx.selectedEmailList) {
+  for (const email of emails) {
     const countBefore = archivedCount;
     try {
       try {
@@ -294,7 +300,7 @@ export async function runStateArchiveExecute() {
 
   // Record what actually moved so completeExecution reports it truthfully;
   // a run where nothing moved is a failure, not a success.
-  const requestedCount = ctx.selectedEmailList.length;
+  const requestedCount = emails.length;
   const execPid = ctx.activePid || ctx.activeToolCallId || 0;
   const execSess = execPid ? ctx.fsmSessions[execPid] : null;
   if (execSess) execSess.archiveResult = { requested: requestedCount, archived: archivedCount, notMoved };

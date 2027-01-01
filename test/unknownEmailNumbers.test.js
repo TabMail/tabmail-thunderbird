@@ -117,7 +117,7 @@ async function answered(name, run, args, next, pick) {
   const returned = await run(processToolCallLLMtoTB(name, args), { callId: PID, agentBubble: {} });
   if (!returned.fsm) return returned;
   await asked;
-  if (pick) ctx.selectedEmailList = ctx.selectedEmailList.filter((email) => pick.includes(email.messageId));
+  if (pick) ctx.fsmSessions[PID].emails = ctx.fsmSessions[PID].emails.filter((email) => pick.includes(email.messageId));
   sendChat.mockResolvedValueOnce({ assistant: '{}' });
   processJSONResponse.mockReturnValueOnce(next);
   ctx.state = 'plan_next_action';

@@ -1142,10 +1142,10 @@ export function fuzzyMatchWithList(input, candidates, maxDistance = null) {
 
 /**
  * Renders a streaming selectable email list (checkbox + subject/from/date) into
- * the provided container.
+ * the provided container. `selection`: the caller's list of selected emails, kept in step with the boxes.
  */
 export async function renderEmailSelectionList(container, emailArray, options = {}) {
-  const { delay = 35, initialChecked = true, singleSelect = false, preSelectedHeaderId = null, displayOnly = false } = options;
+  const { delay = 35, initialChecked = true, singleSelect = false, preSelectedHeaderId = null, displayOnly = false, selection = [] } = options;
   if (!container) throw new Error("container is required");
 
   // Reverse-chronological order (most recent first) by each row's own time, `dateMs`
@@ -1194,7 +1194,7 @@ export async function renderEmailSelectionList(container, emailArray, options = 
   tooltip.style.position = "fixed"; // Change to fixed since we'll position relative to viewport
   document.body.appendChild(tooltip);
 
-  // Helper to keep row classes and the global selection list in sync when radios change.
+  // Helper to keep row classes and the caller's selection in sync when radios change.
   function syncAllRowsAndSelection() {
     try {
       const inputs = listWrapper.querySelectorAll('input[type="radio"], input[type="checkbox"]');
@@ -1217,15 +1217,14 @@ export async function renderEmailSelectionList(container, emailArray, options = 
         }
       });
       if (singleSelect) {
-        if (!window.selectedEmailList) window.selectedEmailList = [];
         if (selectedMeta && selectedMeta.uniqueId) {
           // Preserve reference so external modules that captured the array keep seeing updates
-          window.selectedEmailList.length = 0;
-          window.selectedEmailList.push(selectedMeta);
+          selection.length = 0;
+          selection.push(selectedMeta);
         }
         // Log current selection for debugging
         try {
-          const sel = window.selectedEmailList?.[0] || {};
+          const sel = selection[0] || {};
           const selUniqueId = sel.uniqueId || '(none)';
           const selId = sel.messageId;
           console.log(`[TMDBG EmailSelect] Synced radio group. Selected uniqueId=${selUniqueId} messageId=${selId} (type=${typeof selId})`);
@@ -1259,12 +1258,12 @@ export async function renderEmailSelectionList(container, emailArray, options = 
     }
 
     function syncSelection() {
-      if (displayOnly || !window.selectedEmailList) return;
+      if (displayOnly) return;
       if (singleSelect) {
         if (checkbox && checkbox.checked) {
-          // Mutate the original array to preserve references (ctx.selectedEmailList)
-          window.selectedEmailList.length = 0;
-          window.selectedEmailList.push({ 
+          // Mutate the original array to preserve references (the caller's)
+          selection.length = 0;
+          selection.push({ 
             uniqueId: item.uniqueId,
             messageId: item.messageId  // Keep for backward compatibility
           });
@@ -1273,14 +1272,14 @@ export async function renderEmailSelectionList(container, emailArray, options = 
           } catch (_) {}
         }
       } else {
-        const idx = window.selectedEmailList.findIndex((e) => e.uniqueId === item.uniqueId);
+        const idx = selection.findIndex((e) => e.uniqueId === item.uniqueId);
         if (checkbox && checkbox.checked && idx === -1) {
-          window.selectedEmailList.push({ 
+          selection.push({ 
             uniqueId: item.uniqueId,
             messageId: item.messageId  // Keep for backward compatibility
           });
         } else if (checkbox && !checkbox.checked && idx !== -1) {
-          window.selectedEmailList.splice(idx, 1);
+          selection.splice(idx, 1);
         }
       }
     }

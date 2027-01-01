@@ -14,7 +14,6 @@ export const ctx = {
   // PID routing: 0 means top-level converse; non-zero means FSM tool_call_id
   activePid: 0,
   awaitingPid: 0,
-  selectedEmailList: [],
   selectedRecipientList: [],
   selectedMessageIds: [], // Currently selected message IDs (tracked for @ mention "selected email" feature)
   greetedUser: false,

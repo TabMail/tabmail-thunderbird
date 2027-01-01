@@ -66,10 +66,10 @@ import { runStateArchiveExecute, runStateArchiveListEmails } from '../chat/fsm/e
 const PID = 'call-move';
 
 async function run(tool, execState, runner, uniqueIds) {
-  initFsmSession(PID, tool);
+  const emails = uniqueIds ? uniqueIds.map((u) => (typeof u === 'string' ? { uniqueId: u } : u)) : ctx.fsmSessions[PID].emails;
+  Object.assign(initFsmSession(PID, tool), { emails });
   ctx.activePid = PID;
   ctx.activeToolCallId = PID;
-  if (uniqueIds) ctx.selectedEmailList = uniqueIds.map((u) => (typeof u === 'string' ? { uniqueId: u } : u));
   const waited = new Promise((resolve) => { ctx.fsmWaiters[PID] = { resolve }; });
   ctx.state = execState;
   // What the real dispatcher records on entering the exec state.
@@ -141,7 +141,7 @@ describe.each(cases)('%s exec result', (tool, execState, runner, past, Past, lis
     // Internal ids 1, 1, 2 carry unique ids "a", "a", "b".
     ctx.fsmSessions[PID].overrideInternalIds = [1, 1, 2];
     await listRunner();
-    expect(ctx.selectedEmailList.map((e) => e.uniqueId)).toEqual(['a', 'b']);
+    expect(ctx.fsmSessions[PID].emails.map((e) => e.uniqueId)).toEqual(['a', 'b']);
     browser.messages.move.mockImplementation(async ([id]) => {
       if (moved.has(id)) throw new Error('already moved');
       moved.add(id);
