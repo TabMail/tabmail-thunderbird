@@ -67,7 +67,8 @@ export function ensureProfile(dir, prefs = PROFILE_PREFS) {
 export function launchArgs({ headless, profileDir = SMOKE.profileDir }, baseEnv = process.env) {
   const args = ["--marionette", "--no-remote", "-profile", profileDir];
   if (headless) args.unshift("--headless");
-  const env = { ...baseEnv, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" };
+  // No crash reporter: its window would open on the screen of whoever uses the Mac, for a headless run too.
+  const env = { ...baseEnv, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1", MOZ_CRASHREPORTER_DISABLE: "1" };
   if (headless) env.MOZ_HEADLESS = "1";
   return { args, env };
 }
