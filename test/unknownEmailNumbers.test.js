@@ -141,7 +141,7 @@ describe.each([['email_archive', archive, 'archived', 'Archived', 'Not archived'
 
   it('keeps the ones not moved apart from the ones not found', async () => {
     shown.unmovable = [2];
-    expect(await answered(name, run, { unique_ids: ['1', '2', '99'] }, yes)).toBe(`${Done} 1 of 2 selected emails. ${not} (unchanged): acct:/INBOX:two@example.com.${missing(1)}`);
+    expect(await answered(name, run, { unique_ids: ['1', '2', '99'] }, yes)).toBe(`${Done} 1 of 2 selected emails. ${not} (unchanged):\nunique_id: acct:/INBOX:two@example.com${missing(1)}`);
   });
 
   it('says it when the person declines, too', async () => {
@@ -176,7 +176,7 @@ describe('email_move_to_inbox of some emails found and some not', () => {
 
   it('says it when the move fails', async () => {
     globalThis.browser.messages.get = async () => null;
-    expect(await move(['1', '99'])).toEqual({ error: `Failed to move emails: Message 1 not found${missing(1)}` });
+    expect(await move(['1', '99'])).toEqual({ error: `Failed to move emails:\nNot found:\nunique_id: acct:/INBOX:one@example.com${missing(1)}` });
   });
 
   it('answers as before when none is found', async () => {

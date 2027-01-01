@@ -86,9 +86,9 @@ export async function runStateSaveConfirmExec() {
     session.saved = { ok: false, error: String(e) };
   }
   const error = session.saved?.error;
-  const { done } = session.card;
+  const { done, failed } = session.card;
   agentBubble.classList.remove("loading");
-  streamText(agentBubble, error ? `That didn't work: ${cardValue(error)}` : typeof done === "function" ? done(session.saved) : done);
+  streamText(agentBubble, error ? `That didn't work: ${cardValue(failed ? failed() : error)}` : typeof done === "function" ? done(session.saved) : done);
 
   // Stopped while it saved: the turn is over, and the state may be another card's by now.
   if (waitingSession() !== session) return;

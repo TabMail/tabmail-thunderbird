@@ -8,6 +8,7 @@ import { oneLine } from "../../agent/modules/storedText.js";
 import { markSavedByAssistant } from "../../agent/modules/userContacts.js";
 import { log } from "../../agent/modules/utils.js";
 import { addressBookName, changedContact } from "../modules/contacts.js";
+import { idLine } from "../modules/idTranslator.js";
 import { askBeforeSaving, savedOrDeclined } from "../modules/saveConfirm.js";
 
 // FSM tool: asks the user before it saves (`fsm = true`: core.js never runs it without a chat).
@@ -83,18 +84,25 @@ export async function run(args = {}, options = {}) {
     });
     if (contact.error) return contact;
     const lines = Object.entries({ ...contact.after, "Address book": await addressBookName(parentId) }).map(([label, value]) => ({ label, value }));
+    let shown;
     return askBeforeSaving("contacts_add", options, {
       title: "I'm ready to save this contact:",
       lines: lines.filter(({ value }) => value),
       question: "Should I go ahead and save it?",
       done: "Contact saved.",
-    }, () => save(parentId, contact.vCard, norm));
+      failed: () => shown,
+    }, async () => {
+      const saved = await save(parentId, contact.vCard, norm);
+      shown = saved.shown;
+      return saved.answer;
+    });
   } catch (e) {
     log(`[TMDBG Tools] contacts_add failed: ${e}`, "error");
-    return { error: String(e || "unknown error in contacts_add") };
+    return { error: "The contact could not be saved." };
   }
 }
 
+/** Saves the contact: the `answer` for the assistant, which names the address book by its ID, and, when it failed, what is `shown` to the user. */
 async function save(parentId, vCard, norm) {
   try {
     log(
@@ -103,10 +111,10 @@ async function save(parentId, vCard, norm) {
     const id = await browser.addressBooks.contacts.create(parentId, vCard);
     await markSavedByAssistant(id);
     log(`[TMDBG Tools] contacts_add: created contact id='${id}'`);
-    return `Contact created in address book.`;
+    return { answer: `Contact created in address book.` };
   } catch (e) {
     log(`[TMDBG Tools] contacts_add failed: ${e}`, "error");
-    return { error: String(e || "unknown error in contacts_add") };
+    return { answer: { error: `The contact could not be saved.\n${idLine("addressbook_id", parentId)}` }, shown: String(e || "unknown error in contacts_add") };
   }
 }
 

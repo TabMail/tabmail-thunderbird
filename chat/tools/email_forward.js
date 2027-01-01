@@ -13,6 +13,7 @@ import { log } from "../../agent/modules/utils.js";
 import { createNewAgentBubble } from "../chat.js";
 import { ctx, initFsmSession } from "../modules/context.js";
 import { initialiseEmailCompose } from "../modules/helpers.js";
+import { emailNotFound } from "../modules/saveConfirm.js";
 
 export async function run(args = {}, options = {}) {
   try {
@@ -97,7 +98,7 @@ async function _runEmailForward(args = {}, options = {}) {
     const { resolveUniqueMessageKey } = await import("../../agent/modules/utils.js");
     const resolved = await resolveUniqueMessageKey(uniqueId);
     if (!resolved) {
-      const errorMsg = `ERROR: Failed to resolve unique_id '${uniqueId}' to internal ID`;
+      const errorMsg = emailNotFound(uniqueId);
       log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
       try {
@@ -188,7 +189,7 @@ async function _runEmailForward(args = {}, options = {}) {
     try {
       const header = await browser.messages.get(internalId);
       if (!header) {
-        const errorMsg = `ERROR: Email with ID ${internalId} not found`;
+        const errorMsg = emailNotFound(uniqueId, "opened");
         log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
 
         // Record validation failure in FSM conversation
@@ -212,8 +213,9 @@ async function _runEmailForward(args = {}, options = {}) {
       emailSubject = header.subject || "(No subject)";
       log(`[TMDBG Tools] email_forward: Successfully fetched email directly by ID`);
     } catch (e) {
-      const errorMsg = `ERROR: Failed to access email with ID ${internalId}: ${e}`;
+      const errorMsg = emailNotFound(uniqueId, "opened");
       log(`[TMDBG Tools] email_forward: failed (len=${String(errorMsg).length})`, "error");
+      log(`[TMDBG Tools] email_forward: could not read email ${internalId}: ${e}`, "debug");
 
       try {
         const pid = ctx.activePid || ctx.activeToolCallId || 0;

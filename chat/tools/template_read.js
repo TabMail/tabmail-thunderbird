@@ -85,7 +85,7 @@ export async function run(args = {}, options = {}) {
       }
     }
 
-    return { error: `Template not found with ID: ${templateId}` };
+    return { error: "Template not found.", template_id: templateId };
   } catch (e) {
     log(`[TMDBG Tools] template_read failed: ${e}`, "error");
     return { error: String(e || "unknown error in template_read") };
