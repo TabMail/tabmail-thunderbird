@@ -235,6 +235,12 @@ describe("the run's verdicts", () => {
     expect(windowed.args).toEqual(["--marionette", "--no-remote", "-profile", SMOKE.profileDir]);
     expect(windowed.env).not.toHaveProperty("MOZ_HEADLESS");
   });
+
+  it("starts Thunderbird without its crash reporter, in a window too", () => {
+    for (const headless of [true, false]) {
+      expect(launchArgs({ headless }, { MOZ_CRASHREPORTER_DISABLE: "" }).env.MOZ_CRASHREPORTER_DISABLE).toBe("1");
+    }
+  });
 });
 
 describe("check a: installing the XPI", () => {
